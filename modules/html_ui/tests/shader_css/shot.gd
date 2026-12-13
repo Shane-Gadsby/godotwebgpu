@@ -39,16 +39,22 @@ func _run() -> void:
 	for n in names:
 		# A fixture named *_2x is the same page at twice the density: an 800x600 window whose canvas is scaled 2x, as Chrome's
 		# deviceScaleFactor 2 shot is (the view still lays out in 400x300 CSS px, and SVG is rasterised at 2x).
+		# The window is resized first and the scaling set once the viewport has the new size: set together, the first resize of a run
+		# left the viewport at 400x300 inside an 800x600 window (a 400x300 picture of a 2x fixture).
+		var want := SIZE * 2 if n.ends_with("_2x") else SIZE
+		root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		root.size = want
+		DisplayServer.window_set_size(want)
+		for k in 240:
+			await process_frame
+			if k >= 11 and DisplayServer.window_get_size() == want and Vector2i(root.get_texture().get_size()) == want:
+				break
 		if n.ends_with("_2x"):
-			root.size = SIZE * 2
 			root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 			root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 			root.content_scale_size = SIZE
-		else:
-			root.size = SIZE
-			root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
-		for k in 12: # the window takes a few frames to change size
-			await process_frame
+			for k in 4:
+				await process_frame
 		var path := "%s/%s.html" % [FIXTURES_DIR, n]
 		if not FileAccess.file_exists(path):
 			printerr("shot: %s: no such fixture" % n)

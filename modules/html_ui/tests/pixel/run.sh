@@ -9,6 +9,8 @@
 # Run `pb proc godot-native-window` and `pb proc gpu-preflight` first; the Godot half needs the real card, and a black shot is
 # the card's frames not reaching Xvfb (pb proc black-frame-check), not a failing fixture. Exit status is compare.py's.
 set -euo pipefail
+# The date fields follow the operating system's locale (Chrome follows its own); the Chrome references are made with --lang=en-US.
+export GODOT_HTML_UI_LOCALE=en_US
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 binary="$repo/bin/godot.linuxbsd.editor.x86_64"

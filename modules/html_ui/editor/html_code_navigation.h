@@ -47,8 +47,11 @@ class PopupMenu;
 class HtmlCodeNavigation : public Node {
 	GDCLASS(HtmlCodeNavigation, Node);
 
-	HtmlCodeEditor *owner = nullptr;
+	HtmlCodeEditor *owner = nullptr; // Null for a script's or scene's text edit (task 315): see attach_script().
 	CodeEdit *edit = nullptr;
+	String script_path; // Without an owner: the file of the text edit.
+	String script_text;
+	Ref<HtmlUI::LangDocument> script_document; // The text analysed, made again only when it changed.
 	PopupMenu *chooser = nullptr;
 	Vector<HtmlUI::LangPlace> chooser_places;
 
@@ -58,7 +61,18 @@ class HtmlCodeNavigation : public Node {
 	int hover_begin = 0;
 	int hover_end = 0;
 
+	static void _script_editor_changed(const Variant &p_script);
 	void _attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);
+	void _set_commands(bool p_on);
+	bool _is_ready() const;
+	String _path() const;
+	Ref<HtmlUI::LangDocument> _get_script_document();
+	bool _rename_tag_pair(int p_line, int p_column);
+	// What the menus run (the metas of the text edit): the same commands, saying so when there is no name at the caret.
+	void _menu_go_to_declaration();
+	void _menu_find_usages();
+	void _menu_rename();
+	void _no_name_here();
 	void _gui_input(const Ref<InputEvent> &p_event);
 	void _draw_overlay();
 	bool _handle_key(const Ref<class InputEventKey> &p_key);
@@ -77,6 +91,12 @@ protected:
 public:
 	static HtmlCodeNavigation *attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);
 	static HtmlCodeNavigation *get_for(const CodeEdit *p_edit);
+	// The navigation of a script's or a scene's text edit (.gd, .gdb, .tscn, .tres): the names its strings hold (query_selector(".card"))
+	// and the functions and variables a page names. Nothing is taken from the script editor's own keys unless there is such a name at
+	// the caret. Called again with the same edit it only updates the path.
+	static HtmlCodeNavigation *attach_script(CodeEdit *p_edit, const String &p_path);
+	// Attaches to every script and scene text the script editor shows (it tells when its current editor changes). Once at start-up.
+	static void watch_script_editors();
 	// Registers the shortcuts, once when the editor starts.
 	static void register_shortcuts();
 

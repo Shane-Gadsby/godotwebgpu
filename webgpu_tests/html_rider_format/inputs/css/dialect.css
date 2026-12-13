@@ -1,0 +1,4 @@
+.a{-godot-stylebox:flat;-godot-text-rendering:msdf;--theme-Button-font_color:#fff}
+.b:-godot-device(gamepad){color:red}
+.c::-godot-icon{width:16px}
+@media (-godot-input:gamepad){.d{display:none}}

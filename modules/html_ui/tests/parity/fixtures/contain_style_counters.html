@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>contain_style_counters</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@counter-style w { system: fixed; symbols: "i" "ii" "iii" "iiii" "iiiii" "iiiiii" "iiiiiii" "iiiiiiii" "iiiiiiiii" "iiiiiiiiii" "iiiiiiiiiii" "iiiiiiiiiiii"; fallback: decimal }
+html{font-family:Parity;font-size:12px;line-height:16px} body{margin:0}
+.i{counter-increment:c} .i::before{content:counter(c,w)}
+.m::before{content:counter(list-item,w)} li{list-style:none} ol,ul{margin:0;padding:0}
+.c::before{content:counter(c,w)}
+</style>
+</head>
+<body>
+
+<div id="c1" style="counter-reset:c"><span class="i"></span><div style="contain:style"><span class="i"></span><span class="i"></span></div><span class="i"></span></div>
+<div id="c2" style="counter-reset:c"><span class="i"></span><div style="contain:style;counter-increment:c 3"><span class="i"></span></div><span class="i"></span></div>
+<div id="c3" style="counter-reset:c"><span class="i"></span><div style="contain:style;counter-reset:c 5"><span class="i"></span></div><span class="i"></span></div>
+<div id="c4" style="counter-reset:c"><span class="i"></span><div style="contain:style"><span class="i"></span><div style="counter-reset:c 7"><span class="i"></span></div></div><span class="i"></span></div>
+<div id="c5" style="counter-reset:c"><span class="i"></span><div style="contain:style"><span class="i"></span><div style="contain:style"><span class="i"></span></div><span class="i"></span></div><span class="i"></span></div>
+<div id="c6" style="counter-reset:c"><span class="i"></span><div style="contain:style;counter-set:c 6"><span class="i"></span></div><span class="i"></span></div>
+<div id="c7"><span class="i"></span><div style="contain:style"><span class="i"></span></div><span class="i"></span></div>
+<div id="c8" style="counter-reset:c"><span class="i"></span><div style="contain:style" id="x"><span class="i"></span></div><div style="contain:style"><span class="i"></span></div><span class="i"></span></div>
+<div id="c9" style="counter-reset:c"><div style="contain:content"><span class="i"></span></div><span class="i"></span></div>
+<div id="c10" style="counter-reset:c"><span class="i"></span><div style="contain:style;counter-reset:c 5 d 2"><span class="i"></span><span class="i" style="counter-increment:d"></span></div><span class="i"></span></div>
+<div id="c11" style="counter-reset:c"><span class="i"></span><span class="i" style="contain:style;counter-increment:c 2"></span><span class="i"></span></div>
+<div id="c12" style="counter-reset:c"><span class="i"></span><div style="contain:style"><span class="i" style="counter-reset:c 4"></span><span class="i"></span></div><span class="i"></span></div>
+<ol id="l1" start="5"><li class="m"></li><li class="m"></li></ol>
+<ol id="l2" start="5" style="contain:style"><li class="m"></li><li class="m"></li></ol>
+<div id="l3"><ol start="5" style="contain:style"><li class="m"></li></ol><ol><li class="m"></li></ol></div>
+<ol id="l4" style="counter-reset:list-item 3"><li class="m"></li><ul style="contain:style"><li class="m"></li></ul><li class="m"></li></ol>
+<div id="c13" style="counter-reset:c 3"><span class="c" style="counter-increment:c"></span><span style="contain:style"><span class="c" style="counter-increment:c"></span></span><span class="c" style="counter-increment:c"></span></div>
+</body>
+</html>

@@ -1,0 +1,30 @@
+/* one */
+.a {
+    color: red;
+}
+
+
+/* two */
+
+.b {
+    /* inside */
+    color: red; /* after */
+
+    background: blue;
+
+
+    margin: 0;
+}
+
+.c {
+    color: red;
+}
+
+/* trailing rule comment */
+.d {
+    color: red;
+}
+
+.e {
+    color: red;
+}

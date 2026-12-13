@@ -1,0 +1,11 @@
+# The files of inputs/known/, where the engine's output deliberately differs from Rider's, and why: `<file>: <reason>`.
+# run.sh refuses a known file with no reason here, one whose output changed from ours/known/, and one that now equals Rider's.
+known/css_comments_selectors.css: a comment inside a selector or between a property, its colon and its value stays where it was written (Rider moves it onto a line of its own)
+known/css_important_vars.css: a custom property whose value is a block ({ x:y }) is left as written (Rider lays the block out)
+known/html_script_style.html: the text of a <script> moves as a block under its tag but its lines are not formatted (Rider formats JavaScript and JSON, the engine does not read them)
+known/html_braces_custom.html: a `{{ }}` binding stays as written (Rider collapses the spaces inside it), and a component's tag is part of its line (Rider breaks inside it as around a block)
+known/html_comment_in_text.html: Rider adds a space between a comment and the word after it, which shows on the page
+known/html_custom_and_svg.html: components, <svg> and text next to <summary> are inline or may leave the flow, so no line break is added where there was none (Rider adds one, which would show as a space)
+known/html_inline_blocks.html: a button, select or label next to another gets no line break (Rider's would show as a space between two inline blocks)
+known/html_inline_display.html: a page that makes elements inline (display: inline*, here from its own style sheet) gets no white space where it has none
+known/html_script_js.html: the text of a <script> moves as a block under its tag but is not formatted (Rider formats JavaScript and JSON)

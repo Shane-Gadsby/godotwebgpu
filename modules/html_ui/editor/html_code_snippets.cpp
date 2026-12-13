@@ -42,6 +42,7 @@
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/file_system/editor_paths.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
@@ -71,13 +72,31 @@ String leading_space(const String &p_line) {
 struct TemplateCache {
 	Vector<LangTemplate> templates;
 	String path;
+	String editor_path;
 	uint64_t modified = UINT64_MAX;
+	uint64_t editor_modified = UINT64_MAX;
 	String error;
 };
 
 TemplateCache &template_cache() {
 	static TemplateCache cache;
 	return cache;
+}
+
+// One file of templates: false and the reason when it exists and does not parse.
+bool read_templates_file(const String &p_path, Vector<LangTemplate> &r_user, Vector<String> &r_disabled, String &r_error) {
+	if (p_path.is_empty() || !FileAccess::exists(p_path)) {
+		return true;
+	}
+	String error;
+	if (!lang_templates_parse_json(FileAccess::get_file_as_string(p_path), r_user, r_disabled, error)) {
+		r_user.clear();
+		r_disabled.clear();
+		r_error += (r_error.is_empty() ? String() : String("; ")) + vformat("%s: %s", p_path, error);
+		WARN_PRINT(vformat("Live templates: %s is not read (%s).", p_path, error));
+		return false;
+	}
+	return true;
 }
 
 } // namespace
@@ -112,68 +131,104 @@ String HtmlCodeSnippets::get_templates_error() {
 	return template_cache().error;
 }
 
+String HtmlCodeSnippets::get_editor_templates_path() {
+	return EditorPaths::get_singleton() ? EditorPaths::get_singleton()->get_config_dir().path_join("html_ui_templates.json") : String();
+}
+
 Vector<LangTemplate> HtmlCodeSnippets::get_templates() {
 	TemplateCache &cache = template_cache();
 	const String path = get_templates_path();
+	const String editor_path = get_editor_templates_path();
 	const bool exists = !path.is_empty() && FileAccess::exists(path);
 	const uint64_t modified = exists ? FileAccess::get_modified_time(path) : 0;
-	if (cache.modified != UINT64_MAX && cache.modified == modified && cache.path == path) {
+	const bool editor_exists = !editor_path.is_empty() && FileAccess::exists(editor_path);
+	const uint64_t editor_modified = editor_exists ? FileAccess::get_modified_time(editor_path) : 0;
+	if (cache.modified != UINT64_MAX && cache.modified == modified && cache.path == path && cache.editor_modified == editor_modified && cache.editor_path == editor_path) {
 		return cache.templates;
 	}
 	cache.path = path;
 	cache.modified = modified;
+	cache.editor_path = editor_path;
+	cache.editor_modified = editor_modified;
 	cache.error = String();
 	Vector<LangTemplate> user;
 	Vector<String> disabled;
-	if (exists) {
-		const String json = FileAccess::get_file_as_string(path);
-		String error;
-		if (!lang_templates_parse_json(json, user, disabled, error)) {
-			cache.error = error;
-			user.clear();
-			disabled.clear();
-			WARN_PRINT(vformat("Live templates: %s is not read (%s). The built-in templates are used.", path, error));
-		}
-	}
+	read_templates_file(editor_path, user, disabled, cache.error);
+	Vector<LangTemplate> project_user;
+	Vector<String> project_disabled;
+	read_templates_file(path, project_user, project_disabled, cache.error);
+	lang_templates_layer(user, disabled, project_user, project_disabled);
 	cache.templates = lang_templates_merge(user, disabled);
 	return cache.templates;
 }
 
-String HtmlCodeSnippets::ensure_templates_file() {
-	const String path = get_templates_path();
-	if (path.is_empty()) {
-		return path;
+static String ensure_file(const String &p_path) {
+	if (p_path.is_empty()) {
+		return p_path;
 	}
-	if (!FileAccess::exists(path)) {
-		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
+	if (!FileAccess::exists(p_path)) {
+		Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::WRITE);
 		if (file.is_valid()) {
 			file->store_string(lang_templates_to_json(lang_builtin_templates()));
 		}
 	}
-	return path;
+	return p_path;
+}
+
+String HtmlCodeSnippets::ensure_templates_file() {
+	return ensure_file(get_templates_path());
+}
+
+String HtmlCodeSnippets::ensure_editor_templates_file() {
+	return ensure_file(get_editor_templates_path());
 }
 
 static const char *MENU_TEMPLATES = "Edit HTML UI Live Templates";
+static const char *MENU_EDITOR_TEMPLATES = "Edit HTML UI Live Templates for All Projects";
 
-void HtmlCodeSnippets::edit_templates_file() {
-	const String path = ensure_templates_file();
-	if (path.is_empty() || !FileAccess::exists(path)) {
+static void open_templates_file(const String &p_path) {
+	if (p_path.is_empty() || !FileAccess::exists(p_path)) {
 		return;
 	}
-	if (EditorFileSystem::get_singleton()) {
-		EditorFileSystem::get_singleton()->update_file(path);
+	if (p_path.begins_with("res://") && EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->update_file(p_path);
 	}
 	if (EditorInterface::get_singleton()) {
 		EditorInterface::get_singleton()->set_main_screen_editor("Script");
 	}
 	if (ScriptEditor::get_singleton()) {
-		ScriptEditor::get_singleton()->open_file(path);
+		ScriptEditor::get_singleton()->open_file(p_path);
 	}
 }
 
+void HtmlCodeSnippets::edit_templates_file() {
+	open_templates_file(ensure_templates_file());
+}
+
+void HtmlCodeSnippets::edit_editor_templates_file() {
+	open_templates_file(ensure_editor_templates_file());
+}
+
+static int emmet_tab_override = -1;
+
+void HtmlCodeSnippets::set_emmet_tab_override(int p_override) {
+	emmet_tab_override = p_override;
+}
+
+bool HtmlCodeSnippets::is_emmet_tab_enabled() {
+	if (emmet_tab_override >= 0) {
+		return emmet_tab_override != 0;
+	}
+	const EditorSettings *editor_settings = EditorSettings::get_singleton();
+	return !(editor_settings && editor_settings->has_setting("text_editor/behavior/html/emmet_expand_with_tab") && !bool(editor_settings->get("text_editor/behavior/html/emmet_expand_with_tab")));
+}
+
 void HtmlCodeSnippets::register_with_editor() {
+	// Behavior > Html: Tab after an Emmet abbreviation expands it (live templates still do, being words chosen on purpose).
+	EDITOR_DEF("text_editor/behavior/html/emmet_expand_with_tab", true);
 	if (EditorNode::get_singleton()) {
 		EditorNode::get_singleton()->add_tool_menu_item(MENU_TEMPLATES, callable_mp_static(&HtmlCodeSnippets::edit_templates_file));
+		EditorNode::get_singleton()->add_tool_menu_item(MENU_EDITOR_TEMPLATES, callable_mp_static(&HtmlCodeSnippets::edit_editor_templates_file));
 	}
 }
 
@@ -302,6 +357,7 @@ void HtmlCodeSnippets::_sync() {
 	}
 	if (edited_field < 0) {
 		_end_session();
+		_close_keystroke();
 		return;
 	}
 	for (int f = 0; f < fields.size(); f++) {
@@ -312,6 +368,7 @@ void HtmlCodeSnippets::_sync() {
 			const LangRange range = fields[f].ranges[r];
 			if (range.begin < old_end && range.end > p && !(range.begin == range.end && (range.begin == p || range.begin == old_end))) {
 				_end_session(); // The change reaches into another field.
+				_close_keystroke();
 				return;
 			}
 		}
@@ -335,6 +392,29 @@ void HtmlCodeSnippets::_sync() {
 		}
 	}
 	edit->queue_redraw();
+	_close_keystroke();
+}
+
+void HtmlCodeSnippets::_open_keystroke() {
+	if (keystroke_open || !edit->is_editable()) {
+		return;
+	}
+	keystroke_open = true;
+	edit->begin_complex_operation();
+	// Two hops: the editor queues its own text_changed while it takes the key, after this call, and the step must outlast it.
+	callable_mp(this, &HtmlCodeSnippets::_close_keystroke_later).call_deferred();
+}
+
+void HtmlCodeSnippets::_close_keystroke_later() {
+	callable_mp(this, &HtmlCodeSnippets::_close_keystroke).call_deferred();
+}
+
+void HtmlCodeSnippets::_close_keystroke() {
+	if (!keystroke_open) {
+		return;
+	}
+	keystroke_open = false;
+	edit->end_complex_operation();
 }
 
 void HtmlCodeSnippets::_on_text_changed() {
@@ -412,7 +492,9 @@ bool HtmlCodeSnippets::_expand_at_caret() {
 	const String &text = doc->get_text();
 	const int offset = doc->get_lines().offset_at(edit->get_caret_line(), edit->get_caret_column(), text);
 	const uint32_t bit = lang_template_context_at(**doc, offset);
-	if (bit == 0) {
+	// Where no template is offered (the name of an at-rule being typed) only an at-rule abbreviation can still expand.
+	const bool at_rule_only = bit == 0;
+	if (at_rule_only && !(offset > 0 && offset <= text.length() && doc->get_file_kind() != FILE_UNKNOWN)) {
 		return false;
 	}
 	if (offset < text.length() && is_template_char(text[offset])) {
@@ -425,7 +507,7 @@ bool HtmlCodeSnippets::_expand_at_caret() {
 	const String word = text.substr(word_begin, offset - word_begin);
 	LangRange range;
 	LangSnippet snippet;
-	if (!word.is_empty()) {
+	if (!word.is_empty() && !at_rule_only) {
 		for (const LangTemplate &t : get_templates()) {
 			if ((t.contexts & bit) && t.abbreviation == word) {
 				snippet = lang_template_expand(t);
@@ -435,12 +517,15 @@ bool HtmlCodeSnippets::_expand_at_caret() {
 		}
 	}
 	if (!range.is_valid()) {
+		if (!is_emmet_tab_enabled()) {
+			return false;
+		}
 		Ref<ProjectIndexSnapshot> project;
 		if (EditorHtmlLanguage::get_singleton()) {
 			project = EditorHtmlLanguage::get_singleton()->get_snapshot();
 		}
 		const LangEmmetMatch match = lang_emmet_find(**doc, offset, project);
-		if (!match.found || !(match.syntax || match.known)) {
+		if (!match.found || !(match.syntax || match.known) || (at_rule_only && !match.abbreviation.begins_with("@"))) {
 			return false;
 		}
 		LangEmmetOptions options;
@@ -488,10 +573,20 @@ bool HtmlCodeSnippets::handle_key(const Ref<InputEventKey> &p_key) {
 			_end_session();
 			return true;
 		}
+		// A character, Backspace or Delete in a field that has copies: the copies follow inside the same undo step.
+		if (active >= 0 && active < fields.size() && fields[active].ranges.size() > 1 && !p_key->is_command_or_control_pressed() && !p_key->is_alt_pressed()) {
+			if (p_key->get_unicode() >= 32 || p_key->is_action("ui_text_backspace", true) || p_key->is_action("ui_text_delete", true)) {
+				_open_keystroke();
+			}
+		}
 	}
 	const EditorSettings *settings = EditorSettings::get_singleton();
 	if (settings && settings->has_shortcut("html_ui/wrap_with_abbreviation") && settings->is_shortcut("html_ui/wrap_with_abbreviation", p_key)) {
 		open_wrap_prompt();
+		return true;
+	}
+	if (settings && settings->has_shortcut("html_ui/surround_with_live_template") && settings->is_shortcut("html_ui/surround_with_live_template", p_key)) {
+		open_surround_prompt();
 		return true;
 	}
 	if (settings && settings->has_shortcut("html_ui/insert_live_template") && settings->is_shortcut("html_ui/insert_live_template", p_key)) {
@@ -553,7 +648,12 @@ LangEmmetResult HtmlCodeSnippets::_expand_wrap(const String &p_abbreviation, con
 	const Ref<LangDocument> doc = owner->get_current_document();
 	if (doc.is_valid()) {
 		const int offset = doc->get_lines().offset_at(p_target.begin_line, p_target.begin_column, doc->get_text());
-		options.parent_tag = doc->query_position(offset).tag;
+		const LangPositionInfo info = doc->query_position(offset);
+		options.parent_tag = info.tag;
+		// In a style sheet (a .css file or a <style> element) the text goes inside a rule instead.
+		if (info.region_kind == REGION_CSS_SHEET) {
+			return lang_emmet_expand_css(p_abbreviation, options, &p_target.content);
+		}
 	}
 	return lang_emmet_expand_html(p_abbreviation, options, &p_target.content);
 }
@@ -572,6 +672,53 @@ bool HtmlCodeSnippets::wrap_with_abbreviation(const String &p_abbreviation) {
 }
 
 void HtmlCodeSnippets::open_wrap_prompt() {
+	surround_mode = false;
+	_open_prompt();
+}
+
+void HtmlCodeSnippets::open_surround_prompt() {
+	surround_mode = true;
+	_open_prompt();
+}
+
+HtmlUI::LangSnippet HtmlCodeSnippets::_surround_snippet(const String &p_abbreviation, const WrapTarget &p_target, bool *r_found) const {
+	if (r_found) {
+		*r_found = false;
+	}
+	const Ref<LangDocument> doc = owner->get_current_document();
+	uint32_t bit = TEMPLATE_ALL;
+	if (doc.is_valid()) {
+		bit = lang_template_context_at(**doc, doc->get_lines().offset_at(p_target.begin_line, p_target.begin_column, doc->get_text()));
+		if (bit == 0) {
+			bit = TEMPLATE_ALL; // The selection is where no template is offered by itself (inside a tag): the choice is the user's.
+		}
+	}
+	for (const LangTemplate &t : get_templates()) {
+		if (t.abbreviation == p_abbreviation && (t.contexts & bit) && t.text.contains("$SELECTION$")) {
+			if (r_found) {
+				*r_found = true;
+			}
+			return lang_template_expand(t, p_target.content);
+		}
+	}
+	return LangSnippet();
+}
+
+bool HtmlCodeSnippets::surround_with_template(const String &p_abbreviation) {
+	if (!owner || !owner->is_active() || !edit->is_editable()) {
+		return false;
+	}
+	const WrapTarget target = _get_wrap_target();
+	bool found = false;
+	const LangSnippet snippet = _surround_snippet(p_abbreviation.strip_edges(), target, &found);
+	if (!found) {
+		return false;
+	}
+	_insert_range(snippet, target.begin_line, target.begin_column, target.end_line, target.end_column);
+	return true;
+}
+
+void HtmlCodeSnippets::_open_prompt() {
 	if (!owner || !owner->is_active() || !edit->is_editable()) {
 		return;
 	}
@@ -592,6 +739,7 @@ void HtmlCodeSnippets::open_wrap_prompt() {
 		box->add_child(wrap_preview);
 		edit->add_child(wrap_popup);
 	}
+	wrap_edit->set_placeholder(surround_mode ? TTR("Surround with live template") : TTR("Wrap with abbreviation"));
 	wrap_edit->clear();
 	wrap_preview->set_text(String());
 	Point2i position = edit->get_pos_at_line_column(edit->get_caret_line(), edit->get_caret_column());
@@ -608,6 +756,12 @@ void HtmlCodeSnippets::_wrap_prompt_changed(const String &p_text) {
 		wrap_preview->set_text(String());
 		return;
 	}
+	if (surround_mode) {
+		bool found = false;
+		const LangSnippet snippet = _surround_snippet(p_text.strip_edges(), _get_wrap_target(), &found);
+		wrap_preview->set_text(found ? lang_snippet_preview(snippet, 8) : TTR("No live template with $SELECTION$ of that name"));
+		return;
+	}
 	const LangEmmetResult result = _expand_wrap(p_text.strip_edges(), _get_wrap_target());
 	wrap_preview->set_text(result.ok ? lang_snippet_preview(result.snippet, 8) : TTR("Not an abbreviation"));
 }
@@ -617,6 +771,10 @@ void HtmlCodeSnippets::_wrap_prompt_submitted(const String &p_text) {
 		wrap_popup->hide();
 	}
 	edit->grab_focus();
+	if (surround_mode) {
+		surround_with_template(p_text);
+		return;
+	}
 	wrap_with_abbreviation(p_text);
 }
 

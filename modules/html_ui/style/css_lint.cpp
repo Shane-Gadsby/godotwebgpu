@@ -46,8 +46,23 @@ const char *CssWarning::kind_name(Kind p_kind) {
 			return "invalid_value";
 		case UNSUPPORTED_AT_RULE:
 			return "unsupported_at_rule";
+		case UNKNOWN_MEDIA_FEATURE:
+			return "unknown_media_feature";
 	}
 	return "syntax";
+}
+
+String css_declaration_invalid_reason(const StringName &p_name, const CssTokenList &p_value) {
+	if (String(p_name).begins_with("--")) {
+		return String();
+	}
+	if (!css_is_supported_property(p_name)) {
+		return "Unknown property name.";
+	}
+	if (!css_declaration_is_valid(p_name, p_value)) {
+		return "Invalid property value.";
+	}
+	return String();
 }
 
 void css_offset_to_line_column(const String &p_source, int p_offset, int &r_line, int &r_column) {
@@ -155,6 +170,24 @@ void css_lint_sheet(const CssStyleSheetData &p_sheet, Vector<CssWarning> &r_warn
 					for (const CssDeclaration &d : k.declarations) {
 						lint_declaration(src, d, "@keyframes " + rule.name, found);
 					}
+				}
+			} break;
+			case CSS_RULE_MEDIA: {
+				Vector<CssMediaProblem> problems;
+				css_media_query_problems(rule.prelude, problems);
+
+				const String prelude = slice(src, rule.prelude_span);
+				for (const CssMediaProblem &p : problems) {
+					CssWarning w;
+					w.kind = CssWarning::UNKNOWN_MEDIA_FEATURE;
+					w.message = p.message;
+					w.property = p.name;
+					w.value = slice(src, p.span);
+					w.selector = "@media " + prelude;
+					w.offset = p.span.begin;
+					w.range_begin = p.span.begin;
+					w.range_end = p.span.end;
+					add_warning(src, found, w);
 				}
 			} break;
 			case CSS_RULE_UNKNOWN_AT: {

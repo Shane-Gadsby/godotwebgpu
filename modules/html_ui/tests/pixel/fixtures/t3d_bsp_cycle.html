@@ -1,0 +1,13 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#e9eef3}
+.stage{position:absolute;left:30px;top:20px;width:340px;height:260px;perspective:800px}
+.rig{position:absolute;left:70px;top:60px;width:200px;height:140px;transform-style:preserve-3d;transform:rotateX(-15deg) rotateY(-25deg)}
+/* three long bars, each in front of the next and behind the one before: no order of whole planes draws it */
+.bar{position:absolute;width:260px;height:40px;left:-30px;box-sizing:border-box;border:3px solid rgba(0,0,0,.4)}
+.b1{top:0;background:#d6453d;transform:rotateZ(0deg) rotateY(30deg)}
+.b2{top:0;background:#3fae5b;transform:rotateZ(60deg) rotateX(30deg) translateX(0)}
+.b3{top:0;background:#4a6fd6;transform:rotateZ(120deg) rotateY(-30deg)}
+.bar{transform-origin:130px 20px}
+</style></head><body>
+<div class="stage"><div class=rig><div class="bar b1"></div><div class="bar b2"></div><div class="bar b3"></div></div></div>
+</body></html>

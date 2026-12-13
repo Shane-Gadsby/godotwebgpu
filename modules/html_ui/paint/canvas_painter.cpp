@@ -51,7 +51,8 @@ namespace HtmlUI {
 //             5..8 border colours t r b l, 9 border styles t r b l
 //   shadow:   0..2 the blurred shape (centre+half, radii), 3 colour, 4 (sigma, inset, 0, 0), 5..7 the mask shape
 //   gradient: 0..2 clip shape, 3 (gradient kind, repeating, stop count, 0), 4 tile rect, 5 parameters, 6 (repeat x, repeat y,
-//             first stop, last stop), 7..10 stop positions; the NEXT row holds the stop colours, one per texel.
+//             first stop, last stop), 7..10 stop positions, 11 the period of repeated tiles (0: the tile's size; mask-repeat: space);
+//             the NEXT row holds the stop colours, one per texel.
 static const char *PAINTER_SHADER = R"(
 shader_type canvas_item;
 
@@ -347,6 +348,45 @@ float quarter_len(vec2 r) {
 	return 0.25 * 3.14159265 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
 }
 
+// The share (0 to 1) of an elliptical quarter's length that lies before the angle t (0 to pi / 2), for the point (a sin t, b cos t),
+// whose speed is sqrt(a^2 cos^2 t + b^2 sin^2 t); four Gauss-Legendre nodes are exact to well under a thousandth of a pixel for
+// these arcs. Skia's dash walks the true arc length, which is not linear in the angle when a != b.
+float ell_speed(float u, float a, float b) {
+	float s = sin(u);
+	float c = cos(u);
+	return sqrt(a * a * c * c + b * b * s * s);
+}
+
+float ell_arc(float t, float a, float b) {
+	float h = 0.5 * t;
+	return h * (0.3478548 * (ell_speed(h * (1.0 - 0.8611363), a, b) + ell_speed(h * (1.0 + 0.8611363), a, b)) + 0.6521452 * (ell_speed(h * (1.0 - 0.3399810), a, b) + ell_speed(h * (1.0 + 0.3399810), a, b)));
+}
+
+// The parameter t of the point (a cos t, b sin t) of an ellipse quarter nearest to d (both coordinates positive): where the dash that
+// covers d sits along the arc. Skia cuts the dashes across the curve, so they are bounded by normals, not by lines through the centre
+// (which slant on an ellipse). Newton's method from the centre's angle.
+float ell_foot(float a, float b, vec2 d) {
+	float t = atan(d.y * a, d.x * b);
+	if (abs(a - b) < 0.01) {
+		return t;
+	}
+	for (int i = 0; i < 5; i++) {
+		float s = sin(t);
+		float c = cos(t);
+		float f = (b * b - a * a) * s * c + a * d.x * s - b * d.y * c;
+		float df = (b * b - a * a) * (c * c - s * s) + a * d.x * c + b * d.y * s;
+		if (abs(df) > 1e-6) {
+			t -= f / df;
+		}
+		t = clamp(t, 0.0, 1.5707963);
+	}
+	return t;
+}
+
+float ell_share(float t, float a, float b) {
+	return ell_arc(t, a, b) / max(ell_arc(1.5707963, a, b), 1e-6);
+}
+
 // A rounded box's dashed or dotted side: Blink strokes the whole closed centre line of the border (the outer edge moved in by half
 // of each width) with one dash pattern that starts on the top edge, after the top left corner, and runs clockwise
 // (DrawCurvedDashedDottedBoxSide); the side only shows through its clip. Returns the ink share of the pixel.
@@ -372,20 +412,19 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 	float q4 = quarter_len(c_tl);
 	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
 	vec2 p = v_pos;
-	const float half_pi = 1.5707963;
 	float pos;
 	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
 		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
-		pos = total - q4 + atan(q.y, q.x) / half_pi * q4;
+		pos = total - q4 + ell_share(ell_foot(c_tl.x, c_tl.y, vec2(q.x * c_tl.x, q.y * c_tl.y)), c_tl.y, c_tl.x) * q4;
 	} else if (c_tr.x > 0.0 && c_tr.y > 0.0 && p.x > rc - c_tr.x && p.y < tc + c_tr.y) {
 		vec2 q = vec2((p.x - (rc - c_tr.x)) / c_tr.x, (tc + c_tr.y - p.y) / c_tr.y);
-		pos = e1 + atan(q.x, q.y) / half_pi * q1;
+		pos = e1 + ell_share(ell_foot(c_tr.y, c_tr.x, vec2(q.y * c_tr.y, q.x * c_tr.x)), c_tr.x, c_tr.y) * q1;
 	} else if (c_br.x > 0.0 && c_br.y > 0.0 && p.x > rc - c_br.x && p.y > bc - c_br.y) {
 		vec2 q = vec2((p.x - (rc - c_br.x)) / c_br.x, (p.y - (bc - c_br.y)) / c_br.y);
-		pos = e1 + q1 + e2 + atan(q.y, q.x) / half_pi * q2;
+		pos = e1 + q1 + e2 + ell_share(ell_foot(c_br.x, c_br.y, vec2(q.x * c_br.x, q.y * c_br.y)), c_br.y, c_br.x) * q2;
 	} else if (c_bl.x > 0.0 && c_bl.y > 0.0 && p.x < lc + c_bl.x && p.y > bc - c_bl.y) {
 		vec2 q = vec2((lc + c_bl.x - p.x) / c_bl.x, (p.y - (bc - c_bl.y)) / c_bl.y);
-		pos = e1 + q1 + e2 + q2 + e3 + atan(q.x, q.y) / half_pi * q3;
+		pos = e1 + q1 + e2 + q2 + e3 + ell_share(ell_foot(c_bl.y, c_bl.x, vec2(q.y * c_bl.y, q.x * c_bl.x)), c_bl.x, c_bl.y) * q3;
 	} else {
 		float dt = abs(p.y - tc);
 		float dr = abs(rc - p.x);
@@ -527,6 +566,9 @@ vec4 draw_shadow(ivec2 b, float aa) {
 	float sigma = max(prm.x, aa * 0.5);
 	float d0 = shape_sd_exact(v_pos, s0, r1, r2);
 	float g = 1.0 / (1.0 + exp(clamp(1.702 * d0 / sigma, -30.0, 30.0)));
+	if (prm.x <= 0.0) {
+		g = cov(d0, aa); // a shadow with no blur is a shape with an edge a pixel wide, as the box's own, not the logistic's tails
+	}
 	float m = cov(shape_sd(v_pos, s1, q1, q2), aa);
 	float a = prm.y > 0.5 ? (1.0 - g) * m : g * (1.0 - m);
 	return vec4(c.rgb, c.a * a);
@@ -581,15 +623,19 @@ vec4 draw_gradient(ivec2 b, float aa) {
 	// A colour under the gradient (a rounded box's background colour) shares its coverage: Blink clips the colour and the bottom layer
 	// together, once, so the colour does not show through the edge pixels a second time.
 	vec4 under = vec4(f(b, 15).yzw, hd.w);
+	vec4 per = f(b, 11); // the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
+	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
 	vec2 lp = v_pos - tile.xy;
 	if (rp.x > 0.5) {
-		lp.x = mod(lp.x, tile.z);
-	} else if (lp.x < 0.0 || lp.x > tile.z) {
+		lp.x = mod(lp.x, period.x);
+	}
+	if (lp.x < 0.0 || lp.x > tile.z) {
 		return vec4(under.rgb, under.a * clip);
 	}
 	if (rp.y > 0.5) {
-		lp.y = mod(lp.y, tile.w);
-	} else if (lp.y < 0.0 || lp.y > tile.w) {
+		lp.y = mod(lp.y, period.y);
+	}
+	if (lp.y < 0.0 || lp.y > tile.w) {
 		return vec4(under.rgb, under.a * clip);
 	}
 	float t = 0.0;
@@ -830,7 +876,7 @@ static RID shared_mask_layer_shader;
 static RID shared_shader;
 static RID shared_mask_shader;
 static RID shared_blend_shader;
-static RID shared_projection_shader; // projection_layer.cpp: the quad of a plane under a 3D transform
+static RID shared_projection_shader[2]; // [1] blends with the target behind it (mix-blend-mode); projection_layer.cpp: the quad of a plane under a 3D transform
 static RID shared_picture_shader; // filter_effects.cpp: a viewport's picture drawn into a canvas group
 static RID shared_filter_shader[2]; // filter_effects.cpp: [0] the group variant, [1] the backdrop one
 
@@ -850,12 +896,13 @@ static RID get_picture_shader() {
 	return shared_picture_shader;
 }
 
-static RID get_projection_shader() {
-	if (!shared_projection_shader.is_valid() && RenderingServer::get_singleton()) {
-		shared_projection_shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shared_projection_shader, html_ui_projection_shader_code());
+static RID get_projection_shader(bool p_blend = false) {
+	RID &shader = shared_projection_shader[p_blend ? 1 : 0];
+	if (!shader.is_valid() && RenderingServer::get_singleton()) {
+		shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shader, html_ui_projection_shader_code(p_blend));
 	}
-	return shared_projection_shader;
+	return shader;
 }
 
 static RID get_filter_shader(bool p_backdrop) {
@@ -893,10 +940,12 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(shared_blend_shader);
 	}
 	shared_blend_shader = RID();
-	if (shared_projection_shader.is_valid() && RenderingServer::get_singleton()) {
-		RenderingServer::get_singleton()->free_rid(shared_projection_shader);
+	for (int i = 0; i < 2; i++) {
+		if (shared_projection_shader[i].is_valid() && RenderingServer::get_singleton()) {
+			RenderingServer::get_singleton()->free_rid(shared_projection_shader[i]);
+		}
+		shared_projection_shader[i] = RID();
 	}
-	shared_projection_shader = RID();
 	if (shared_picture_shader.is_valid() && RenderingServer::get_singleton()) {
 		RenderingServer::get_singleton()->free_rid(shared_picture_shader);
 	}
@@ -969,6 +1018,15 @@ void CanvasPainter::clear() {
 }
 
 void CanvasPainter::_free_node(Node *p_node) {
+	if (p_node->shared_user) {
+		share_users.erase(p_node);
+	}
+	if (p_node->kind == Node::VIEWPORT && p_node->share_id != 0 && !p_node->shared_user) {
+		Node **owner = share_owners.getptr(p_node->share_id);
+		if (owner && *owner == p_node) {
+			share_owners.erase(p_node->share_id);
+		}
+	}
 	for (Node *child : p_node->children) {
 		_free_node(child);
 	}
@@ -1230,19 +1288,6 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 // difference of the rounded edges. A border one pixel wide then covers exactly one row of pixels wherever the layout put the box
 // (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
 // (style_apply.cpp _snap_border_width). Radii keep their size.
-static Rect2 snap_box_rect(const Rect2 &p_rect) {
-	// Blink lays out in LayoutUnits, 1/64 px: a position and a size each lose what is below that (truncated), and the edge the
-	// pixel snap rounds is their sum. A float that lands a hair under a .5 edge (a 97.3% wide table ending at 396.5) then rounds as
-	// Blink's does.
-	const float x = layout_unit_floor(p_rect.position.x);
-	const float y = layout_unit_floor(p_rect.position.y);
-	const float x0 = Math::round(x);
-	const float y0 = Math::round(y);
-	const float x1 = Math::round(x + layout_unit_floor(p_rect.size.x));
-	const float y1 = Math::round(y + layout_unit_floor(p_rect.size.y));
-	return Rect2(x0, y0, x1 - x0, y1 - y0);
-}
-
 void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap) {
 	int row;
 	float *f = _alloc_rows(1, row);
@@ -1307,15 +1352,22 @@ void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
 	put4(f, 0, (float)n, 0, 0, 0);
 	int offset = 1;
 	int textures = 0;
+	RID slot_texture[MaskSpec::MAX_TEXTURES]; // layers that read the same texture (a packed picture) share a sampler
 	for (int k = 0; k < n; k++) {
 		const MaskLayerSpec &l = p_mask.layers[k];
+		int image_slot = -1;
+		if (l.kind == MaskLayerSpec::IMAGE) {
+			for (int t = 0; t < textures && image_slot < 0; t++) {
+				image_slot = slot_texture[t] == l.texture ? t : -1;
+			}
+		}
 		float *lf = f + (size_t)offset * width;
 		int kind = 0;
 		int used = 0;
 		if (l.kind == MaskLayerSpec::GRADIENT && l.gradient_index >= 0 && l.gradient_index < list->gradients.size()) {
 			used = 2;
-			kind = _write_gradient(lf, list->gradients[l.gradient_index], l.tile, l.clip, l.repeat_flags) ? 1 : 0;
-		} else if (l.kind == MaskLayerSpec::IMAGE && textures < MaskSpec::MAX_TEXTURES) {
+			kind = _write_gradient(lf, list->gradients[l.gradient_index], l.tile, l.clip, l.repeat_flags, Color(0, 0, 0, 0), l.period) ? 1 : 0;
+		} else if (l.kind == MaskLayerSpec::IMAGE && (image_slot >= 0 || textures < MaskSpec::MAX_TEXTURES)) {
 			used = 1;
 			kind = 2;
 			put_shape(lf, 0, l.clip);
@@ -1323,10 +1375,13 @@ void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
 			put4(lf, 5, l.image_size.x, l.image_size.y, l.image_offset.x, l.image_offset.y);
 			put4(lf, 6, l.region.position.x, l.region.position.y, l.region.size.x, l.region.size.y);
 			put4(lf, 3, l.period.x, l.period.y, 0, 0);
-			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)textures, 0);
+			if (image_slot < 0) {
+				image_slot = textures++;
+				slot_texture[image_slot] = l.texture;
+				rs->material_set_param(p_node->material, vformat("mask_tex%d", image_slot), l.texture);
+			}
+			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)image_slot, 0);
 			put4(lf, 15, 5, 0, 0, 0);
-			rs->material_set_param(p_node->material, vformat("mask_tex%d", textures), l.texture);
-			textures++;
 		} else if (l.kind == MaskLayerSpec::ROUNDED) {
 			used = 1;
 			kind = 4;
@@ -1405,29 +1460,35 @@ void CanvasPainter::_draw_shadow(const PaintOp &p_op) {
 	float *f = _alloc_rows(1, row);
 	ERR_FAIL_NULL(f);
 	const float sigma = MAX(sh.blur, 0.0f) * 0.5f;
+	// The box that casts it is on whole pixels (the shadow is that box moved by its offset, which may be a fraction).
+	RoundedRect box = p_op.shape;
+	box.rect = snap_box_rect(box.rect);
+	if (box.rect.size.x <= 0.0f || box.rect.size.y <= 0.0f) {
+		return;
+	}
 	RoundedRect caster;
 	Rect2 quad;
 	if (!sh.inset) {
 		// The shadow of the border box: moved by the offset, grown by the spread (corners grow with it unless square).
-		caster.rect = Rect2(p_op.shape.rect.position + Vector2(sh.offset_x, sh.offset_y), p_op.shape.rect.size).grow(sh.spread);
+		caster.rect = Rect2(box.rect.position + Vector2(sh.offset_x, sh.offset_y), box.rect.size).grow(sh.spread);
 		for (int i = 0; i < 4; i++) {
-			const Vector2 r = p_op.shape.radii[i];
+			const Vector2 r = box.radii[i];
 			caster.radii[i] = Vector2((r.x > 0 && r.y > 0) ? MAX(r.x + sh.spread, 0.0f) : 0.0f, (r.x > 0 && r.y > 0) ? MAX(r.y + sh.spread, 0.0f) : 0.0f);
 		}
 		quad = caster.rect.grow(3.0f * sigma + 1.0f);
 	} else {
 		// The hole the light shines through: the padding box moved by the offset and SHRUNK by the spread.
-		caster.rect = Rect2(p_op.shape.rect.position + Vector2(sh.offset_x, sh.offset_y), p_op.shape.rect.size).grow(-sh.spread);
+		caster.rect = Rect2(box.rect.position + Vector2(sh.offset_x, sh.offset_y), box.rect.size).grow(-sh.spread);
 		for (int i = 0; i < 4; i++) {
-			const Vector2 r = p_op.shape.radii[i];
+			const Vector2 r = box.radii[i];
 			caster.radii[i] = Vector2(MAX(r.x - sh.spread, 0.0f), MAX(r.y - sh.spread, 0.0f));
 		}
-		quad = p_op.shape.rect.grow(1.0f);
+		quad = box.rect.grow(1.0f);
 	}
 	put_shape(f, 0, caster);
 	put_color(f, 3, sh.color);
 	put4(f, 4, sigma, sh.inset ? 1.0f : 0.0f, 0, 0);
-	put_shape(f, 5, p_op.shape);
+	put_shape(f, 5, box);
 	put4(f, 15, 1, 0, 0, 0);
 	_draw_quad(_run(), quad, row);
 }
@@ -1496,22 +1557,19 @@ static void resolve_stops(const Gradient &p_gradient, float p_reference, bool p_
 	}
 }
 
-// Fills the two rows of a gradient at f (its data, then the colours of its stops) for one tile. False when there is nothing to draw.
-// p_underlay: a colour under the gradient inside the same coverage (a rounded box's background colour; alpha 0 for none).
-bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay) {
-	if (tile.size.x <= 0.0f || tile.size.y <= 0.0f || g.stops.size() < 1) {
-		return false;
+// The geometry of a gradient laid over a box of `size`: what draw_gradient() reads (params), the length its stop positions in px are
+// relative to, and the kind (0 linear, 1 radial, 2 conic). Shared by the shader's rows and the CPU rasteriser.
+static void gradient_geometry(const Gradient &g, const Vector2 &size, float *params, float &reference, int &kind) {
+	for (int i = 0; i < 4; i++) {
+		params[i] = 0.0f;
 	}
-	const int width = 64 * tex_pages;
-
-	float params[4] = { 0, 0, 0, 0 };
-	float reference = 1.0f;
-	int kind = 0;
+	reference = 1.0f;
+	kind = 0;
 	if (g.kind == Gradient::LINEAR) {
 		float angle = Math::deg_to_rad(g.angle_deg);
 		if (g.to_corner != 0) {
 			// `to <corner>`: the angle whose 50% line passes through the two other corners (CSS Images 3 section 3.1.1).
-			const float base = Math::atan2(tile.size.y, tile.size.x);
+			const float base = Math::atan2(size.y, size.x);
 			const bool top = g.to_corner & 1, right = g.to_corner & 2, bottom = g.to_corner & 4, left = g.to_corner & 8;
 			if (top && right) {
 				angle = base;
@@ -1532,21 +1590,21 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 			}
 		}
 		const Vector2 dir(Math::sin(angle), -Math::cos(angle));
-		const float len = Math::abs(tile.size.x * dir.x) + Math::abs(tile.size.y * dir.y);
+		const float len = Math::abs(size.x * dir.x) + Math::abs(size.y * dir.y);
 		params[0] = dir.x;
 		params[1] = dir.y;
 		params[2] = len;
 		reference = len;
 		kind = 0;
 	} else if (g.kind == Gradient::RADIAL) {
-		const float cx = g.center[0].resolve(tile.size.x);
-		const float cy = g.center[1].resolve(tile.size.y);
+		const float cx = g.center[0].resolve(size.x);
+		const float cy = g.center[1].resolve(size.y);
 		float rx, ry;
 		if (g.radial_size[0].kind != Length::AUTO) {
-			rx = g.radial_size[0].resolve(tile.size.x);
-			ry = g.radial_circle || g.radial_size[1].kind == Length::AUTO ? rx : g.radial_size[1].resolve(tile.size.y);
+			rx = g.radial_size[0].resolve(size.x);
+			ry = g.radial_circle || g.radial_size[1].kind == Length::AUTO ? rx : g.radial_size[1].resolve(size.y);
 		} else {
-			const float dl = cx, dr = tile.size.x - cx, dt = cy, db = tile.size.y - cy;
+			const float dl = cx, dr = size.x - cx, dt = cy, db = size.y - cy;
 			const float cs_x = MIN(Math::abs(dl), Math::abs(dr)), cs_y = MIN(Math::abs(dt), Math::abs(db));
 			const float fs_x = MAX(Math::abs(dl), Math::abs(dr)), fs_y = MAX(Math::abs(dt), Math::abs(db));
 			switch (g.radial_extent) {
@@ -1583,12 +1641,26 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 		reference = params[2];
 		kind = 1;
 	} else {
-		params[0] = g.center[0].resolve(tile.size.x);
-		params[1] = g.center[1].resolve(tile.size.y);
+		params[0] = g.center[0].resolve(size.x);
+		params[1] = g.center[1].resolve(size.y);
 		params[2] = Math::deg_to_rad(g.angle_deg);
 		reference = 1.0f;
 		kind = 2;
 	}
+}
+
+// Fills the two rows of a gradient at f (its data, then the colours of its stops) for one tile. False when there is nothing to draw.
+// p_underlay: a colour under the gradient inside the same coverage (a rounded box's background colour; alpha 0 for none).
+bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay, const Vector2 &p_period) {
+	if (tile.size.x <= 0.0f || tile.size.y <= 0.0f || g.stops.size() < 1) {
+		return false;
+	}
+	const int width = 64 * tex_pages;
+
+	float params[4];
+	float reference;
+	int kind;
+	gradient_geometry(g, tile.size, params, reference, kind);
 
 	LocalVector<ResolvedStop> stops;
 	resolve_stops(g, reference, g.kind == Gradient::CONIC, stops);
@@ -1613,12 +1685,74 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 	for (int i = 0; i < 4; i++) {
 		put4(f, 7 + i, positions[i * 4], positions[i * 4 + 1], positions[i * 4 + 2], positions[i * 4 + 3]);
 	}
+	put4(f, 11, p_period.x, p_period.y, 0, 0);
 	put4(f, 15, 2, p_underlay.r, p_underlay.g, p_underlay.b);
 	float *colors = f + width;
 	for (int i = 0; i < n; i++) {
 		put_color(colors, i, stops[i].color);
 	}
 	return true;
+}
+
+// The gradient as a picture, on the CPU, the way draw_gradient() colours it (p_size is the box it is laid over, p_px the picture's size;
+// a pixel is the colour at its centre). For the places that cut a gradient up (a sliced mask-border), which the shader cannot.
+Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 &p_size, const Vector2i &p_px) {
+	if (p_size.x <= 0.0f || p_size.y <= 0.0f || p_px.x <= 0 || p_px.y <= 0 || p_gradient.stops.is_empty()) {
+		return Ref<Image>();
+	}
+	float params[4];
+	float reference;
+	int kind;
+	gradient_geometry(p_gradient, p_size, params, reference, kind);
+	LocalVector<ResolvedStop> stops;
+	resolve_stops(p_gradient, reference, p_gradient.kind == Gradient::CONIC, stops);
+	if (stops.is_empty()) {
+		return Ref<Image>();
+	}
+	const int n = stops.size();
+	Vector<uint8_t> data;
+	data.resize(p_px.x * p_px.y * 4);
+	uint8_t *w = data.ptrw();
+	for (int y = 0; y < p_px.y; y++) {
+		for (int x = 0; x < p_px.x; x++) {
+			const Vector2 lp((x + 0.5f) / p_px.x * p_size.x, (y + 0.5f) / p_px.y * p_size.y);
+			float t;
+			if (kind == 0) {
+				t = (lp - p_size * 0.5f).dot(Vector2(params[0], params[1])) / MAX(params[2], 0.0001f) + 0.5f;
+			} else if (kind == 1) {
+				t = ((lp - Vector2(params[0], params[1])) / Vector2(MAX(params[2], 0.0001f), MAX(params[3], 0.0001f))).length();
+			} else {
+				const float ang = Math::atan2(lp.x - params[0], -(lp.y - params[1]));
+				t = (ang - params[2]) / (float)Math::TAU;
+				t = t - Math::floor(t);
+			}
+			if (p_gradient.repeating) {
+				const float span = MAX(stops[n - 1].pos - stops[0].pos, 0.000001f);
+				t = stops[0].pos + Math::fposmod(t - stops[0].pos, span);
+			}
+			Color c = stops[0].color;
+			if (t > stops[0].pos) {
+				c = stops[n - 1].color;
+				for (int i = 1; i < n; i++) {
+					if (t <= stops[i].pos) {
+						const float p0 = stops[i - 1].pos, p1 = stops[i].pos;
+						const float k = (p1 - p0) <= 0.000001f ? 1.0f : (t - p0) / (p1 - p0);
+						const Color a = stops[i - 1].color, b = stops[i].color;
+						const Color pa(a.r * a.a, a.g * a.a, a.b * a.a, a.a), pb(b.r * b.a, b.g * b.a, b.b * b.a, b.a);
+						const Color m = pa.lerp(pb, k);
+						c = m.a <= 0.0f ? Color(0, 0, 0, 0) : Color(m.r / m.a, m.g / m.a, m.b / m.a, m.a);
+						break;
+					}
+				}
+			}
+			uint8_t *px = w + (y * p_px.x + x) * 4;
+			px[0] = (uint8_t)CLAMP((int)Math::round(c.r * 255.0f), 0, 255);
+			px[1] = (uint8_t)CLAMP((int)Math::round(c.g * 255.0f), 0, 255);
+			px[2] = (uint8_t)CLAMP((int)Math::round(c.b * 255.0f), 0, 255);
+			px[3] = (uint8_t)CLAMP((int)Math::round(c.a * 255.0f), 0, 255);
+		}
+	}
+	return Image::create_from_data(p_px.x, p_px.y, false, Image::FORMAT_RGBA8, data);
 }
 
 void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
@@ -1630,8 +1764,15 @@ void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
 	int row;
 	float *f = _alloc_rows(2, row);
 	ERR_FAIL_NULL(f);
-	if (_write_gradient(f, g, p_op.src_rect, p_op.shape, p_op.repeat_flags, p_op.color)) {
-		_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
+	// The shape the gradient is clipped to is a box: on whole pixels like the box's own background, or the edge of a fractionally placed
+	// box shows as half a pixel of the gradient (the tile itself is placed on pixels by the builder).
+	RoundedRect shape = p_op.shape;
+	shape.rect = snap_box_rect(shape.rect);
+	if (shape.rect.size.x <= 0.0f || shape.rect.size.y <= 0.0f) {
+		return;
+	}
+	if (_write_gradient(f, g, p_op.src_rect, shape, p_op.repeat_flags, p_op.color)) {
+		_draw_quad(_run(), shape.rect.grow(1.0f), row);
 	}
 }
 
@@ -1920,7 +2061,7 @@ static void draw_miter_corners(const RID &p_font, const RID &p_canvas, int p_siz
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
-void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx) {
+void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx, bool p_union, int p_glyph_from, int p_glyph_to) {
 	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
 		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
 	}
@@ -1947,7 +2088,9 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 			last_to = FontResolver::msdf_twin_rid(font);
 		}
 		for (int j = 0; j < p_glyph.repeat; j++) {
-			if (p_glyph.font_rid.is_valid()) {
+			// (a glyph outside the range still moves the pen)
+			const bool in_range = p_index < 0 ? p_glyph_to < 0 : (p_index >= p_glyph_from && (p_glyph_to < 0 || p_index < p_glyph_to));
+			if (in_range && p_glyph.font_rid.is_valid()) {
 				Color color = p_color;
 				bool turned = false;
 				bool shown = true;
@@ -1987,7 +2130,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 						// The stroke: the glyphs' outline ring at p_scale times the size (a ring is a whole number of pixels wide), drawn under a
 						// transform that scales it back, so a half-pixel radius is a one-pixel ring at twice the size.
 						TS->font_draw_glyph_outline(font, p_canvas, (int64_t)Math::round(p_glyph.font_size * p_scale), (int64_t)Math::round(p_outline * p_scale), glyph_pos * p_scale, p_glyph.index, color);
-						if (color.a >= 0.999f) {
+						if (color.a >= 0.999f || p_union) {
 							draw_miter_corners(font, p_canvas, p_glyph.font_size, glyph_pos, p_glyph.index, color, p_outline * 0.25f, p_scale);
 						}
 					} else {
@@ -2436,7 +2579,8 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		cur_digest = hmix(cur_digest, p_op.text_msdf ? 1 : 0);
 		cur_digest = hfloat(cur_digest, p_op.stroke_width);
 		cur_digest = hbytes(cur_digest, &p_op.stroke_color, sizeof(Color));
-		cur_digest = hmix(cur_digest, p_op.stroke_first ? 1 : 0);
+		cur_digest = hmix(cur_digest, (p_op.stroke_first ? 1 : 0) | (p_op.text_part << 1));
+		cur_digest = hmix(cur_digest, ((uint64_t)(uint32_t)p_op.glyph_from << 32) | (uint32_t)p_op.glyph_to);
 		const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
 		const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
 		for (int64_t g = 0; g < glyph_count; g++) {
@@ -2501,7 +2645,10 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		base_transform = t;
 		scaled = true;
 	}
-	if (style) {
+	// A translucent stroke is drawn on its own, in a group (PaintOp::text_part).
+	const bool do_stroke = p_op.text_part != 2;
+	const bool do_rest = p_op.text_part != 1;
+	if (style && do_rest) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
 		GlyphFxDraw shadow_fx;
 		if (fx_states) {
@@ -2521,7 +2668,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	// not a half pixel multiple is made at 2, 3 or 4 times the size, whichever gets nearest, and scaled back. paint-order says
 	// whether the fill covers the inner half of the ring.
 	auto draw_stroke_of = [&](const RID &p_shaped, const Vector2 &p_origin, bool p_use_fx) {
-		if (p_op.stroke_width <= 0.0f) {
+		if (p_op.stroke_width <= 0.0f || !do_stroke) {
 			return;
 		}
 		const float n = p_op.stroke_width * 2.0f;
@@ -2547,7 +2694,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			stroke_fx.alpha_only = true;
 			stroke_fx.all_visible = fx_all_visible;
 		}
-		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr);
+		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr, p_op.text_part == 1, p_use_fx ? p_op.glyph_from : 0, p_use_fx ? p_op.glyph_to : -1); // (the ellipsis is a text of its own: the range is of the line's glyphs)
 		rs_text->canvas_item_add_set_transform(run, base_transform);
 	};
 	auto draw_stroke = [&]() { draw_stroke_of(frag.shaped, origin, true); };
@@ -2561,7 +2708,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		fill_fx.base = base_transform;
 		fill_fx.all_visible = fx_all_visible;
 	}
-	_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf, 0.0f, 1.0f, fx_states ? &fill_fx : nullptr);
+	if (do_rest) {
+		_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf, 0.0f, 1.0f, fx_states ? &fill_fx : nullptr);
+	}
 	if (!p_op.stroke_first) {
 		draw_stroke();
 	}
@@ -2574,11 +2723,13 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			const float ellipsis_x = frag.ellipsis_leading ? -(float)TS->shaped_text_get_width(ellipsis) : frag.rect.size.x;
 			// The ellipsis is text like the rest: -webkit-text-stroke strokes it, on the same side of the fill.
 			const Vector2 ellipsis_origin = origin + Vector2(ellipsis_x, 0);
-			if (p_op.stroke_first) {
+			if (p_op.stroke_first && p_op.glyph_to < 0) {
 				draw_stroke_of(ellipsis, ellipsis_origin, false);
 			}
-			_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
-			if (!p_op.stroke_first) {
+			if (do_rest) {
+				_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
+			}
+			if (!p_op.stroke_first && p_op.glyph_to < 0) {
 				draw_stroke_of(ellipsis, ellipsis_origin, false);
 			}
 			TS->free_rid(ellipsis);
@@ -2586,6 +2737,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 	if (scaled) {
 		rs_text->canvas_item_add_set_transform(run, Transform2D());
+	}
+	if (!do_rest) {
+		return;
 	}
 	_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
 	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
@@ -2704,7 +2858,8 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			if (p_op.stroke_width > 0.0f) {
 				h = hfloat(h, p_op.stroke_width);
 				h = hbytes(h, &p_op.stroke_color, sizeof(Color));
-				h = hmix(h, p_op.stroke_first ? 0x57F1 : 0x57F2);
+				h = hmix(h, (p_op.stroke_first ? 0x57F1 : 0x57F2) + ((uint64_t)p_op.text_part << 16));
+				h = hmix(h, ((uint64_t)(uint32_t)p_op.glyph_from << 32) | (uint32_t)p_op.glyph_to);
 			}
 			if (!tree || p_op.box >= (BoxId)tree->boxes.size()) {
 				break;
@@ -2800,7 +2955,11 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 					h = hmix(h, 0x71E3D04); // drawn as a picture over what is there, not by the blend shader
 					break;
 				}
-				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? 0x71E3D01 : 0x71E3D00);
+				if (list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].share_user) {
+					h = hmix(h, 0x71E3D08); // a piece of a cut plane that draws another piece's picture
+					break;
+				}
+				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? (list->viewports[p_op.viewport_index].blend != 0 ? 0x71E3D07 : 0x71E3D01) : 0x71E3D00);
 				break;
 			}
 			if (list && p_op.mask_index >= 0 && p_op.mask_index < list->masks.size()) {
@@ -2998,6 +3157,7 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 			const Rect2 bounds = paint_op_bounds(*tree, op);
 			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
 				stats.repainted.push_back(bounds);
+				stats.repainted_ops.push_back(i);
 			}
 		}
 		switch (op.type) {
@@ -3084,7 +3244,8 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (track_repaints) {
-		stats.repainted.push_back(op.transform.xform(op.shape.rect));
+		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	if (op.mask_index >= 0 && op.mask_index < list->masks.size()) {
 		// mask-image: a transparent canvas group whose own draw, a quad over what the mask lets through, runs the mask shader over the picture.
@@ -3232,6 +3393,7 @@ void CanvasPainter::_record_shader(Node *p_node, const Spec &p_spec) {
 	}
 	if (track_repaints) {
 		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	p_node->material = rs->material_create();
 	rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
@@ -3259,7 +3421,12 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	}
 	if (track_repaints) {
 		const ViewportSpec &tracked = list->viewports[op.viewport_index];
-		stats.repainted.push_back(tracked.transform.xform(tracked.rect));
+		stats.repainted.push_back(tracked.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
+	}
+	if (list->viewports[op.viewport_index].share_user) {
+		_record_shared_plane(p_node, list->viewports[op.viewport_index]);
+		return;
 	}
 	p_node->viewport = rs->viewport_create();
 	p_node->canvas = rs->canvas_create();
@@ -3280,10 +3447,13 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	const ViewportSpec &spec = list->viewports[op.viewport_index];
 	if (spec.projected) {
 		// A projected plane needs nothing of the target behind it: its quad is drawn like any item, by the projection shader.
+		if (spec.blend != 0) {
+			rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+		}
 		p_node->extra_item = _new_item(p_node->item);
 		stats.created++;
 		p_node->material = rs->material_create();
-		rs->material_set_shader(p_node->material, get_projection_shader());
+		rs->material_set_shader(p_node->material, get_projection_shader(spec.blend != 0));
 		rs->canvas_item_set_material(p_node->extra_item, p_node->material);
 		rs->material_set_param(p_node->material, "picture", rs->viewport_get_texture(p_node->viewport));
 		_apply_viewport(p_node, spec);
@@ -3442,9 +3612,50 @@ void CanvasPainter::_apply_stages(Node *p_node, const ViewportSpec &p_spec) {
 	p_node->material_hash = _viewport_hash(p_spec);
 }
 
+// A piece of a cut plane that has no content of its own: its quad is drawn by the projection shader from the picture of the piece that has
+// the content (ViewportSpec::share_id), which is found by the id.
+void CanvasPainter::_record_shared_plane(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->shared_user = true;
+	p_node->share_id = p_spec.share_id;
+	share_users.push_back(p_node);
+	if (p_spec.blend != 0) {
+		rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	}
+	p_node->extra_item = _new_item(p_node->item);
+	stats.created++;
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, get_projection_shader(p_spec.blend != 0));
+	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+	_apply_viewport(p_node, p_spec);
+	if (record_digest) {
+		p_node->digest = hbytes(0x71E3D8ULL, &p_spec.hash, sizeof(uint64_t));
+	}
+}
+
+void CanvasPainter::_link_shared(Node *p_node) {
+	Node **owner = share_owners.getptr(p_node->share_id);
+	if (!owner || !(*owner)->viewport.is_valid() || !p_node->material.is_valid()) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID texture = rs->viewport_get_texture((*owner)->viewport);
+	if (texture != p_node->applied_picture) {
+		rs->material_set_param(p_node->material, "picture", texture);
+		p_node->applied_picture = texture;
+	}
+}
+
+// After a replay: the pieces that draw a picture find it again (its node may have been made new).
+void CanvasPainter::_relink_shared() {
+	for (Node *user : share_users) {
+		_link_shared(user);
+	}
+}
+
 void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!p_node->viewport.is_valid()) {
+	if (!p_node->viewport.is_valid() && !p_node->shared_user) {
 		return;
 	}
 	if (!p_spec.stages.is_empty()) {
@@ -3456,11 +3667,27 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 		const float scale = MAX(render_scale, 0.1f) * MAX(p_spec.resolution, 1.0f);
 		const int width = MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale));
 		const int height = MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale));
-		rs->viewport_set_size(p_node->viewport, width, height);
-		rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+		if (!p_node->shared_user) {
+			rs->viewport_set_size(p_node->viewport, width, height);
+			// A static plane's picture is rendered when it is new or has a new size (an empty texture); the changes of what is in it are
+			// caught where the node is matched. Any other plane's picture is rendered every frame it is seen.
+			if (!p_spec.is_static) {
+				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+			} else if (!p_node->vp_static || p_node->vp_width != width || p_node->vp_height != height) {
+				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+			}
+			p_node->vp_static = p_spec.is_static;
+			p_node->vp_width = width;
+			p_node->vp_height = height;
+			rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+			if (p_spec.share_id != 0) {
+				p_node->share_id = p_spec.share_id;
+				share_owners[p_spec.share_id] = p_node; // the pieces drawn from this picture find it by the id
+			}
+		}
 		rs->canvas_item_set_transform(p_node->item, Transform2D());
 		rs->canvas_item_clear(p_node->extra_item);
-		const ProjectedQuad quad = html_ui_project_quad(Matrix4::from_floats(p_spec.matrix), p_spec.rect);
+		const ProjectedQuad quad = html_ui_project_quad(Matrix4::from_floats(p_spec.matrix), p_spec.rect, p_spec.piece.is_empty() ? nullptr : &p_spec.piece);
 		if (quad.visible) {
 			Vector<Color> colors;
 			colors.resize(quad.points.size());
@@ -3472,8 +3699,14 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 			// What the texture covers in plane coordinates (it is a pixel or less larger than the rect, being whole pixels).
 			rs->material_set_param(p_node->material, "tex_rect", Vector4(p_spec.rect.position.x, p_spec.rect.position.y, width / scale, height / scale));
 		}
+		if (p_spec.blend != 0) {
+			rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
+		}
 		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
 		p_node->material_hash = _viewport_hash(p_spec);
+		if (p_node->shared_user) {
+			_link_shared(p_node);
+		}
 		return;
 	}
 	const float scale = MAX(render_scale, 0.1f);
@@ -3518,6 +3751,7 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->kind = spec.kind;
 	node->key = spec.key;
 	node->content = spec.content;
+	node->kids = spec.kids;
 	node->params = spec.params;
 	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
@@ -3607,6 +3841,13 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 				node->content = spec.content;
 				if (node->kind == Node::VIEWPORT) {
 					const PaintOp &push = list->ops[spec.op_begin];
+					if (node->kids != spec.kids) {
+						node->kids = spec.kids;
+						// What is drawn into a static plane's picture changed: render it again (once more).
+						if (node->viewport.is_valid() && push.viewport_index >= 0 && push.viewport_index < list->viewports.size() && list->viewports[push.viewport_index].projected && list->viewports[push.viewport_index].is_static) {
+							rs->viewport_set_update_mode(node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+						}
+					}
 					if (push.viewport_index >= 0 && push.viewport_index < list->viewports.size() && node->material_hash != _viewport_hash(list->viewports[push.viewport_index])) {
 						_apply_viewport(node, list->viewports[push.viewport_index]);
 					}
@@ -3711,6 +3952,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		const Frame f = frames[frames.size() - 1];
 		frames.resize(frames.size() - 1);
 		Spec &group = specs[f.spec];
+		group.kids = f.acc;
 		group.content = hmix(hmix(hmix(group.key, group.params), group.extra), f.acc);
 		Frame &parent = frames[frames.size() - 1];
 		parent.acc = hmix(parent.acc, group.content);
@@ -3857,6 +4099,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		ERR_FAIL_COND_MSG(alloc_failed, "html_ui: display list exceeds the ops texture.");
 	}
 	stack.clear();
+	_relink_shared();
 	stats.rows = _count_rows_used();
 	if (rows_dirty) {
 		_upload();

@@ -34,6 +34,7 @@
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
+#include "paint/shader_picture.h"
 #include "theme/style_box_css.h"
 #include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
@@ -87,6 +88,8 @@
 // the extension. Opening them as text in the script editor needs ScriptEditorPlugin::handles() and the script container's
 // handled resource types to know the two classes, as they do for JSON: that is the editor package's change.
 
+using HtmlUI::HtmlShaderPicture;
+
 static Ref<ResourceFormatLoaderHtmlUI> resource_loader_html_ui;
 static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
 
@@ -134,6 +137,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlDataTransfer);
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
+	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
 	GDREGISTER_CLASS(HtmlView);
 	GDREGISTER_CLASS(HtmlView3D);
 	GDREGISTER_CLASS(HtmlPointer3D);
@@ -174,6 +178,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/editor/problems/unknown_names", true);
 	GLOBAL_DEF("html_ui/editor/problems/unused_rules", true);
 	GLOBAL_DEF("html_ui/editor/problems/duplicate_properties", true);
+	GLOBAL_DEF("html_ui/editor/problems/missing_files", true);
 #endif
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
@@ -258,5 +263,6 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlView3D::free_shared_shaders();
 	HtmlUI::html_ui_clear_image_cache();
 	HtmlUI::html_ui_clear_shader_cache();
+	HtmlUI::html_ui_shader_pictures_clear();
 	HtmlInputGlyphs::free_default();
 }

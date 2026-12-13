@@ -98,6 +98,10 @@ struct FindRange {
 struct FindHighlights {
 	HashMap<BoxId, Vector<FindRange>> boxes;
 };
+// What ::search-text and ::search-text:current give a match (find in page): the background (Chrome's yellow and orange when the sheet has none)
+// and, where it sets one, the text colour. `node` is the element a match's text belongs to.
+Color find_match_background(const struct StyleResult *p_styles, NodeId p_node, bool p_current);
+bool find_match_color(const class Dom &p_dom, const struct StyleResult *p_styles, NodeId p_node, bool p_current, Color &r_color);
 static const Color FIND_MATCH_COLOR = Color(1.0f, 1.0f, 0.0f, 1.0f);
 static const Color FIND_CURRENT_COLOR = Color(1.0f, 150.0f / 255.0f, 50.0f / 255.0f, 1.0f);
 
@@ -120,6 +124,8 @@ struct DisplayListContext {
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
 	const FindHighlights *find = nullptr; // find in page matches (HtmlView::find_text()); null: none
+	RID parent_viewport; // the viewport the page is drawn into: the pictures of shader() layers (masks, border images) render before it
+	uint64_t picture_slot = 0; // what tells this page's pictures from another's (the view)
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 

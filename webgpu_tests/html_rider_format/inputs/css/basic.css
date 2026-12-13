@@ -1,0 +1,16 @@
+/* header */
+.a{color:red;background:url(x.png) no-repeat}.b{margin:0 auto}
+
+
+h1,h2,
+h3>p , a:hover{font-size:2em;  line-height : 1.5; /* trailing */
+transition:color .2s ease-in-out,
+background .3s;}
+@media (min-width:600px) and (max-width:900px){.card{padding:4px 8px!important}}
+@keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+:root{--a:1px;--brand:#FF8800;--empty:;}
+.x::before{content:"a;b";}
+a[href^="http"],input[type=text]{color:RED}
+.p>.q+.r~.s .t{margin:-1px}
+@import url("a.css");
+@font-face{font-family:"X";src:url(x.woff2) format("woff2"),url(x.woff) format("woff")}

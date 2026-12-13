@@ -34,6 +34,7 @@
 #include "editor_html_language.h"
 #include "html_code_colors.h"
 #include "html_code_editor.h"
+#include "html_navigation.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -41,6 +42,8 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/string/char_utils.h"
+#include "editor/editor_string_names.h"
+#include "editor/gui/code_editor.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
@@ -49,6 +52,7 @@
 #include "scene/gui/popup_menu.h"
 #include "scene/gui/tree.h"
 #include "scene/resources/style_box_flat.h"
+#include "scene/resources/texture.h"
 
 using namespace HtmlUI;
 
@@ -67,8 +71,11 @@ void HtmlCodeProblems::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_problem_rect", "index"), &HtmlCodeProblems::get_problem_rect);
 	ClassDB::bind_method(D_METHOD("get_problem_tooltip", "index"), &HtmlCodeProblems::get_problem_tooltip);
 	ClassDB::bind_method(D_METHOD("show_quick_fixes"), &HtmlCodeProblems::show_quick_fixes);
+	ClassDB::bind_method(D_METHOD("get_gutter_severity", "line"), &HtmlCodeProblems::get_gutter_severity);
 	ClassDB::bind_method(D_METHOD("set_list_visible", "visible"), &HtmlCodeProblems::set_list_visible);
 	ClassDB::bind_method(D_METHOD("is_list_visible"), &HtmlCodeProblems::is_list_visible);
+	ClassDB::bind_method(D_METHOD("get_list"), &HtmlCodeProblems::get_list);
+	ClassDB::bind_method(D_METHOD("get_badge"), &HtmlCodeProblems::get_badge);
 	ADD_SIGNAL(MethodInfo("problems_changed"));
 }
 
@@ -134,6 +141,7 @@ LangProblemOptions HtmlCodeProblems::_read_options() const {
 		options.unknown_names = get("html_ui/editor/problems/unknown_names", true);
 		options.unused_rules = get("html_ui/editor/problems/unused_rules", true);
 		options.duplicate_properties = get("html_ui/editor/problems/duplicate_properties", true);
+		options.missing_files = get("html_ui/editor/problems/missing_files", true);
 	}
 	return options;
 }
@@ -277,6 +285,7 @@ void HtmlCodeProblems::_rebuild_entries() {
 		entries.push_back(e);
 	}
 	_update_badge();
+	_update_gutter();
 	if (list_open) {
 		_update_list();
 	}
@@ -377,6 +386,7 @@ void HtmlCodeProblems::_document_changed() {
 			found.clear();
 			entries.clear();
 			_update_badge();
+			_update_gutter();
 			edit->queue_redraw();
 		}
 		return;
@@ -708,15 +718,22 @@ bool HtmlCodeProblems::show_quick_fixes() {
 void HtmlCodeProblems::_menu_id_pressed(int p_id) {
 	ERR_FAIL_INDEX(p_id, menu_fixes.size());
 	const LangQuickFix fix = menu_fixes[p_id];
-	if (menu_is_header[p_id] || fix.edits.is_empty()) {
+	if (menu_is_header[p_id] || (fix.edits.is_empty() && fix.file_edits.is_empty())) {
 		return;
 	}
 	const Ref<LangDocument> doc = owner->get_current_document();
 	if (doc->get_version() != menu_version) {
 		return; // The text changed under the menu.
 	}
-	apply_quick_fix(fix, doc);
-	edit->grab_focus();
+	if (!fix.edits.is_empty()) {
+		apply_quick_fix(fix, doc);
+		edit->grab_focus();
+	}
+	if (!fix.file_edits.is_empty()) {
+		String report;
+		const bool ok = HtmlNavigation::apply_file_edits(fix.file_edits, report);
+		HtmlNavigation::notify(report, !ok);
+	}
 }
 
 void HtmlCodeProblems::apply_quick_fix(const LangQuickFix &p_fix, const Ref<LangDocument> &p_doc) {
@@ -754,13 +771,144 @@ void HtmlCodeProblems::apply_quick_fix(const LangQuickFix &p_fix, const Ref<Lang
 
 // ---- The list ----
 
+void HtmlCodeProblems::_update_gutter() {
+	if (!edit) {
+		return;
+	}
+	if (gutter < 0) {
+		if (entries.is_empty()) {
+			return; // Nothing to mark, and no gutter made for it.
+		}
+		gutter = edit->get_gutter_count();
+		edit->add_gutter();
+		edit->set_gutter_name(gutter, "html_ui_problems");
+		edit->set_gutter_type(gutter, TextEdit::GUTTER_TYPE_ICON);
+		edit->set_gutter_clickable(gutter, false);
+		edit->set_gutter_overwritable(gutter, false);
+	}
+	const char *icons[] = { "StatusError", "StatusWarning", "NodeInfo", "NodeInfo" };
+	Vector<int> worst;
+	worst.resize_initialized(edit->get_line_count());
+	for (int i = 0; i < worst.size(); i++) {
+		worst.write[i] = -1;
+	}
+	for (const Entry &e : entries) {
+		const int line = _text_line_of(e);
+		if (line >= 0 && line < worst.size() && (worst[line] < 0 || e.problem.severity < worst[line])) {
+			worst.write[line] = e.problem.severity;
+		}
+	}
+	bool any = false;
+	for (int l = 0; l < worst.size(); l++) {
+		if (worst[l] >= 0) {
+			any = true;
+			edit->set_line_gutter_icon(l, gutter, edit->get_theme_icon(StringName(icons[worst[l]]), EditorStringName(EditorIcons)));
+			edit->set_line_gutter_item_color(l, gutter, worst[l] == SEVERITY_ERROR || worst[l] == SEVERITY_WARNING ? Color(1, 1, 1) : Color(1, 1, 1, 0.6));
+		} else {
+			edit->set_line_gutter_icon(l, gutter, Ref<Texture2D>());
+		}
+	}
+	edit->set_gutter_draw(gutter, any);
+	if (any) {
+		edit->set_gutter_width(gutter, int(edit->get_line_height()));
+	}
+}
+
+int HtmlCodeProblems::get_gutter_severity(int p_line) const {
+	if (!edit || gutter < 0 || p_line < 0 || p_line >= edit->get_line_count() || edit->get_line_gutter_icon(p_line, gutter).is_null()) {
+		return -1;
+	}
+	int worst = -1;
+	for (const Entry &e : entries) {
+		if (_text_line_of(e) == p_line && (worst < 0 || e.problem.severity < worst)) {
+			worst = e.problem.severity;
+		}
+	}
+	return worst;
+}
+
+CodeTextEditor *HtmlCodeProblems::get_status_bar() const {
+	if (CodeTextEditor *known = Object::cast_to<CodeTextEditor>(ObjectDB::get_instance(status_bar_id))) {
+		return known;
+	}
+	for (Node *n = edit ? edit->get_parent() : nullptr; n; n = n->get_parent()) {
+		if (CodeTextEditor *bar = Object::cast_to<CodeTextEditor>(n)) {
+			return bar;
+		}
+	}
+	return nullptr;
+}
+
+CodeTextEditor *HtmlCodeProblems::_get_status_bar() {
+	CodeTextEditor *bar = get_status_bar();
+	if (bar && bar->get_instance_id() != status_bar_id) {
+		status_bar_id = bar->get_instance_id();
+		bar->connect(SNAME("show_errors_panel"), callable_mp(this, &HtmlCodeProblems::_status_panel_requested).bind(true));
+		bar->connect(SNAME("show_warnings_panel"), callable_mp(this, &HtmlCodeProblems::_status_panel_requested).bind(false));
+	}
+	return bar;
+}
+
+// The script editor lists a script's errors and warnings in its status bar (a button each with a count, the first error beside them)
+// and a panel under the text those buttons open. An .html or .css file in it gets the same: the counts and the first error are set
+// here, and the buttons open this class's list, which holds every problem, notes and hints too.
+void HtmlCodeProblems::_update_status_bar(int p_errors, int p_warnings) {
+	CodeTextEditor *bar = _get_status_bar();
+	if (!bar) {
+		return;
+	}
+	bar->set_error_count(p_errors);
+	bar->set_warning_count(p_warnings);
+	if (p_errors == 0) {
+		status_errors_open = false;
+	}
+	if (p_warnings == 0) {
+		status_warnings_open = false;
+	}
+	int first = -1;
+	for (int i = 0; i < entries.size() && first < 0; i++) {
+		if (entries[i].problem.severity == SEVERITY_ERROR) {
+			first = i;
+		}
+	}
+	if (first >= 0) {
+		const Point2i at = get_problem_position(first);
+		bar->set_error(entries[first].problem.message.replace("[", "[lb]"));
+		bar->set_error_pos(at.x >= 0 ? at.x : entries[first].line, at.y >= 0 ? at.y : entries[first].column);
+		status_error_set = true;
+	} else if (status_error_set) {
+		bar->set_error("");
+		status_error_set = false;
+	}
+}
+
+void HtmlCodeProblems::_status_panel_requested(bool p_show, bool p_errors) {
+	(p_errors ? status_errors_open : status_warnings_open) = p_show;
+	set_list_visible(status_errors_open || status_warnings_open);
+}
+
 void HtmlCodeProblems::_update_badge() {
+	int errors = 0;
+	int warnings = 0;
+	for (const Entry &e : entries) {
+		errors += e.problem.severity == SEVERITY_ERROR ? 1 : 0;
+		warnings += e.problem.severity == SEVERITY_WARNING ? 1 : 0;
+	}
+	_update_status_bar(errors, warnings);
+	const bool in_status_bar = (errors > 0 || warnings > 0) && get_status_bar();
 	if (entries.is_empty()) {
 		if (badge) {
 			badge->hide();
 		}
 		if (list_open) {
 			set_list_visible(false);
+		}
+		return;
+	}
+	if (in_status_bar) {
+		// The script editor's own buttons show the counts; the badge is only for a file with notes and hints and nothing else.
+		if (badge) {
+			badge->hide();
 		}
 		return;
 	}

@@ -36,6 +36,7 @@
 
 #include "modules/html_ui/editor/computed_model.h"
 #include "modules/html_ui/editor/html_ui_computed_pane.h"
+#include "modules/html_ui/editor/style_tools.h"
 
 // The leftovers of the Styles pane (task 243): a rule stays listed when nothing is left in it, a style attribute is edited from the
 // "Inherited from" section of the element that holds it, the debugger tab brings the game to the file and says so when they had
@@ -412,6 +413,226 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the file is the source: the
 }
 
 // ---- The Computed pane ----
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the Styles pane lists a declaration the cascade drops, struck with a warning, and Computed does not trace it") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_styles"));
+	const String html = "<!DOCTYPE html>\n<html><head><style>\n.bad { colour: red; width: banana; color: blue; }\n.only { opacty: 1; }\n</style></head>\n"
+						"<body><p id=\"p\" class=\"bad only\" style=\"margin: oops; padding: 2px\">x</p></body></html>\n";
+	const String path = "user://html_ui_styles/dt_invalid.html";
+	write_file(path, html);
+	HtmlView *view = make_view(html, path);
+	Ref<HtmlElement> p = view->get_element_by_id("p");
+	const Array entries = view->get_matched_declarations(p);
+	int invalid = 0;
+	for (const Variant &v : entries) {
+		const Dictionary e = v;
+		if (bool(e.get("invalid", false))) {
+			invalid++;
+			CHECK_FALSE(bool(e["overridden"]));
+			CHECK_FALSE(String(e["invalid_reason"]).is_empty());
+			CHECK(int(e["declaration_index"]) >= 0);
+			CHECK(int(e["line"]) > 0);
+		}
+	}
+	CHECK(invalid == 4); // colour, banana, opacty, margin: oops
+	// The all-invalid rule is listed by its declaration, not by an empty entry of its own.
+	for (const Variant &v : entries) {
+		const Dictionary e = v;
+		if (String(e["selector"]) == ".only") {
+			CHECK_FALSE(bool(e.get("rule_only", false)));
+		}
+	}
+	HtmlUIDebuggerTab *tab = memnew(HtmlUIDebuggerTab);
+	tab->test_set_element(Inspector::serialize_element(view, p->get_node()));
+	Vector<String> rows = tab->get_styles_pane()->describe_rows();
+	CHECK(rows_have(rows, ".bad | colour: red | invalid marked"));
+	CHECK(rows_have(rows, ".bad | width: banana | invalid marked"));
+	CHECK(rows_have(rows, ".only | opacty: 1 | invalid marked"));
+	CHECK(rows_have(rows, "element.style | margin: oops | invalid marked"));
+	// The working ones are not struck, and the order is the file's.
+	CHECK(rows_have(rows, ".bad | color: blue |"));
+	CHECK(rows_have(rows, "element.style | padding: 2px |"));
+	CHECK(rows.find(".bad | colour: red | invalid marked") >= 0);
+	CHECK(rows.find(".bad | colour: red | invalid marked") < rows.find(".bad | width: banana | invalid marked"));
+	CHECK(rows.find(".bad | width: banana | invalid marked") < rows.find(".bad | color: blue |"));
+	// The tooltip says why.
+	const Array sections = tab->get_styles_pane()->get_sections();
+	bool said = false;
+	for (const Variant &s : sections) {
+		for (const Variant &r : Array(Dictionary(s).get("rules", Array()))) {
+			for (const Variant &d : Array(Dictionary(r).get("decls", Array()))) {
+				if (String(Dictionary(d).get("property", String())) == "colour") {
+					said = StyleTools::declaration_tooltip(r, d, sections).contains("Unknown property name");
+				}
+			}
+		}
+	}
+	CHECK(said);
+	// Computed: the invalid `colour` (a typo of `color`) is not a trace of anything, and `color: blue` wins as before.
+	tab->test_set_element(Inspector::serialize_element(view, p->get_node()));
+	HtmlUIComputedPane *pane = tab->get_computed_pane();
+	REQUIRE(pane->test_expand("color"));
+	bool winner = false;
+	for (const String &r : pane->describe_rows()) {
+		CHECK_FALSE(r.contains("banana"));
+		CHECK_FALSE(r.contains("colour"));
+		winner = winner || r.contains(".bad | styles") || r.contains(".bad |");
+	}
+	CHECK(winner);
+	memdelete(tab);
+	free_view(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] an edit to a <link> sheet made in the running page survives the view rebuilding its sheets") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_styles"));
+	write_file("user://html_ui_styles/ov_sheet.css", ".a { width: 10px; }\n");
+	const String page = "<!DOCTYPE html><html><head><link rel=\"stylesheet\" href=\"ov_sheet.css\"></head><body><div id=\"d\" class=\"a\">x</div></body></html>";
+	HtmlView *view = make_view(page, "user://html_ui_styles/ov_page.html");
+	CHECK(view->get_element_by_id("d")->get_computed_style("width") == "10px");
+	int link_index = -1;
+	for (const Variant &v : view->get_sheet_list()) {
+		if (String(Dictionary(v)["kind"]) == "link") {
+			link_index = Dictionary(v)["sheet_index"];
+		}
+	}
+	REQUIRE(link_index >= 0);
+	CHECK(view->edit_sheet_source(link_index, ".a { width: 30px; }\n").is_empty());
+	view->update_now();
+	CHECK(view->get_element_by_id("d")->get_computed_style("width") == "30px");
+	// Whatever makes the view rebuild its sheets (here a string sheet coming and going) read the file again: the edit is kept.
+	view->add_stylesheet_string("p { color: red; }");
+	view->update_now();
+	view->clear_stylesheet_strings();
+	view->update_now();
+	CHECK(view->get_element_by_id("d")->get_computed_style("width") == "30px");
+	// The edit is to this page: loading another one starts from the files.
+	view->load_html_string(page, "user://html_ui_styles/ov_page2.html");
+	view->update_now();
+	CHECK(view->get_element_by_id("d")->get_computed_style("width") == "10px");
+	free_view(view);
+}
+
+TEST_CASE("[HtmlUI][Tooling][EditorTools] the Computed model sorts the set properties first and groups by category") {
+	CHECK(ComputedModel::category_of("margin-top") == "Layout");
+	CHECK(ComputedModel::category_of("flex-grow") == "Layout");
+	CHECK(ComputedModel::category_of("min-width") == "Layout");
+	CHECK(ComputedModel::category_of("overflow-wrap") == "Text");
+	CHECK(ComputedModel::category_of("overflow-x") == "Layout");
+	CHECK(ComputedModel::category_of("font-size") == "Text");
+	CHECK(ComputedModel::category_of("color") == "Text");
+	CHECK(ComputedModel::category_of("color-scheme") == "Appearance");
+	CHECK(ComputedModel::category_of("border-top-left-radius") == "Appearance");
+	CHECK(ComputedModel::category_of("background-color") == "Appearance");
+	CHECK(ComputedModel::category_of("transition-duration") == "Animation");
+	CHECK(ComputedModel::category_of("-godot-ui-thing") == "Appearance");
+	CHECK(ComputedModel::category_of("something-unknown") == "Other");
+
+	Dictionary computed;
+	computed["width"] = "10px";
+	computed["color"] = "red";
+	computed["opacity"] = "1";
+	computed["font-size"] = "16px";
+	computed["margin-top"] = "3px";
+	Array defaults;
+	defaults.push_back("opacity");
+	// A declaration sets color and margin-top.
+	Array sections;
+	{
+		Dictionary rule, decl_color, decl_margin;
+		decl_color["property"] = "color";
+		decl_color["value"] = "red";
+		decl_margin["property"] = "margin";
+		decl_margin["value"] = "3px";
+		Array decls;
+		decls.push_back(decl_color);
+		decls.push_back(decl_margin);
+		rule["decls"] = decls;
+		rule["selector"] = ".a";
+		Array rules;
+		rules.push_back(rule);
+		Dictionary section;
+		section["rules"] = rules;
+		sections.push_back(section);
+	}
+	ComputedModel::Options options;
+	options.show_all = true;
+	Array rows = ComputedModel::build_rows(computed, defaults, sections, "", options);
+	REQUIRE(rows.size() == 5);
+	CHECK(String(Dictionary(rows[0])["property"]) == "color"); // by name
+	CHECK(String(Dictionary(rows[0])["group"]).is_empty());
+
+	options.sort = ComputedModel::SORT_SET_FIRST;
+	rows = ComputedModel::build_rows(computed, defaults, sections, "", options);
+	CHECK(String(Dictionary(rows[0])["property"]) == "color");
+	CHECK(String(Dictionary(rows[1])["property"]) == "margin-top");
+	CHECK(String(Dictionary(rows[2])["property"]) == "font-size"); // then the rest, by name
+	CHECK(String(Dictionary(rows[3])["property"]) == "opacity");
+	CHECK(String(Dictionary(rows[4])["property"]) == "width");
+
+	options.sort = ComputedModel::SORT_NAME;
+	options.group = true;
+	rows = ComputedModel::build_rows(computed, defaults, sections, "", options);
+	Vector<String> order;
+	for (const Variant &r : rows) {
+		order.push_back(String(Dictionary(r)["group"]) + ":" + String(Dictionary(r)["property"]));
+	}
+	CHECK(order == Vector<String>({ "Layout:margin-top", "Layout:width", "Text:color", "Text:font-size", "Appearance:opacity" }));
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the Computed pane groups, sorts, and strikes a declaration that loses") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_styles"));
+	const String css_path = "user://html_ui_styles/styles_test.css";
+	const String page_path = "user://html_ui_styles/computed_page2.html";
+	write_file(css_path, PAGE_CSS);
+	write_file(page_path, PAGE);
+	HtmlView *view = make_view(PAGE, page_path);
+	Ref<HtmlElement> box = view->get_element_by_id("box");
+	HtmlUIDebuggerTab *tab = memnew(HtmlUIDebuggerTab);
+	tab->test_set_element(Inspector::serialize_element(view, box->get_node()));
+	HtmlUIComputedPane *pane = tab->get_computed_pane();
+	REQUIRE(pane != nullptr);
+
+	pane->test_set_group(true);
+	Vector<String> rows = pane->describe_rows();
+	CHECK(rows.find("== Layout ==") >= 0);
+	CHECK(rows.find("== Text ==") >= 0);
+	CHECK(rows.find("== Layout ==") < rows.find("== Text =="));
+	// A property is under its own heading.
+	int margin = -1, text = rows.find("== Text ==");
+	for (int i = 0; i < rows.size(); i++) {
+		if (rows[i].begins_with("margin-top:")) {
+			margin = i;
+		}
+	}
+	CHECK(margin > rows.find("== Layout =="));
+	CHECK(margin < text);
+	pane->test_set_group(false);
+	CHECK(pane->describe_rows().find("== Layout ==") < 0);
+
+	// Open margin-top: the declaration that loses is drawn struck, the one that wins is not.
+	REQUIRE(pane->test_expand("margin-top"));
+	rows = pane->describe_rows();
+	const int win = rows.find("    #box | computed_page2.html:6 | margin: 3px |");
+	CHECK(win >= 0);
+	CHECK_FALSE(pane->test_is_struck("margin-top", 0));
+	CHECK(pane->test_is_struck("margin-top", 1));
+	// Choosing a declaration still works from inside a group.
+	pane->test_set_group(true);
+	CHECK(pane->test_expand("margin-top"));
+	CHECK(pane->test_is_struck("margin-top", 1));
+	CHECK(pane->test_activate("margin-top", 0));
+	memdelete(tab);
+	free_view(view);
+}
 
 TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] the Computed pane lists each property with the declarations that set it, the winner first") {
 	if (!ClassDB::class_exists("HtmlView")) {

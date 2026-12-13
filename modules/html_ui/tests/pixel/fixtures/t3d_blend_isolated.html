@@ -1,0 +1,20 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#ddd}
+.bg{position:absolute;left:0;top:0;width:400px;height:300px;background:linear-gradient(90deg,#f2a33a,#3fae5b 35%,#35a8c0 65%,#6a5acd)}
+.stripe{position:absolute;left:0;right:0;top:140px;height:20px;background:#d6453d}
+/* the same planes inside a perspective parent, which is a stacking context: what they blend with is the parent's own (nothing), so no blend */
+.w{position:absolute;width:190px;height:130px;perspective:420px}
+.a{left:5px;top:10px}.b{left:205px;top:10px}.c{left:5px;top:160px}.d{left:205px;top:160px}
+.t{position:absolute;left:25px;top:15px;width:140px;height:100px;box-sizing:border-box;border:3px solid #223;background:linear-gradient(135deg,#e9eef3,#8a95a5)}
+.t i{position:absolute;left:10px;top:10px;width:40px;height:30px;background:#c33}
+.a .t{transform:rotateY(40deg);mix-blend-mode:multiply}
+.b .t{transform:rotateY(-40deg) rotateX(15deg);mix-blend-mode:difference}
+.c .t{transform:rotateX(50deg);mix-blend-mode:screen}
+.d .t{transform:rotateY(25deg) translateZ(60px);mix-blend-mode:hard-light;opacity:.8}
+</style></head><body>
+<div class=bg></div><div class=stripe></div>
+<div class="w a"><div class=t><i></i></div></div>
+<div class="w b"><div class=t><i></i></div></div>
+<div class="w c"><div class=t><i></i></div></div>
+<div class="w d"><div class=t><i></i></div></div>
+</body></html>

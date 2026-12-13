@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Inter;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Inter;font-size:16px;line-height:20px;background:#fff;color:#222}
+body{margin:0}
+h2{position:absolute;margin:0;font-size:12px;line-height:14px;color:#666;font-weight:400;writing-mode:horizontal-tb}
+.w{position:absolute;top:24px;height:260px;padding:6px}
+.w>*{margin:0 8px 8px 0;font:inherit}
+#rl{left:10px;width:380px;writing-mode:vertical-rl}
+#lr{left:410px;width:380px;writing-mode:vertical-lr}
+.w input,.w textarea{inline-size:200px}
+.w textarea{inline-size:200px}
+.w2{position:absolute;top:310px;height:270px;padding:6px}
+.w2>*{margin:0 8px 8px 0;font:inherit}
+#rl2{left:10px;width:380px;writing-mode:vertical-rl}
+#lr2{left:410px;width:380px;writing-mode:vertical-lr}
+.w2 input,.w2 textarea{inline-size:200px}
+</style></head><body>
+<h2 style="left:10px;top:6px">vertical-rl: a selection, the caret, a textarea with a selection over two lines</h2>
+<h2 style="left:410px;top:6px">vertical-lr</h2>
+<div class="w" id="rl"><input id="a1" value="Hello selected text"><input id="a2" value="caret in the middle"><textarea id="a3" rows="3" cols="14" style="inline-size:200px">First line of text that wraps round
+second line</textarea><input id="a4" placeholder="placeholder"><button id="a5">Button</button><select id="a6"><option>One<option>Two</select></div>
+<div class="w" id="lr"><input id="b1" value="Hello selected text"><input id="b2" value="caret in the middle"><textarea id="b3" rows="3" cols="14" style="inline-size:200px">First line of text that wraps round
+second line</textarea><input id="b4" placeholder="placeholder"><button id="b5">Button</button><select id="b6"><option>One<option>Two</select></div>
+<h2 style="left:10px;top:296px">scrolled input (caret at the end of long text), disabled, readonly, text-align end</h2>
+<div class="w2" id="rl2"><input id="c1" value="a long value that is much longer than the box can show at once ok" style="inline-size:150px"><input id="c2" value="disabled" disabled><input id="c3" value="readonly" readonly><input id="c4" value="aligned end" style="text-align:end"><input id="c5" type="password" value="secret"></div>
+<div class="w2" id="lr2"><input id="d1" value="a long value that is much longer than the box can show at once ok" style="inline-size:150px"><input id="d2" value="disabled" disabled><input id="d3" value="readonly" readonly><input id="d4" value="aligned end" style="text-align:end"><input id="d5" type="password" value="secret"></div>
+</body></html>

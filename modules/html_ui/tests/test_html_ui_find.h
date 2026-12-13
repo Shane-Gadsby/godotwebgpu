@@ -177,12 +177,12 @@ TEST_CASE("[HtmlUI][Find] the current match is scrolled to the middle of the vie
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Find] text that is not shown is not found: display: none, visibility: hidden, content-visibility: hidden, form values") {
+TEST_CASE("[HtmlUI][Find] text that is not shown is not found: display: none, visibility: hidden, content-visibility: hidden; a textarea's value is (task 368)") {
 	HtmlView *view = make_view(
 			"<p>shown needle</p><p style='display:none'>needle none</p><p style='visibility:hidden'>needle invisible</p>"
 			"<div style='content-visibility:hidden'>needle skipped</div><script>needle</script><textarea>needle area</textarea>"
 			"<p style='opacity:0'>needle transparent</p>");
-	CHECK(view->find_text("needle") == 2); // opacity: 0 is found in Chrome too
+	CHECK(view->find_text("needle") == 3); // opacity: 0 is found in Chrome too, and so is the textarea's value (find in form values, task 368)
 	memdelete(view);
 }
 

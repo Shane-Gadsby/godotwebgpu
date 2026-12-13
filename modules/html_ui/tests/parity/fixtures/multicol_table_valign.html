@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>multicol_table_valign</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;height:110px;background:#eee;margin-bottom:10px}
+.card{border:3px solid #444;padding:5px;background:#fcf;box-decoration-break:clone}
+p{margin:0}
+</style><!-- A table row a column break cuts through aligns its cells to the top (Chrome 159), whatever vertical-align says. --></head><body>
+<div class="mc"><table class="card" style="width:100%;border-collapse:separate;"><tr><td>aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd eeeeeeeee fffffffff ggggggggg hhhhhhhhh</td><td style="vertical-align:middle">b</td></tr></table></div><div class="mc"><table class="card" style="width:100%;border-collapse:separate;"><tr><td>aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd eeeeeeeee fffffffff ggggggggg hhhhhhhhh</td><td style="vertical-align:top">b</td></tr></table></div><div class="mc"><table class="card" style="width:100%;border-collapse:separate;"><tr><td>aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd eeeeeeeee fffffffff ggggggggg hhhhhhhhh</td><td style="vertical-align:bottom">b</td></tr></table></div><div class="mc"><table class="card" style="width:100%;border-collapse:separate;"><tr><td>aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd eeeeeeeee fffffffff ggggggggg hhhhhhhhh</td><td style="vertical-align:baseline">b</td></tr></table></div></body></html>

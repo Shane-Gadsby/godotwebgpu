@@ -351,6 +351,18 @@ struct MulticolState {
 	int last_row_first = 0;
 	float last_row_h = 0.0f;
 	float trail_slack = 0.0f; // the border-spacing after the last row of a table that ends the set: it takes no room in the last column
+	// What place() does is written here (McUndo) while a container's content is placed, so the next layout can take it back.
+	LocalVector<McUndo> *journal = nullptr;
+
+	void note_shift(BoxId p_id, const Vector2 &p_delta) {
+		if (journal && p_delta != Vector2()) {
+			McUndo u;
+			u.kind = McUndo::SHIFT;
+			u.box = p_id;
+			u.d = p_delta;
+			journal->push_back(u);
+		}
+	}
 
 	MulticolState(FlowCtx &p_ctx, BoxId p_box) :
 			ctx(p_ctx), box(p_box) {}
@@ -626,6 +638,52 @@ struct MulticolState {
 		}
 	}
 
+	// A table row a column cut passes through is laid out with its cells aligned to the top, whatever their vertical-align says (Chrome 159:
+	// fragmentation takes the alignment away). Marks the cells of the rows between p_first and p_last (and unmarks the others); true when a mark
+	// changed, which asks for the run to be laid out again.
+	bool mark_cut_rows(BoxId p_first, BoxId p_last, const LocalVector<float> &p_starts) {
+		bool changed = false;
+		LocalVector<BoxId> stack;
+		for (BoxId k = p_first;; k = ctx.b(k).next_sibling) {
+			stack.push_back(k);
+			if (k == p_last) {
+				break;
+			}
+		}
+		while (!stack.is_empty()) {
+			const BoxId id = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const Box &bx = ctx.b(id);
+			if (bx.style && bx.style->display == DISPLAY_TABLE_ROW) {
+				float top, bottom;
+				item_extent(id, top, bottom);
+				bool cut = false;
+				for (uint32_t i = 1; i < p_starts.size() && !cut; i++) {
+					cut = top < p_starts[i] - MC_EPS && bottom > p_starts[i] + MC_EPS;
+				}
+				for (BoxId c = bx.first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					Box &cell = ctx.b(c);
+					if (cell.frag_top != cut) {
+						cell.frag_top = cut;
+						changed = true;
+						// The cell, its row, the table and what holds it up to the run were laid out with the old alignment: their caches
+						// do not know the mark, so they must not answer the next layout.
+						const BoxId top = ctx.b(p_last).parent;
+						for (BoxId u = c; u != INVALID_BOX && u != top; u = ctx.b(u).parent) {
+							ctx.cache_invalidate(u);
+						}
+					}
+				}
+			}
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				if (ctx.b(c).type != BOX_TEXT) {
+					stack.push_back(c);
+				}
+			}
+		}
+		return changed;
+	}
+
 	// The extent an item takes in its band: its border box, and for a table row the cells it holds (a cell may span further rows).
 	void item_extent(BoxId p_id, float &r_top, float &r_bottom) {
 		const Box &bx = ctx.b(p_id);
@@ -887,7 +945,7 @@ struct MulticolState {
 
 	// The content of an inline formatting context: each text fragment, inline fragment and atomic inline goes with its line.
 	// `p_lines` holds each line's delta, from where the lines were before they moved.
-	void move_inline_content(BoxId p_ifc, const LocalVector<float> &p_line_top, const LocalVector<Vector2> &p_deltas, BoxId p_parent) {
+	void move_inline_content(BoxId p_ifc, const LocalVector<float> &p_line_top, const LocalVector<Vector2> &p_deltas, BoxId p_parent, bool p_note = false) {
 		auto delta_for = [&](float p_y) {
 			int found = 0;
 			for (uint32_t i = 0; i < p_line_top.size(); i++) {
@@ -901,9 +959,17 @@ struct MulticolState {
 		};
 		if (p_parent == p_ifc && ctx.b(p_ifc).first_line_style) {
 			// The first line's background rectangle goes with the line.
+			McUndo u;
+			u.kind = McUndo::FIRST_LINE;
+			u.box = p_ifc;
 			for (int i = 0; i < ctx.b(p_ifc).inline_fragments.size(); i++) {
 				InlineFragment &f = ctx.b(p_ifc).inline_fragments.write[i];
-				f.border_rect.position += delta_for(f.border_rect.position.y + f.border_rect.size.y * 0.5f);
+				const Vector2 d = delta_for(f.border_rect.position.y + f.border_rect.size.y * 0.5f);
+				f.border_rect.position += d;
+				u.v.push_back(d);
+			}
+			if (p_note && journal && !u.v.is_empty()) {
+				journal->push_back(u);
 			}
 		}
 		for (BoxId c = ctx.b(p_parent).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
@@ -911,34 +977,55 @@ struct MulticolState {
 			if (cb.type == BOX_TEXT) {
 				Rect2 u;
 				bool have = false;
+				McUndo un;
+				un.kind = McUndo::TEXT;
+				un.box = c;
 				for (int i = 0; i < cb.text_fragments.size(); i++) {
 					TextFragment &f = cb.text_fragments.write[i];
 					const Vector2 d = delta_for(f.baseline);
 					f.rect.position += d;
 					f.baseline += d.y;
+					un.v.push_back(d);
 					u = have ? u.merge(f.rect) : f.rect;
 					have = true;
 				}
+				for (int i = 0; i < cb.hidden_text.size(); i++) {
+					Rect2 &hr = cb.hidden_text.write[i].rect;
+					hr.position += delta_for(hr.position.y + hr.size.y * 0.5f);
+				}
 				if (have) {
 					cb.border_rect = u;
+					if (p_note && journal) {
+						journal->push_back(un);
+					}
 				}
 			} else if (cb.type == BOX_INLINE) {
 				Rect2 u;
 				bool have = false;
+				McUndo un;
+				un.kind = McUndo::INLINE;
+				un.box = c;
 				for (int i = 0; i < cb.inline_fragments.size(); i++) {
 					InlineFragment &f = cb.inline_fragments.write[i];
 					const Vector2 d = delta_for(f.border_rect.position.y + f.border_rect.size.y * 0.5f);
 					f.border_rect.position += d;
+					un.v.push_back(d);
 					u = have ? u.merge(f.border_rect) : f.border_rect;
 					have = true;
 				}
 				if (have) {
 					cb.border_rect = u;
+					if (p_note && journal) {
+						journal->push_back(un);
+					}
 				}
-				move_inline_content(p_ifc, p_line_top, p_deltas, c);
+				move_inline_content(p_ifc, p_line_top, p_deltas, c, p_note);
 			} else {
 				const Vector2 d = delta_for(cb.border_rect.position.y + cb.border_rect.size.y * 0.5f);
 				ctx.shift_subtree(c, d, false);
+				if (p_note) {
+					note_shift(c, d);
+				}
 			}
 		}
 	}
@@ -958,6 +1045,7 @@ struct MulticolState {
 		const int k1 = h > MC_EPS ? MAX(k0, col_of(top + h - 3.0f * MC_EPS)) : k0;
 		if (k0 == k1 || monolithic(p_id)) {
 			ctx.shift_subtree(p_id, delta(k0), false);
+			note_shift(p_id, delta(k0));
 			return;
 		}
 		// The block spans a break: one rectangle per column, and what is inside goes where it starts.
@@ -993,13 +1081,21 @@ struct MulticolState {
 			for (int i = 0; i < (int)bx.lines.size(); i++) {
 				shift_line_box(bx, i, deltas[i]);
 			}
-			move_inline_content(p_id, line_top, deltas, p_id);
+			if (journal) {
+				McUndo un;
+				un.kind = McUndo::LINES;
+				un.box = p_id;
+				un.v = deltas;
+				journal->push_back(un);
+			}
+			move_inline_content(p_id, line_top, deltas, p_id, true);
 		} else {
 			for (BoxId c = bx.first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
 				place(c);
 			}
 		}
 		Box &after = ctx.b(p_id);
+		const float fb0 = after.first_baseline, lb0 = after.last_baseline;
 		shift_baseline(after.first_baseline);
 		shift_baseline(after.last_baseline);
 		if (after.style && (after.style->display == DISPLAY_TABLE_ROW_GROUP || after.style->display == DISPLAY_TABLE_HEADER_GROUP || after.style->display == DISPLAY_TABLE_FOOTER_GROUP)) {
@@ -1048,8 +1144,85 @@ struct MulticolState {
 		after.block_fragments = frags;
 		after.border_rect = uni;
 		after.anchor = uni.position;
+		if (journal) {
+			McUndo un;
+			un.kind = McUndo::FRAG;
+			un.box = p_id;
+			un.r = Rect2(whole.position - uni.position, whole.size);
+			un.baselines = Vector2(Math::is_nan(fb0) ? 0.0f : after.first_baseline - fb0, Math::is_nan(lb0) ? 0.0f : after.last_baseline - lb0);
+			journal->push_back(un);
+		}
 	}
 };
+
+// Puts the content of a multicol container back as the one tall flow it was laid out in (see McUndo): the geometry the layout cache
+// keeps, and the one a box that is asked for the same result again is translated from.
+static void mc_undo_placement(FlowCtx &p_ctx, LocalVector<McUndo> &p_journal) {
+	for (int i = (int)p_journal.size() - 1; i >= 0; i--) {
+		const McUndo &u = p_journal[i];
+		Box &bx = p_ctx.b(u.box);
+		switch (u.kind) {
+			case McUndo::SHIFT: {
+				p_ctx.shift_subtree(u.box, -u.d, false);
+			} break;
+			case McUndo::FRAG: {
+				bx.block_fragments.clear();
+				bx.border_rect = Rect2(bx.border_rect.position + u.r.position, u.r.size);
+				bx.anchor = bx.border_rect.position;
+				if (!Math::is_nan(bx.first_baseline)) {
+					bx.first_baseline -= u.baselines.x;
+				}
+				if (!Math::is_nan(bx.last_baseline)) {
+					bx.last_baseline -= u.baselines.y;
+				}
+			} break;
+			case McUndo::LINES: {
+				for (int k = 0; k < (int)u.v.size() && k < bx.lines.size(); k++) {
+					LineBox &l = bx.lines.write[k];
+					l.rect.position -= u.v[k];
+					l.baseline -= u.v[k].y;
+				}
+			} break;
+			case McUndo::TEXT: {
+				Rect2 un;
+				bool have = false;
+				for (int k = 0; k < bx.text_fragments.size(); k++) {
+					TextFragment &f = bx.text_fragments.write[k];
+					if (k < (int)u.v.size()) {
+						f.rect.position -= u.v[k];
+						f.baseline -= u.v[k].y;
+					}
+					un = have ? un.merge(f.rect) : f.rect;
+					have = true;
+				}
+				if (have) {
+					bx.border_rect = un;
+				}
+			} break;
+			case McUndo::INLINE: {
+				Rect2 un;
+				bool have = false;
+				for (int k = 0; k < bx.inline_fragments.size(); k++) {
+					InlineFragment &f = bx.inline_fragments.write[k];
+					if (k < (int)u.v.size()) {
+						f.border_rect.position -= u.v[k];
+					}
+					un = have ? un.merge(f.border_rect) : f.border_rect;
+					have = true;
+				}
+				if (have) {
+					bx.border_rect = un;
+				}
+			} break;
+			case McUndo::FIRST_LINE: {
+				for (int k = 0; k < (int)u.v.size() && k < bx.inline_fragments.size(); k++) {
+					bx.inline_fragments.write[k].border_rect.position -= u.v[k];
+				}
+			} break;
+		}
+	}
+	p_journal.clear();
+}
 
 // Lays out the content of a multicol container in columns. Returns the content height.
 float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, float p_max_content_h, bool &r_empty) {
@@ -1082,8 +1255,24 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	mc.rtl = s.direction == DIRECTION_RTL;
 	mc.s_row_gap = s.row_gap.kind == Length::FIXED ? MAX(0.0f, s.row_gap.resolve(p_cb_height >= 0.0f ? p_cb_height : 0.0f)) : s.font_size;
 
+	// What the last layout did to the content is taken back first: the cache keeps the geometry of a box in the one tall flow, and
+	// what is inside has been moved into its columns since. (Inline content directly in the container is laid out again whole.)
 	const bool saved_cache = eng.cache_enabled;
-	eng.cache_enabled = false; // what is inside is moved after it is laid out: it is never the geometry a cache could keep
+	{
+		LocalVector<McUndo> *old = tree.mc_undo.getptr(p_box);
+		if (old) {
+			if (saved_cache && !bx.has_inline_children) {
+				mc_undo_placement(*this, *old);
+			}
+			tree.mc_undo.erase(p_box);
+		}
+	}
+	LocalVector<McUndo> journal;
+	if (!bx.has_inline_children) {
+		mc.journal = &journal;
+	} else {
+		eng.cache_enabled = false;
+	}
 	FloatContext *const saved_floats = eng.float_ctx;
 	const Vector2 saved_origin = eng.float_origin;
 
@@ -1210,23 +1399,37 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			BlockMargins m;
 			bool run_empty = true;
 			const float y0 = cursor;
-			const float h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
-			float end = y0 + h;
-			if (!fc.floats.is_empty()) {
-				end = MAX(end, fc.max_bottom());
-			}
-			mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end - y0));
-			end -= mc.trail_slack;
-			LocalVector<McCandidate> cands;
-			mc.collect_sequence(c, last, false, cands);
-			float avail = INFINITY;
-			if (p_cb_height >= 0.0f) {
-				avail = MAX(0.0f, p_cb_height - (y0 - p_content_top));
-			} else if (p_max_content_h >= 0.0f) {
-				avail = MAX(0.0f, p_max_content_h - (y0 - p_content_top));
-			}
+			float h = 0.0f, end = 0.0f;
 			McFill fill;
-			const float hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
+			float hcol = 0.0f;
+			// The run is laid out, cut into columns, and laid out again once if the cuts went through table rows (their cells then align to the top).
+			// The marks of the last layout are cleared first, so an incremental layout starts where a layout from scratch does.
+			mc.mark_cut_rows(c, last, LocalVector<float>());
+			for (int pass = 0; pass < 2; pass++) {
+				fc = FloatContext();
+				m = BlockMargins();
+				run_empty = true;
+				h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
+				end = y0 + h;
+				if (!fc.floats.is_empty()) {
+					end = MAX(end, fc.max_bottom());
+				}
+				mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end - y0));
+				end -= mc.trail_slack;
+				LocalVector<McCandidate> cands;
+				mc.collect_sequence(c, last, false, cands);
+				float avail = INFINITY;
+				if (p_cb_height >= 0.0f) {
+					avail = MAX(0.0f, p_cb_height - (y0 - p_content_top));
+				} else if (p_max_content_h >= 0.0f) {
+					avail = MAX(0.0f, p_max_content_h - (y0 - p_content_top));
+				}
+				fill = McFill();
+				hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
+				if (!mc.mark_cut_rows(c, last, fill.starts) || pass == 1) {
+					break;
+				}
+			}
 			for (BoxId k = c;; k = b(k).next_sibling) {
 				mc.place(k);
 				if (k == last) {
@@ -1260,6 +1463,9 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	eng.cache_enabled = saved_cache;
 	eng.float_ctx = saved_floats;
 	eng.float_origin = saved_origin;
+	if (!journal.is_empty()) {
+		tree.mc_undo.insert(p_box, journal);
+	}
 
 	// Column rules: between each two filled columns of a set, in the middle of the gap.
 	Box &xb = b(p_box);

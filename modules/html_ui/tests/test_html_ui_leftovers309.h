@@ -203,7 +203,7 @@ TEST_CASE("[HtmlUI][Leftovers309][Selectors] :not() and :is() after a ::-webkit-
 		{ "input::-webkit-slider-thumb:where(:hover)", 16, 33 },
 		{ "input::-webkit-slider-thumb:not(:is(:hover))", 33, 16 },
 		{ "input::-webkit-slider-thumb:not(:hover):not(:active)", 33, 16 },
-		{ "input::-webkit-slider-thumb:not([foo])", 33, 33 }, // a part has no `foo`
+		{ "input::-webkit-slider-thumb:not([foo])", 16, 16 }, // Chrome drops a rule with anything but user action states after a ::-webkit-* part (task 355)
 		{ "input::-webkit-slider-thumb:is([foo])", 16, 16 },
 		{ "input:not(:hover)::-webkit-slider-thumb", 33, 16 }, // the host's own state, as before
 	};
@@ -221,9 +221,9 @@ TEST_CASE("[HtmlUI][Leftovers309][Selectors] :not() and :is() after a ::-webkit-
 	}
 }
 
-TEST_CASE("[HtmlUI][Leftovers309][Selectors] :not([attr]) after a part reads the attributes the engine puts on it") {
+TEST_CASE("[HtmlUI][Leftovers309][Selectors] an attribute after a part reads the attributes the engine puts on it") {
 	// The search field's cancel button carries data-godot-filled while the field has text (the UA sheet's own rule on it).
-	HtmlView *view = make_view("<style>input{position:absolute;left:10px;top:10px}input::-webkit-search-cancel-button:not([data-godot-filled]){width:21px}input::-webkit-search-cancel-button:is([data-godot-filled]){width:25px}</style><input id='e' type='search'><input id='f' type='search' value='x' style='top:50px'>", Size2(400, 300));
+	HtmlView *view = make_view("<style>input{position:absolute;left:10px;top:10px}input::-webkit-search-cancel-button{width:21px}input::-webkit-search-cancel-button[data-godot-filled]{width:25px}</style><input id='e' type='search'><input id='f' type='search' value='x' style='top:50px'>", Size2(400, 300));
 	CHECK(style_of(view, part_of(view, "e", "search-cancel-button"))->width.px == 21.0f);
 	CHECK(style_of(view, part_of(view, "f", "search-cancel-button"))->width.px == 25.0f);
 	memdelete(view);

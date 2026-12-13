@@ -37,6 +37,7 @@
 #include "core/crypto/crypto_core.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/string/char_utils.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/hashfuncs.h"
 #include "scene/resources/image_texture.h"
@@ -869,6 +870,92 @@ String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, co
 		return String();
 	}
 	return root + "<defs>" + s.external + "</defs><rect width=\"" + w + "\" height=\"" + h + "\" fill=\"#fff\" " + (p_mask ? "mask" : "clip-path") + "=\"url(#" + p_id + ")\"/></svg>";
+}
+
+String svg_external_reference(const String &p_source, const String &p_id, bool p_mask, const Vector2 &p_size) {
+	if (p_id.is_empty() || p_size.x <= 0.0f || p_size.y <= 0.0f) {
+		return String();
+	}
+	// The root's start tag ends at the first '>' outside a quoted value; what is inside the root goes into <defs> of a root of our own.
+	const int svg_at = p_source.find("<svg");
+	const int close_at = p_source.rfind("</svg>");
+	if (svg_at < 0 || close_at < svg_at) {
+		return String();
+	}
+	int tag_end = -1;
+	char32_t quote = 0;
+	for (int i = svg_at; i < close_at; i++) {
+		const char32_t c = p_source[i];
+		if (quote != 0) {
+			quote = c == quote ? 0 : quote;
+		} else if (c == '"' || c == '\'') {
+			quote = c;
+		} else if (c == '>') {
+			tag_end = i;
+			break;
+		}
+	}
+	if (tag_end < 0) {
+		return String();
+	}
+	String inner = p_source.substr(tag_end + 1, close_at - tag_end - 1);
+	// The element with that id, and its start tag.
+	int id_at = -1;
+	for (const char *q : { "\"", "'" }) {
+		const String needle = " id=" + String(q) + p_id + String(q);
+		int from = 0;
+		while (from >= 0) {
+			from = inner.find(needle, from);
+			if (from < 0) {
+				break;
+			}
+			const int open = inner.rfind("<", from);
+			const int gt = inner.find(">", from);
+			if (open >= 0 && gt > from && inner.substr(open, gt - open).find("<") == 0 && !inner.substr(open + 1, 1).is_empty() && inner[open + 1] != '/' && inner[open + 1] != '!') {
+				id_at = open;
+				break;
+			}
+			from += needle.length();
+		}
+		if (id_at >= 0) {
+			break;
+		}
+	}
+	if (id_at < 0) {
+		return String();
+	}
+	const int start_end = inner.find(">", id_at);
+	int name_end = id_at + 1;
+	while (name_end < start_end && !is_whitespace(inner[name_end]) && inner[name_end] != '/') {
+		name_end++;
+	}
+	String name = inner.substr(id_at + 1, name_end - id_at - 1).to_lower();
+	if (name.contains(":")) {
+		name = name.get_slice(":", 1);
+	}
+	if (name != (p_mask ? "mask" : "clippath")) {
+		return String();
+	}
+	const String start_tag = inner.substr(id_at, start_end - id_at + 1);
+	const String w = css_format_number(p_size.x), h = css_format_number(p_size.y);
+	const String root = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"" + w + "\" height=\"" + h + "\" viewBox=\"0 0 " + w + " " + h + "\">";
+	if (p_mask) {
+		// As for the document's own masks: the renderer takes every <mask> as luminance, so a mask-type: alpha one becomes the group it holds.
+		const String squeezed = start_tag.replace(" ", "").replace("\"", "").replace("'", "").to_lower();
+		if (squeezed.contains("mask-type=alpha") || squeezed.contains("mask-type:alpha")) {
+			const int end_tag = inner.find("</mask>", start_end);
+			if (end_tag < 0) {
+				return String();
+			}
+			const String content = inner.substr(start_end + 1, end_tag - start_end - 1);
+			String group = "<g>" + content + "</g>";
+			if (squeezed.contains("maskcontentunits=objectboundingbox")) {
+				group = "<g transform=\"scale(" + w + " " + h + ")\">" + content + "</g>";
+			}
+			return root + "<defs>" + inner.substr(0, id_at) + inner.substr(end_tag + 7) + "</defs>" + group + "</svg>";
+		}
+	}
+	return root + "<defs>" + inner + "</defs><rect width=\"" + w + "\" height=\"" + h + "\" fill=\"#fff\" " + (p_mask ? "mask" : "clip-path") + "=\"url(#" + p_id + ")\"/></svg>";
 }
 
 String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles) {

@@ -1,0 +1,4 @@
+# Tabs for indentation (width 4), as a project with indent_style = tab.
+indent.USE_TAB_CHARACTER=true
+indent.INDENT_SIZE=4
+indent.TAB_SIZE=4

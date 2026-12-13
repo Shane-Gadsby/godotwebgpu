@@ -45,7 +45,7 @@
 //            file, line, style_index, rule_index, sheet_index, editable, inherited, decls: [decl]; an "inline" rule also
 //            element_offset (where its element's start tag begins in file) and owner_node (the page's node id of an ancestor whose
 //            style attribute it is, -1 for the selected element)}
-//   decl    {property, value, important, overridden, disabled, editable, declaration_index, disabled_begin, disabled_end, line, column}
+//   decl    {property, value, important, overridden, invalid (the cascade drops it: an unknown property or a value that does not parse), invalid_reason, disabled, editable, declaration_index, disabled_begin, disabled_end, line, column}
 // An edit the pane emits (see make_request): {kind: "set_value" | "rename" | "add" | "remove" | "disable" | "enable" | "new_rule",
 // rule, decl, name, value, selector}.
 

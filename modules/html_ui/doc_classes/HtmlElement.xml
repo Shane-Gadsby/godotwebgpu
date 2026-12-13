@@ -118,14 +118,14 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Sets an input of the state machine and looks for a transition. A number sets a Numeric input, a [code]bool[/code] a Boolean one, a [code]String[/code] a String one. [code]false[/code] when no input of that name and type exists. Fires [code]statemachineinput[/code] when the value changes.
+				Sets an input of the state machine and looks for a transition. A number sets a Numeric input, a [bool] a Boolean one, a [String] a String one. [code]false[/code] when no input of that name and type exists. Fires [code]statemachineinput[/code] when the value changes.
 			</description>
 		</method>
 		<method name="state_machine_get_input" qualifiers="const" experimental="">
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
-				The value of an input of the state machine: a [code]float[/code], [code]bool[/code] or [code]String[/code], or [code]null[/code] when there is none of that name.
+				The value of an input of the state machine: a [float], [bool] or [String], or [code]null[/code] when there is none of that name.
 			</description>
 		</method>
 		<method name="state_machine_fire" experimental="">
@@ -693,13 +693,13 @@
 		<method name="get_bounding_rect">
 			<return type="Rect2" />
 			<description>
-				The border box in the view, with scrolling applied. Runs a pending update first.
+				The border box in the view, with scrolling applied but no transform (its layout position and size, as [code]offsetLeft[/code] and [code]offsetWidth[/code] give them). Runs a pending update first. For the box where it is drawn, see [method get_transformed_bounding_rect].
 			</description>
 		</method>
 		<method name="get_transformed_bounding_rect">
 			<return type="Rect2" />
 			<description>
-				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports).
+				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports). A 3D transform and a perspective count: the corners are projected, a child of an element that is not [code]preserve-3d[/code] is flattened into it first, and a plane brought past the viewer's eye is mirrored, as Chrome does.
 			</description>
 		</method>
 		<method name="animate">

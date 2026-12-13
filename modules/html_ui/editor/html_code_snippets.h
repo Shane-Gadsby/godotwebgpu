@@ -63,6 +63,12 @@ class HtmlCodeSnippets : public Node {
 	int active = -1;
 	bool in_session = false;
 	bool applying = false;
+	// A key typed into a field that is written in other places: the key and the mirrored text are one undo step. The step is opened
+	// before the editor takes the key and closed once the mirrors are written (or, if the key changed nothing, a frame later).
+	bool keystroke_open = false;
+	void _open_keystroke();
+	void _close_keystroke();
+	void _close_keystroke_later();
 	String session_text;
 	uint64_t session_version = 0;
 
@@ -93,8 +99,12 @@ class HtmlCodeSnippets : public Node {
 	void _finish();
 	WrapTarget _get_wrap_target() const;
 	HtmlUI::LangEmmetResult _expand_wrap(const String &p_abbreviation, const WrapTarget &p_target);
+	void _open_prompt();
 	void _wrap_prompt_changed(const String &p_text);
 	void _wrap_prompt_submitted(const String &p_text);
+	// The prompt is shared by Wrap with Abbreviation and Surround with Live Template: which of them it answers.
+	bool surround_mode = false;
+	HtmlUI::LangSnippet _surround_snippet(const String &p_abbreviation, const WrapTarget &p_target, bool *r_found = nullptr) const;
 
 protected:
 	static void _bind_methods();
@@ -122,6 +132,11 @@ public:
 	bool wrap_with_abbreviation(const String &p_abbreviation);
 	// The small prompt that asks for the abbreviation and shows what it makes.
 	void open_wrap_prompt();
+	// The prompt for Surround with Live Template: the abbreviation of a template that holds $SELECTION$.
+	void open_surround_prompt();
+	// The selection (or the caret's line) goes where the template's $SELECTION$ is, and the template's fields are stepped through.
+	// False when no template of that abbreviation holds $SELECTION$ where the selection is.
+	bool surround_with_template(const String &p_abbreviation);
 	LineEdit *get_wrap_edit() const { return wrap_edit; }
 	Label *get_wrap_preview() const { return wrap_preview; }
 
@@ -133,15 +148,24 @@ public:
 
 	// The live templates in force: the built-in ones and the file the project setting html_ui/editor/live_templates/path names (a
 	// file that does not parse is reported once and ignored). Read again when the file's modification time changes.
+	// Under it, the editor-wide file (html_ui_templates.json in the editor's config folder): templates every project gets, which a
+	// project's file replaces by abbreviation. A file of either kind that does not parse is left out and named in the error.
 	static Vector<HtmlUI::LangTemplate> get_templates();
 	static String get_templates_path();
+	static String get_editor_templates_path();
 	// Writes the file with the built-in templates when it is missing, and returns its path.
 	static String ensure_templates_file();
-	// What is wrong with the file, or empty.
+	static String ensure_editor_templates_file();
+	// What is wrong with the files, or empty.
 	static String get_templates_error();
-	// The Project > Tools item that opens the file in the script editor (made from the built-in templates when it is missing).
+	// The Project > Tools items that open the files in the script editor (made from the built-in templates when missing).
 	static void register_with_editor();
+	// Whether Tab expands an Emmet abbreviation (editor setting text_editor/behavior/html/emmet_expand_with_tab). A test with no editor
+	// settings forces the answer with p_override 0 or 1; -1 goes back to the setting.
+	static bool is_emmet_tab_enabled();
+	static void set_emmet_tab_override(int p_override);
 	static void edit_templates_file();
+	static void edit_editor_templates_file();
 
 	HtmlCodeSnippets();
 };

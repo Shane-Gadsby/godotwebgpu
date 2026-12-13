@@ -60,8 +60,9 @@ static String text_of(const String &p_path) {
 TEST_CASE("[HtmlUI][EditorTools] the editor carries every file of the UI kit") {
 	const Vector<String> files = UiKitInstaller::get_file_list();
 	CHECK(files.size() > 30);
-	for (const String &f : { "kit.gd", "kit.css", "ui.css", "tokens.css", "theme.tres", "README.md", "styles/clean.css", "styles/scifi.css", "styles/fantasy.css", "styles/neutral.css",
+	for (const char *file_name : { "kit.gd", "kit.css", "ui.css", "tokens.css", "theme.tres", "README.md", "styles/clean.css", "styles/scifi.css", "styles/fantasy.css", "styles/neutral.css",
 				 "screens/settings.gd", "screens/settings.html", "components/ui-meter.html", "scripts/settings.gd", "scripts/input_bindings.gd", "strings.gd", "fonts/Inter_Regular.woff2" }) {
+		const String f = file_name;
 		CHECK_MESSAGE(files.has(f), vformat("%s is not in the embedded kit", f));
 	}
 	Vector<uint8_t> data;

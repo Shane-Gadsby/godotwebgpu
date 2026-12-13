@@ -422,7 +422,7 @@ PreviewRuleHit PreviewMap::pick_rule(const Array &p_entries) {
 		if (kind != "style" && kind != "link") {
 			continue;
 		}
-		const bool overridden = e.get("overridden", false);
+		const bool overridden = bool(e.get("overridden", false)) || bool(e.get("invalid", false)); // a dropped declaration styles nothing
 		const int64_t specificity = e.get("specificity", 0);
 		const bool better = !hit.found || (best_overridden && !overridden) || (best_overridden == overridden && specificity > best_specificity);
 		if (!better) {

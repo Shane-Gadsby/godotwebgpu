@@ -151,6 +151,9 @@ String StyleTools::declaration_tooltip(const Dictionary &p_rule, const Dictionar
 	} else {
 		text = vformat("%s, specificity (%s).", selector, specificity_text(specificity));
 	}
+	if (bool(p_decl.get("invalid", false)) && !bool(p_decl.get("disabled", false))) {
+		return vformat("%s The declaration is ignored.\n%s", String(p_decl.get("invalid_reason", String("Invalid declaration."))), text);
+	}
 	if (!bool(p_decl.get("overridden", false)) || bool(p_decl.get("disabled", false))) {
 		return text;
 	}

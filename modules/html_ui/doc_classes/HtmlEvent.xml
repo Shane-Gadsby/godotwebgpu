@@ -166,7 +166,7 @@
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become). For the [code]statemachinetransition[/code] and [code]statemachinestateenter[/code] events of a [code]&lt;lottie&gt;[/code]: the state entered.
 		</member>
 		<member name="new_value" type="Variant" setter="" getter="get_new_value">
-			For [code]statemachineinput[/code] events: the input's value after the change (a [code]float[/code], [code]bool[/code] or [code]String[/code]).
+			For [code]statemachineinput[/code] events: the input's value after the change (a [float], [bool] or [String]).
 		</member>
 		<member name="old_state" type="String" setter="" getter="get_old_state">
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover was. For the [code]statemachinetransition[/code] and [code]statemachinestateexit[/code] events of a [code]&lt;lottie&gt;[/code]: the state left (empty for the first one).

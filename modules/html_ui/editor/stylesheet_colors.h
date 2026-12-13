@@ -91,6 +91,14 @@ public:
 	// inside it (a shorthand's `1px solid var(--brand)`, a shadow's colour, a gradient's first stop). r_begin and r_end are its range in
 	// p_value, in code points.
 	static bool find_color_in_value(const String &p_property, const String &p_value, const String &p_file, Color &r_color, int &r_begin, int &r_end);
+	// Every colour of a declaration's value, left to right, as DevTools shows one swatch for each (a shadow list, a gradient's stops, a
+	// border's colour). One entry for a value that is a colour altogether; none for a value with no colour. At most p_max.
+	struct ValueColor {
+		Color color;
+		int begin = 0;
+		int end = 0;
+	};
+	static Vector<ValueColor> find_colors_in_value(const String &p_property, const String &p_value, const String &p_file, int p_max = 8);
 	// p_value with the colour at [p_begin, p_end) replaced by a pick: `var(p_variable)` for a stylesheet variable, otherwise p_color
 	// written in the notation the old text had (a name stays a name, rgb() stays rgb(), the hex case and length stay).
 	static String write_color_in_value(const String &p_value, int p_begin, int p_end, const Color &p_color, const String &p_variable);

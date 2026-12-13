@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_ellipsis_hidden</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* The pieces of an ellipsized line that are cut away keep their natural positions (Chrome 159): a span wholly past the cut is a box past the ellipsis, a span the cut passes through is as wide as its text. */
+div{width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}
+.w{width:260px}
+.r{direction:rtl}
+span{background:#ddd}
+b{background:#bbb}
+</style>
+</head>
+<body>
+<div id="a">Short <span id="a1">then a long span of text</span> and <b id="a2">tail</b></div>
+<div id="b" class="w">The <span id="b1">quick brown</span> fox <b id="b2">jumps over</b> the <span id="b3">lazy</span> dog</div>
+<div id="c">Start <span id="c1"><b id="c2">nested bold</b> inside</span> end</div>
+<div id="d" class="r">Short <span id="d1">then a long span of text</span> and <b id="d2">tail</b></div>
+<div id="e">abcdefghijklmnopqrstuvwxyz <span id="e1">ABC</span><b id="e2">DEF</b></div>
+</body>
+</html>

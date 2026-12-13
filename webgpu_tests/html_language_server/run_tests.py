@@ -335,14 +335,14 @@ def test_main_session(binary, scratch, scale):
         and "`display`" in h["contents"]["value"]
         and "Initial value: `inline`" in h["contents"]["value"]
         and "Inherited: no" in h["contents"]["value"]
-        and "implemented" in h["contents"]["value"]
+        and "Support:" in h["contents"]["value"]
         and range_text(css, h["range"]) == "display",
         h,
     )
     h = s.request("textDocument/hover", "ui/style.css", position_of(css, "frobnicate", 0, 3))
     check(
         "hover/unsupported-property",
-        h and "ignored" in h["contents"]["value"] and "support: none" in h["contents"]["value"],
+        h and "ignored" in h["contents"]["value"] and "Support: Not supported" in h["contents"]["value"],
         h,
     )
     h = s.request("textDocument/hover", "ui/style.css", position_of(css, "-godot-stylebox", 0, 6))
@@ -350,7 +350,10 @@ def test_main_session(binary, scratch, scale):
     h = s.request("textDocument/hover", "ui/main.html", position_of(html, "card hero", 0, 1))
     check(
         "hover/class-counts",
-        h and "class" in h["contents"]["value"] and "1 declaration, 2 usages" in h["contents"]["value"],
+        h
+        and "(Class)" in h["contents"]["value"]
+        and "Declared:" in h["contents"]["value"]
+        and "Used: 2 places in 2 files" in h["contents"]["value"],
         h,
     )
     h = s.request("textDocument/hover", "ui/main.html", position_of(html, "bind:text", 0, 3))
@@ -372,11 +375,8 @@ def test_main_session(binary, scratch, scale):
         )
         == -32803,
     )
-    check(
-        "prepareRename/handler-refused",
-        raises(-32803)(s.request, "textDocument/prepareRename", "ui/main.html", position_of(html, "start_game", 0, 2))
-        == -32803,
-    )
+    prep = s.request("textDocument/prepareRename", "ui/main.html", position_of(html, "start_game", 0, 2))
+    check("prepareRename/handler-allowed", prep and prep["placeholder"] == "start_game", prep)
     check(
         "prepareRename/nothing-is-null",
         s.request("textDocument/prepareRename", "ui/main.html", position_of(html, "Hello", 0, 2)) is None,
@@ -423,23 +423,40 @@ def test_main_session(binary, scratch, scale):
         == -32803,
     )
 
-    # completion and formatting: empty until tasks 275 and 283
+    # completion, formatting, code actions and workspace symbols are the editor's own (tasks 275, 283, 278, 285)
     comp = s.request("textDocument/completion", "ui/style.css", position_of(css, "display", 0, 2))
-    check("completion/empty-list-until-275", comp == {"isIncomplete": False, "items": []}, comp)
+    labels = [i["label"] for i in comp["items"]]
     check(
-        "formatting/no-edits-until-283",
-        s.request("textDocument/formatting", "ui/style.css", options={"tabSize": 4, "insertSpaces": True}) == [],
+        "completion/offers-properties",
+        comp["isIncomplete"] is False and "display" in labels and all("textEdit" in i for i in comp["items"]),
+        labels[:10],
+    )
+    fmt = s.request("textDocument/formatting", "ui/style.css", options={"tabSize": 4, "insertSpaces": True})
+    check(
+        "formatting/answers-a-list-of-edits",
+        isinstance(fmt, list) and all("newText" in e and "range" in e for e in fmt),
+        fmt,
+    )
+    rng = s.request(
+        "textDocument/rangeFormatting",
+        "ui/style.css",
+        range={"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 0}},
+        options={},
+    )
+    check("rangeFormatting/answers-a-list-of-edits", isinstance(rng, list), rng)
+    actions = s.request(
+        "textDocument/codeAction",
+        "ui/main.html",
+        range={"start": {"line": 0, "character": 0}, "end": {"line": 3, "character": 0}},
+        context={"diagnostics": []},
     )
     check(
-        "rangeFormatting/no-edits-until-283",
-        s.request(
-            "textDocument/rangeFormatting",
-            "ui/style.css",
-            range={"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 0}},
-            options={},
-        )
-        == [],
+        "codeAction/answers-a-list",
+        isinstance(actions, list) and all(a["kind"] == "quickfix" for a in actions),
+        actions,
     )
+    syms = c.request("workspace/symbol", {"query": "card"})
+    check("workspace/symbol-finds-the-class", any(x["name"] == ".card" for x in syms), syms[:5])
 
     # incremental changes, the open buffer wins over the disk
     c.pending.clear()

@@ -1,0 +1,15 @@
+@charset "utf-8";
+.a{margin:calc(1px + 2px) calc( 100% - 10px );width:calc(100%/3)}
+.b{background:url( "a b.png" ) no-repeat , url(c.png)}
+.c{grid-template-areas:"a b" "c d";grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}
+.d{font:italic bold 12px/30px Georgia,serif;color:RGB(0,0,0)}
+.e{transition:opacity .3s ease,transform .3s ease;transform:translate( -50% , -50% ) rotate( 45deg )}
+.f::after{content:"\201C";content:'a';}
+.g{color:#fff;color:#FFF;background:#AbCdEf}
+.h,.i,.j{margin:0}
+.k{}
+.l{;}
+.m{color:red;;margin:0}
+@media screen and (max-width:100px),print and (orientation:landscape){.n{display:none}}
+@font-face{font-family:X;unicode-range:U+0000-00FF,U+0131}
+.very-long-property-value{font-family:"Helvetica Neue",Helvetica,Arial,"Lucida Grande","Segoe UI","Noto Sans","Liberation Sans",sans-serif,"Apple Color Emoji","Segoe UI Emoji"}

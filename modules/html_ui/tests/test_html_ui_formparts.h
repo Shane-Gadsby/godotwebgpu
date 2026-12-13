@@ -47,6 +47,7 @@ namespace TestHtmlUIFormParts {
 using namespace HtmlUI;
 
 static HtmlView *make_view(const String &p_html, Size2 p_size = Size2(400, 300)) {
+	FormControls::set_datetime_locale_override("en_US"); // the date fields follow the operating system's locale (Chrome does), the tests do not
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(p_size);
 	view->load_html_string(p_html);
@@ -896,7 +897,7 @@ TEST_CASE("[HtmlUI][FormParts] a reset button puts the controls back") {
 	memdelete(view);
 }
 
-static NodeId picker_node(HtmlView *p_view, const String &p_host, const char *p_part) {
+[[maybe_unused]] static NodeId picker_node(HtmlView *p_view, const String &p_host, const char *p_part) {
 	return part_of(p_view, p_host, p_part);
 }
 
@@ -1328,6 +1329,106 @@ TEST_CASE("[HtmlUI][FormParts] a customizable select: the author's button, selec
 	CHECK(style_of(view, mark2)->display == DISPLAY_NONE);
 	// An author rule styles it like any part, and the check mark is not text of the option.
 	CHECK(one->get_text_content() == "Bold One");
+	memdelete(view);
+}
+
+// The x of a date field, in the view.
+static float field_x(HtmlView *p_view, const char *p_part) {
+	const NodeId n = part_of(p_view, "d", p_part);
+	REQUIRE(n != INVALID_NODE);
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
+	REQUIRE(it);
+	return p_view->get_layout_tree().boxes[it->value].border_rect.position.x;
+}
+
+static String date_order(const String &p_locale, const String &p_type = "date") {
+	FormControls::set_datetime_locale_override(p_locale);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<input id='d' type='" + p_type + "' lang='fr' style='width:300px'>");
+	view->update_now();
+	const float m = field_x(view, "datetime-edit-month"), d = field_x(view, "datetime-edit-day"), y = field_x(view, "datetime-edit-year");
+	String am;
+	for (const Box &b : view->get_layout_tree().boxes) {
+		if (b.type == BOX_TEXT && (b.text == "am" || b.text == "AM" || b.text == "a.m.")) {
+			am = b.text;
+		}
+	}
+	memdelete(view);
+	FormControls::set_datetime_locale_override(String());
+	String order;
+	const float xs[3] = { d, m, y };
+	const char *names[3] = { "d", "m", "y" };
+	for (int round = 0; round < 3; round++) {
+		int best = -1;
+		for (int i = 0; i < 3; i++) {
+			if (order.find(names[i]) < 0 && (best < 0 || xs[i] < xs[best])) {
+				best = i;
+			}
+		}
+		order += names[best];
+	}
+	return order + (am.is_empty() ? String() : "," + am);
+}
+
+TEST_CASE("[HtmlUI][FormParts] the fields of a date input are in the order of the operating system's locale, whatever the page's lang is (Chrome 159)") {
+	CHECK(date_order("en_US") == "mdy");
+	CHECK(date_order("en_AU") == "dmy");
+	CHECK(date_order("en-GB") == "dmy");
+	CHECK(date_order("de_DE.UTF-8") == "dmy");
+	CHECK(date_order("ja_JP") == "ymd");
+	CHECK(date_order("sv_SE") == "ymd");
+	CHECK(date_order("en_AU", "datetime-local") == "dmy"); // Chrome's en-AU is its en-GB: a 24-hour clock, no AM/PM field
+	CHECK(date_order("en_US", "datetime-local") == "mdy,AM");
+	CHECK(date_order("hi_IN", "datetime-local") == "dmy,AM");
+}
+
+TEST_CASE("[HtmlUI][FormParts] a time input of a 24-hour locale has hours 0 to 23 and no AM/PM field") {
+	FormControls::set_datetime_locale_override("en_AU");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<input id='t' type='time'><input id='d' type='datetime-local'>");
+	view->update_now();
+	Ref<HtmlElement> t = el(view, "t");
+	t->focus();
+	type_chars(view, "1430");
+	CHECK(t->get_value() == "14:30");
+	press(view, Key::LEFT);
+	press(view, Key::LEFT);
+	press(view, Key::UP);
+	CHECK(t->get_value() == "15:30");
+	t->set_value("00:05");
+	view->update_now();
+	press(view, Key::DOWN); // the active field is the hours: 0 wraps to 23
+	CHECK(t->get_value() == "23:05");
+	Ref<HtmlElement> d = el(view, "d");
+	d->set_value("2024-03-05T23:15");
+	view->update_now();
+	CHECK(d->get_value() == "2024-03-05T23:15");
+	memdelete(view);
+	FormControls::set_datetime_locale_override(String());
+}
+
+TEST_CASE("[HtmlUI][FormParts] the arrow of a vertical select keeps its strokes' size and sits at the end of the line (:-godot-vertical)") {
+	HtmlView *view = make_view("<select id='s' style='writing-mode:vertical-rl'><option>One</select><select id='h'><option>One</select>");
+	const NodeId vs = view->get_dom().get_element_by_id("s");
+	const NodeId hs = view->get_dom().get_element_by_id("h");
+	const NodeId vi = part_of(view, "s", "picker-icon");
+	const NodeId hi = part_of(view, "h", "picker-icon");
+	REQUIRE(vi != INVALID_NODE);
+	REQUIRE(hi != INVALID_NODE);
+	CHECK(style_of(view, hi)->width.px == 16.0f); // horizontal: 16px wide, as before
+	CHECK(style_of(view, vi)->width.px == 0.0f);
+	CHECK(style_of(view, vi)->height.px == 16.0f); // vertical: 16px along the line
+	const ComputedStyle *hb = view->get_style_result().get_pseudo(hi, PSEUDO_ELEMENT_BEFORE);
+	const ComputedStyle *vb = view->get_style_result().get_pseudo(vi, PSEUDO_ELEMENT_BEFORE);
+	REQUIRE(hb);
+	REQUIRE(vb);
+	CHECK(hb->width.px == vb->width.px); // the strokes are the same in both
+	CHECK(hb->height.px == vb->height.px);
+	CHECK(vb->transform.size() == hb->transform.size());
+	(void)vs;
+	(void)hs;
 	memdelete(view);
 }
 

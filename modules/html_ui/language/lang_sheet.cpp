@@ -728,6 +728,10 @@ void SheetPass::diagnostics() {
 				d.severity = SEVERITY_WARNING;
 				d.code = "css.unsupported-at-rule";
 				break;
+			case CssWarning::UNKNOWN_MEDIA_FEATURE:
+				d.severity = SEVERITY_WARNING;
+				d.code = "css.unknown-media-feature";
+				break;
 		}
 		b.diagnostics.push_back(d);
 	}

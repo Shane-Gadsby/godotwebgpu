@@ -38,6 +38,8 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "editor/editor_string_names.h"
+#include "editor/script/script_editor_base.h"
+#include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/code_edit.h"
@@ -103,17 +105,122 @@ void HtmlCodeNavigation::_attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit) {
 	chooser->set_hide_on_item_selection(true);
 	chooser->connect(SceneStringName(id_pressed), callable_mp(this, &HtmlCodeNavigation::_chooser_pressed));
 	add_child(chooser);
+	_set_commands(true);
+}
+
+// The script editor's Go To, Edit and context menus show these when the text edit has them (TextEditorBase::has_text_command()).
+void HtmlCodeNavigation::_set_commands(bool p_on) {
+	if (p_on) {
+		edit->set_meta(SNAME("go_to_declaration"), callable_mp(this, &HtmlCodeNavigation::_menu_go_to_declaration));
+		edit->set_meta(SNAME("find_usages"), callable_mp(this, &HtmlCodeNavigation::_menu_find_usages));
+		edit->set_meta(SNAME("rename"), callable_mp(this, &HtmlCodeNavigation::_menu_rename));
+	} else {
+		edit->remove_meta(SNAME("go_to_declaration"));
+		edit->remove_meta(SNAME("find_usages"));
+		edit->remove_meta(SNAME("rename"));
+	}
+}
+
+HtmlCodeNavigation *HtmlCodeNavigation::attach_script(CodeEdit *p_edit, const String &p_path) {
+	ERR_FAIL_NULL_V(p_edit, nullptr);
+	HtmlCodeNavigation *navigation = get_for(p_edit);
+	if (!navigation) {
+		navigation = memnew(HtmlCodeNavigation);
+		p_edit->add_child(navigation, false, Node::INTERNAL_MODE_FRONT);
+		navigation->_attach(nullptr, p_edit);
+	}
+	navigation->script_path = p_path;
+	// A project with no page or style sheet has nothing for these entries to find: the menus of its scripts stay as they were.
+	bool has_pages = false;
+	if (EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton()) {
+		for (const String &path : language->get_snapshot()->get_paths()) {
+			const String ext = path.get_extension().to_lower();
+			if (ext == "html" || ext == "htm" || ext == "css") {
+				has_pages = true;
+				break;
+			}
+		}
+	}
+	navigation->_set_commands(has_pages);
+	return navigation;
+}
+
+void HtmlCodeNavigation::watch_script_editors() {
+	if (ScriptEditor::get_singleton()) {
+		ScriptEditor::get_singleton()->connect("editor_script_changed", callable_mp_static(&HtmlCodeNavigation::_script_editor_changed));
+	}
+}
+
+void HtmlCodeNavigation::_script_editor_changed(const Variant &) {
+	ScriptEditor *script_editor = ScriptEditor::get_singleton();
+	TextEditorBase *editor = script_editor ? Object::cast_to<TextEditorBase>(script_editor->get_current_editor()) : nullptr;
+	if (!editor || editor->get_edited_resource().is_null() || !editor->get_code_editor()) {
+		return;
+	}
+	CodeEdit *code_edit = editor->get_code_editor()->get_text_editor();
+	if (!code_edit || HtmlCodeEditor::get_for(code_edit)) {
+		return; // An .html or .css text has its own.
+	}
+	const String path = editor->get_edited_resource()->get_path();
+	const String ext = path.get_extension().to_lower();
+	if (ext == "gd" || ext == "gdb" || ext == "tscn" || ext == "tres") {
+		attach_script(code_edit, path);
+	}
+}
+
+bool HtmlCodeNavigation::_is_ready() const {
+	return owner ? owner->is_active() : !script_path.is_empty();
+}
+
+String HtmlCodeNavigation::_path() const {
+	return owner ? owner->get_path() : script_path;
+}
+
+Ref<LangDocument> HtmlCodeNavigation::_get_script_document() {
+	const String text = edit->get_text();
+	if (script_document.is_null() || script_text != text || script_document->get_path() != script_path) {
+		script_text = text;
+		script_document = LangDocument::analyse(script_path, text);
+	}
+	return script_document;
+}
+
+void HtmlCodeNavigation::_no_name_here() {
+	HtmlNavigation::notify(TTR("There is no name to navigate at the caret."));
+}
+
+void HtmlCodeNavigation::_menu_go_to_declaration() {
+	if (!go_to_declaration()) {
+		_no_name_here();
+	}
+}
+
+void HtmlCodeNavigation::_menu_find_usages() {
+	if (!find_usages()) {
+		_no_name_here();
+	}
+}
+
+void HtmlCodeNavigation::_menu_rename() {
+	if (!rename()) {
+		_no_name_here();
+	}
 }
 
 // ---- What is at a position ----
 
 bool HtmlCodeNavigation::_resolve_target(int p_line, int p_column, LangTarget &r_target, bool p_current) {
-	if (!owner || !owner->is_active()) {
+	if (!_is_ready()) {
 		return false;
 	}
-	const Ref<LangDocument> doc = p_current ? owner->get_current_document() : owner->get_document();
-	if (doc.is_null() || (!p_current && !owner->is_document_current())) {
-		return false;
+	Ref<LangDocument> doc;
+	if (owner) {
+		doc = p_current ? owner->get_current_document() : owner->get_document();
+		if (doc.is_null() || (!p_current && !owner->is_document_current())) {
+			return false;
+		}
+	} else {
+		doc = _get_script_document();
 	}
 	const int line = p_line < 0 ? edit->get_caret_line() : p_line;
 	const int column = p_line < 0 ? edit->get_caret_column() : p_column;
@@ -122,16 +229,30 @@ bool HtmlCodeNavigation::_resolve_target(int p_line, int p_column, LangTarget &r
 	}
 	const int offset = doc->get_lines().offset_at(line, column, doc->get_text());
 	r_target = lang_find_target(**doc, offset);
-	return r_target.valid;
+	if (!r_target.valid) {
+		return false;
+	}
+	if (!owner && r_target.symbol.site == SITE_SCRIPT && r_target.symbol.role == ROLE_DECLARATION) {
+		// A function or variable of a script is the script editor's own, unless a page names it.
+		bool named = false;
+		for (const LangPlace &p : HtmlNavigation::collect_usages(**HtmlNavigation::get_snapshot(), r_target)) {
+			named = named || (p.role == ROLE_USAGE && p.file != script_path);
+		}
+		if (!named) {
+			r_target = LangTarget();
+			return false;
+		}
+	}
+	return true;
 }
 
 void HtmlCodeNavigation::_publish_buffer() {
 	// The index reads files; this text may not be saved yet.
 	EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton();
-	if (!language || !owner) {
+	if (!language || !_is_ready()) {
 		return;
 	}
-	const String path = owner->get_path();
+	const String path = _path();
 	if (path.is_empty() || path.contains("::") || path == "res://source.html") {
 		return;
 	}
@@ -146,7 +267,7 @@ void HtmlCodeNavigation::_publish_buffer() {
 // ---- The commands ----
 
 void HtmlCodeNavigation::_open(const LangPlace &p_place) {
-	if (p_place.file == owner->get_path() && !p_place.whole_file) {
+	if (p_place.file == _path() && !p_place.whole_file) {
 		const int line = CLAMP(p_place.line - 1, 0, edit->get_line_count() - 1);
 		edit->unfold_line(line);
 		edit->deselect();
@@ -212,10 +333,33 @@ bool HtmlCodeNavigation::find_usages(int p_line, int p_column) {
 bool HtmlCodeNavigation::rename(int p_line, int p_column) {
 	LangTarget target;
 	if (!_resolve_target(p_line, p_column, target, true)) {
-		return false;
+		return _rename_tag_pair(p_line, p_column);
 	}
 	_publish_buffer();
 	HtmlNavigation::start_rename(target);
+	return true;
+}
+
+// A tag that is not a component has no declaration, but its start tag and its end tag are one name.
+bool HtmlCodeNavigation::_rename_tag_pair(int p_line, int p_column) {
+	if (!owner || !owner->is_active()) {
+		return false;
+	}
+	const Ref<LangDocument> doc = owner->get_current_document();
+	if (doc.is_null()) {
+		return false;
+	}
+	const int line = p_line < 0 ? edit->get_caret_line() : p_line;
+	const int column = p_line < 0 ? edit->get_caret_column() : p_column;
+	if (line >= edit->get_line_count()) {
+		return false;
+	}
+	const LangTagPair pair = lang_find_tag_pair(**doc, doc->get_lines().offset_at(line, column, doc->get_text()));
+	if (!pair.valid) {
+		return false;
+	}
+	_publish_buffer();
+	HtmlNavigation::start_tag_pair_rename(_path(), pair);
 	return true;
 }
 
@@ -264,7 +408,7 @@ bool HtmlCodeNavigation::is_choosing() const {
 // ---- Input ----
 
 bool HtmlCodeNavigation::_handle_key(const Ref<InputEventKey> &p_key) {
-	if (!owner || !owner->is_active()) {
+	if (!_is_ready()) {
 		return false;
 	}
 	EditorSettings *settings = EditorSettings::get_singleton();
@@ -274,13 +418,14 @@ bool HtmlCodeNavigation::_handle_key(const Ref<InputEventKey> &p_key) {
 	const auto is = [&](const char *p_name) {
 		return settings->has_shortcut(p_name) && settings->is_shortcut(p_name, p_key);
 	};
-	if (is("html_ui/go_to_declaration") || is("script_text_editor/goto_symbol")) {
+	// The script editor's own go to and rename keys stay its own in a script.
+	if (is("html_ui/go_to_declaration") || (owner && is("script_text_editor/goto_symbol"))) {
 		return go_to_declaration();
 	}
 	if (is("html_ui/find_usages")) {
 		return find_usages();
 	}
-	if (is("html_ui/rename") || is("script_text_editor/rename_symbol")) {
+	if (is("html_ui/rename") || (owner && is("script_text_editor/rename_symbol"))) {
 		return rename();
 	}
 	return false;
@@ -297,7 +442,7 @@ void HtmlCodeNavigation::_gui_input(const Ref<InputEvent> &p_event) {
 		return;
 	}
 	const Ref<InputEventMouseButton> button = p_event;
-	if (button.is_valid() && button->is_pressed() && button->get_button_index() == MouseButton::LEFT && button->is_command_or_control_pressed() && owner && owner->is_active()) {
+	if (button.is_valid() && button->is_pressed() && button->get_button_index() == MouseButton::LEFT && button->is_command_or_control_pressed() && _is_ready()) {
 		const Point2i at = edit->get_line_column_at_pos(Point2i(button->get_position()), false, false);
 		if (at.x >= 0 && at.y >= 0 && go_to_declaration(at.y, at.x)) {
 			_set_hover(false);
@@ -330,14 +475,14 @@ void HtmlCodeNavigation::_update_hover(const Point2 &p_position) {
 	} else {
 		goes = !lang_find_declarations(**snapshot, target).is_empty();
 	}
-	const Ref<LangDocument> doc = owner->get_document();
+	const Ref<LangDocument> doc = owner ? owner->get_document() : _get_script_document();
 	const LangPosition from = doc->get_lines().position_at(target.symbol.range.begin);
 	const LangPosition to = doc->get_lines().position_at(MAX(target.symbol.range.end - 1, target.symbol.range.begin));
 	if (!goes || from.line != to.line || target.symbol.range.length() == 0) {
 		_set_hover(false);
 		return;
 	}
-	const int line = owner->get_document_line(from.line) >= 0 ? from.line : -1;
+	const int line = (!owner || owner->get_document_line(from.line) >= 0) ? from.line : -1;
 	_set_hover(line >= 0, line, from.column, to.column + 1);
 }
 
@@ -353,7 +498,7 @@ void HtmlCodeNavigation::_set_hover(bool p_active, int p_line, int p_begin, int 
 }
 
 String HtmlCodeNavigation::get_file_path() const {
-	return owner ? owner->get_path() : String();
+	return _path();
 }
 
 String HtmlCodeNavigation::get_hover_text() const {

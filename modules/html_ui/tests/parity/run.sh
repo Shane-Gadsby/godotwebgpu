@@ -11,6 +11,8 @@
 # --text-rendering      paint the text from bitmap or MSDF glyphs (HtmlView.text_rendering); layout, and so the result, must not change
 # Everything else is passed to compare.mjs. Exit status is compare.mjs's: 1 on any failing fixture.
 set -euo pipefail
+# The date fields follow the operating system's locale (Chrome follows its own); the Chrome references are made with --lang=en-US.
+export GODOT_HTML_UI_LOCALE=en_US
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
 binary="$repo/bin/godot.linuxbsd.editor.x86_64"

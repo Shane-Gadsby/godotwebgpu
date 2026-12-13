@@ -32,6 +32,7 @@
 
 #include "display_list.h"
 
+#include "core/io/image.h"
 #include "core/templates/local_vector.h"
 
 namespace HtmlUI {
@@ -72,6 +73,7 @@ public:
 		bool uploaded = false; // the last replay uploaded the data texture
 		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
 		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
+		Vector<int> repainted_ops; // the display list op each `repainted` entry belongs to: its rect is in that op's space (paint_map_to_view() takes it to the view)
 	};
 
 private:
@@ -90,6 +92,10 @@ private:
 		uint64_t key = 0; // what this node itself draws (a run: its ops; a group: the push op)
 		uint64_t content = 0; // key and the keys of everything below (and, for a layer, its params)
 		uint64_t params = 0; // LAYER: the transform and the exact opacity, which a match updates in place instead of recording again
+		uint64_t kids = 0; // VIEWPORT: what is drawn into its viewport (the keys of everything below), apart from the node's own spec
+		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
+		int vp_height = 0;
+		bool vp_static = false; // its viewport renders once per change (UPDATE_ONCE), not every frame
 		uint64_t digest = 0; // only with record_digest: what was recorded
 		uint64_t rows_digest = 0; // only with record_digest: the contents of its rows when it was recorded
 		int row_start = 0;
@@ -99,6 +105,9 @@ private:
 		RID viewport; // VIEWPORT: the offscreen viewport, the canvas it draws and the item (under that canvas) its children attach to
 		RID canvas;
 		RID anchor;
+		bool shared_user = false; // VIEWPORT, a piece of a cut plane that draws another piece's picture (ViewportSpec::share_user): it has no viewport
+		uint64_t share_id = 0; // VIEWPORT, a piece of a cut plane (ViewportSpec::share_id)
+		RID applied_picture; // a shared_user's: the texture its material samples now
 		RID extra_item; // BACKDROP: the item that draws the filtered backdrop (the node's own item copies the back buffer)
 		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
 		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
@@ -114,6 +123,7 @@ private:
 		uint64_t key = 0;
 		uint64_t content = 0;
 		uint64_t params = 0; // LAYER: see Node::params
+		uint64_t kids = 0; // groups: the content of what is inside, alone
 		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
 		bool nearest = false; // RUN: its images sample with nearest filtering
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
@@ -184,7 +194,7 @@ private:
 	void _draw_box(const PaintOp &p_op, bool p_snap = true);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_polygon(const PaintOp &p_op);
-	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0));
+	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0), const Vector2 &p_period = Vector2());
 	int _mask_rows(const MaskSpec &p_mask) const;
 	int _mask_layer_rows(const MaskLayerSpec &p_layer) const;
 	void _write_polygon(float *f, const PolygonSpec &p_poly);
@@ -197,6 +207,11 @@ private:
 	void _draw_image(const PaintOp &p_op);
 	void _draw_stylebox(const PaintOp &p_op);
 	void _apply_material(Node *p_node, const MaterialSpec &p_spec);
+	void _record_shared_plane(Node *p_node, const ViewportSpec &p_spec);
+	void _link_shared(Node *p_node);
+	void _relink_shared();
+	HashMap<uint64_t, Node *> share_owners; // the node with the picture of a cut plane, by ViewportSpec::share_id
+	LocalVector<Node *> share_users; // the nodes that draw one of those pictures
 	void _apply_filter(Node *p_node, const FilterSpec &p_spec);
 	void _set_group_opacity(RID p_item, const PaintOp &p_op);
 	void _record_viewport(Node *p_node, const Spec &p_spec);
@@ -222,7 +237,7 @@ private:
 		bool alpha_only = false; // a text-shadow takes the effects' opacity, not their colour
 		bool all_visible = true; // the whole fragment is shown: its ellipsis and hyphen are too
 	};
-	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr);
+	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr, bool p_union = false, int p_glyph_from = 0, int p_glyph_to = -1);
 
 public:
 	// Brings the canvas items under p_parent (Control::get_canvas_item()) in line with the list: records what changed, keeps
@@ -265,5 +280,8 @@ public:
 private:
 	void free_resources();
 };
+
+// A gradient laid over a box of p_size as a p_px picture (RGBA8, not premultiplied), computed on the CPU; null when it has nothing to draw.
+Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 &p_size, const Vector2i &p_px);
 
 } // namespace HtmlUI

@@ -32,6 +32,8 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/language/lang_catalog.h"
@@ -39,6 +41,8 @@
 #include "modules/html_ui/language/lang_docs.h"
 #include "modules/html_ui/language/lang_document.h"
 #include "modules/html_ui/language/lang_hover.h"
+#include "modules/html_ui/language/lang_media.h"
+#include "modules/html_ui/language/lang_values.h"
 #include "modules/html_ui/language/project_index.h"
 #include "modules/html_ui/style/style_engine.h"
 
@@ -310,7 +314,6 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a selector card: specificity of the whol
 	Ref<ProjectIndex> index;
 	const LangHoverContext context = context_of(files, index);
 	const String css = files["res://a.css"];
-	Vector<String> checks;
 
 	const LangHoverCard card = hover("res://a.css", css, ".card", 1, 0, context);
 	REQUIRE_EQ(card.kind, LANG_HOVER_CLASS);
@@ -523,6 +526,135 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] the markup escapes the brackets of a syn
 	}
 	CHECK_GT(open, 4);
 	CHECK(card.to_plain().contains(card.syntax));
+}
+
+// ---- Task 317: partial notes, media query values, <script> bodies ----
+
+TEST_CASE("[HtmlUI][EditorTools][Hover] a property the engine reads in part says what is missing") {
+	// Each of these is known to be incomplete (the layout, paint or style code says so): its card says "Partly supported" and what.
+	const char *partial[] = { "grid-lanes-direction", "column-rule-break", "-webkit-line-clamp", "-webkit-box-orient", "column-span", "filter", "clip-path", "cursor" };
+	for (const char *name : partial) {
+		const LangDocEntry e = LangDocs::get_property(name);
+		INFO(name);
+		REQUIRE(e.found);
+		CHECK_EQ(e.support, LANG_SUPPORT_PARTIAL);
+		CHECK_GT(e.support_note.length(), 20);
+	}
+	// And the card shows it.
+	const LangHoverCard card = hover("res://t.css", ".a { cursor: url(x.png), pointer }\n", "cursor");
+	REQUIRE_EQ(card.kind, LANG_HOVER_PROPERTY);
+	CHECK(card.has_support);
+	CHECK_EQ(card.support, LANG_SUPPORT_PARTIAL);
+	CHECK(card.to_plain().contains("Partly supported"));
+	CHECK(card.to_plain().contains("url()"));
+	// Every row that is partial has a note, everywhere (property, at-rule, element ...).
+	for (const String &name : LangDocs::get_documented_properties()) {
+		const LangDocEntry e = LangDocs::get_property(name);
+		if (e.support == LANG_SUPPORT_PARTIAL || e.support == LANG_SUPPORT_UNSUPPORTED) {
+			CHECK_MESSAGE(!e.support_note.is_empty(), name);
+		}
+	}
+	for (const String &name : LangDocs::get_documented_at_rules()) {
+		const LangDocEntry e = LangDocs::get_at_rule(name);
+		if (e.support == LANG_SUPPORT_PARTIAL || e.support == LANG_SUPPORT_UNSUPPORTED) {
+			CHECK_MESSAGE(!e.support_note.is_empty(), name);
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Hover] the values of a media query have cards: numbers, keywords of a feature, types and operators") {
+	const String css = "@media screen and (min-width: 600px) and (orientation: landscape), not print { .a { color: red } }\n@media (prefers-color-scheme: dark) and (-godot-input: gamepad) { .b { color: red } }\n@media (prefers-contrast: more) { .c { color: red } }\n";
+	const LangHoverCard number = hover("res://t.css", css, "600px");
+	REQUIRE_EQ(number.kind, LANG_HOVER_UNIT);
+	CHECK_EQ(number.title, String("600px"));
+	const LangHoverCard landscape = hover("res://t.css", css, "landscape");
+	REQUIRE_EQ(landscape.kind, LANG_HOVER_MEDIA_VALUE);
+	CHECK_EQ(landscape.title, String("landscape"));
+	CHECK_EQ(landscape.get_fact("Feature"), String("`orientation`"));
+	CHECK(landscape.description.contains("wider"));
+	const LangHoverCard dark = hover("res://t.css", css, "dark");
+	REQUIRE_EQ(dark.kind, LANG_HOVER_MEDIA_VALUE);
+	CHECK_EQ(dark.get_fact("Feature"), String("`prefers-color-scheme`"));
+	CHECK_EQ(hover("res://t.css", css, "gamepad").kind, LANG_HOVER_MEDIA_VALUE);
+	CHECK_EQ(hover("res://t.css", css, "more").kind, LANG_HOVER_MEDIA_VALUE);
+	// A media type and the operators.
+	const LangHoverCard screen = hover("res://t.css", css, "screen");
+	REQUIRE_EQ(screen.kind, LANG_HOVER_MEDIA_WORD);
+	CHECK_EQ(screen.kind_label, String("Media type"));
+	const LangHoverCard op = hover("res://t.css", css, "and");
+	REQUIRE_EQ(op.kind, LANG_HOVER_MEDIA_WORD);
+	CHECK_EQ(op.kind_label, String("Media query operator"));
+	CHECK_EQ(hover("res://t.css", css, "not").kind, LANG_HOVER_MEDIA_WORD);
+	CHECK(hover("res://t.css", css, "print").description.contains("never"));
+	// A feature without a row of its own in the documentation is still described, by what the engine evaluates.
+	const LangHoverCard contrast = hover("res://t.css", css, "prefers-contrast");
+	REQUIRE_EQ(contrast.kind, LANG_HOVER_MEDIA_FEATURE);
+	CHECK_FALSE(contrast.description.is_empty());
+	CHECK_EQ(hover("res://t.css", css, "-godot-input").kind, LANG_HOVER_MEDIA_FEATURE);
+	CHECK_EQ(hover("res://t.css", css, "-godot-input").support, LANG_SUPPORT_EXTENSION);
+	// A word that is nothing of these has no card, and a declaration's value is not mistaken for a query's.
+	CHECK(hover("res://t.css", ".a { color: red }\n", "red").kind != LANG_HOVER_MEDIA_WORD);
+	// Every value a feature's row lists for the engine's own features has words.
+	for (const String &feature : { String("orientation"), String("prefers-color-scheme"), String("prefers-reduced-motion"), String("hover"), String("pointer") }) {
+		INFO(feature);
+		for (const String &value : String(LangMedia::find_feature(feature)->syntax).split("|", false)) {
+			CHECK_MESSAGE(LangDocs::get_media_value(feature, value.strip_edges()).found, value);
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Hover] text inside a <script> element says it is not run; a comment in it has no card") {
+	const String html = "<div>\n<script>\nfunction go() { return \"x\" + 12; }\n// note\n</script>\n</div>\n";
+	const LangHoverCard keyword = hover("res://p.html", html, "function");
+	REQUIRE_EQ(keyword.kind, LANG_HOVER_SCRIPT_TEXT);
+	CHECK_EQ(keyword.support, LANG_SUPPORT_UNSUPPORTED);
+	CHECK(keyword.description.contains("not run"));
+	CHECK(keyword.to_plain().contains("on:click"));
+	CHECK_EQ(hover("res://p.html", html, "\"x\"").kind, LANG_HOVER_SCRIPT_TEXT);
+	CHECK_EQ(hover("res://p.html", html, "12").kind, LANG_HOVER_SCRIPT_TEXT);
+	CHECK_EQ(hover("res://p.html", html, "// note").kind, LANG_HOVER_NONE);
+	// The caret reads it too (Ctrl+F1).
+	const Ref<LangDocument> doc = LangDocument::analyse("res://p.html", html);
+	CHECK_EQ(LangHover::at_caret(doc, at(html, "return") + 2).kind, LANG_HOVER_SCRIPT_TEXT);
+	// The element itself is the element's card, unchanged.
+	CHECK_EQ(hover("res://p.html", html, "script").kind, LANG_HOVER_ELEMENT);
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Hover] almost every keyword the engine takes for a property has words of its own") {
+	int total = 0;
+	String missing;
+	int missing_count = 0;
+	for (const StringName &n : css_get_supported_properties()) {
+		const String name = n;
+		const LangPropertyValues &values = LangValues::get_property(name);
+		for (const String &keyword : values.keywords) {
+			total++;
+			const LangDocEntry e = LangDocs::get_keyword(name, keyword);
+			if (!e.found) {
+				missing_count++;
+				if (missing_count <= 12) {
+					missing += name + ":" + keyword + " ";
+				}
+			}
+		}
+	}
+	INFO(missing);
+	CHECK_GT(total, 1500);
+	// The rest are keywords whose words would only repeat the property's (a one off): a change that adds keywords adds their rows.
+	CHECK_LT(missing_count, 10);
+	// The wording of a few that vary by property.
+	CHECK(LangDocs::get_keyword("cursor", "ns-resize").description.contains("north and south"));
+	CHECK(LangDocs::get_keyword("mix-blend-mode", "darken").found);
+	CHECK(LangDocs::get_keyword("border-top-style", "groove").found);
+	CHECK(LangDocs::get_keyword("break-before", "always").description.contains("breaks"));
+	CHECK(LangDocs::get_keyword("position-visibility", "always").description.contains("shown"));
+	CHECK(LangDocs::get_keyword("font-size", "xx-large").found);
+	CHECK(LangDocs::get_keyword("text-orientation", "upright").found);
+	CHECK_FALSE(LangDocs::get_keyword("cursor", "darken").found);
+	// A card shows it.
+	const LangHoverCard card = hover("res://t.css", ".a { cursor: ns-resize; mix-blend-mode: darken }\n", "ns-resize");
+	REQUIRE_EQ(card.kind, LANG_HOVER_VALUE);
+	CHECK(card.description.contains("north and south"));
 }
 
 } // namespace TestHtmlUIHover

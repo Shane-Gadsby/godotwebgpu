@@ -637,6 +637,10 @@ void HtmlUIEditorTools::_visual_commit(const PackedStringArray &p_names, const P
 	write_properties(props, vformat(TTR("Move or resize: %s"), p_description), write_target->get_selected() == 1);
 }
 
+bool HtmlUIEditorTools::is_snap_enabled() const {
+	return snap_check && snap_check->is_pressed();
+}
+
 bool HtmlUIEditorTools::is_writing_to_rule() const {
 	return write_target && write_target->get_selected() == 1;
 }
@@ -664,7 +668,7 @@ bool HtmlUIEditorTools::write_properties(const Vector<StyleProperty> &p_properti
 				Dictionary f = matched[j];
 				if (String(f.get("kind", String())) == kind && String(f.get("selector", String())) == String(e.get("selector", String())) && int(f.get("rule_index", -1)) == int(e.get("rule_index", -2)) && String(f.get("sheet_path", String())) == String(e.get("sheet_path", String()))) {
 					for (const StyleProperty &p : p_properties) {
-						if (String(f.get("property", String())) == p.name && !bool(f.get("overridden", false))) {
+						if (String(f.get("property", String())) == p.name && !bool(f.get("overridden", false)) && !bool(f.get("invalid", false))) {
 							score++;
 						}
 					}

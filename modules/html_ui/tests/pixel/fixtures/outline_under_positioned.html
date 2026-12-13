@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>outline_under_positioned</title>
+<style>
+html{overflow:hidden}
+body{margin:0;background:#fff}
+/* An outline is painted with its element: a positioned descendant (z-index auto) lies over it, a box in the normal flow under it (Chrome 159). */
+.w{position:absolute;width:120px;height:60px;background:#eee;outline:8px solid #339}
+.p{position:absolute;width:50px;height:50px;background:#f90;opacity:.8}
+.f{width:50px;height:30px;background:#6c6;margin-top:50px}
+.s{position:absolute;width:120px;height:60px;background:#eee;outline:8px solid #339;z-index:0}
+</style>
+</head>
+<body>
+<div class="w" style="left:30px;top:30px"><div class="p" style="left:35px;top:40px"></div></div>
+<div class="w" style="left:230px;top:30px"><div class="f" style="margin-left:35px"></div></div>
+<div class="s" style="left:30px;top:150px"><div class="p" style="left:35px;top:40px"></div></div>
+<div class="w" style="left:230px;top:150px;overflow:hidden"><div class="p" style="left:35px;top:40px"></div></div>
+</body>
+</html>

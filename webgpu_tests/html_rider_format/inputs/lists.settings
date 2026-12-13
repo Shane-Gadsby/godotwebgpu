@@ -1,0 +1,6 @@
+# Other tag lists: fewer inline elements, other elements that break the line, other keep-white-space and do-not-break lists.
+html.HTML_INLINE_ELEMENTS=span,b,i
+html.HTML_ELEMENTS_TO_INSERT_NEW_LINE_BEFORE=li,section
+html.HTML_ELEMENTS_TO_REMOVE_NEW_LINE_BEFORE=br,hr
+html.HTML_KEEP_WHITESPACES_INSIDE=pre,code
+html.HTML_DONT_ADD_BREAKS_IF_INLINE_CONTENT=h1,h2,li

@@ -72,6 +72,9 @@ enum LangHoverKind : uint8_t {
 	LANG_HOVER_SLOT,
 	LANG_HOVER_FONT_FAMILY,
 	LANG_HOVER_PATH, // a file the text names
+	LANG_HOVER_MEDIA_VALUE, // landscape in @media (orientation: landscape)
+	LANG_HOVER_MEDIA_WORD, // screen, and, not in a media query
+	LANG_HOVER_SCRIPT_TEXT, // anything inside a <script> element
 };
 
 struct LangHoverFact {
@@ -113,7 +116,7 @@ class LangHover {
 public:
 	// The card for the character at p_offset (what the mouse is over): empty when it is over white space or text with nothing to say.
 	static LangHoverCard at_character(const Ref<LangDocument> &p_document, int p_offset, const LangHoverContext &p_context = LangHoverContext());
-	// The card for a caret position (Ctrl+Q): the token the caret is in or touches.
+	// The card for a caret position (Ctrl+F1): the token the caret is in or touches.
 	static LangHoverCard at_caret(const Ref<LangDocument> &p_document, int p_offset, const LangHoverContext &p_context = LangHoverContext());
 
 	// (ids, classes and attributes and pseudo-classes, types and pseudo-elements) of the selector text p_selector; false when it does not parse.

@@ -231,6 +231,8 @@ static const CssDocEntry pseudo_class_docs[] = {
 	{ "-godot-native", "In the user agent style sheet: the browser's native look of a control, dropped by `appearance: none`.", "#godot-extensions" },
 	{ "-godot-native-auto", "In the user agent style sheet: the native look of the classic (`appearance: auto`) control only.", "#godot-extensions" },
 	{ "-godot-native-base", "In the user agent style sheet: the native look of the customisable (`appearance: base-select`) control only.", "#godot-extensions" },
+	{ "-godot-vertical-lr", "In the user agent style sheet: the same as -godot-vertical, for vertical-lr only.", "#godot-extensions" },
+	{ "-godot-vertical", "In the user agent style sheet: a pseudo-element or part whose control runs down the page (a vertical writing mode).", "#godot-extensions" },
 	{ "-godot-themed", "In the user agent style sheet: the part of the native look an author border or background takes away.", "#godot-extensions" },
 	{ "-godot-top-layer", "Matches an element that is in the top layer of the view (a modal dialog, a popover, a full-screen video).", "#godot-extensions" },
 	{ "-godot-selected", "In the built-in date picker: the selected day.", "#godot-extensions" },

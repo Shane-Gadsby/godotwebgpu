@@ -45,7 +45,7 @@ class VBoxContainer;
 // Hover documentation in the code of an .html or .css text (task 280; modules/html_ui/DESIGN.md, "Hover documentation"): the mouse
 // resting on a property, value, unit, function, selector, pseudo-class, at-rule, element or attribute opens a card like Rider's quick
 // documentation (a few words, the syntax, the initial value, inheritance and animation, what this engine supports of it, and a link to
-// the wiki); Ctrl+Q opens the card of the caret and keeps it until the next key or click. The card is LangHover's: this class only
+// the wiki); Ctrl+F1 opens the card of the caret and keeps it until the next key or click. The card is LangHover's: this class only
 // finds what is under the pointer, draws the card in a popup that never takes the keyboard from the text, and tells the colour
 // swatches' own tooltips (task 276) to go first. A child of the HtmlCodeEditor of a CodeEdit; it reads the editor's document.
 class HtmlCodeHover : public Node {

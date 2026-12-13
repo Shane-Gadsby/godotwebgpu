@@ -41,7 +41,8 @@
 // value into text are style/css_counter_style.h.) The scope follows the specification's rules:
 // - counter-reset creates a counter that stays in scope for the element, its descendants, its following siblings and their
 //   descendants; a counter of the same name that a sibling created is replaced, not nested;
-// - counter-increment and counter-set change the innermost counter of that name, creating one first when there is none.
+// - counter-increment and counter-set change the innermost counter of that name, creating one first when there is none;
+// - an element with style containment starts a scope of its own (push_isolated_frame()), as Chrome 159 does.
 
 namespace HtmlUI {
 
@@ -57,10 +58,14 @@ public:
 	void clear() {
 		stack.clear();
 		marks.clear();
+		isolated.clear();
 	}
 	// An element's own scope: counters its children create end with it.
 	void push_frame() { marks.push_back(stack.size()); }
 	void pop_frame();
+	// The scope of an element with style containment (contain: style): its subtree sees none of the counters outside and what it makes
+	// ends with it. pop_frame() restores the counters that were in scope.
+	void push_isolated_frame();
 
 	void reset(const StringName &p_name, int p_value, NodeId p_creator_parent, bool p_reversed = false);
 	void set(const StringName &p_name, int p_value, NodeId p_creator_parent);
@@ -76,6 +81,11 @@ public:
 private:
 	LocalVector<Instance> stack;
 	LocalVector<uint32_t> marks;
+	struct Isolated {
+		uint32_t mark = 0; // the index of the frame's mark
+		LocalVector<Instance> saved;
+	};
+	LocalVector<Isolated> isolated;
 };
 
 } // namespace HtmlUI
