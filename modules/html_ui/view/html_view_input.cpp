@@ -480,7 +480,11 @@ bool HtmlView::_fire_mouse(const String &p_type, NodeId p_target, bool p_bubbles
 		ev->related_target = p_related;
 		ev->related_target_generation = dom.get(p_related).generation;
 	}
-	return dispatch_event(ev, p_target);
+	const bool ok = dispatch_event(ev, p_target);
+	if (p_mouse.is_valid() && media.has_machines()) {
+		media.lottie_pointer(p_type, p_target, p_mouse->get_position()); // a <lottie>'s state machine reads the pointer
+	}
+	return ok;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

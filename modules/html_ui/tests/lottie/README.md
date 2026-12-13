@@ -15,6 +15,7 @@ A build with `lottie=no` skips them all (each case says so).
 
 | file | what | licence |
 |---|---|---|
+| `statemachine.lottie` | a dotLottie with a state machine (`demo`) over a 100x100 animation of three markers and a `button` layer, for the state machine tests | CC0 |
 | `circle.lottie`, `image.lottie` | dotLottie zips made by `gen_samples.py` (version 1: `animations/`; version 2: `a/` and `i/`, with a PNG kept as a file in the zip) | CC0 |
 | `text.json`, `text_bad_glyph.json` | a text layer set in embedded glyph outlines (`chars`), and the same with a fill inside each glyph (ThorVG cast it to a path and crashed: `thirdparty/thorvg/patches/0003`) | CC0 |
 | `circle.json`, `loader.json`, `heart.json`, `tiles.json` | made for this repo by `gen_samples.py` (a moving circle with two markers; a rotating arc with a trim path; a bezier heart; gradient tiles) | CC0 |
@@ -60,3 +61,21 @@ The page of the hand-off video, in a real window (Vulkan, Xvfb); see `look.gd` f
 `run.mjs` exports the project in `web_check/` with this tree's editor and nothreads web template (named in its `export_presets.cfg`;
 nothing is installed), opens it in headed Chrome on the real adapter (`xvfb-run -a`) and checks: the file loaded, the clock moves, the
 `loop` event fires, the dot is in the screenshot, and the console is clean. It prints what a new frame costs in the wasm export.
+
+## State machines (`state_machine_scenarios.json`, `state_machine_reference.json`, `state_machine_reference.mjs`)
+
+`view/dotlottie_state_machine.*` plays dotLottie state machines as dotlottie-rs 0.1.x does (the Rust source is the spec: `src/state_machine/`).
+`state_machine_scenarios.json` lists steps (start, inputs, events, pointer events at a position, waits) over `samples/statemachine.lottie`;
+`state_machine_reference.mjs` plays them in dotlottie-web (npm `@lottiefiles/dotlottie-web`, 0.83.2, the Rust player in WebAssembly) in
+headless Chrome and writes every event and the state after each step to `state_machine_reference.json`. The test case "the events and
+states follow dotlottie-web in Chrome" plays the same steps here (a wait is that many 60 Hz frames) and compares both lists:
+
+```bash
+DOTLOTTIE_WEB=<dist folder of the npm package> node state_machine_reference.mjs [scenario ...]   # remakes the references
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*StateMachine*"
+```
+
+The waits keep 80 ms or more from any moment an event could fall on, so a run in Chrome gives the same list every time (checked three
+times). dotlottie-web delivers the start and stop events through a microtask, which puts them after the others: the comparison leaves them out.
+dotlottie-web also only reads the machine's events at its animation ticks, so events that were still waiting when `stop` was called are lost
+there; no scenario ends on one.

@@ -33,6 +33,7 @@
 #include "../dom/html_dom.h"
 #include "../layout/media_provider.h"
 #include "dotlottie.h"
+#include "dotlottie_state_machine.h"
 #include "lottie_player.h"
 
 #include "core/object/object_id.h"
@@ -53,7 +54,12 @@ class VideoStreamPlayer;
 // - A <lottie> (and an <img> whose src is a .json file) plays a Lottie animation through a LottiePlayer (view/lottie_player.h):
 //   the page paints its texture like an image (intrinsic size from the file, object-fit, borders, radius), the clock runs in tick(),
 //   and a new frame is drawn into the same texture without repainting the page. Attributes: src, autoplay, loop, speed, marker,
-//   segment ("begin end" in frames). Events: load, error, play, pause, ended, loop. An <img> of a .json file plays and loops by itself.
+//   segment ("begin end" in frames), mode (forward, reverse, bounce, reverse-bounce), loop-count; autoplay="false" and loop="false"
+//   switch off what a dotLottie's manifest turned on. Events: load, error, play, pause, ended, loop. An <img> of a .json file plays
+//   and loops by itself.
+// - A <lottie> of a dotLottie file plays one of its state machines (view/dotlottie_state_machine.h) named by the `state-machine`
+//   attribute, or loaded and started by script (HtmlElement.state_machine_*). It reads the pointer events of its element, answers
+//   with the `statemachine*` events (HtmlEvent.message, input_name, old_value, new_value, old_state, new_state) and takes the clock.
 // - An <iframe> is a nested HtmlView, an internal child of the view placed over the iframe's content box.
 //
 // Everything a page names (a src, a poster) goes through the view's ResourceGate before it is loaded.
@@ -113,7 +119,22 @@ class MediaHost : public MediaProvider {
 		String segment_key;
 		DotLottie::Info info; // a dotLottie's manifest: the defaults of autoplay, loop and speed, and its themes
 		String theme_key; // the theme last applied ("" for the file's own values)
+		String path; // the file's resolved path, for another animation of a dotLottie
+		DotLottieStateMachine *machine = nullptr; // the state machine, loaded (running or not)
+		String machine_attr; // the `state-machine` attribute last applied
+		String machine_id; // the id of the machine's definition ("" for one loaded from text)
+		Rect2 draw_rect; // where the page drew the picture, in the page's coordinates (set at paint)
 		bool seen = false;
+		~Lottie() {
+			if (machine) {
+				memdelete(machine);
+			}
+		}
+	};
+	struct PendingMachineEvent {
+		NodeId node = INVALID_NODE;
+		uint32_t generation = 0;
+		DotLottieStateMachine::Event event;
 	};
 	struct PendingEvent {
 		NodeId node = INVALID_NODE;
@@ -124,6 +145,7 @@ class MediaHost : public MediaProvider {
 	HashMap<NodeId, Frame> frames;
 	HashMap<NodeId, Lottie *> lotties;
 	Vector<PendingEvent> pending_events;
+	Vector<PendingMachineEvent> machine_events;
 
 	void _sync_video(NodeId p_node);
 	Ref<VideoStream> _load_video_stream(const String &p_src, bool p_warn);
@@ -131,6 +153,9 @@ class MediaHost : public MediaProvider {
 	void _sync_lottie(NodeId p_node);
 	void _free_lottie(NodeId p_node);
 	void _queue_event(NodeId p_node, const StringName &p_name);
+	void _collect_machine_events(NodeId p_node, Lottie &p_lottie);
+	bool _view_to_picture(NodeId p_node, const Lottie &p_lottie, const Vector2 &p_view_position, Vector2 &r_pixel) const;
+	bool _load_animation(NodeId p_node, Lottie &p_lottie, const String &p_id);
 	void _lottie_event(NodeId p_node, const StringName &p_name);
 	VideoStreamPlayer *_player(NodeId p_node) const;
 	void _request_layout();
@@ -146,7 +171,7 @@ public:
 	bool get_media_size(NodeId p_node, Vector2 &r_size) const override;
 	bool media_shows_poster(NodeId p_node) const override;
 	bool is_lottie(NodeId p_node) const override;
-	Ref<Texture2D> get_lottie_texture(NodeId p_node, const Vector2i &p_px_size) const override;
+	Ref<Texture2D> get_lottie_texture(NodeId p_node, const Vector2i &p_px_size, const Rect2 &p_draw_rect = Rect2()) const override;
 
 	// Called for every <video> and <iframe> element while the view places its slots; begin/end bracket one pass, and what the
 	// pass did not see (a removed element) is freed.
@@ -200,6 +225,23 @@ public:
 	// After the script changed the clock or the segment: draws the frame now and tells a world-space view something changed.
 	void lottie_refresh(NodeId p_node);
 	void lottie_dispatch(NodeId p_node, const StringName &p_event);
+
+	// A <lottie>'s state machine. load takes a machine of the dotLottie file by id, or JSON text; both stop the machine that ran.
+	bool machine_load(NodeId p_node, const String &p_id);
+	bool machine_load_data(NodeId p_node, const String &p_json);
+	DotLottieStateMachine *get_machine(NodeId p_node) const;
+	Vector<String> machine_get_ids(NodeId p_node) const;
+	// Runs a call on the machine and sends the events it made.
+	bool machine_start(NodeId p_node);
+	void machine_stop(NodeId p_node);
+	void flush_machine_events();
+	// The view's pointer reached an element (a DOM event type of the mouse family, at p_position in the view's coordinates).
+	void lottie_pointer(const String &p_type, NodeId p_node, const Vector2 &p_position);
+	void machine_post_pointer(NodeId p_node, DotLottieStateMachine::PointerKind p_kind, const Vector2 &p_view_position);
+	// After the script (or a pointer) changed the machine: its events go out and the picture is drawn.
+	void machine_changed(NodeId p_node);
+	// Whether any <lottie> has a state machine: the pointer hook returns at once when none has.
+	bool has_machines() const;
 
 	// <iframe>
 	HtmlView *get_frame_view(NodeId p_node) const;

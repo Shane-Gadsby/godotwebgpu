@@ -1,0 +1,179 @@
+{
+	"player": "@lottiefiles/dotlottie-web 0.83.2",
+	"chrome": "159.0.8154.58",
+	"scenarios": {
+		"start_and_loop": {
+			"events": [
+				"transition:>start",
+				"exit:",
+				"enter:start",
+				"start",
+				"custom:looped"
+			],
+			"states": [
+				"start=start",
+				"wait=start",
+				"stop=start"
+			]
+		},
+		"input_drives_transition": {
+			"events": [
+				"transition:>start",
+				"exit:",
+				"enter:start",
+				"start",
+				"input:on:false>true",
+				"transition:start>active",
+				"exit:start",
+				"enter:active",
+				"input:mode:idle>active",
+				"input:on:true>false",
+				"transition:active>start",
+				"input:mode:active>idle",
+				"exit:active",
+				"enter:start"
+			],
+			"states": [
+				"start=start",
+				"input:on=active",
+				"wait=start",
+				"stop=start"
+			]
+		},
+		"string_and_numeric_inputs": {
+			"events": [
+				"transition:>start",
+				"exit:",
+				"enter:start",
+				"input:mode:idle>hello",
+				"input:count:0>2",
+				"input:count:2>0"
+			],
+			"states": [
+				"start=start",
+				"input:mode=start",
+				"input:mode=start",
+				"input:count=start",
+				"reset:count=start",
+				"stop=start"
+			]
+		},
+		"event_tween_and_global": {
+			"events": [
+				"transition:>start",
+				"exit:",
+				"enter:start",
+				"start",
+				"fired:go",
+				"transition:start>tweened",
+				"exit:start",
+				"custom:looped",
+				"enter:tweened",
+				"input:mode:idle>back",
+				"transition:tweened>start",
+				"exit:tweened",
+				"enter:start",
+				"fired:go",
+				"transition:start>tweened",
+				"exit:start",
+				"custom:looped",
+				"enter:tweened",
+				"transition:tweened>start",
+				"exit:tweened",
+				"enter:start",
+				"fired:reset",
+				"custom:looped"
+			],
+			"states": [
+				"start=start",
+				"fire:go=start",
+				"wait=tweened",
+				"input:mode=start",
+				"wait=start",
+				"fire:go=start",
+				"wait=start",
+				"fire:reset=start",
+				"wait=start",
+				"stop=start"
+			]
+		},
+		"pointer_layer_interactions": {
+			"events": [
+				"transition:>start",
+				"exit:",
+				"enter:start",
+				"start",
+				"input:mode:idle>hover",
+				"input:count:0>1",
+				"input:on:false>true",
+				"transition:start>active",
+				"exit:start",
+				"enter:active",
+				"input:mode:hover>active",
+				"input:on:true>false",
+				"transition:active>start",
+				"input:mode:active>idle",
+				"exit:active",
+				"enter:start"
+			],
+			"states": [
+				"start=start",
+				"pointer=start",
+				"pointer=start",
+				"pointer=start",
+				"pointer=start",
+				"pointer=active",
+				"wait=start",
+				"pointer=start",
+				"pointer=start",
+				"pointer=start",
+				"wait=start",
+				"stop=start"
+			]
+		},
+		"count_reaches_final": {
+			"events": [
+				"transition:>start",
+				"exit:",
+				"enter:start",
+				"start",
+				"input:count:0>1",
+				"input:count:1>2",
+				"input:count:2>3",
+				"transition:start>counted",
+				"exit:start",
+				"enter:counted",
+				"stop"
+			],
+			"states": [
+				"start=start",
+				"pointer=start",
+				"pointer=start",
+				"pointer=counted",
+				"wait=counted"
+			]
+		},
+		"override_state": {
+			"events": [
+				"transition:>start",
+				"exit:",
+				"enter:start",
+				"start",
+				"transition:start>tweened",
+				"exit:start",
+				"enter:tweened",
+				"input:mode:idle>back",
+				"transition:tweened>start",
+				"exit:tweened",
+				"enter:start"
+			],
+			"states": [
+				"start=start",
+				"override=tweened",
+				"input:mode=start",
+				"wait=start",
+				"stop=start"
+			]
+		}
+	}
+}

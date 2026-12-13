@@ -450,3 +450,130 @@ write_zip(
         ("s/idle.json", json.dumps({"initial": "a", "states": [{"name": "a", "type": "PlaybackState"}]})),
     ],
 )
+
+# ---- A dotLottie with a state machine (tests/lottie/state_machine_reference.mjs plays it in dotlottie-web, test_html_ui_lottie_state_machine.h
+# plays the same scenarios here). 100x100, 60 fps, 60 frames: markers a, b and c are thirds of a second; "button" is a 40x40 square at
+# (10,10) to (50,50) the pointer interactions test, "dot" slides along the bottom.
+def rect(w, h, p=(0, 0)):
+    return {"ty": "rc", "d": 1, "s": static([w, h]), "p": static(list(p)), "r": static(0), "nm": "Rect"}
+
+
+sm_animation = comp(
+    "sm",
+    100,
+    100,
+    60,
+    60,
+    [
+        # blue while a plays, turning orange through b and green through c, so a look shows which state is playing
+        layer(
+            1,
+            "button",
+            [group([rect(40, 40, (30, 30)), fill(kf([(0, [0, 0.4, 1, 1]), (20, [0, 0.4, 1, 1]), (40, [1, 0.5, 0, 1]), (60, [0, 0.8, 0.3, 1])])), transform()])],
+        ),
+        layer(
+            2,
+            "dot",
+            [group([ellipse(16, 16), fill((1, 0.3, 0)), transform()])],
+            p=kf_pos([(0, [20, 80, 0]), (60, [80, 80, 0])]),
+        ),
+    ],
+    markers=[("a", 0, 20), ("b", 20, 20), ("c", 40, 20)],
+)
+
+
+def playback(name, transitions, segment="", **fields):
+    state = {"type": "PlaybackState", "name": name, "animation": "", "transitions": transitions}
+    if segment:
+        state["segment"] = segment
+    state.update(fields)
+    return state
+
+
+def go(to, *guards, **extra):
+    t = {"type": "Transition", "toState": to}
+    if guards:
+        t["guards"] = list(guards)
+    t.update(extra)
+    return t
+
+
+def tweened(to, duration, easing, *guards):
+    t = {"type": "Tweened", "toState": to, "duration": duration, "easing": easing}
+    if guards:
+        t["guards"] = list(guards)
+    return t
+
+
+def guard_bool(name, value):
+    return {"type": "Boolean", "inputName": name, "conditionType": "Equal", "compareTo": value}
+
+
+def guard_num(name, condition, value):
+    return {"type": "Numeric", "inputName": name, "conditionType": condition, "compareTo": value}
+
+
+def guard_str(name, value):
+    return {"type": "String", "inputName": name, "conditionType": "Equal", "compareTo": value}
+
+
+def guard_event(name):
+    return {"type": "Event", "inputName": name}
+
+
+sm_demo = {
+    "initial": "start",
+    "inputs": [
+        {"type": "Numeric", "name": "count", "value": 0},
+        {"type": "Boolean", "name": "on", "value": False},
+        {"type": "String", "name": "mode", "value": "idle"},
+        {"type": "Event", "name": "go"},
+        {"type": "Event", "name": "reset"},
+    ],
+    "states": [
+        playback(
+            "start",
+            [
+                go("active", guard_bool("on", True)),
+                go("counted", guard_num("count", "GreaterThanOrEqual", 3)),
+                tweened("tweened", 0.2, [0.4, 0, 0.2, 1], guard_event("go")),
+            ],
+            segment="a",
+            loop=True,
+            autoplay=True,
+        ),
+        playback(
+            "active",
+            [go("start", guard_bool("on", False))],
+            segment="b",
+            loop=False,
+            autoplay=True,
+            speed=2,
+            entryActions=[{"type": "SetString", "inputName": "mode", "value": "active"}],
+            exitActions=[{"type": "SetString", "inputName": "mode", "value": "idle"}],
+        ),
+        playback("counted", [], segment="c", loop=False, autoplay=True, speed=4, final=True),
+        playback("tweened", [go("start", guard_str("mode", "back"))], segment="c", loop=True, autoplay=True),
+        {"type": "GlobalState", "name": "global", "transitions": [go("start", guard_event("reset"))]},
+    ],
+    "interactions": [
+        {"type": "Click", "layerName": "button", "actions": [{"type": "Toggle", "inputName": "on"}]},
+        {"type": "PointerDown", "layerName": "button", "actions": [{"type": "Increment", "inputName": "count", "value": 1}]},
+        {"type": "PointerEnter", "layerName": "button", "actions": [{"type": "SetString", "inputName": "mode", "value": "hover"}]},
+        {"type": "PointerExit", "layerName": "button", "actions": [{"type": "SetString", "inputName": "mode", "value": "idle"}]},
+        {"type": "OnComplete", "stateName": "active", "actions": [{"type": "SetBoolean", "inputName": "on", "value": False}]},
+        {"type": "OnLoopComplete", "stateName": "start", "actions": [{"type": "FireCustomEvent", "value": "looped"}]},
+    ],
+}
+
+write_zip(
+    "statemachine.lottie",
+    [
+        (
+            "manifest.json",
+            json.dumps({"version": "2", "animations": [{"id": "sm", "autoplay": False, "loop": False}], "stateMachines": [{"id": "demo"}]}),
+        ),
+        ("a/sm.json", json.dumps(sm_animation, separators=(",", ":"))),
+        ("s/demo.json", json.dumps(sm_demo, indent=1)),
+    ],
+)

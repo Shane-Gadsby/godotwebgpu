@@ -57,6 +57,9 @@ private:
 	struct Impl;
 	Impl *impl = nullptr;
 
+	Error _prepare(const Vector2i &p_size);
+	void _draw(const Vector2i &p_size, Ref<Image> &r_image);
+
 public:
 	LottieRenderer();
 	~LottieRenderer();
@@ -79,6 +82,14 @@ public:
 	// Draws the animation at p_frame, scaled (not letterboxed: pass the composition's ratio) to p_size px, into r_image
 	// (FORMAT_RGBA8, straight alpha, created or resized when it is null or another size). The frame is clamped to the animation.
 	Error render(float p_frame, const Vector2i &p_size, Ref<Image> &r_image);
+	// The same, for a picture between two frames: p_progress 0 is p_from, 1 is p_to (ThorVG blends the two frames' values, as
+	// dotLottie's tweened transitions do). A progress outside 0 to 1 overshoots.
+	Error render_tween(float p_from, float p_to, float p_progress, const Vector2i &p_size, Ref<Image> &r_image);
+
+	// The corners of the oriented bounding box of the layer named p_name, as drawn by the last render() (px of that image), in the
+	// order top left, top right, bottom right, bottom left of the layer's own box. False when no layer has the name (a layer that is
+	// not on screen at that frame has none either) or nothing was drawn yet. p_points holds four.
+	bool get_layer_obb(const String &p_name, Vector2 *r_points) const;
 
 	// Replaces the values of the file's slots (named properties a theme may override) with p_slots_json, the Lottie slot
 	// format: {"slot_id": {"p": {"a": 0, "k": [1, 0, 0]}}, ...}. An empty string puts the file's own values back. False when

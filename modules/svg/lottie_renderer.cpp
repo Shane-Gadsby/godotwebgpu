@@ -146,12 +146,9 @@ bool LottieRenderer::find_marker(const String &p_name, Marker &r_marker) const {
 	return false;
 }
 
-Error LottieRenderer::render(float p_frame, const Vector2i &p_size, Ref<Image> &r_image) {
+Error LottieRenderer::_prepare(const Vector2i &p_size) {
 	ERR_FAIL_NULL_V(impl->animation, ERR_UNCONFIGURED);
 	ERR_FAIL_COND_V(p_size.x <= 0 || p_size.y <= 0 || p_size.x > 16384 || p_size.y > 16384, ERR_PARAMETER_RANGE_ERROR);
-	// A frame past the last one shows the last: frame() refuses a number the animation does not have.
-	p_frame = CLAMP(p_frame, 0.0f, MAX(0.0f, impl->frame_count - 1.0f));
-
 	if (!impl->canvas || impl->target_size != p_size) {
 		// A new size re-targets the canvas the picture is already on: ThorVG refuses a picture that was drawn by another renderer.
 		const bool first = impl->canvas == nullptr;
@@ -177,8 +174,10 @@ Error LottieRenderer::render(float p_frame, const Vector2i &p_size, Ref<Image> &
 		}
 		impl->target_size = p_size;
 	}
+	return OK;
+}
 
-	impl->animation->frame(p_frame); // InsufficientCondition when it is the frame already set: the canvas still redraws
+void LottieRenderer::_draw(const Vector2i &p_size, Ref<Image> &r_image) {
 	impl->canvas->update();
 	impl->canvas->draw(true);
 	impl->canvas->sync();
@@ -187,7 +186,53 @@ Error LottieRenderer::render(float p_frame, const Vector2i &p_size, Ref<Image> &
 		r_image.instantiate();
 	}
 	r_image->set_data(p_size.x, p_size.y, false, Image::FORMAT_RGBA8, impl->buffer);
+}
+
+Error LottieRenderer::render(float p_frame, const Vector2i &p_size, Ref<Image> &r_image) {
+	const Error err = _prepare(p_size);
+	if (err != OK) {
+		return err;
+	}
+	// A frame past the last one shows the last: frame() refuses a number the animation does not have.
+	p_frame = CLAMP(p_frame, 0.0f, MAX(0.0f, impl->frame_count - 1.0f));
+	impl->animation->frame(p_frame); // InsufficientCondition when it is the frame already set: the canvas still redraws
+	_draw(p_size, r_image);
 	return OK;
+}
+
+Error LottieRenderer::render_tween(float p_from, float p_to, float p_progress, const Vector2i &p_size, Ref<Image> &r_image) {
+	const Error err = _prepare(p_size);
+	if (err != OK) {
+		return err;
+	}
+	const float last = MAX(0.0f, impl->frame_count - 1.0f);
+	p_from = CLAMP(p_from, 0.0f, last);
+	p_to = CLAMP(p_to, 0.0f, last);
+	if (impl->animation->tween(p_from, p_to, p_progress) != tvg::Result::Success) {
+		impl->animation->frame(p_from);
+	}
+	_draw(p_size, r_image);
+	return OK;
+}
+
+bool LottieRenderer::get_layer_obb(const String &p_name, Vector2 *r_points) const {
+	if (!impl->animation || !impl->canvas || p_name.is_empty()) {
+		return false;
+	}
+	// A layer's scene carries the id ThorVG makes of the layer's name (djb2), which Accessor::id() computes the same way.
+	const CharString name = p_name.utf8();
+	const tvg::Paint *layer = impl->animation->picture()->paint(tvg::Accessor::id(name.get_data()));
+	if (!layer) {
+		return false;
+	}
+	tvg::Point pts[4];
+	if (const_cast<tvg::Paint *>(layer)->bounds(pts) != tvg::Result::Success) {
+		return false;
+	}
+	for (int i = 0; i < 4; i++) {
+		r_points[i] = Vector2(pts[i].x, pts[i].y);
+	}
+	return true;
 }
 
 bool LottieRenderer::set_slots(const String &p_slots_json) {
