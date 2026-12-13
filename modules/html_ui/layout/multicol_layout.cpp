@@ -2100,6 +2100,27 @@ struct MulticolState {
 		edge_starts = saved_edges;
 	}
 
+	// The margins under the last children of the part of p_id above a spanner, through the ones that are split too.
+	float split_trailing_margin(BoxId p_id) {
+		float sum = 0.0f;
+		for (int depth = 0; depth < 64; depth++) {
+			const Box &bx = ctx.b(p_id);
+			if (bx.has_inline_children) {
+				break;
+			}
+			const BoxId c = last_in_flow(p_id);
+			if (c == INVALID_BOX) {
+				break;
+			}
+			sum += MAX(0.0f, ctx.b(c).margin.bottom);
+			if (!(ctx.b(c).mc_cut & 2)) {
+				break;
+			}
+			p_id = c;
+		}
+		return sum;
+	}
+
 	void place_inner(BoxId p_id) {
 		const ItemPlace *self_item = band_item;
 		Rect2 uni;
@@ -2147,6 +2168,11 @@ struct MulticolState {
 			const float t = k == k0 ? top + d.y : column_top(k) + anc_top;
 			const float col_bottom = column_bottom(k);
 			float bot = k == k1 ? top + h + d.y : MAX(col_bottom - anc_bottom, t);
+			if (k == k1 && (bx.mc_cut & 2)) {
+				// The part of a box above a `column-span: all` carries on below it: its last piece takes in the margins under its last
+				// descendants (they are not collapsed out of a box that goes on), as far as the column goes.
+				bot = MAX(t, MIN(bot + split_trailing_margin(p_id), MAX(col_bottom - anc_bottom, t)));
+			}
 			if (k == k1 && bot > col_bottom + MC_EPS && bot - col_bottom <= trail_slack + MC_EPS && t < col_bottom) {
 				bot = col_bottom;
 			}

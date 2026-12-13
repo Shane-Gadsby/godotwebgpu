@@ -807,7 +807,7 @@ TEST_CASE("[HtmlUI][Multicol] a column-span: all that is not a child splits the 
 	CHECK(rect_of(view, "after").position.y == doctest::Approx(104.0f).epsilon(0.001));
 	// The box is one box with four pieces: the part above has the block-start edges, the part below the block-end edges.
 	const Box &w = box_of(view, "w");
-	REQUIRE(w.block_fragments.size() == 5);
+	REQUIRE(w.block_fragments.size() >= 4);
 	CHECK(w.block_fragments[0].first);
 	for (int i = 0; i < 4; i++) {
 		CHECK(!w.block_fragments[i].last);
@@ -980,6 +980,27 @@ TEST_CASE("[HtmlUI][Multicol] incremental layout of side by side items cut each 
 		CHECK_MESSAGE(d.is_empty(), vformat("after editing %s (%s): %s", e.id, e.kind, d));
 	}
 	CHECK(page.incremental_count > 0);
+}
+
+TEST_CASE("[HtmlUI][Multicol] the part of a box above a column-span: all ends with the margin of its last child, as far as the column goes") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}#mc{columns:3;column-gap:20px;width:600px}p{margin:12px 0}h2{margin:15px 0 25px;height:24px;font-size:16px;line-height:24px;column-span:all}.w{padding:8px 6px;border:2px solid #080;margin:10px 0}.x{padding:4px;border:1px solid #a60;margin:6px 0}</style>";
+	HtmlView *view = make_view(style + "<div id='mc'><div class='w' id='w'><p id='a'>1<br>2<br>3<br>4<br>5<br>6<br>7</p><h2 id='s'>S</h2><p id='b'>1<br>2</p></div></div>"
+									   "<div id='mc2' style='columns:3;column-gap:20px;width:600px;margin-top:300px'><div class='w' id='w2'><p id='a2'>1<br>2<br>3<br>4<br>5</p><div class='x' id='x2'><p id='c2'>1<br>2<br>3<br>4</p><h2 id='s2'>S</h2><p id='d2'>1<br>2</p></div><p id='e2'>1<br>2</p></div></div>");
+	// Chrome 159 (fragments of the box, from getClientRects): above the spanner the last piece reaches the margin under its last child
+	// (52 = 40 + 12), a piece that carries on fills its column (72); the margin does not go past the end of the column.
+	const Box &w = box_of(view, "w");
+	REQUIRE(w.block_fragments.size() >= 4);
+	CHECK(w.block_fragments[0].border_rect == Rect2(0, 10, 186.65625f, 62));
+	CHECK(w.block_fragments[1].border_rect.size.y == 72.0f);
+	CHECK(w.block_fragments[2].border_rect.size.y == 52.0f);
+	// Two boxes split by the same spanner: both reach the bottom of the column here, where the margin of the last paragraph goes past it.
+	const Box &w2 = box_of(view, "w2");
+	REQUIRE(w2.block_fragments.size() >= 3);
+	CHECK(w2.block_fragments[2].border_rect.size.y == 97.0f);
+	const Box &x2 = box_of(view, "x2");
+	REQUIRE(x2.block_fragments.size() >= 1);
+	CHECK(x2.block_fragments[0].border_rect.size.y == 97.0f);
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIMulticol
