@@ -3,9 +3,14 @@
 // test_html_ui_lottie_state_machine.h plays the same steps through view/dotlottie_state_machine.* and compares the logs.
 //
 //   DOTLOTTIE_WEB=<the dist folder of the @lottiefiles/dotlottie-web npm package> node state_machine_reference.mjs
+//   SET=state_machine_extras ... node state_machine_reference.mjs    # the other scenario set (backgroundColor, SetTheme, OpenUrl)
 //
 // (npm pack @lottiefiles/dotlottie-web, then dist/ is package/dist; the references were made with 0.83.2). Playwright is found like
 // reference.mjs finds it (PLAYWRIGHT_DIR=<node_modules>). Headless Chrome is right: a 2D canvas, no GPU (pb proc browser-headless).
+//
+// SET names the scenario set: <SET>_scenarios.json in, <SET>_reference.json out (default state_machine). A scenario file may carry a
+// `config` (the openUrlPolicy) for stateMachineSetConfig(); window.open is replaced by a recorder (event `open:<url>|<target>`); the
+// step `probe` waits for a frame and reads canvas pixels (`points`), recorded with the active theme under `probes`.
 //
 // An event is written as a short string: start, stop, transition:<from>><to>, enter:<state>, exit:<state>, input:<name>:<old>><new>,
 // fired:<name>, custom:<message>, error:<message>. Each step also records the state the machine is in after it.
@@ -47,7 +52,8 @@ const dist = process.env.DOTLOTTIE_WEB;
 if (!dist || !fs.existsSync(path.join(dist, "index.js"))) {
 	throw new Error("Set DOTLOTTIE_WEB to the dist folder of @lottiefiles/dotlottie-web (npm pack it and unpack).");
 }
-const spec = JSON.parse(fs.readFileSync(path.join(HERE, "state_machine_scenarios.json"), "utf8"));
+const SET = process.env.SET || "state_machine";
+const spec = JSON.parse(fs.readFileSync(path.join(HERE, `${SET}_scenarios.json`), "utf8"));
 const only = process.argv.slice(2);
 
 // A page that serves the player and the sample (the module and its wasm are fetched, so a file:// page would not do).
@@ -95,11 +101,16 @@ for (const sc of spec.scenarios) {
 	page.on("pageerror", (e) => console.log("  page error:", e.message));
 	await page.goto(origin + "/");
 	const result = await page.evaluate(
-		async ({origin, steps, machine}) => {
+		async ({origin, steps, machine, config}) => {
 			const mod = await import(origin + "/dist/index.js");
 			mod.DotLottie.setWasmUrl(origin + "/dist/dotlottie-player.wasm");
 			const log = [];
 			const states = [];
+			const probes = [];
+			window.open = (u, t) => {
+				log.push(`open:${u}|${t}`);
+				return null;
+			};
 			const canvas = document.getElementById("c");
 			const player = new mod.DotLottie({canvas, src: origin + "/sample.lottie", autoplay: false, loop: false});
 			await new Promise((r, j) => {
@@ -119,6 +130,9 @@ for (const sc of spec.scenarios) {
 			on("stateMachineInputFired", (e) => `fired:${e.inputName}`);
 			on("stateMachineCustomEvent", (e) => `custom:${e.eventName}`);
 			on("stateMachineError", (e) => `error:${e.error}`);
+			if (config) {
+				player.stateMachineSetConfig({openUrlPolicy: {whitelist: config.whitelist, requireUserInteraction: config.requireUserInteraction}});
+			}
 			if (!player.stateMachineLoad(machine)) {
 				throw new Error("state machine did not load");
 			}
@@ -157,13 +171,23 @@ for (const sc of spec.scenarios) {
 					case "wait":
 						await sleep(s.ms);
 						break;
+					case "probe": {
+						await sleep(120); // a frame or several: the state machine's loop draws what changed
+						const ctx = canvas.getContext("2d");
+						probes.push({
+							step: states.length,
+							theme: player.activeThemeId ?? "",
+							px: s.points.map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data)),
+						});
+						break;
+					}
 				}
 				states.push(s.op + (s.name ? ":" + s.name : "") + "=" + player.stateMachineGetCurrentState());
 			}
 			player.destroy();
-			return {events: log, states};
+			return {events: log, states, ...(probes.length ? {probes} : {})};
 		},
-		{origin, steps: sc.steps, machine: spec.machine},
+		{origin, steps: sc.steps, machine: spec.machine, config: spec.config ?? null},
 	);
 	out.scenarios[sc.name] = result;
 	console.log(`  ${sc.name}: ${result.events.length} events`);
@@ -171,7 +195,7 @@ for (const sc of spec.scenarios) {
 }
 await browser.close();
 server.close();
-const file = path.join(HERE, "state_machine_reference.json");
+const file = path.join(HERE, `${SET}_reference.json`);
 if (only.length && fs.existsSync(file)) {
 	const old = JSON.parse(fs.readFileSync(file, "utf8"));
 	out.scenarios = {...old.scenarios, ...out.scenarios};

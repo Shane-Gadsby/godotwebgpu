@@ -733,6 +733,13 @@ private:
 	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
 	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
 	Rect2 _visual_rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	// The four corners (top left, top right, bottom right, bottom left) of the element's border box where they end up with every transform
+	// and the scrolling above it applied (the quad _visual_rect_of() takes the bounds of). False when it has no box.
+	bool _visual_quad_of(HtmlUI::NodeId p_node, bool p_apply_scroll, Vector2 *r_corners) const;
+	// The point of the element's border box (layout coordinates, scrolling not applied) that p_view_point (the view's own coordinates) is
+	// over, undoing the transforms (rotation, scale, skew, perspective) of the element and everything above it. False when it has no
+	// box or its transformed box has no area.
+	bool _view_point_to_box(HtmlUI::NodeId p_node, const Vector2 &p_view_point, Vector2 &r_local) const;
 	void _sync_form_state(HtmlUI::NodeId p_node);
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;

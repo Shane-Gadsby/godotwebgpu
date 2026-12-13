@@ -226,7 +226,7 @@
 			<param index="0" name="whitelist" type="PackedStringArray" />
 			<param index="1" name="require_user_interaction" type="bool" default="true" />
 			<description>
-				Which URLs an [code]OpenUrl[/code] action may report (see [signal internal_message]): [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] the action only reports after a [code]"down"[/code] or [code]"click"[/code] pointer event. The texture never opens a URL itself.
+				Which URLs an [code]OpenUrl[/code] action may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] the action only opens after a [code]"down"[/code] or [code]"click"[/code] pointer event. An allowed address is opened with [method OS.shell_open], and no signal is emitted; only [code]http[/code], [code]https[/code] and [code]mailto[/code] addresses are opened, and any other is reported by [signal internal_message]. The action's target is not used.
 			</description>
 		</method>
 		<method name="start_state_machine">
@@ -268,7 +268,7 @@
 			How fast the clock runs; negative plays backwards.
 		</member>
 		<member name="theme" type="String" setter="set_theme" getter="get_theme" default="&quot;&quot;">
-			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colours when it names none; [code]"none"[/code] is the file's own colours whatever the manifest says. An unknown id also shows the file's own colours, with a warning. A theme replaces the Color, Scalar and Vector slots of the animation it names.
+			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colours when it names none; [code]"none"[/code] is the file's own colours whatever the manifest says. An unknown id also shows the file's own colours, with a warning. A theme replaces the slots of the animation it names (Color, Scalar, Vector, Position, Gradient, BezierPath, Text and Image rules). A state machine's [code]SetTheme[/code] action lays its theme over the values the last one left, as dotLottie's [code]setTheme()[/code] does, and changes this member to its id; a state's [code]backgroundColor[/code] draws a colour behind the picture while the state is current.
 		</member>
 		<member name="state_machine" type="String" setter="set_state_machine" getter="get_state_machine" default="&quot;&quot;">
 			The id of a state machine of the dotLottie file to load and start (see [method get_state_machine_ids]), so a scene can name it in the inspector. Empty stops the machine. A machine is dotLottie's way of describing an interactive animation: states that play segments, transitions between them that wait for inputs, and interactions that read the pointer on named layers. See [method post_pointer_event] and the [code]state_*[/code] signals.
@@ -306,7 +306,7 @@
 		<signal name="internal_message">
 			<param index="0" name="message" type="String" />
 			<description>
-				Emitted when an [code]OpenUrl[/code] action runs and the policy ([method set_state_machine_open_url_policy]) allows it: [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]. What to do with it is the game's.
+				Emitted when an [code]OpenUrl[/code] action runs, the policy ([method set_state_machine_open_url_policy]) allows it, and the address is not one the texture opens itself (not [code]http[/code], [code]https[/code] or [code]mailto[/code]): [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]. What to do with it is the game's.
 			</description>
 		</signal>
 		<signal name="looped">

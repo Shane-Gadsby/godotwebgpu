@@ -46,24 +46,26 @@
 // A dotLottie state machine (the JSON of `s/<id>.json`, which the dotLottie tools export and dotlottie-rs plays) running over a
 // LottiePlayer. It follows dotlottie-rs 0.1.x (src/state_machine/) and the dotLottie state machine specification:
 //
-// - States: PlaybackState (animation, loop, loopCount, autoplay, mode, speed, segment (a marker name), final, entry and exit actions)
-//   and one GlobalState, whose transitions are looked at before the current state's own. Entering a PlaybackState sets the player to
-//   its values (a background colour is ignored: style the page instead); `final` stops the machine.
+// - States: PlaybackState (animation, loop, loopCount, autoplay, mode, speed, segment (a marker name), backgroundColor, final, entry
+//   and exit actions) and one GlobalState, whose transitions are looked at before the current state's own. Entering a PlaybackState
+//   sets the player to its values (a state without a backgroundColor, 0xRRGGBBAA, clears the player's); `final` stops the machine.
 // - Transitions: "Transition" (at once) and "Tweened" (the picture blends from the frame shown to the new state's first frame over
 //   a duration in seconds with a cubic-bezier easing, then the state is entered). Guards (all must hold): Numeric, String, Boolean
 //   and Event, compared with Equal, NotEqual, GreaterThan(OrEqual), LessThan(OrEqual) to a value or "$input" (and "@elapsedTime",
 //   the seconds since start, a Numeric guard may use). Event-guarded transitions are tried first, then input-guarded, then the one
 //   without guards.
 // - Inputs: Numeric, String, Boolean (kept until reset) and Event (fired once). Actions (entry and exit actions and interactions):
-//   Increment, Decrement, Multiply, Floor, Clamp, SetNumeric, SetRandom, SetBoolean, Toggle, SetString, Fire, Reset, SetTheme (ignored
-//   here), SetFrame, SetProgress (0 to 100), FireCustomEvent and OpenUrl (reported as an internal message when the policy lets it).
+//   Increment, Decrement, Multiply, Floor, Clamp, SetNumeric, SetRandom, SetBoolean, Toggle, SetString, Fire, Reset, SetTheme (through
+//   the host's theme setter), SetFrame, SetProgress (0 to 100), FireCustomEvent and OpenUrl (an internal message "OpenUrl: <url>" when the
+//   policy lets it; hosts open it with open_url_message(), as dotlottie-web opens it in the browser).
 // - Interactions: Click, PointerDown, PointerUp, PointerEnter, PointerExit (with a layerName, or none for any position), PointerMove,
 //   OnComplete and OnLoopComplete (of a state). A layer is hit when the point is inside its oriented bounding box as ThorVG drew it,
 //   the test dotlottie-rs makes; positions are pixels of the picture's texture.
 // - Everything the machine does is reported as Event records (take_events()): what dotlottie-web's `stateMachine*` events carry.
 //
-// Differences from dotlottie-rs: SetRandom draws from Godot's PCG, not oorandom (a seed gives other numbers); a state's background colour
-// and SetTheme are not applied; animation switching needs the host's loader (set_animation_loader()). Machines with the structural
+// Differences from dotlottie-rs: SetRandom draws from Godot's PCG, not oorandom (a seed gives other numbers: the sequence a seed makes is
+// the one thing a page cannot reproduce from dotlottie-web); SetTheme needs the host's setter (set_theme_setter()); animation switching
+// needs the host's loader (set_animation_loader()). Machines with the structural
 // errors dotlottie-rs refuses (duplicate state names, several global states or guardless transitions in a state, a guard against an
 // input that does not exist) are refused here too.
 
@@ -106,6 +108,8 @@ public:
 	};
 	// Loads another animation of the file into the player (a state names it); true when it is there now.
 	typedef std::function<bool(const String &)> AnimationLoader;
+	// Puts a theme of the file on the picture ("" for the file's own values); false when the file has no such theme (the action fails).
+	typedef std::function<bool(const String &)> ThemeSetter;
 
 private:
 	struct Num {
@@ -181,6 +185,8 @@ private:
 		LottiePlayer::Mode mode = LottiePlayer::MODE_FORWARD;
 		bool has_speed = false;
 		float speed = 1.0f;
+		bool has_background = false;
+		uint32_t background = 0; // 0xRRGGBBAA
 		String segment; // a marker's name
 		Vector<Action> entry_actions;
 		Vector<Action> exit_actions;
@@ -220,6 +226,7 @@ private:
 
 	LottiePlayer *player = nullptr;
 	AnimationLoader animation_loader;
+	ThemeSetter theme_setter;
 	String animation_id;
 	Status status = STATUS_STOPPED;
 	int current_state = -1; // index in states, -1 for none
@@ -304,6 +311,14 @@ public:
 		animation_loader = p_loader;
 		animation_id = p_current_animation;
 	}
+	void set_theme_setter(const ThemeSetter &p_setter) { theme_setter = p_setter; }
+	// What a host does with an INTERNAL event: when it is "OpenUrl: <url>" (with " | Target: <target>" after it), opens the URL
+	// through OS::shell_open and returns true (the event is then not reported, as dotlottie-web opens the page and reports nothing). A
+	// URL that is not http, https or mailto is left alone and false is returned (the page may handle the message itself). The policy
+	// of set_open_url_policy() has already said yes by the time the machine reports one.
+	static bool open_url_message(const String &p_message);
+	// A test's replacement for the OS: called instead of OS::shell_open when set (null restores it).
+	static void set_url_opener(Error (*p_opener)(const String &));
 	// The URLs OpenUrl may report ("*" any; a glob such as "*.example.com/*"), and whether it needs a pointer press first. Nothing
 	// is allowed until a list is given, as in dotlottie-web.
 	void set_open_url_policy(const Vector<String> &p_whitelist, bool p_require_user_interaction);

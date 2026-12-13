@@ -48,6 +48,7 @@ class LottieTexture : public Texture2D {
 	HtmlUI::DotLottie::Info info;
 	String file;
 	String theme;
+	String applied_slots; // the slot values the player was last given
 	Vector2i render_size;
 	bool autoplay = true;
 	bool use_manifest_playback = true;

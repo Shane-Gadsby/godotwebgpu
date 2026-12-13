@@ -1,0 +1,331 @@
+{
+	"player": "@lottiefiles/dotlottie-web 0.83.2",
+	"chrome": "159.0.8154.58",
+	"scenarios": {
+		"background_and_theme": {
+			"events": [
+				"transition:>plain",
+				"exit:",
+				"enter:plain",
+				"start",
+				"fired:to_bg",
+				"transition:plain>bg",
+				"exit:plain",
+				"enter:bg",
+				"fired:back",
+				"transition:bg>plain",
+				"exit:bg",
+				"enter:plain",
+				"fired:to_theme",
+				"transition:plain>themed",
+				"exit:plain",
+				"enter:themed",
+				"fired:back",
+				"transition:themed>plain",
+				"exit:themed",
+				"enter:plain",
+				"fired:to_dynamic",
+				"transition:plain>dynamic",
+				"exit:plain",
+				"enter:dynamic",
+				"fired:back",
+				"transition:dynamic>plain",
+				"exit:dynamic",
+				"enter:plain",
+				"input:theme:blue>red",
+				"fired:to_dynamic",
+				"transition:plain>dynamic",
+				"exit:plain",
+				"enter:dynamic",
+				"fired:back",
+				"transition:dynamic>plain",
+				"exit:dynamic",
+				"enter:plain",
+				"fired:to_missing",
+				"transition:plain>missing",
+				"exit:plain",
+				"enter:missing"
+			],
+			"states": [
+				"start=plain",
+				"probe=plain",
+				"fire:to_bg=bg",
+				"probe=bg",
+				"fire:back=plain",
+				"probe=plain",
+				"fire:to_theme=themed",
+				"probe=themed",
+				"fire:back=plain",
+				"probe=plain",
+				"fire:to_dynamic=dynamic",
+				"probe=dynamic",
+				"fire:back=plain",
+				"input:theme=plain",
+				"fire:to_dynamic=dynamic",
+				"probe=dynamic",
+				"fire:back=plain",
+				"fire:to_missing=missing",
+				"probe=missing",
+				"stop=missing"
+			],
+			"probes": [
+				{
+					"step": 1,
+					"theme": "",
+					"px": [
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							128,
+							128,
+							128,
+							255
+						],
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						]
+					]
+				},
+				{
+					"step": 3,
+					"theme": "",
+					"px": [
+						[
+							255,
+							204,
+							0,
+							255
+						],
+						[
+							128,
+							128,
+							128,
+							255
+						],
+						[
+							255,
+							204,
+							0,
+							255
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						]
+					]
+				},
+				{
+					"step": 5,
+					"theme": "",
+					"px": [
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							128,
+							128,
+							128,
+							255
+						],
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						]
+					]
+				},
+				{
+					"step": 7,
+					"theme": "red",
+					"px": [
+						[
+							52,
+							102,
+							203,
+							128
+						],
+						[
+							255,
+							0,
+							0,
+							255
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						],
+						[
+							52,
+							102,
+							203,
+							128
+						]
+					]
+				},
+				{
+					"step": 9,
+					"theme": "red",
+					"px": [
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							255,
+							0,
+							0,
+							255
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						],
+						[
+							0,
+							0,
+							0,
+							0
+						]
+					]
+				},
+				{
+					"step": 11,
+					"theme": "blue",
+					"px": [
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							0,
+							0,
+							255,
+							255
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						],
+						[
+							0,
+							0,
+							0,
+							0
+						]
+					]
+				},
+				{
+					"step": 15,
+					"theme": "red",
+					"px": [
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							255,
+							0,
+							0,
+							255
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						],
+						[
+							0,
+							0,
+							0,
+							0
+						]
+					]
+				},
+				{
+					"step": 18,
+					"theme": "red",
+					"px": [
+						[
+							0,
+							0,
+							0,
+							0
+						],
+						[
+							255,
+							0,
+							0,
+							255
+						],
+						[
+							0,
+							255,
+							0,
+							255
+						],
+						[
+							0,
+							0,
+							0,
+							0
+						]
+					]
+				}
+			]
+		},
+		"open_url": {
+			"events": [
+				"transition:>plain",
+				"exit:",
+				"enter:plain",
+				"open:https://example.com/a|_self",
+				"open:https://example.com/linked|_blank"
+			],
+			"states": [
+				"start=plain",
+				"pointer=plain",
+				"pointer=plain",
+				"pointer=plain",
+				"stop=plain"
+			]
+		}
+	}
+}

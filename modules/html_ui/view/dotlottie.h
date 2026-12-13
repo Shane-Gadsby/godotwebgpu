@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  dotlottie.h                                                         */
+/*  dotlottie.h                                                           */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -58,6 +58,7 @@ public:
 		bool bounce = false; // playMode "bounce" or "reverse-bounce": forward and back again (a reversed one has a negative speed)
 		String initial_theme; // the id the manifest names for the animation (initialTheme, or defaultTheme in version 1), when that theme exists
 		Vector<String> theme_ids; // the themes that apply to the animation, in the manifest's order
+		HashMap<String, Vector<uint8_t>> fonts; // the font files of a version 2 container (f/), by their path in it and by file name; the bytes are shared
 		HashMap<String, String> themes; // theme id -> Lottie slot JSON ("" for a theme that holds no rule this file can use)
 		int state_machine_count = 0; // state machine files in the zip (s/ or states/)
 		Vector<String> state_machine_ids; // their ids (the file names), the manifest's order first
@@ -73,10 +74,13 @@ public:
 	// dotLottie, or no such animation; ERR_UNAVAILABLE: built without the zip module.
 	static Error read(const String &p_path, Vector<uint8_t> &r_json, Info *r_info = nullptr, const String &p_animation_id = String());
 	// A theme file's rules as Lottie slot JSON, {"slot_id": {"p": ...}, ...}: Color (its three channels), Scalar, Vector, Position,
-	// Gradient (stops of offset and colour), Text (a document) and Image (a data URI: ThorVG reads no picture by path or URL) rules, each
+	// Gradient (stops of offset and colour), BezierPath ({vertices, inTangents, outTangents, closed}), Text (a document) and Image (a data URI: ThorVG reads no picture by path or URL) rules, each
 	// with a value or keyframes ({frame, value, inTangent, outTangent, valueInTangent, valueOutTangent, hold}); p_animation_id filters
-	// rules that name animations. BezierPath rules and Image rules of a file or URL are left out. "" when no rule is usable.
+	// rules that name animations. Image rules of a file or URL are left out. "" when no rule is usable.
 	static String theme_to_slots(const Variant &p_theme, const String &p_animation_id);
+	// Slot JSON p_over laid over p_base: a slot of both takes p_over's, the others stay. What dotLottie's setTheme() does to the values
+	// the previous theme left (only resetTheme() puts the file's own back), and so what a state machine's SetTheme does.
+	static String merge_slots(const String &p_base, const String &p_over);
 };
 
 } // namespace HtmlUI

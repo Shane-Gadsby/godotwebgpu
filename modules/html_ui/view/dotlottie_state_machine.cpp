@@ -31,6 +31,7 @@
 #include "dotlottie_state_machine.h"
 
 #include "core/io/json.h"
+#include "core/os/os.h"
 
 namespace HtmlUI {
 
@@ -337,6 +338,14 @@ bool DotLottieStateMachine::_parse_state(const Variant &p_value, State &r_state)
 		}
 		r_state.has_speed = true;
 		r_state.speed = (float)(double)v;
+	}
+	optional_field(d, "backgroundColor", present, v);
+	if (present) {
+		if (!is_number(v) || (double)v < 0.0 || (double)v > 4294967295.0 || Math::floor((double)v) != (double)v) {
+			return false;
+		}
+		r_state.has_background = true;
+		r_state.background = (uint32_t)(double)v;
 	}
 	optional_field(d, "segment", present, v);
 	if (present) {
@@ -1071,6 +1080,7 @@ void DotLottieStateMachine::_enter(int p_index) {
 	if (!player) {
 		return;
 	}
+	player->set_background(state.has_background ? Color((state.background >> 24) / 255.0f, ((state.background >> 16) & 0xFF) / 255.0f, ((state.background >> 8) & 0xFF) / 255.0f, (state.background & 0xFF) / 255.0f) : Color(0, 0, 0, 0));
 	player->set_loop(state.has_loop ? state.loop : false);
 	player->set_loop_count(state.has_loop_count ? state.loop_count : 0);
 	const float speed = state.has_speed ? state.speed : 1.0f;
@@ -1206,6 +1216,34 @@ bool DotLottieStateMachine::_url_allowed(const String &p_url) const {
 	return false;
 }
 
+static Error (*url_opener)(const String &) = nullptr;
+
+void DotLottieStateMachine::set_url_opener(Error (*p_opener)(const String &)) {
+	url_opener = p_opener;
+}
+
+bool DotLottieStateMachine::open_url_message(const String &p_message) {
+	if (!p_message.begins_with("OpenUrl: ")) {
+		return false;
+	}
+	String url = p_message.substr(9);
+	const int target = url.find(" | Target: ");
+	if (target >= 0) {
+		url = url.substr(0, target);
+	}
+	url = url.strip_edges();
+	const String lower = url.to_lower();
+	if (!(lower.begins_with("http://") || lower.begins_with("https://") || lower.begins_with("mailto:"))) {
+		return false;
+	}
+	if (url_opener) {
+		url_opener(url);
+	} else if (OS::get_singleton()) {
+		OS::get_singleton()->shell_open(url);
+	}
+	return true;
+}
+
 void DotLottieStateMachine::set_open_url_policy(const Vector<String> &p_whitelist, bool p_require_user_interaction) {
 	open_url_whitelist = p_whitelist;
 	open_url_requires_user = p_require_user_interaction;
@@ -1326,8 +1364,18 @@ void DotLottieStateMachine::_execute(const Action &p_action, bool p_run_pipeline
 		case Action::RESET:
 			_reset_input(a.input, p_run_pipeline, p_called_from_action);
 			break;
-		case Action::SET_THEME:
-			break; // themes are the host's: the element's theme attribute
+		case Action::SET_THEME: {
+			String theme = a.text;
+			if (theme.begins_with("$")) {
+				String other;
+				if (get_string_input(theme.substr(1), other)) {
+					theme = other;
+				}
+			}
+			if (theme_setter) {
+				theme_setter(theme);
+			}
+		} break;
 		case Action::OPEN_URL: {
 			String url = a.url;
 			if (url.begins_with("$")) {

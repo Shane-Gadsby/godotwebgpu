@@ -224,6 +224,189 @@ TEST_CASE("[HtmlUI][Lottie][StateMachine] the events and states follow dotlottie
 	}
 }
 
+// ---- A state's backgroundColor, SetTheme and OpenUrl, against dotlottie-web (state_machine_extras_*) ----
+
+// What the test's URL opener was asked to open (in place of the OS), in order.
+static Vector<String> opened_urls;
+static Error record_opened_url(const String &p_url) {
+	opened_urls.push_back(p_url);
+	return OK;
+}
+
+// A rig on statemachine_extras.lottie: a theme setter like the hosts', and a collect() that opens what OpenUrl allowed.
+struct ExtrasRig : Rig {
+	String theme;
+	String applied;
+	bool load_extras() {
+		Vector<uint8_t> json;
+		if (DotLottie::read(String(SAMPLES) + "statemachine_extras.lottie", json, &info) != OK || player.load(json.ptr(), json.size()) != OK) {
+			return false;
+		}
+		player.get_texture(Vector2i(100, 100));
+		String message;
+		if (machine.parse(info.state_machines["extras"], message) != OK) {
+			return false;
+		}
+		machine.set_player(&player);
+		machine.set_theme_setter([this](const String &p_theme) {
+			const String *slots = p_theme.is_empty() ? nullptr : info.themes.getptr(p_theme);
+			if (!p_theme.is_empty() && !slots) {
+				return false;
+			}
+			// dotLottie's setTheme() lays the theme over what the last one left
+			applied = slots ? DotLottie::merge_slots(applied, *slots) : String();
+			player.set_slots(applied);
+			theme = p_theme;
+			return true;
+		});
+		machine.set_open_url_policy(Vector<String>({ "example.com/*" }), true);
+		DotLottieStateMachine::set_url_opener(record_opened_url);
+		opened_urls.clear();
+		return true;
+	}
+	void collect_with_urls() {
+		for (const DotLottieStateMachine::Event &e : machine.take_events()) {
+			if (e.type == DotLottieStateMachine::Event::INTERNAL) {
+				const int before = opened_urls.size();
+				DotLottieStateMachine::open_url_message(e.name);
+				if (opened_urls.size() > before) {
+					log.push_back("open:" + opened_urls[opened_urls.size() - 1]);
+				}
+				continue;
+			}
+			// the others, as Rig::collect() writes them
+			switch (e.type) {
+				case DotLottieStateMachine::Event::TRANSITION:
+					log.push_back("transition:" + e.from + ">" + e.to);
+					break;
+				case DotLottieStateMachine::Event::STATE_ENTERED:
+					log.push_back("enter:" + e.name);
+					break;
+				case DotLottieStateMachine::Event::STATE_EXIT:
+					log.push_back("exit:" + e.name);
+					break;
+				case DotLottieStateMachine::Event::INPUT_CHANGED:
+					log.push_back("input:" + e.name + ":" + fmt(e.old_value) + ">" + fmt(e.new_value));
+					break;
+				case DotLottieStateMachine::Event::INPUT_FIRED:
+					log.push_back("fired:" + e.name);
+					break;
+				default:
+					break;
+			}
+		}
+	}
+};
+
+TEST_CASE("[HtmlUI][Lottie][StateMachine] a state's backgroundColor, SetTheme and OpenUrl act as in dotlottie-web in Chrome") {
+	SKIP_WITHOUT_MACHINES();
+	Ref<JSON> scenarios_json, reference_json;
+	scenarios_json.instantiate();
+	reference_json.instantiate();
+	REQUIRE(scenarios_json->parse(FileAccess::get_file_as_string(String(TESTS) + "state_machine_extras_scenarios.json")) == OK);
+	REQUIRE(reference_json->parse(FileAccess::get_file_as_string(String(TESTS) + "state_machine_extras_reference.json")) == OK);
+	const Array scenarios = Dictionary(scenarios_json->get_data())["scenarios"];
+	const Dictionary reference = Dictionary(reference_json->get_data())["scenarios"];
+	REQUIRE(scenarios.size() == 2);
+	for (const Variant &sv : scenarios) {
+		const Dictionary scenario = sv;
+		const String name = scenario["name"];
+		CAPTURE(name);
+		REQUIRE(reference.has(name));
+		ExtrasRig rig;
+		REQUIRE(rig.load_extras());
+		const Dictionary ref = reference[name];
+		const Array ref_probes = ref.has("probes") ? Array(ref["probes"]) : Array();
+		int probe_index = 0;
+		Vector<String> states;
+		for (const Variant &stv : Array(scenario["steps"])) {
+			const Dictionary step = stv;
+			const String op = step["op"];
+			if (op == "start") {
+				rig.machine.start();
+			} else if (op == "stop") {
+				rig.machine.stop();
+			} else if (op == "input") {
+				const Variant v = step["value"];
+				if (v.get_type() == Variant::STRING) {
+					rig.machine.set_string_input(step["name"], v);
+				}
+			} else if (op == "fire") {
+				rig.machine.fire(step["name"]);
+			} else if (op == "pointer") {
+				rig.machine.post_pointer(pointer_kind(step["kind"]), Vector2((float)(double)step["x"], (float)(double)step["y"]));
+			} else if (op == "probe") {
+				rig.player.render_current();
+				REQUIRE(probe_index < ref_probes.size());
+				const Dictionary want = ref_probes[probe_index++];
+				CHECK(rig.theme == String(want["theme"]));
+				const Array points = step["points"];
+				const Array want_px = want["px"];
+				Ref<Image> image = rig.player.get_image();
+				REQUIRE(image.is_valid());
+				for (int i = 0; i < points.size(); i++) {
+					const Array pt = points[i];
+					const Array rgba = want_px[i];
+					const Color c = image->get_pixel((int)(double)pt[0], (int)(double)pt[1]);
+					const int got[4] = { int(Math::round(c.r * 255.0f)), int(Math::round(c.g * 255.0f)), int(Math::round(c.b * 255.0f)), int(Math::round(c.a * 255.0f)) };
+					for (int ch = 0; ch < 4; ch++) {
+						INFO("probe ", probe_index - 1, " point ", i, " channel ", ch);
+						CHECK(Math::abs(got[ch] - (int)(double)rgba[ch]) <= 3);
+					}
+				}
+			}
+			rig.collect_with_urls();
+			states.push_back(op + (step.has("name") ? ":" + String(step["name"]) : String()) + "=" + rig.machine.get_current_state());
+		}
+		Vector<String> expected;
+		for (const Variant &e : Array(ref["events"])) {
+			String text = e;
+			if (text != "start" && text != "stop") {
+				if (text.begins_with("open:") && text.contains("|")) {
+					text = text.substr(0, text.rfind("|")); // window.open takes a target; the OS has none
+				}
+				expected.push_back(text);
+			}
+		}
+		CHECK(rig.log == expected);
+		Vector<String> expected_states;
+		for (const Variant &st : Array(ref["states"])) {
+			expected_states.push_back(st);
+		}
+		CHECK(states == expected_states);
+	}
+	DotLottieStateMachine::set_url_opener(nullptr);
+}
+
+TEST_CASE("[HtmlUI][Lottie][StateMachine] only a web or mail address is opened, and the policy still decides") {
+	opened_urls.clear();
+	DotLottieStateMachine::set_url_opener(record_opened_url);
+	CHECK(DotLottieStateMachine::open_url_message("OpenUrl: https://example.com/a | Target: _self"));
+	CHECK(DotLottieStateMachine::open_url_message("OpenUrl: HTTP://example.com/b"));
+	CHECK(DotLottieStateMachine::open_url_message("OpenUrl: mailto:me@example.com"));
+	CHECK_FALSE(DotLottieStateMachine::open_url_message("OpenUrl: file:///etc/passwd"));
+	CHECK_FALSE(DotLottieStateMachine::open_url_message("OpenUrl: javascript:alert(1)"));
+	CHECK_FALSE(DotLottieStateMachine::open_url_message("OpenUrl: ssh://host"));
+	CHECK_FALSE(DotLottieStateMachine::open_url_message("a custom message"));
+	CHECK(opened_urls == Vector<String>({ "https://example.com/a", "HTTP://example.com/b", "mailto:me@example.com" }));
+	DotLottieStateMachine::set_url_opener(nullptr);
+	// The machine itself reports nothing for a URL the policy refuses, so nothing reaches open_url_message() at all.
+	DotLottieStateMachine m;
+	String message;
+	REQUIRE(m.parse("{\"initial\":\"a\",\"states\":[{\"type\":\"PlaybackState\",\"name\":\"a\",\"transitions\":[],\"entryActions\":[{\"type\":\"OpenUrl\",\"url\":\"https://example.com/x\",\"target\":\"\"}]}]}", message) == OK);
+	LottiePlayer player;
+	Vector<uint8_t> json;
+	DotLottie::Info info;
+	if (LottiePlayer::is_supported() && DotLottie::is_supported() && DotLottie::read(String(SAMPLES) + "statemachine.lottie", json, &info) == OK && player.load(json.ptr(), json.size()) == OK) {
+		m.set_player(&player);
+		m.set_open_url_policy(Vector<String>(), false);
+		m.start();
+		for (const DotLottieStateMachine::Event &e : m.take_events()) {
+			CHECK(e.type != DotLottieStateMachine::Event::INTERNAL);
+		}
+	}
+}
+
 // ---- Definitions: what is refused and what is dropped ----
 
 static String parse_error(const String &p_json) {
@@ -856,6 +1039,44 @@ TEST_CASE("[HtmlUI][Lottie][StateMachine] <lottie state-machine> plays a machine
 	view->process_frame_for_test(0.1);
 	CHECK(a->get_state_machine_status() == "stopped");
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Lottie][StateMachine] a pointer over a <lottie> with a CSS transform is mapped back to the picture") {
+	SKIP_WITHOUT_MACHINES();
+	const String src = String(SAMPLES) + "statemachine.lottie";
+	// The button layer is (10,10) to (50,50) of the 100 px picture, which sits at x 20, y 30 before the transform is applied.
+	struct Case {
+		const char *style;
+		Vector2 inside; // over the button as drawn
+		Vector2 outside; // where the button would be with no transform, and is not
+	};
+	const Case cases[] = {
+		{ "transform:scale(2);transform-origin:0 0", Vector2(110, 120), Vector2(35, 45) },
+		// rotate(90deg) about the centre (70,80) takes the button's centre (picture 30,30: 50,60 on the page) to (90,60)
+		{ "transform:rotate(90deg)", Vector2(90, 60), Vector2(50, 60) },
+		{ "transform:translate(100px,50px)", Vector2(150, 110), Vector2(50, 60) },
+	};
+	for (const Case &c : cases) {
+		CAPTURE(c.style);
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->set_raster_scale(1.0f);
+		view->load_html_string("<body style='margin:0'><div style='height:30px'></div><lottie id=a src='" + src + "' state-machine=demo style='display:block;margin-left:20px;" + String(c.style) + "'></lottie></body>");
+		view->set_manual_clock(true);
+		view->update_now();
+		view->process_frame_for_test(0.0);
+		view->update_now();
+		Ref<HtmlElement> a = view->get_element_by_id("a");
+		REQUIRE(a.is_valid());
+		CHECK(a->get_state_machine_status() == "running");
+		view->gui_input(motion(c.outside));
+		CHECK(String(a->state_machine_get_input("mode")) != "hover");
+		view->gui_input(motion(c.inside));
+		CHECK(String(a->state_machine_get_input("mode")) == "hover");
+		view->gui_input(motion(Vector2(390, 290)));
+		CHECK(String(a->state_machine_get_input("mode")) == "idle");
+		memdelete(view);
+	}
 }
 
 TEST_CASE("[HtmlUI][Lottie][StateMachine] autoplay=\"false\" and loop=\"false\" switch off what a manifest turned on, and mode and loop-count steer the clock") {

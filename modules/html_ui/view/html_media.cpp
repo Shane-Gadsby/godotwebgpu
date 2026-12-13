@@ -763,6 +763,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 						err = ERR_INVALID_DATA;
 					} else {
 						Vector<uint8_t> bytes = file->get_buffer(size);
+						const HashMap<String, Vector<uint8_t>> *fonts = nullptr;
 						if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
 							Vector<uint8_t> json;
 							const Error zip_err = DotLottie::read(path, json, &l.info);
@@ -770,9 +771,10 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 								view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
 							}
 							bytes = json; // empty when it could not be read: ThorVG then refuses it
+							fonts = &l.info.fonts;
 						}
 						const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
-						err = l.player.load(bytes.ptr(), bytes.size(), max_dim);
+						err = l.player.load(bytes.ptr(), bytes.size(), max_dim, fonts);
 						if (err == ERR_UNAVAILABLE) {
 							view->gate.warn_once("lottie_unavailable", "HtmlView: this build has no Lottie support (built with lottie=no), <lottie> stays empty.");
 						} else if (err == ERR_PARSE_ERROR) {
@@ -827,20 +829,22 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		l.player.set_loop_count(count_attr && count_attr->strip_edges().is_valid_int() ? count_attr->strip_edges().to_int() : l.info.loop_count);
 	}
 	// The theme of a dotLottie: the attribute's id, else the manifest's initial one, else the file's own values ("none" asks for those).
+	// A state machine's SetTheme stands until the attribute (or the manifest) names another one.
 	const String *theme_attr = dom.get_attribute(p_node, StringName("theme"));
 	String theme = theme_attr ? theme_attr->strip_edges() : String();
 	if (theme.is_empty()) {
 		theme = l.info.initial_theme;
 	}
+	if (theme != l.theme_attr_seen) {
+		l.theme_attr_seen = theme;
+		l.machine_theme_set = false;
+	}
+	if (l.machine_theme_set) {
+		theme = l.machine_theme;
+	}
 	if (!l.attrs_applied || theme != l.theme_key) {
 		l.theme_key = theme;
-		const String *slots = (theme.is_empty() || theme == "none") ? nullptr : l.info.themes.getptr(theme);
-		if (!theme.is_empty() && theme != "none" && !slots) {
-			view->gate.warn_once("lottie_theme:" + theme, vformat("HtmlView: the Lottie animation has no theme '%s'.", theme));
-		}
-		if ((slots || l.attrs_applied) && !l.player.set_slots(slots ? *slots : String()) && slots && !slots->is_empty()) {
-			view->gate.warn_once("lottie_slots:" + theme, vformat("HtmlView: theme '%s' names no slot this Lottie animation has.", theme));
-		}
+		_apply_lottie_theme(l, theme, true, false);
 	}
 	const String *marker_attr = dom.get_attribute(p_node, StringName("marker"));
 	const String *segment_attr = dom.get_attribute(p_node, StringName("segment"));
@@ -919,6 +923,22 @@ Vector<String> MediaHost::machine_get_ids(NodeId p_node) const {
 }
 
 // Another animation of the dotLottie file, for a state that names one: the player takes it, the page lays out again for its size.
+bool MediaHost::_apply_lottie_theme(Lottie &p_lottie, const String &p_theme, bool p_warn, bool p_reset, bool p_over) {
+	const String &theme = p_theme;
+	const String *slots = (theme.is_empty() || theme == "none") ? nullptr : p_lottie.info.themes.getptr(theme);
+	if (!theme.is_empty() && theme != "none" && !slots && p_warn) {
+		view->gate.warn_once("lottie_theme:" + theme, vformat("HtmlView: the Lottie animation has no theme '%s'.", theme));
+	}
+	if (slots || p_lottie.attrs_applied || p_reset) {
+		const String json = (slots && p_over) ? DotLottie::merge_slots(p_lottie.slots_json, *slots) : (slots ? *slots : String());
+		if (!p_lottie.player.set_slots(json) && slots && !slots->is_empty() && p_warn) {
+			view->gate.warn_once("lottie_slots:" + theme, vformat("HtmlView: theme '%s' names no slot this Lottie animation has.", theme));
+		}
+		p_lottie.slots_json = json;
+	}
+	return theme.is_empty() || theme == "none" || slots;
+}
+
 bool MediaHost::_load_animation(NodeId p_node, Lottie &p_lottie, const String &p_id) {
 	if (p_lottie.path.is_empty() || !DotLottie::is_supported()) {
 		return false;
@@ -929,7 +949,7 @@ bool MediaHost::_load_animation(NodeId p_node, Lottie &p_lottie, const String &p
 		return false;
 	}
 	const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
-	if (p_lottie.player.load(json.ptr(), json.size(), max_dim) != OK) {
+	if (p_lottie.player.load(json.ptr(), json.size(), max_dim, &info.fonts) != OK) {
 		return false;
 	}
 	p_lottie.attrs_applied = false; // the theme goes on the new picture too
@@ -953,6 +973,30 @@ static bool install_machine(DotLottieStateMachine *&r_machine, const String &p_j
 	return true;
 }
 
+void MediaHost::_wire_machine(NodeId p_node, Lottie &p_lottie) {
+	p_lottie.machine->set_player(&p_lottie.player);
+	p_lottie.machine->set_animation_loader([this, p_node](const String &p_animation) {
+		Lottie **again = lotties.getptr(p_node);
+		return again && _load_animation(p_node, **again, p_animation);
+	},
+			p_lottie.info.animation_id);
+	// SetTheme: the file's theme by id ("" or "none": its own values). It stands until the `theme` attribute names another.
+	p_lottie.machine->set_theme_setter([this, p_node](const String &p_theme) {
+		Lottie **again = lotties.getptr(p_node);
+		if (!again) {
+			return false;
+		}
+		Lottie &l = **again;
+		if (!_apply_lottie_theme(l, p_theme, true, true, true)) {
+			return false;
+		}
+		l.machine_theme_set = true;
+		l.machine_theme = p_theme;
+		l.theme_key = p_theme;
+		return true;
+	});
+}
+
 bool MediaHost::machine_load(NodeId p_node, const String &p_id) {
 	Lottie **l = lotties.getptr(p_node);
 	if (!l || !(*l)->player.is_loaded()) {
@@ -969,12 +1013,7 @@ bool MediaHost::machine_load(NodeId p_node, const String &p_id) {
 		return false;
 	}
 	lottie.machine_id = p_id;
-	lottie.machine->set_player(&lottie.player);
-	lottie.machine->set_animation_loader([this, p_node](const String &p_animation) {
-		Lottie **again = lotties.getptr(p_node);
-		return again && _load_animation(p_node, **again, p_animation);
-	},
-			lottie.info.animation_id);
+	_wire_machine(p_node, lottie);
 	return true;
 }
 
@@ -990,12 +1029,7 @@ bool MediaHost::machine_load_data(NodeId p_node, const String &p_json) {
 		return false;
 	}
 	lottie.machine_id = String();
-	lottie.machine->set_player(&lottie.player);
-	lottie.machine->set_animation_loader([this, p_node](const String &p_animation) {
-		Lottie **again = lotties.getptr(p_node);
-		return again && _load_animation(p_node, **again, p_animation);
-	},
-			lottie.info.animation_id);
+	_wire_machine(p_node, lottie);
 	return true;
 }
 
@@ -1055,6 +1089,9 @@ void MediaHost::flush_machine_events() {
 				continue;
 			}
 			const DotLottieStateMachine::Event &e = pe.event;
+			if (e.type == DotLottieStateMachine::Event::INTERNAL && DotLottieStateMachine::open_url_message(e.name)) {
+				continue; // an allowed OpenUrl: opened, and not reported (dotlottie-web in a browser does the same)
+			}
 			const char *name = "statemachinestart";
 			switch (e.type) {
 				case DotLottieStateMachine::Event::STARTED:
@@ -1122,15 +1159,18 @@ void MediaHost::flush_machine_events() {
 	machine_events.clear();
 }
 
-// The pointer, as the picture's own pixels: the page position it is over (undoing the scrolling that moved the box), taken from where the
-// page drew the picture. CSS transforms on the element or above it are not undone.
+// The pointer, as the picture's own pixels: the point of the element's box it is over (undoing the scrolling that moved the box and the
+// CSS transforms of the element and of everything above it), taken from where the page drew the picture inside the box.
 bool MediaHost::_view_to_picture(NodeId p_node, const Lottie &p_lottie, const Vector2 &p_view_position, Vector2 &r_pixel) const {
 	const BoxId *box = view->layout_tree.node_to_box.getptr(p_node);
 	const Vector2i size = p_lottie.player.get_texture_size();
 	if (!box || p_lottie.draw_rect.size.x <= 0.0f || p_lottie.draw_rect.size.y <= 0.0f || size.x <= 0 || size.y <= 0) {
 		return false;
 	}
-	const Vector2 page = p_view_position + view->_scroll_of_ancestors(*box);
+	Vector2 page;
+	if (!view->_view_point_to_box(p_node, p_view_position, page)) {
+		page = p_view_position + view->_scroll_of_ancestors(*box);
+	}
 	r_pixel = (page - p_lottie.draw_rect.position) / p_lottie.draw_rect.size * Vector2(size);
 	return true;
 }

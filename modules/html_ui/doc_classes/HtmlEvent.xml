@@ -160,7 +160,7 @@
 			For the [code]statemachineinput[/code] and [code]statemachinefired[/code] events of a [code]&lt;lottie&gt;[/code] playing a dotLottie state machine: the input that changed or was fired.
 		</member>
 		<member name="message" type="String" setter="" getter="get_message">
-			For the [code]statemachinecustom[/code] (a [code]FireCustomEvent[/code] action), [code]statemachineerror[/code] and [code]statemachineinternal[/code] events of a [code]&lt;lottie&gt;[/code]: the text. An [code]OpenUrl[/code] action the machine's policy allows reports [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]; the page decides what to do with it.
+			For the [code]statemachinecustom[/code] (a [code]FireCustomEvent[/code] action), [code]statemachineerror[/code] and [code]statemachineinternal[/code] events of a [code]&lt;lottie&gt;[/code]: the text. An [code]OpenUrl[/code] action the machine's policy allows is opened ([method HtmlElement.state_machine_set_open_url_policy]); one whose address is not [code]http[/code], [code]https[/code] or [code]mailto[/code] is reported as [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code], and the page decides what to do with it.
 		</member>
 		<member name="new_state" type="String" setter="" getter="get_new_state">
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become). For the [code]statemachinetransition[/code] and [code]statemachinestateenter[/code] events of a [code]&lt;lottie&gt;[/code]: the state entered.

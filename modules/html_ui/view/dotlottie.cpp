@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  dotlottie.cpp                                                       */
+/*  dotlottie.cpp                                                         */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -166,6 +166,66 @@ static Variant convert_gradient(const Variant &p_value) {
 	return colours;
 }
 
+// A bezier path value ({vertices, inTangents, outTangents, closed}, the tangents relative to their vertex and zero when left out) as the
+// {i, o, v, c} object Lottie's path property holds. Empty when the vertices are not a list of points or a tangent list is not as long.
+static Dictionary convert_path_object(const Variant &p_value) {
+	Dictionary out;
+	if (!is_dict(p_value)) {
+		return out;
+	}
+	const Dictionary v = p_value;
+	const auto points = [](const Variant &p_points, Array &r_out) {
+		if (p_points.get_type() != Variant::ARRAY) {
+			return false;
+		}
+		for (const Variant &pt : Array(p_points)) {
+			const Array xy = number_array(pt, 2);
+			if (xy.size() != 2) {
+				return false;
+			}
+			r_out.push_back(xy);
+		}
+		return true;
+	};
+	Array vertices, in_tangents, out_tangents;
+	if (!points(v.get("vertices", Variant()), vertices) || vertices.is_empty()) {
+		return out;
+	}
+	if (v.has("inTangents") ? !points(v["inTangents"], in_tangents) : false) {
+		return out;
+	}
+	if (v.has("outTangents") ? !points(v["outTangents"], out_tangents) : false) {
+		return out;
+	}
+	const auto zeros = [&](Array &r_points) {
+		if (r_points.is_empty()) {
+			for (int i = 0; i < vertices.size(); i++) {
+				Array z;
+				z.push_back(0);
+				z.push_back(0);
+				r_points.push_back(z);
+			}
+		}
+	};
+	zeros(in_tangents);
+	zeros(out_tangents);
+	if (in_tangents.size() != vertices.size() || out_tangents.size() != vertices.size()) {
+		return out;
+	}
+	out["i"] = in_tangents;
+	out["o"] = out_tangents;
+	out["v"] = vertices;
+	out["c"] = truthy(v.get("closed", false));
+	return out;
+}
+
+// A keyframed path wraps the path object in a one element array, a static one does not.
+static Variant convert_path_keyframe(const Variant &p_value) {
+	Array wrapped;
+	wrapped.push_back(convert_path_object(p_value));
+	return wrapped;
+}
+
 // A text value ({text, fontName, fontSize, fillColor, ...}) as a Lottie text document.
 static Variant convert_text(const Variant &p_value) {
 	Dictionary d;
@@ -192,6 +252,31 @@ static Variant convert_text(const Variant &p_value) {
 		}
 	}
 	return d;
+}
+
+String DotLottie::merge_slots(const String &p_base, const String &p_over) {
+	if (p_base.is_empty()) {
+		return p_over;
+	}
+	if (p_over.is_empty()) {
+		return p_base;
+	}
+	Dictionary merged;
+	for (const String &text : { p_base, p_over }) {
+		const Variant parsed = JSON::parse_string(text);
+		if (!is_dict(parsed)) {
+			continue;
+		}
+		const Dictionary d = parsed;
+		for (const Variant &key : d.keys()) {
+			merged[key] = d[key];
+		}
+	}
+	if (merged.is_empty()) {
+		return String();
+	}
+	const Vector<uint8_t> bytes = LottieJson::stringify(merged);
+	return String::utf8((const char *)bytes.ptr(), bytes.size());
 }
 
 String DotLottie::theme_to_slots(const Variant &p_theme, const String &p_animation_id) {
@@ -253,6 +338,34 @@ String DotLottie::theme_to_slots(const Variant &p_theme, const String &p_animati
 			}
 			property["k"] = gradient;
 			property["p"] = stops;
+			slot["p"] = property;
+		} else if (type == "BezierPath") {
+			// {"p": {"a": 0, "k": {i, o, v, c}}}, or keyframes whose values are [{i, o, v, c}]
+			Dictionary property;
+			if (has_keyframes) {
+				const Array kfs = convert_keyframes(rule["keyframes"], convert_path_keyframe);
+				bool usable = !kfs.is_empty();
+				for (const Variant &kf : kfs) {
+					const Array s = is_dict(kf) ? Array(Dictionary(kf).get("s", Array())) : Array();
+					if (s.size() != 1 || !is_dict(s[0]) || Dictionary(s[0]).is_empty()) {
+						usable = false;
+					}
+				}
+				if (!usable) {
+					continue;
+				}
+				property["a"] = 1;
+				property["k"] = kfs;
+			} else if (has_value) {
+				const Dictionary path = convert_path_object(rule["value"]);
+				if (path.is_empty()) {
+					continue;
+				}
+				property["a"] = 0;
+				property["k"] = path;
+			} else {
+				continue;
+			}
 			slot["p"] = property;
 		} else if (type == "Text") {
 			// {"p": {"k": [{"t": frame, "s": document}]}}
@@ -481,6 +594,17 @@ Error DotLottie::read(const String &p_path, Vector<uint8_t> &r_json, Info *r_inf
 		}
 		if (r_info->animation_ids.is_empty()) {
 			r_info->animation_ids.push_back(id);
+		}
+		// Fonts (version 2's f/ folder): what a text layer's fPath names, which the player cannot read from a path.
+		for (const String &f : zip->get_files()) {
+			const String ext = f.get_extension().to_lower();
+			if (f.begins_with("f/") && (ext == "ttf" || ext == "otf") && f.get_file() != String()) {
+				const PackedByteArray bytes = zip->read_file(f, true);
+				if (!bytes.is_empty() && bytes.size() <= 16 * 1024 * 1024) {
+					r_info->fonts[f] = bytes;
+					r_info->fonts[f.get_file()] = bytes;
+				}
+			}
 		}
 	}
 

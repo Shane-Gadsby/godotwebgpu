@@ -108,7 +108,8 @@ void LottieTexture::_apply_theme() {
 	if (!id.is_empty() && id != "none" && !slots) {
 		WARN_PRINT(vformat("LottieTexture: the animation has no theme '%s'.", id));
 	}
-	player.set_slots(slots ? *slots : String());
+	applied_slots = slots ? *slots : String();
+	player.set_slots(applied_slots);
 }
 
 void LottieTexture::_start_after_load() {
@@ -144,7 +145,7 @@ void LottieTexture::_start_after_load() {
 Error LottieTexture::_load_bytes(const Vector<uint8_t> &p_bytes, const String &p_label) {
 	_disconnect_loop();
 	playing_wanted = false;
-	const Error err = player.load(p_bytes.ptr(), p_bytes.size(), LOTTIE_TEXTURE_MAX_DIMENSION);
+	const Error err = player.load(p_bytes.ptr(), p_bytes.size(), LOTTIE_TEXTURE_MAX_DIMENSION, &info.fonts);
 	if (err == ERR_UNAVAILABLE) {
 		WARN_PRINT("LottieTexture: this build has no Lottie support (built with lottie=no).");
 	} else if (err != OK) {
@@ -326,7 +327,9 @@ void LottieTexture::_emit_machine_events() {
 				emit_signal(SNAME("state_machine_error"), e.name);
 				break;
 			case HtmlUI::DotLottieStateMachine::Event::INTERNAL:
-				emit_signal(SNAME("internal_message"), e.name);
+				if (!HtmlUI::DotLottieStateMachine::open_url_message(e.name)) { // an allowed OpenUrl is opened, not reported
+					emit_signal(SNAME("internal_message"), e.name);
+				}
 				break;
 			case HtmlUI::DotLottieStateMachine::Event::INPUT_CHANGED:
 				emit_signal(SNAME("input_changed"), e.name, e.old_value, e.new_value);
@@ -354,13 +357,26 @@ void LottieTexture::_install_machine(const String &p_json, const String &p_label
 	}
 	machine = m;
 	machine->set_player(&player);
+	// SetTheme: a theme of the file by id ("" or "none": its own values), as the `theme` property.
+	machine->set_theme_setter([this](const String &p_theme) {
+		const String id = p_theme.is_empty() ? String("none") : p_theme;
+		if (id != "none" && !info.themes.has(id)) {
+			return false;
+		}
+		// dotLottie's setTheme() lays the theme over the values the last one left; only "none" puts the file's own back.
+		theme = id;
+		applied_slots = id == "none" ? String() : HtmlUI::DotLottie::merge_slots(applied_slots, info.themes[id]);
+		player.set_slots(applied_slots);
+		player.render_current();
+		return true;
+	});
 	machine->set_animation_loader([this](const String &p_animation) {
 		Vector<uint8_t> json;
 		HtmlUI::DotLottie::Info other;
 		if (file.is_empty() || HtmlUI::DotLottie::read(file, json, &other, p_animation) != OK) {
 			return false;
 		}
-		if (player.load(json.ptr(), json.size(), LOTTIE_TEXTURE_MAX_DIMENSION) != OK) {
+		if (player.load(json.ptr(), json.size(), LOTTIE_TEXTURE_MAX_DIMENSION, &other.fonts) != OK) {
 			return false;
 		}
 		_apply_theme();

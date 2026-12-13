@@ -119,6 +119,10 @@ class MediaHost : public MediaProvider {
 		String segment_key;
 		DotLottie::Info info; // a dotLottie's manifest: the defaults of autoplay, loop and speed, and its themes
 		String theme_key; // the theme last applied ("" for the file's own values)
+		String theme_attr_seen; // the theme the `theme` attribute (else the manifest) named when last looked at
+		bool machine_theme_set = false; // a state machine's SetTheme chose the theme: it stands until the attribute changes
+		String machine_theme;
+		String slots_json; // the slot values the player was last given
 		String path; // the file's resolved path, for another animation of a dotLottie
 		DotLottieStateMachine *machine = nullptr; // the state machine, loaded (running or not)
 		String machine_attr; // the `state-machine` attribute last applied
@@ -156,6 +160,10 @@ class MediaHost : public MediaProvider {
 	void _collect_machine_events(NodeId p_node, Lottie &p_lottie);
 	bool _view_to_picture(NodeId p_node, const Lottie &p_lottie, const Vector2 &p_view_position, Vector2 &r_pixel) const;
 	bool _load_animation(NodeId p_node, Lottie &p_lottie, const String &p_id);
+	// Puts the theme p_theme ("" and "none": the file's own values) on the picture; false when the file has no such theme. With p_over
+	// the values of the theme the picture shows stay where the new one names none (what dotLottie's setTheme() does).
+	bool _apply_lottie_theme(Lottie &p_lottie, const String &p_theme, bool p_warn, bool p_reset, bool p_over = false);
+	void _wire_machine(NodeId p_node, Lottie &p_lottie);
 	void _lottie_event(NodeId p_node, const StringName &p_name);
 	VideoStreamPlayer *_player(NodeId p_node) const;
 	void _request_layout();
