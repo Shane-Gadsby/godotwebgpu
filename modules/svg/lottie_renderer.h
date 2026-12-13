@@ -34,9 +34,11 @@
 
 #include "core/error/error_list.h"
 #include "core/io/image.h"
+#include "core/math/color.h"
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
 #include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/vector.h"
 
 // A Lottie animation (the JSON of After Effects' Bodymovin) rendered by ThorVG's software engine, without the expression engine
@@ -64,8 +66,12 @@ public:
 	LottieRenderer();
 	~LottieRenderer();
 
-	// Parses the JSON. ERR_PARSE_ERROR for anything that is not a Lottie animation; the renderer stays empty then.
-	Error load(const uint8_t *p_data, size_t p_size);
+	// Parses the JSON. ERR_PARSE_ERROR for anything that is not a Lottie animation; the renderer stays empty then. p_fonts are font files
+	// (TrueType) a text layer may name in the file's font list (its fPath, as a dotLottie's f/ folder holds them, or by the font's
+	// name), by the path they have in the archive and by their file name; they are read when a frame is drawn, so the data stays shared
+	// (the vectors are copied, not their bytes). A text layer whose font is nowhere is drawn in a built-in fallback (DM Sans, as dotLottie
+	// does); a font held in the JSON as a data URI is read from there.
+	Error load(const uint8_t *p_data, size_t p_size, const HashMap<String, Vector<uint8_t>> *p_fonts = nullptr);
 	bool is_loaded() const;
 
 	// The composition's own size in px, its frames per second, how many frames it has and how long it runs in seconds.
@@ -95,6 +101,11 @@ public:
 	// format: {"slot_id": {"p": {"a": 0, "k": [1, 0, 0]}}, ...}. An empty string puts the file's own values back. False when
 	// the file has no slot of those names (or nothing is loaded); the file's values stay then. The next render() shows it.
 	bool set_slots(const String &p_slots_json);
+
+	// A colour drawn behind the animation over the whole picture (straight alpha, 0 to 1 per channel); alpha 0 draws none. dotLottie's
+	// state machine sets one per state (a PlaybackState's backgroundColor). The next render() shows it.
+	void set_background(const Color &p_color);
+	Color get_background() const;
 
 	// Whether expressions are compiled in (never in this fork).
 	static bool has_expressions();

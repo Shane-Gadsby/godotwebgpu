@@ -79,7 +79,7 @@ void LottiePlayer::unload() {
 	rendered_tween = false;
 }
 
-Error LottiePlayer::load(const uint8_t *p_data, size_t p_size, int p_max_dimension) {
+Error LottiePlayer::load(const uint8_t *p_data, size_t p_size, int p_max_dimension, const HashMap<String, Vector<uint8_t>> *p_fonts) {
 	unload();
 
 	// A file from before 4.1.9 keeps its colours as 0 to 255 (lottie-web converts them on load, ThorVG does not).
@@ -89,7 +89,7 @@ Error LottiePlayer::load(const uint8_t *p_data, size_t p_size, int p_max_dimensi
 		p_size = legacy.size();
 	}
 	LottieRenderer *r = memnew(LottieRenderer);
-	const Error err = r->load(p_data, p_size);
+	const Error err = r->load(p_data, p_size, p_fonts);
 	if (err != OK) {
 		memdelete(r);
 		return err;
@@ -98,6 +98,7 @@ Error LottiePlayer::load(const uint8_t *p_data, size_t p_size, int p_max_dimensi
 		memdelete(r);
 		return ERR_INVALID_PARAMETER;
 	}
+	r->set_background(background);
 	renderer = r;
 	seg_begin = 0.0f;
 	seg_end = r->get_frame_count();
@@ -461,6 +462,18 @@ bool LottiePlayer::set_slots(const String &p_slots_json) {
 	return ok;
 }
 
+void LottiePlayer::set_background(const Color &p_color) {
+	if (p_color == background) {
+		return;
+	}
+	background = p_color;
+	if (renderer) {
+		renderer->set_background(p_color);
+		rendered_frame = -1.0f;
+		rendered_tween = false;
+	}
+}
+
 bool LottiePlayer::render_current() {
 	if (!renderer || texture.is_null()) {
 		return false;
@@ -521,7 +534,7 @@ bool LottiePlayer::hit_test_layer(const String &p_name, const Vector2 &p_positio
 #else // LOTTIE_ENABLED
 
 void LottiePlayer::unload() {}
-Error LottiePlayer::load(const uint8_t *, size_t, int) {
+Error LottiePlayer::load(const uint8_t *, size_t, int, const HashMap<String, Vector<uint8_t>> *) {
 	return ERR_UNAVAILABLE;
 }
 Vector2 LottiePlayer::get_size() const {
@@ -576,6 +589,9 @@ bool LottiePlayer::render_current() {
 }
 bool LottiePlayer::set_slots(const String &) {
 	return false;
+}
+void LottiePlayer::set_background(const Color &p_color) {
+	background = p_color;
 }
 int LottiePlayer::_initial_direction() const {
 	return 1;

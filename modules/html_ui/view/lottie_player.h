@@ -34,10 +34,12 @@
 
 #include "core/error/error_list.h"
 #include "core/io/image.h"
+#include "core/math/color.h"
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
 #include "core/object/ref_counted.h"
 #include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
 #include "scene/resources/image_texture.h"
 
 class LottieRenderer;
@@ -89,6 +91,7 @@ private:
 	Ref<ImageTexture> texture;
 	Vector2i texture_size;
 	float rendered_frame = -1.0f;
+	Color background = Color(0, 0, 0, 0);
 	int64_t render_count = 0;
 
 	float seg_begin = 0.0f; // frames, in the composition
@@ -138,7 +141,8 @@ public:
 
 	// Parses the JSON. ERR_PARSE_ERROR for a file that is not a Lottie animation, ERR_UNAVAILABLE without the build option,
 	// ERR_INVALID_PARAMETER when the animation is bigger than p_max_dimension on a side. The player is empty after a failure.
-	Error load(const uint8_t *p_data, size_t p_size, int p_max_dimension = 8192);
+	// p_fonts: the font files of a dotLottie (see LottieRenderer::load()).
+	Error load(const uint8_t *p_data, size_t p_size, int p_max_dimension = 8192, const HashMap<String, Vector<uint8_t>> *p_fonts = nullptr);
 	bool is_loaded() const { return renderer != nullptr; }
 	// Back to empty (keeps the speed and loop).
 	void unload();
@@ -156,6 +160,10 @@ public:
 	// A theme: Lottie slot JSON (see LottieRenderer::set_slots) replacing named values of the file, "" for the file's own. False when
 	// the file has no slot of those names. The picture is redrawn at the next render_current().
 	bool set_slots(const String &p_slots_json);
+	// A colour drawn behind the animation, over the whole picture (a dotLottie state's backgroundColor); transparent for none. Kept
+	// when another file is loaded. The picture is redrawn at the next render_current().
+	void set_background(const Color &p_color);
+	Color get_background() const { return background; }
 
 	// A segment in frames of the composition; an end at or before the begin (or a negative one) is the rest of the animation.
 	// The clock goes back to the start of the segment (the end, backwards). Markers: false when there is none of that name.

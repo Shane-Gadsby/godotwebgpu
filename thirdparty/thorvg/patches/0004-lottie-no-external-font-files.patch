@@ -1,0 +1,18 @@
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
+index e9beabec669..e0fcfbdab64 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
+@@ -431,8 +431,11 @@ struct LottieFont
+ 
+     void prepare()
+     {
+-        if (path) Text::load(b64src);
+-        else TextImpl::load(name, b64src, size, mime, Ownership::Transfer);
++        if (path) {
++#ifdef THORVG_LOTTIE_EXTERNAL_ASSETS
++            Text::load(b64src);
++#endif
++        } else TextImpl::load(name, b64src, size, mime, Ownership::Transfer);
+     }
+ };
+ 

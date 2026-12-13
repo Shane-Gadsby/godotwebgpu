@@ -82,6 +82,10 @@ rm -v ../src/loaders/lottie/thorvg_lottie.h
 cp -v src/loaders/lottie/thorvg_lottie.h ../inc/
 cp -rv src/loaders/lottie/rapidjson ../src/loaders/lottie/
 
+# TrueType reader for text layers in a font held in the file (no OpenType).
+mkdir ../src/loaders/sfnt
+cp -v src/loaders/sfnt/tvgSfntLoader.* src/loaders/sfnt/tvgSfntReader.* src/loaders/sfnt/tvgTtfReader.* ../src/loaders/sfnt/
+
 popd
 rm -rf tmp
 popd
