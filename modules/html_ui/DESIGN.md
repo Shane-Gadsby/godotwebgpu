@@ -2219,3 +2219,66 @@ Not done: right-to-left languages' words, the other month name languages, month 
 `add_text_run()`), so brackets and the long vowel mark take their vertical forms. A classic `<select>`'s menu is horizontal and opens below the select whatever the writing mode (Chrome's is a
 native menu): the picker has `writing-mode: horizontal-tb`, the options of a dropdown select too; a base select keeps the select's writing mode and its beside-the-select placement
 (`place_popup()` checks `appearance == 2`). Not done: Latin letters in `text-orientation: upright` are measured with their horizontal advance in a field.
+
+## Multicol leftovers (task 387)
+
+- **`column-span: all` on a box that is not a child of the container.** The spanner may be a deeper descendant, reached through plain blocks
+  (`MulticolState::splittable()`: `display: block` or `list-item`, no inline content of its own, no new formatting context, no scroll
+  container, no columns of its own, not a float or out of flow); a scroll container or `overflow: hidden` box on the way means no spanner,
+  as in Chrome. `layout_multicol()` finds the next spanner of a run with `find_nested_spanner(child, after)`: a run of children ends at a
+  child spanner or at a spanner inside one of them, which is then laid out across the width (`lay_spanner`), and the child it is inside
+  starts the next run again (`in_span`). A box that a spanner splits is laid out in parts, one in each run it reaches, with only the
+  children of that part linked (`split_apply()` rewrites `first_child`, `last_child` and the `next_sibling` of the last child shown, and
+  `split_restore()` puts them back) and `Box::mc_cut` set: bit 1, the part continues one above (its block-start margin, padding and border
+  are in the part before), bit 2, it carries on below (its block-end edges are in the part after); `resolve_edges()` leaves those edges
+  out, and `clamp_height()` does not fall back to the style's edges for a part that has neither. The run is laid out with the layout cache
+  off (the cache does not know which part it is asked for). `place()` always places such a box piece by piece (never as a whole), and
+  `split_merge()` puts the parts together: the box ends up with `block_fragments` of every part (the first piece has `first`, the last
+  `last`, the ones between neither, so painting draws no border across the spanner), `border_rect` the union of the pieces that have a
+  height, and its edges back. Journalled as a `McUndo::FRAG` that restores the pre-merge state; `Box::mc_cut` is zero outside the run.
+  Parity `multicol_span_nested`, `multicol_span_nested_more`, `multicol_span_nested_boxes`.
+- **A cut table's spacing and edges.** Chrome's first guess for balanced columns counts the border-spacing under the last row of a table
+  that ends the set (it takes no room in a column, like the margin after the last block): `arrange()` is given
+  `margin + trail_slack` as its trailing space. The rule "a cut table with edges keeps its spacing" is gone (it gave columns a few px
+  taller than Chrome's). Parity `multicol_table_cut_matrix` (72 containers: 2 and 3 columns, 5 and 7 rows, three spacings, three edge
+  sets, balanced and fixed height), `multicol_table_cut_edges`.
+- **Layout passes and cut rows.** A change of the table-row marks (`mark_cut_rows()`) after any pass, not only the first, lays the run out
+  again (up to the six passes). Parity `multicol_nested_table_marks`.
+- Not done: independent fragmentation of the items of a band (forced breaks and widows inside side by side items). Chrome cuts each item at
+  its own best break; the band here is cut once, where every item allows it. The way to do it: the global cut of a column is the earliest
+  cut any item makes (the greedy best at or before the column's limit, a forced break taking precedence), and each item is placed with its
+  own sequence of cuts (`place()` with `starts` swapped for the item's), the band's remainder in the next column being as tall as the
+  earliest cut's. A fixture and Chrome reference for it is kept at `pkgK/band_items/`.
+
+## Side by side band items are cut each on its own (task 392)
+
+- **Which bands.** The items of a flex or grid line that overlap in the block direction (`MulticolState::collect_bands()`, outermost band only,
+  `band_depth == 1`) are no longer cut once for all of them. `collect()` pushes one marker candidate (`McCandidate::band`, `y` and `prev_end`
+  the band's top) and keeps the band in `MulticolState::bands` (`McBand`: its container, `bottom` = the lowest end of an item's content,
+  `forced` = some item has a forced break inside it; one `McBandItem` per item with its own cut list, `top`, `end`, `nat_bottom`). Bands
+  inside a band item and the cells of a table row keep the old rule (the cuts every item allows, `McIv`).
+- **Stretch space is not fragmentable.** An item's own cut list leaves out the space it is stretched into past its content
+  (`MulticolState::nostretch`, `last_end`), because Chrome sizes a line from what its items hold in each fragment. When the line is taller than
+  every item's content (a definite track, a container with a height) the tails are real again and the items are collected as before.
+- **Picking cuts.** `mc_decide()` is the choice of one column's cut, taken out of `mc_fill()` (same rules: forced break first, best appeal, the
+  last good break that fits, overflow to the first place that may end it); items use it on their own list and column limit. A column that reaches a
+  band that does not fit (or has a forced break) asks the band (`band_advance`): each item picks its own cut at its own limit (an item that starts
+  below the column moves whole), and the column ends at the earliest of the cuts (`McBandEval`; forced if any item's is). The band is then
+  *active*: the next columns start each item where it was cut (`McBandRun::starts[item][j]`, INFINITY once an item has ended) until no item needs
+  a cut. Items that need no cut are passed whole. Flags (`imperfect`, `overflowed`, `shortage`) combine from the items.
+- **The band ends in less flow than it took.** When the last column of a band holds less than the flow between its start and the band's natural
+  bottom (the item cut earliest is not the one with most left), what follows comes up: `McShrink{at = bottom, amount}`. In `mc_fill()` that is `shr`:
+  the column that ends the band has `limit + shr`, and candidates after it keep their natural y. `McFill::last_shr` corrects the last column's height.
+- **Placing.** `MulticolState::apply_bands()` runs before `place()`: for each shrink, from the lowest, the container of the band and the boxes that
+  hold it up to the multicol container are made shorter (`McUndo::RESIZE`) and every box after the band is shifted up (`McUndo::SHIFT`); the
+  column starts and each item's starts are converted to that geometry. `place()` swaps `starts` for the item's own (`ItemPlace`) while it places
+  the item's subtree, with `edge_starts` (the columns themselves) for the edges cloned ancestors repeat. An item stretched to the band has a piece
+  in every column the band has (empty after its content ended) and its last piece ends where the band does; others end at most there.
+- `MulticolState::column_top()`, the first top of a piece after the first, no longer reads the column's own start, which an ended item has not.
+- Parity: `multicol_band_items` (from task 387), `multicol_band_after` (what follows a band: a forced break inside an item, uneven items, a grid, `align-items:
+  flex-start`, orphans/widows 3, two bands in a row, balanced), `multicol_band_more` (edges and margins, a wrapping flex, grid rows, widows 4 over two
+  paragraphs, `break-after` inside an item). Units: `[Multicol]` "cut each on its own", "keep their own widows", and an incremental soak.
+- Not done: **Chrome grows balanced columns to avoid a widows violation** when the violating cut is the one that leaves a column exactly `orphans` lines
+  (5 lines, 3 columns, widows 3: Chrome 2+3 at 60px, here 2+2+1 at 40px; 5 lines widows 2 stays 2+2+1). The rule is not understood: `mc_balance()` accepts a
+  widows violation. Chrome's results for 360 combinations are in the task 392 scratch (`pkgQ/scan.json`). Also not done: the stray cut at the end of a
+  last child that ends at its box's bottom edge.
