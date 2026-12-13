@@ -857,8 +857,8 @@
  },
  "emphasis_marks_glyphs": {
   "channel": 60,
-  "off": 0.03,
-  "mean": 4.5,
+  "off": 0.001,
+  "mean": 3.2,
   "blur": 1.5
  },
  "vert_leftovers": {

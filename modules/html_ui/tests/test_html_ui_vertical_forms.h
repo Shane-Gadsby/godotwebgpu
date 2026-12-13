@@ -221,13 +221,13 @@ TEST_CASE("[HtmlUI][VerticalForms] a vertical slider moves along its track: the 
 }
 
 TEST_CASE("[HtmlUI][VerticalForms] a vertical list box is sized in rows along the block axis, as Chrome's is") {
-	HtmlView *view = vertical_view("vertical-rl", "<select id='s' size='3'><option>One<option>Two<option>Three</select>");
+	HtmlView *view = make_view("<style>body{margin:0}.w{writing-mode:vertical-rl;width:300px;height:300px}select,option{line-height:20px}</style><div class='w'><select id='s' size='3'><option>One<option>Two<option>Three</select></div>");
 	const Rect2 s = rect_of(view, el(view, "s")->get_node());
 	// A row is as thick as a line and the 1 px under it (the padding at the block end; 2 px at each end of the line are the inline padding
-	// and do not thicken it), three of them and the list's border.
+	// and do not thicken it): 21 px, three of them and the list's border (Chrome 159: 53 px).
 	const Rect2 o1 = rect_of(view, el(view, "s")->query_selector("option")->get_node());
-	CHECK(o1.size.x > 0.0f);
-	CHECK(s.size.x == doctest::Approx(3.0f * o1.size.x + 2.0f).epsilon(0.01));
+	CHECK(o1.size.x == 21.0f);
+	CHECK(s.size.x == doctest::Approx(3.0f * 21.0f + 2.0f).epsilon(0.01));
 	memdelete(view);
 }
 
