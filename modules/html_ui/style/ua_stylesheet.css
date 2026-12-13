@@ -274,26 +274,25 @@ input[type=time]:-godot-native::-webkit-calendar-picker-indicator::after { conte
 input:-godot-native:disabled::-webkit-calendar-picker-indicator { opacity: 0.3 }
 input[type=date]::-godot-picker, input[type=time]::-godot-picker, input[type=datetime-local]::-godot-picker, input[type=month]::-godot-picker, input[type=week]::-godot-picker, input[type=color]::-godot-picker { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 8px; overflow: auto; white-space: pre; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; font: 13.3333px system-ui; color: #000000; cursor: default }
 input[type=date]:open::-godot-picker, input[type=time]:open::-godot-picker, input[type=datetime-local]:open::-godot-picker, input[type=month]:open::-godot-picker, input[type=week]:open::-godot-picker, input[type=color]:open::-godot-picker { display: block }
-input[type=date]:-godot-native::-godot-picker, input[type=time]:-godot-native::-godot-picker, input[type=datetime-local]:-godot-native::-godot-picker, input[type=month]:-godot-native::-godot-picker, input[type=week]:-godot-native::-godot-picker, input[type=color]:-godot-native::-godot-picker { background-color: #ffffff; border: 1px solid #c4c4c4; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25) }
+input[type=date]:-godot-native::-godot-picker, input[type=time]:-godot-native::-godot-picker, input[type=datetime-local]:-godot-native::-godot-picker, input[type=month]:-godot-native::-godot-picker, input[type=week]:-godot-native::-godot-picker, input[type=color]:-godot-native::-godot-picker { background-color: #ffffff; border: 1px solid #bfbfbf; border-radius: 2px }
 ::-godot-calendar-header { display: flex; align-items: center; margin-bottom: 6px }
 ::-godot-calendar-title { display: block; flex: 1 1 auto; text-align: center; font-weight: bold }
 ::-godot-calendar-prev, ::-godot-calendar-next { display: block; flex: none; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 4px }
 :-godot-native::-godot-calendar-prev:hover, :-godot-native::-godot-calendar-next:hover { background-color: #e8e8e8 }
 ::-godot-calendar-weekdays { display: grid; grid-template-columns: repeat(7, 32px); margin-bottom: 2px; text-align: center }
-:-godot-native::-godot-calendar-weekdays { color: #6b6b6b }
 ::-godot-calendar-grid { display: grid; grid-template-columns: repeat(7, 32px); grid-auto-rows: 28px }
 ::-godot-calendar-month-grid { display: grid; grid-template-columns: repeat(3, 64px); grid-auto-rows: 36px }
 ::-godot-calendar-day { display: block; line-height: 28px; text-align: center; border-radius: 4px }
 ::-godot-calendar-month { display: block; line-height: 36px; text-align: center; border-radius: 4px }
 :-godot-native::-godot-calendar-day:hover, :-godot-native::-godot-calendar-month:hover { background-color: #e8f0fe }
-:-godot-native::-godot-calendar-day[data-godot-outside] { color: #a0a0a0 }
+:-godot-native::-godot-calendar-day[data-godot-outside] { color: #767676 }
 :-godot-native::-godot-calendar-day[data-godot-today] { box-shadow: inset 0 0 0 1px AccentColor }
 :-godot-native::-godot-calendar-day:disabled { color: #cccccc }
 :-godot-native::-godot-calendar-day:-godot-selected, :-godot-native::-godot-calendar-month:-godot-selected { background-color: AccentColor; color: AccentColorText }
 :-godot-native::-godot-calendar-day:focus-visible, :-godot-native::-godot-calendar-month:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px }
 ::-godot-calendar-footer { display: flex; justify-content: space-between; margin-top: 6px }
 ::-godot-calendar-clear, ::-godot-calendar-today { display: block; padding: 2px 8px; border-radius: 4px }
-:-godot-native::-godot-calendar-clear, :-godot-native::-godot-calendar-today { color: AccentColor }
+:-godot-native::-godot-calendar-clear, :-godot-native::-godot-calendar-today { color: #0078d4 }
 :-godot-native::-godot-calendar-clear:hover, :-godot-native::-godot-calendar-today:hover { background-color: #e8f0fe }
 ::-godot-time-columns { display: flex; gap: 4px; margin-top: 6px }
 ::-godot-time-column { display: block; width: 48px; height: 140px; overflow: auto }
