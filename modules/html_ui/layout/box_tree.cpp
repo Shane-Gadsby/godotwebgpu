@@ -584,6 +584,15 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		}
 	}
 	Box &bx = p_ctx.b(p_box);
+	// The sizes above are logical: the inline size is along the control's text. The layout turns an intrinsic size in the page's axes
+	// into the frame's (transpose_intrinsics()), so a control that runs down the page gives it as its physical one.
+	const bool own_axes_logical = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
+	if (own_axes_logical && frame_vertical(frame_of_writing_mode(s.writing_mode))) {
+		SWAP(size.x, size.y);
+		if (ratio > 0.0f) {
+			ratio = 1.0f / ratio;
+		}
+	}
 	bx.intrinsic_size = size;
 	bx.intrinsic_baseline = intrinsic_baseline;
 	bx.intrinsic_ratio = ratio;
@@ -947,15 +956,6 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 	}
 	p_ctx.tree.counters_author = true;
 	String text;
-	for (const ContentItem &it : p_style.content_items) {
-		switch (it.kind) {
-			case ContentItem::TEXT:
-				text += it.text;
-				break;
-			case ContentItem::COUNTER: {
-				const String style = counter_style_lookup_name(it.style, it.style_ref);
-				const int value = p_ctx.counters.value(it.name, p_creator_parent);
-				text += style.is_empty() ? String() : counter_styles_of(p_ctx).representation(style, value);
 	// The language `quotes: auto` follows is the one in force where the quote stands: for a <q>, that of its parent (Chrome 159 ignores a
 	// <q>'s own lang for its marks: <q lang="fr"> in an English paragraph keeps the English ones), for anything else its own.
 	StringName quote_lang = p_style.lang;
@@ -967,6 +967,15 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 			}
 		}
 	}
+	for (const ContentItem &it : p_style.content_items) {
+		switch (it.kind) {
+			case ContentItem::TEXT:
+				text += it.text;
+				break;
+			case ContentItem::COUNTER: {
+				const String style = counter_style_lookup_name(it.style, it.style_ref);
+				const int value = p_ctx.counters.value(it.name, p_creator_parent);
+				text += style.is_empty() ? String() : counter_styles_of(p_ctx).representation(style, value);
 				break;
 			}
 			case ContentItem::COUNTERS:

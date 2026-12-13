@@ -596,6 +596,8 @@ class SelectorParser {
 			{ "-godot-native-auto", PSEUDO_NATIVE_AUTO },
 			{ "-godot-native-base", PSEUDO_NATIVE_BASE },
 			{ "-godot-themed", PSEUDO_THEMED },
+			{ "-godot-vertical", PSEUDO_VERTICAL },
+			{ "-godot-vertical-lr", PSEUDO_VERTICAL_LR },
 			{ "open", PSEUDO_OPEN },
 			{ "popover-open", PSEUDO_POPOVER_OPEN },
 			{ "-godot-top-layer", PSEUDO_TOP_LAYER },
@@ -1582,6 +1584,8 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_NATIVE_AUTO:
 		case PSEUDO_NATIVE_BASE:
 		case PSEUDO_THEMED:
+		case PSEUDO_VERTICAL:
+		case PSEUDO_VERTICAL_LR:
 			return true; // The style engine decides whether this rule applies (appearance).
 		case PSEUDO_OPEN:
 			return node.state & STATE_OPEN;

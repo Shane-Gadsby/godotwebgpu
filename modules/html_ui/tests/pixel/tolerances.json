@@ -927,5 +927,15 @@
   "channel": 24,
   "off": 0.033,
   "mean": 1.8
+ },
+ "form_vertical_rl": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 2.1
+ },
+ "form_vertical_lr": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 2.1
  }
 }

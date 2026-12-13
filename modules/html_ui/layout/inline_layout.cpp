@@ -757,7 +757,21 @@ struct InlineBuilder {
 				}
 			}
 			if (ifc.central && rb.ruby != 1) {
-				r_item.asc = r_item.h / 2.0f; // the central baseline: an atomic inline sits centred on the line (a ruby column keeps its base on it)
+				// The central baseline: an atomic inline sits centred on the line (a ruby column keeps its base on it). A form control is centred by
+				// its border box (Chrome: an input with a margin on one side only); a box that scrolls (a text area), an image and an inline-block
+				// of boxes by their margin box.
+				bool text_control = false;
+				if (rb.node != INVALID_NODE && ctx.dom.is_alive(rb.node) && rb.pseudo == PSEUDO_ELEMENT_NONE) {
+					const StringName &tag = ctx.dom.get(rb.node).tag;
+					if (tag == StringName("select") || tag == StringName("button")) {
+						text_control = true;
+					} else if (tag == StringName("input")) {
+						const String *type = ctx.dom.get_attribute(rb.node, StringName("type"));
+						const String t = type ? type->strip_edges().to_lower() : String();
+						text_control = !(t == "image" || t == "hidden"); // (a box and a mark are centred by their border box too: Chrome, with a margin on one side only)
+					}
+				}
+				r_item.asc = text_control ? rb.margin.top + rb.border_rect.size.y / 2.0f : r_item.h / 2.0f;
 			} else if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
 			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == StringName("button")) {

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_vertical_controls</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#wrap{writing-mode:vertical-rl;width:560px;height:300px;padding:10px}
+#wrap input,#wrap button,#wrap textarea,#wrap select{margin:0 6px 6px 0}
+</style>
+</head>
+<body>
+<div id="wrap">
+<input id="t1" type="text" value="hello">
+<input id="t2" type="text" value="x" style="width:80px;height:30px">
+<input id="t3" type="text" placeholder="name" style="inline-size:90px;block-size:34px;box-sizing:border-box">
+<button id="b1">Go</button>
+<button id="b2" style="width:70px;height:40px">Hey</button>
+<textarea id="ta1" rows="2" cols="6">abc</textarea>
+<select id="s1"><option>One</option><option>Two</option></select>
+<input id="c1" type="checkbox">
+<input id="r1" type="radio">
+</div>
+</body>
+</html>

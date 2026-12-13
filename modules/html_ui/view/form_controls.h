@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../dom/html_dom.h"
+#include "../layout/layout_frame.h"
 #include "../layout/layout_tree.h"
 #include "../paint/display_list.h"
 #include "../style/computed_style.h"
@@ -155,7 +156,12 @@ private:
 		bool has_ime = false;
 		float built_width = -1.0f;
 		float built_ascent = 0.0f; // The unscrolled position of the first line, for hit testing.
-		Rect2 content; // View space.
+		Rect2 content; // View space; in the control's own frame (to_logical) when it runs down the page.
+		// The frame of a control with a vertical writing mode (layout/layout_frame.h): what lines, content, selection_rects, caret_rect and
+		// ime_rects are measured in is its logical one, box-relative; to_page and to_logical turn that into the page's space and back.
+		uint8_t flow = 0;
+		FrameXf to_page;
+		FrameXf to_logical;
 		float line_height = 0.0f;
 		float ascent = 0.0f;
 		float text_height = 0.0f; // ascent + descent of the font; line_height may be larger (textarea line-height).
@@ -234,6 +240,7 @@ private:
 	int _line_of(const State &p_state, int p_index) const;
 	float _x_of(const State &p_state, int p_index) const;
 	int _index_at(const State &p_state, const Vector2 &p_view_pos) const;
+	int _index_at_frame(const State &p_state, const Vector2 &p_frame_pos) const;
 	int _move_horizontal(const Dom &p_dom, NodeId p_node, const String &p_value, int p_from, bool p_forward, bool p_word) const;
 	bool _text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	bool _undo_redo(HtmlView &p_view, NodeId p_node, State &p_state, bool p_redo);
@@ -345,6 +352,8 @@ private:
 public:
 	static Kind kind_of(const Dom &p_dom, NodeId p_node);
 	static bool is_text_field(const Dom &p_dom, NodeId p_node); // KIND_TEXT or KIND_TEXTAREA
+	// The locale the fields of the date and time inputs are set out for ("en_AU"; empty: the operating system's, as Chrome follows its own).
+	static void set_datetime_locale_override(const String &p_locale);
 	static bool is_labelable(const Dom &p_dom, NodeId p_node);
 	static NodeId find_form(const Dom &p_dom, NodeId p_node); // The form owner (the `form` attribute or the nearest ancestor form).
 
@@ -352,8 +361,6 @@ public:
 	String get_value(HtmlView &p_view, NodeId p_node);
 	void set_value(HtmlView &p_view, NodeId p_node, const String &p_value);
 	bool get_checked(HtmlView &p_view, NodeId p_node) const;
-	// The locale the fields of the date and time inputs are set out for ("en_AU"; empty: the operating system's, as Chrome follows its own).
-	static void set_datetime_locale_override(const String &p_locale);
 	void set_checked(HtmlView &p_view, NodeId p_node, bool p_checked);
 	// Checks a radio button and unchecks the others of its group (same name, same form owner).
 	void check_radio(HtmlView &p_view, NodeId p_node);

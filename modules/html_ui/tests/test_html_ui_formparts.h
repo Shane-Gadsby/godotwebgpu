@@ -1409,4 +1409,27 @@ TEST_CASE("[HtmlUI][FormParts] a time input of a 24-hour locale has hours 0 to 2
 	FormControls::set_datetime_locale_override(String());
 }
 
+TEST_CASE("[HtmlUI][FormParts] the arrow of a vertical select keeps its strokes' size and sits at the end of the line (:-godot-vertical)") {
+	HtmlView *view = make_view("<select id='s' style='writing-mode:vertical-rl'><option>One</select><select id='h'><option>One</select>");
+	const NodeId vs = view->get_dom().get_element_by_id("s");
+	const NodeId hs = view->get_dom().get_element_by_id("h");
+	const NodeId vi = part_of(view, "s", "picker-icon");
+	const NodeId hi = part_of(view, "h", "picker-icon");
+	REQUIRE(vi != INVALID_NODE);
+	REQUIRE(hi != INVALID_NODE);
+	CHECK(style_of(view, hi)->width.px == 16.0f); // horizontal: 16px wide, as before
+	CHECK(style_of(view, vi)->width.px == 0.0f);
+	CHECK(style_of(view, vi)->height.px == 16.0f); // vertical: 16px along the line
+	const ComputedStyle *hb = view->get_style_result().get_pseudo(hi, PSEUDO_ELEMENT_BEFORE);
+	const ComputedStyle *vb = view->get_style_result().get_pseudo(vi, PSEUDO_ELEMENT_BEFORE);
+	REQUIRE(hb);
+	REQUIRE(vb);
+	CHECK(hb->width.px == vb->width.px); // the strokes are the same in both
+	CHECK(hb->height.px == vb->height.px);
+	CHECK(vb->transform.size() == hb->transform.size());
+	(void)vs;
+	(void)hs;
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFormParts
