@@ -265,6 +265,13 @@ String month_name(int p_month) {
 	}
 }
 
+// Chrome's English of the United States capitalises the words of the file button ("Choose File"); its other Englishes, and the languages we
+// have no words for, have "Choose file".
+bool us_english() {
+	const String l = datetime_locale();
+	return l == "en" || l == "en_us";
+}
+
 // The day a calendar's week starts on (0 Sunday .. 6 Saturday), as Chrome has it from ICU for the locale: Sunday in the Americas, Japan, Korea,
 // Israel, India, Thailand and a few others, Saturday in most of the Arab world and Iran, Monday elsewhere, which is every region without
 // its own entry (en-AU, en-GB, Europe, China).
@@ -723,6 +730,10 @@ String dom_text(const Dom &p_dom, NodeId p_node, const char *p_attr) {
 
 } // namespace
 
+bool FormControls::is_us_english() {
+	return us_english();
+}
+
 void FormControls::set_datetime_locale_override(const String &p_locale) {
 	g_datetime_locale_override = p_locale;
 }
@@ -889,7 +900,7 @@ void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 	};
 	const Vector<String> files = get_files(p_node);
 	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
-	set_text(ids[0], multiple ? "Choose files" : "Choose file"); // Chrome 159's words
+	set_text(ids[0], us_english() ? (multiple ? "Choose Files" : "Choose File") : (multiple ? "Choose files" : "Choose file")); // Chrome 159's words
 	String label = "No file chosen";
 	if (files.size() == 1) {
 		label = files[0].get_file();

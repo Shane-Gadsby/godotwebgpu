@@ -30,6 +30,7 @@
 
 #include "video_controls.h"
 
+#include "form_controls.h"
 #include "html_view.h"
 
 #include "core/os/keyboard.h"
@@ -242,7 +243,7 @@ void VideoControls::_build(HtmlView &p_view, NodeId p_video, State &r_state) {
 	}
 	_set_text(dom, r_state.parts[P_MENU_DOWNLOAD], "Download");
 	_set_text(dom, r_state.parts[P_MENU_SPEED], "Playback speed");
-	_set_text(dom, r_state.parts[P_MENU_PIP], "Picture-in-picture");
+	_set_text(dom, r_state.parts[P_MENU_PIP], FormControls::is_us_english() ? "Picture in picture" : "Picture-in-picture");
 	_set_text(dom, r_state.parts[P_SPEED_HEADER], "Options");
 	for (int i = 0; i < SPEED_COUNT; i++) {
 		_set_text(dom, r_state.parts[P_SPEED_ITEM + i], SPEED_LABELS[i]);
@@ -371,7 +372,7 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 		r_state.shown_menu_sig = menu_sig;
 		_set_text(dom, r_state.parts[P_MENU_PLAY], playing ? "Pause" : "Play");
 		_set_text(dom, r_state.parts[P_MENU_MUTE], muted ? "Unmute" : "Mute");
-		_set_text(dom, r_state.parts[P_MENU_FULLSCREEN], fullscreen ? "Exit full screen" : "Full screen");
+		_set_text(dom, r_state.parts[P_MENU_FULLSCREEN], FormControls::is_us_english() ? (fullscreen ? "Exit fullscreen" : "Fullscreen") : (fullscreen ? "Exit full screen" : "Full screen"));
 		const auto focus = [&](int p_part) { return String(r_state.focus_part == p_part ? " focus" : ""); };
 		// The entries come in one after another when the menu opens (Chrome's animated-N: N counts from the last entry shown, which
 		// fades in alone; the others also rise 15 px, each 50 ms after the one below it). The `in` class is the open state they
