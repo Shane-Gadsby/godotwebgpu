@@ -17,6 +17,8 @@ p{margin:0}
 <p><span class="o c">outer <span class="n"><span class="o c">in <span class="o c">deeper</span></span></span> <span class="o c">after</span></span></p>
 <h2>quotes: "&lt;&lt;" "&gt;&gt;" "&lt;" "&gt;" and quotes: none</h2>
 <p class="f"><q>one <q>two <q>three</q></q></q> <span class="none"><q>none</q></span></p>
-<h2>quotes: auto by language: en, fr, de, it, pl</h2>
+<h2>quotes: auto by language, the lang on the parent: en, fr, de, it, pl</h2>
+<p><span lang="en"><q>english</q></span> <span lang="fr"><q>français</q></span> <span lang="de"><q>deutsch</q></span> <span lang="it"><q>italiano</q></span> <span lang="pl"><q>polski</q></span></p>
+<h2>the lang of the q itself is not looked at (Chrome 159): all five stay English</h2>
 <p><q lang="en">english</q> <q lang="fr">français</q> <q lang="de">deutsch</q> <q lang="it">italiano</q> <q lang="pl">polski</q></p>
 </body></html>

@@ -914,7 +914,7 @@ static void auto_quotes(const StringName &p_lang, Vector<String> &r_marks) {
 
 // The text of an open-quote or close-quote at the depth the build has reached, and the depth it leaves (CSS Content 3 section 3.1.1: an
 // open-quote takes the pair of its depth, the last one for any deeper, and deepens; a close-quote lessens first, and at depth 0 shows nothing).
-String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, ContentItem::Kind p_kind) {
+String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, const StringName &p_lang, ContentItem::Kind p_kind) {
 	const bool opens = p_kind == ContentItem::OPEN_QUOTE || p_kind == ContentItem::NO_OPEN_QUOTE;
 	int level;
 	if (opens) {
@@ -931,7 +931,7 @@ String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, ContentItem::Kin
 	Vector<String> marks = p_style.quotes;
 	if (p_style.quotes_mode == 0) {
 		marks.clear();
-		auto_quotes(p_style.lang, marks);
+		auto_quotes(p_lang, marks);
 	}
 	const int pairs = marks.size() / 2;
 	if (pairs == 0) {
@@ -956,6 +956,17 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 				const String style = counter_style_lookup_name(it.style, it.style_ref);
 				const int value = p_ctx.counters.value(it.name, p_creator_parent);
 				text += style.is_empty() ? String() : counter_styles_of(p_ctx).representation(style, value);
+	// The language `quotes: auto` follows is the one in force where the quote stands: for a <q>, that of its parent (Chrome 159 ignores a
+	// <q>'s own lang for its marks: <q lang="fr"> in an English paragraph keeps the English ones), for anything else its own.
+	StringName quote_lang = p_style.lang;
+	if (p_creator_parent != INVALID_NODE && p_ctx.dom.is_alive(p_creator_parent) && p_ctx.dom.get(p_creator_parent).tag == StringName("q")) {
+		const NodeId up = p_ctx.dom.get(p_creator_parent).parent;
+		if (up != INVALID_NODE) {
+			if (const ComputedStyle *ps = p_ctx.styles.get(p_ctx.dom, up)) {
+				quote_lang = ps->lang;
+			}
+		}
+	}
 				break;
 			}
 			case ContentItem::COUNTERS:
@@ -965,7 +976,7 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 			case ContentItem::CLOSE_QUOTE:
 			case ContentItem::NO_OPEN_QUOTE:
 			case ContentItem::NO_CLOSE_QUOTE:
-				text += quote_text(p_ctx, p_style, it.kind);
+				text += quote_text(p_ctx, p_style, quote_lang, it.kind);
 				break;
 			case ContentItem::IMAGE:
 				break;

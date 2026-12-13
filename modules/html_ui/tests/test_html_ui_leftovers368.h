@@ -126,6 +126,11 @@ TEST_CASE("[HtmlUI][Leftovers368][Quotes] open-quote and close-quote follow the 
 	CHECK(quote_marks("<div style='quotes:none'><i class=o></i><i class=c></i></div>") == String());
 	CHECK(quote_marks("<div lang=fr><i class=o></i><i class=o></i></div>") == String::chr(0xAB) + "|" + String::chr(0xAB));
 	CHECK(quote_marks("<div lang=de><i class=o></i><i class=o></i></div>") == String::chr(0x201E) + "|" + String::chr(0x201A));
+	// The marks of a <q> follow the language of its parent: its own lang is not looked at (Chrome 159), where an element's is.
+	CHECK(quote_marks("<q lang=de>x</q>") == lq);
+	CHECK(quote_marks("<div lang=de><q>x</q></div>") == String::chr(0x201E));
+	CHECK(quote_marks("<div lang=de><q lang=en>x</q></div>") == String::chr(0x201E));
+	CHECK(quote_marks("<div lang=en><i class=o lang=de></i></div>") == String::chr(0x201E));
 }
 
 } // namespace TestHtmlUILeftovers368

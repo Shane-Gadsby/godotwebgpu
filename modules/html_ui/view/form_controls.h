@@ -352,6 +352,8 @@ public:
 	String get_value(HtmlView &p_view, NodeId p_node);
 	void set_value(HtmlView &p_view, NodeId p_node, const String &p_value);
 	bool get_checked(HtmlView &p_view, NodeId p_node) const;
+	// The locale the fields of the date and time inputs are set out for ("en_AU"; empty: the operating system's, as Chrome follows its own).
+	static void set_datetime_locale_override(const String &p_locale);
 	void set_checked(HtmlView &p_view, NodeId p_node, bool p_checked);
 	// Checks a radio button and unchecks the others of its group (same name, same form owner).
 	void check_radio(HtmlView &p_view, NodeId p_node);

@@ -139,6 +139,84 @@ struct FieldSpec {
 	const char *part;
 };
 
+// How the fields of a date and time input are set out for a locale. Chrome follows its own (the operating system's) locale, whatever
+// `lang` says: on an en-AU machine a date is dd/mm/yyyy and its time has am and pm. The tables are the ones format_date() uses.
+String g_datetime_locale_override;
+
+struct DateStyle {
+	int order = 0; // 0 month day year, 1 day month year, 2 year month day
+	String sep = "/";
+	String joiner = ", "; // between the date and the time of datetime-local
+	int ampm = 0; // 0 AM and PM, 1 am and pm, 2 a.m. and p.m.
+	bool twelve = true; // a 12-hour clock with an AM/PM field; else 24 hours
+};
+
+DateStyle date_style() {
+	String l = g_datetime_locale_override;
+	if (l.is_empty() && OS::get_singleton()) {
+		l = OS::get_singleton()->get_environment("GODOT_HTML_UI_LOCALE"); // the harnesses ask for en_US, which the Chrome references are made with
+		if (l.is_empty()) {
+			l = OS::get_singleton()->get_locale();
+		}
+	}
+	l = l.to_lower().replace("-", "_").get_slicec('.', 0).get_slicec('@', 0);
+	if (l.is_empty() || l == "c" || l == "posix") {
+		l = "en_us";
+	}
+	const String lang = l.get_slicec('_', 0);
+	auto in = [&](const char *p_list) {
+		return (String(" ") + p_list + " ").contains(" " + lang + " ");
+	};
+	DateStyle st;
+	// Chrome has the one English of the United States and the one of Great Britain, which every other English (en-AU, en-NZ, en-IE...) uses.
+	const bool us = l == "en" || l == "en_us" || l == "en_ph";
+	const bool mdy = us || lang == "fil";
+	st.twelve = us || in("hi ar ko fil");
+	if (in("ja zh ko hu lt sv")) {
+		st.order = 2;
+	} else if (mdy) {
+		st.order = 0;
+	} else {
+		st.order = 1;
+	}
+	if (in("de ru pl cs sk fi nb no da tr uk bg ro hr sl et lv ko")) {
+		st.sep = ".";
+	} else if (in("nl sv lt")) {
+		st.sep = "-";
+	}
+	if (in("ja zh ko")) {
+		st.joiner = " ";
+	}
+	st.ampm = lang == "en" && !us ? 1 : 0;
+	return st;
+}
+
+// The hours of the clock a field or a column has, and the hour of a day a time of it is.
+int hour_min() {
+	return date_style().twelve ? 1 : 0;
+}
+int hour_max() {
+	return date_style().twelve ? 12 : 23;
+}
+int hour_to_24(int p_hour, int p_pm) {
+	return date_style().twelve ? p_hour % 12 + (p_pm ? 12 : 0) : p_hour;
+}
+int hour_from_24(int p_hour) {
+	return date_style().twelve ? (p_hour % 12 == 0 ? 12 : p_hour % 12) : p_hour;
+}
+
+// The words of the AM/PM field.
+const char *ampm_word(int p_pm) {
+	switch (date_style().ampm) {
+		case 1:
+			return p_pm ? "pm" : "am";
+		case 2:
+			return p_pm ? "p.m." : "a.m.";
+		default:
+			return p_pm ? "PM" : "AM";
+	}
+}
+
 String input_type_of(const Dom &p_dom, NodeId p_node) {
 	const String *t = p_dom.get_attribute(p_node, StringName("type"));
 	return t ? t->strip_edges().to_lower() : String("text");
@@ -157,17 +235,23 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 		r_seps.push_back(sep_before);
 	};
 	if (p_type == "date" || p_type == "datetime-local") {
-		add(F_MONTH, "datetime-edit-month", "");
-		add(F_DAY, "datetime-edit-day", "/");
-		add(F_YEAR, "datetime-edit-year", "/");
+		const DateStyle ds = date_style();
+		const FieldKind kinds[3][3] = { { F_MONTH, F_DAY, F_YEAR }, { F_DAY, F_MONTH, F_YEAR }, { F_YEAR, F_MONTH, F_DAY } };
+		const char *parts[] = { "datetime-edit-month", "datetime-edit-day", "datetime-edit-year" };
+		for (int i = 0; i < 3; i++) {
+			const FieldKind k = kinds[ds.order][i];
+			add(k, parts[k == F_MONTH ? 0 : k == F_DAY ? 1 : 2], i == 0 ? String() : ds.sep);
+		}
 	}
 	if (p_type == "datetime-local") {
-		add(F_HOUR, "datetime-edit-hour", ", ");
+		add(F_HOUR, "datetime-edit-hour", date_style().joiner);
 		add(F_MINUTE, "datetime-edit-minute", ":");
 		if (p_seconds) {
 			add(F_SECOND, "datetime-edit-second", ":");
 		}
-		add(F_AMPM, "datetime-edit-ampm", String::chr(0x202F)); // CLDR's narrow no-break space before AM and PM
+		if (date_style().twelve) {
+			add(F_AMPM, "datetime-edit-ampm", String::chr(0x202F)); // CLDR's narrow no-break space before AM and PM
+		}
 	}
 	if (p_type == "time") {
 		add(F_HOUR, "datetime-edit-hour", "");
@@ -175,7 +259,9 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 		if (p_seconds) {
 			add(F_SECOND, "datetime-edit-second", ":");
 		}
-		add(F_AMPM, "datetime-edit-ampm", String::chr(0x202F));
+		if (date_style().twelve) {
+			add(F_AMPM, "datetime-edit-ampm", String::chr(0x202F));
+		}
 	}
 	if (p_type == "month") {
 		add(F_MONTHNAME, "datetime-edit-month", "");
@@ -199,12 +285,12 @@ String widest_candidates(FieldKind p_k) {
 		case F_YEAR:
 			return "yyyy|275760|000001";
 		case F_HOUR:
-			return "--|12|01";
+			return date_style().twelve ? "--|12|01" : "--|23|00";
 		case F_MINUTE:
 		case F_SECOND:
 			return "--|59|00";
 		case F_AMPM:
-			return "--|AM|PM";
+			return String("--|") + ampm_word(0) + "|" + ampm_word(1);
 		case F_WEEK:
 			return "--|53|01";
 		case F_MONTHNAME: {
@@ -219,7 +305,7 @@ String widest_candidates(FieldKind p_k) {
 }
 
 int field_min(FieldKind p_k) {
-	return p_k == F_HOUR ? 1 : (p_k == F_MINUTE || p_k == F_SECOND || p_k == F_AMPM) ? 0
+	return p_k == F_HOUR ? hour_min() : (p_k == F_MINUTE || p_k == F_SECOND || p_k == F_AMPM) ? 0
 																					 : 1;
 }
 
@@ -233,7 +319,7 @@ int field_max(FieldKind p_k, int p_year, int p_month) {
 		case F_YEAR:
 			return 9999;
 		case F_HOUR:
-			return 12;
+			return hour_max();
 		case F_MINUTE:
 		case F_SECOND:
 			return 59;
@@ -261,7 +347,7 @@ String field_text(FieldKind p_k, int p_v) {
 			case F_SECOND:
 				return "--";
 			case F_AMPM:
-				return "AM";
+				return ampm_word(0);
 			case F_WEEK:
 				return "--";
 			case F_MONTHNAME:
@@ -279,7 +365,7 @@ String field_text(FieldKind p_k, int p_v) {
 		case F_YEAR:
 			return four(p_v);
 		case F_AMPM:
-			return p_v ? "PM" : "AM";
+			return ampm_word(p_v);
 		case F_MONTHNAME:
 			return MONTH_NAMES[CLAMP(p_v, 1, 12) - 1];
 	}
@@ -314,7 +400,7 @@ String compose(const String &p_type, const Vector<FieldSpec> &p_fields, const Ve
 		date = four(y) + "-" + two(m) + "-" + two(d);
 	}
 	if (p_type == "time" || p_type == "datetime-local") {
-		int h = get(F_HOUR) % 12 + (get(F_AMPM) ? 12 : 0);
+		int h = hour_to_24(get(F_HOUR), get(F_AMPM) > 0);
 		time = two(h) + ":" + two(get(F_MINUTE));
 		if (p_seconds) {
 			time += ":" + two(MAX(0, get(F_SECOND)));
@@ -378,7 +464,7 @@ void decompose(const String &p_type, const Vector<FieldSpec> &p_fields, const St
 			return;
 		}
 		const int h = time.substr(0, 2).to_int();
-		set(F_HOUR, h % 12 == 0 ? 12 : h % 12);
+		set(F_HOUR, hour_from_24(h));
 		set(F_AMPM, h >= 12 ? 1 : 0);
 		set(F_MINUTE, time.substr(3, 2).to_int());
 		if (time.length() >= 8) {
@@ -426,6 +512,10 @@ String dom_text(const Dom &p_dom, NodeId p_node, const char *p_attr) {
 }
 
 } // namespace
+
+void FormControls::set_datetime_locale_override(const String &p_locale) {
+	g_datetime_locale_override = p_locale;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Parts of the inputs
@@ -973,11 +1063,11 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 	}
 	if (has_time) {
 		const NodeId cols = make(picker, "time-columns");
-		const int h = field_value(F_HOUR) > 0 ? field_value(F_HOUR) : st.pk_hour;
+		const int h = field_value(F_HOUR) >= hour_min() ? field_value(F_HOUR) : st.pk_hour;
 		const int mi = field_value(F_MINUTE) >= 0 ? field_value(F_MINUTE) : st.pk_minute;
 		const int ap = field_value(F_AMPM) >= 0 ? field_value(F_AMPM) : 0;
 		const NodeId hc = make(cols, "time-column");
-		for (int v = 1; v <= 12; v++) {
+		for (int v = hour_min(); v <= hour_max(); v++) {
 			const NodeId cell = make(hc, "time-cell", two(v), "hour:" + itos(v));
 			dom.set_state(cell, STATE_SELECTED, field_value(F_HOUR) == v);
 			if (v == h) {
@@ -998,9 +1088,9 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 				}
 			}
 		}
-		const NodeId ac = make(cols, "time-column");
-		for (int v = 0; v < 2; v++) {
-			const NodeId cell = make(ac, "time-cell", v ? "PM" : "AM", "ampm:" + itos(v));
+		const NodeId ac = date_style().twelve ? make(cols, "time-column") : INVALID_NODE;
+		for (int v = 0; ac != INVALID_NODE && v < 2; v++) {
+			const NodeId cell = make(ac, "time-cell", ampm_word(v), "ampm:" + itos(v));
 			dom.set_state(cell, STATE_SELECTED, field_value(F_AMPM) == v);
 			if (v == ap) {
 				dom.set_attribute(cell, StringName("data-godot-current"), String());
@@ -1039,7 +1129,7 @@ bool FormControls::_picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p
 	if (type == "time") {
 		// Up and down change the number in the column the keys are in; left and right change column.
 		if (p_dx != 0) {
-			st.pk_column = CLAMP(st.pk_column + p_dx, 0, 2);
+			st.pk_column = CLAMP(st.pk_column + p_dx, 0, date_style().twelve ? 2 : 1);
 			_rebuild_picker(p_view, p_node);
 			return true;
 		}
@@ -1053,7 +1143,7 @@ bool FormControls::_picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p
 			ap = st.dt_fields[ai];
 		}
 		if (st.pk_column == 0) {
-			h = (h - 1 + p_dy + 12) % 12 + 1;
+			h = hour_min() + (h - hour_min() + p_dy + hour_max() - hour_min() + 1) % (hour_max() - hour_min() + 1);
 		} else if (st.pk_column == 1) {
 			mi = (mi + p_dy + 60) % 60;
 		} else {
@@ -1061,7 +1151,7 @@ bool FormControls::_picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p
 		}
 		st.pk_hour = h;
 		st.pk_minute = mi;
-		const String v = two((h % 12) + (ap ? 12 : 0)) + ":" + two(mi);
+		const String v = two(hour_to_24(h, ap)) + ":" + two(mi);
 		_set_datetime_value(p_view, p_node, v);
 		_sync_datetime(p_view, p_node);
 		_rebuild_picker(p_view, p_node);
@@ -1125,10 +1215,10 @@ bool FormControls::_picker_key(HtmlView &p_view, NodeId p_node, const Ref<InputE
 				Vector<String> seps;
 				layout_of(type, with_seconds(dom, p_node), fields, seps);
 				const int hi = field_index(fields, F_HOUR), mi = field_index(fields, F_MINUTE), ai = field_index(fields, F_AMPM);
-				const int h = hi >= 0 && st.dt_fields.size() > hi && st.dt_fields[hi] > 0 ? st.dt_fields[hi] : 12;
+				const int h = hi >= 0 && st.dt_fields.size() > hi && st.dt_fields[hi] >= hour_min() ? st.dt_fields[hi] : 12;
 				const int mm = mi >= 0 && st.dt_fields.size() > mi && st.dt_fields[mi] >= 0 ? st.dt_fields[mi] : 0;
 				const int ap = ai >= 0 && st.dt_fields.size() > ai && st.dt_fields[ai] >= 0 ? st.dt_fields[ai] : 0;
-				_set_datetime_value(p_view, p_node, four(st.pk_year) + "-" + two(st.pk_month) + "-" + two(st.pk_day) + "T" + two(h % 12 + (ap ? 12 : 0)) + ":" + two(mm));
+				_set_datetime_value(p_view, p_node, four(st.pk_year) + "-" + two(st.pk_month) + "-" + two(st.pk_day) + "T" + two(hour_to_24(h, ap)) + ":" + two(mm));
 			} else {
 				_set_datetime_value(p_view, p_node, four(st.pk_year) + "-" + two(st.pk_month) + "-" + two(st.pk_day));
 			}
@@ -1147,7 +1237,7 @@ bool FormControls::_picker_key(HtmlView &p_view, NodeId p_node, const Ref<InputE
 		case Key::UP:
 		case Key::DOWN:
 			if (kind == KIND_DATETIME && type == "datetime-local" && shift) {
-				st.pk_hour = (st.pk_hour - 1 + (kc == Key::DOWN ? 1 : -1) + 12) % 12 + 1;
+				st.pk_hour = hour_min() + (st.pk_hour - hour_min() + (kc == Key::DOWN ? 1 : -1) + hour_max() - hour_min() + 1) % (hour_max() - hour_min() + 1);
 				break;
 			}
 			_picker_move(p_view, p_node, 0, kc == Key::UP ? -1 : 1);
@@ -1297,10 +1387,10 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 				v = four(y) + "-W" + two(w);
 			} else if (type == "datetime-local") {
 				const int hi = field_index(fields, F_HOUR), mi = field_index(fields, F_MINUTE), ai = field_index(fields, F_AMPM);
-				const int h = hi >= 0 && st.dt_fields.size() > hi && st.dt_fields[hi] > 0 ? st.dt_fields[hi] : 12;
+				const int h = hi >= 0 && st.dt_fields.size() > hi && st.dt_fields[hi] >= hour_min() ? st.dt_fields[hi] : 12;
 				const int mm = mi >= 0 && st.dt_fields.size() > mi && st.dt_fields[mi] >= 0 ? st.dt_fields[mi] : 0;
 				const int ap = ai >= 0 && st.dt_fields.size() > ai && st.dt_fields[ai] >= 0 ? st.dt_fields[ai] : 0;
-				v = iso + "T" + two(h % 12 + (ap ? 12 : 0)) + ":" + two(mm);
+				v = iso + "T" + two(hour_to_24(h, ap)) + ":" + two(mm);
 			}
 			st.pk_year = iso.substr(0, 4).to_int();
 			st.pk_month = iso.substr(5, 2).to_int();
@@ -1347,7 +1437,7 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 			}
 			st.pk_hour = h;
 			st.pk_minute = mm;
-			const String t = two(h % 12 + (ap ? 12 : 0)) + ":" + two(mm);
+			const String t = two(hour_to_24(h, ap)) + ":" + two(mm);
 			String v = t;
 			if (type == "datetime-local") {
 				const String cur = dom_text(dom, p_node, "value");
