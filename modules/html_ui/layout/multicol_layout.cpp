@@ -1116,8 +1116,30 @@ struct MulticolState {
 				have_lo = true;
 			}
 		}
+		if (!p_root && have_lo && !bx.frag_top && bx.parent != INVALID_BOX && ctx.b(bx.parent).style && ctx.b(bx.parent).style->display == DISPLAY_TABLE_ROW && s.vertical_align.kind != VerticalAlign::TOP) {
+			// A cell of a row the cut passes through is laid out aligned to the top (mark_cut_rows()), so the cuts in it are where its content
+			// would be then, not where a bottom, middle or baseline alignment has put it now.
+			const BoxId fc = bx.has_inline_children ? INVALID_BOX : first_in_flow(p_id);
+			float content_top = NAN;
+			if (bx.has_inline_children && bx.lines.size() > 0) {
+				content_top = bx.lines[0].rect.position.y;
+			} else if (fc != INVALID_BOX) {
+				content_top = ctx.b(fc).border_rect.position.y - ctx.b(fc).margin.top;
+			}
+			if (!Math::is_nan(content_top)) {
+				const float shift = content_top - (bx.border_rect.position.y + bx.border.top + bx.padding.top);
+				if (shift > MC_EPS) {
+					for (uint32_t i = first_cand; i < r_out.size(); i++) {
+						r_out[i].y -= shift;
+						r_out[i].start -= shift;
+						r_out[i].prev_end -= shift;
+					}
+					lo -= shift;
+				}
+			}
+		}
 		// Free space inside the box (a height or min-height it does not fill, or no content at all) may be cut anywhere.
-		bool sized = !p_root && (s.height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f));
+		bool sized =!p_root && (s.height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f));
 		if (!p_root && !sized && have_lo && bx.parent != INVALID_BOX) {
 			// An item of a flex or grid container or a table cell is stretched to its line, row or track: space past its content.
 			const Box &pb = ctx.b(bx.parent);
