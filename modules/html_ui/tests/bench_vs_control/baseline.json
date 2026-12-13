@@ -4,37 +4,37 @@
   "engine": "4.8-stable (custom_build)",
   "metrics": {
    "hud/canvas_items.median": {
-    "html": 10,
+    "html": 12,
     "kind": "abs",
-    "value": 10
+    "value": 12
    },
    "hud/frame.draw_calls.median": {
-    "html": 35.0,
+    "html": 34.0,
     "kind": "abs",
-    "value": 35.0
+    "value": 34.0
    },
    "hud/frame.render_cpu_ms.median": {
-    "control": 0.0549999997019768,
-    "html": 0.0659999996423721,
+    "control": 0.0240000002086163,
+    "html": 0.0240000002086163,
     "kind": "ratio",
-    "value": 1.199999999999999
+    "value": 1.0
    },
    "hud/frame.update_ms.median": {
-    "control": 0.333,
-    "html": 0.757,
+    "control": 0.215,
+    "html": 0.392,
     "kind": "ratio",
-    "value": 2.273273273273273
+    "value": 1.8232558139534885
    },
    "hud/load_ready_ms.median": {
-    "control": 2.993,
-    "html": 12.02,
+    "control": 2.526,
+    "html": 6.264,
     "kind": "ratio",
-    "value": 4.016037420648179
+    "value": 2.479809976247031
    },
    "hud/memory_static_kb.median": {
-    "html": 864.40625,
+    "html": 1458.4130859375,
     "kind": "mem",
-    "value": 864.40625
+    "value": 1458.4130859375
    },
    "hud/video_memory_kb.median": {
     "html": 16.0,
@@ -42,37 +42,37 @@
     "value": 16.0
    },
    "inventory/canvas_items.median": {
-    "html": 93,
+    "html": 99,
     "kind": "abs",
-    "value": 93
+    "value": 99
    },
    "inventory/frame.draw_calls.median": {
-    "html": 1001.0,
+    "html": 1003.0,
     "kind": "abs",
-    "value": 1001.0
+    "value": 1003.0
    },
    "inventory/frame.render_cpu_ms.median": {
-    "control": 0.882000029087067,
-    "html": 0.248999997973442,
+    "control": 0.342999994754791,
+    "html": 0.20100000500679,
     "kind": "ratio",
-    "value": 0.2823129135621172
+    "value": 0.5860058544621376
    },
    "inventory/frame.update_ms.median": {
-    "control": 0.338,
-    "html": 2.01,
+    "control": 0.182,
+    "html": 0.827,
     "kind": "ratio",
-    "value": 5.946745562130176
+    "value": 4.543956043956044
    },
    "inventory/load_ready_ms.median": {
-    "control": 41.203,
-    "html": 27.428,
+    "control": 41.064,
+    "html": 38.248,
     "kind": "ratio",
-    "value": 0.6656796835181904
+    "value": 0.9314241184492499
    },
    "inventory/memory_static_kb.median": {
-    "html": 10626.705078125,
+    "html": 18147.13671875,
     "kind": "mem",
-    "value": 10626.705078125
+    "value": 18147.13671875
    },
    "inventory/video_memory_kb.median": {
     "html": 512.0,
@@ -80,47 +80,47 @@
     "value": 512.0
    },
    "list/canvas_items.median": {
-    "html": 516,
+    "html": 89,
     "kind": "abs",
-    "value": 516
+    "value": 89
    },
    "list/frame.draw_calls.median": {
-    "html": 110.0,
+    "html": 97.0,
     "kind": "abs",
-    "value": 110.0
+    "value": 97.0
    },
    "list/frame.render_cpu_ms.median": {
-    "control": 2.58899998664856,
-    "html": 0.119000002741814,
+    "control": 2.20099997520447,
+    "html": 0.0570000000298023,
     "kind": "ratio",
-    "value": 0.04596369384144284
+    "value": 0.02589731970556114
    },
    "list/frame.update_ms.median": {
-    "control": 24.077,
-    "html": 45.06,
+    "control": 10.717,
+    "html": 2.68,
     "kind": "ratio",
-    "value": 1.8714956182248619
+    "value": 0.25006998227115795
    },
    "list/load_ready_ms.median": {
-    "control": 833.18,
-    "html": 349.477,
+    "control": 755.394,
+    "html": 429.166,
     "kind": "ratio",
-    "value": 0.41944957872248495
+    "value": 0.5681353042253446
    },
    "list/memory_static_kb.median": {
-    "html": 165224.244140625,
+    "html": 243059.772460938,
     "kind": "mem",
-    "value": 165224.244140625
+    "value": 243059.772460938
    },
    "list/video_memory_kb.median": {
-    "html": 2048.0,
+    "html": 32.0,
     "kind": "mem",
-    "value": 2048.0
+    "value": 32.0
    },
    "list_cv/canvas_items.median": {
-    "html": 132,
+    "html": 124,
     "kind": "abs",
-    "value": 132
+    "value": 124
    },
    "list_cv/frame.draw_calls.median": {
     "html": 73.0,
@@ -128,27 +128,27 @@
     "value": 73.0
    },
    "list_cv/frame.render_cpu_ms.median": {
-    "control": 2.52600002288818,
-    "html": 0.0989999994635582,
+    "control": 2.20000004768372,
+    "html": 0.0979999974370003,
     "kind": "ratio",
-    "value": 0.03919239848238936
+    "value": 0.04454545241495792
    },
    "list_cv/frame.update_ms.median": {
-    "control": 22.495,
-    "html": 21.052,
+    "control": 10.283,
+    "html": 13.308,
     "kind": "ratio",
-    "value": 0.9358524116470326
+    "value": 1.2941748516969755
    },
    "list_cv/load_ready_ms.median": {
-    "control": 830.744,
-    "html": 325.87,
+    "control": 752.728,
+    "html": 356.21,
     "kind": "ratio",
-    "value": 0.39226283909363174
+    "value": 0.4732253881880307
    },
    "list_cv/memory_static_kb.median": {
-    "html": 145034.193359375,
+    "html": 224499.939453125,
     "kind": "mem",
-    "value": 145034.193359375
+    "value": 224499.939453125
    },
    "list_cv/video_memory_kb.median": {
     "html": 64.0,
@@ -156,9 +156,9 @@
     "value": 64.0
    },
    "main_menu/canvas_items.median": {
-    "html": 1,
+    "html": 2,
     "kind": "abs",
-    "value": 1
+    "value": 2
    },
    "main_menu/frame.draw_calls.median": {
     "html": 22.0,
@@ -166,27 +166,27 @@
     "value": 22.0
    },
    "main_menu/frame.render_cpu_ms.median": {
-    "control": 0.0670000016689301,
-    "html": 0.0509999990463257,
+    "control": 0.0189999993890524,
+    "html": 0.0189999993890524,
     "kind": "ratio",
-    "value": 0.7611939966559124
+    "value": 1.0
    },
    "main_menu/frame.update_ms.median": {
-    "control": 0.075,
-    "html": 0.101,
+    "control": 0.05,
+    "html": 0.06,
     "kind": "ratio",
-    "value": 1.346666666666667
+    "value": 1.2
    },
    "main_menu/load_ready_ms.median": {
-    "control": 3.415,
-    "html": 25.065,
+    "control": 2.305,
+    "html": 5.473,
     "kind": "ratio",
-    "value": 7.339677891654466
+    "value": 2.374403470715835
    },
    "main_menu/memory_static_kb.median": {
-    "html": 687.185546875,
+    "html": 1133.6064453125,
     "kind": "mem",
-    "value": 687.185546875
+    "value": 1133.6064453125
    },
    "main_menu/video_memory_kb.median": {
     "html": 16.0,
@@ -194,37 +194,37 @@
     "value": 16.0
    },
    "settings/canvas_items.median": {
-    "html": 23,
+    "html": 30,
     "kind": "abs",
-    "value": 23
+    "value": 30
    },
    "settings/frame.draw_calls.median": {
-    "html": 85.0,
+    "html": 86.0,
     "kind": "abs",
-    "value": 85.0
+    "value": 86.0
    },
    "settings/frame.render_cpu_ms.median": {
-    "control": 0.112999998033047,
-    "html": 0.0740000009536743,
+    "control": 0.0359999984502792,
+    "html": 0.034000001847744,
     "kind": "ratio",
-    "value": 0.6548672764758182
+    "value": 0.9444445364269262
    },
    "settings/frame.update_ms.median": {
-    "control": 0.22,
-    "html": 0.478,
+    "control": 0.115,
+    "html": 0.334,
     "kind": "ratio",
-    "value": 2.172727272727273
+    "value": 2.9043478260869566
    },
    "settings/load_ready_ms.median": {
-    "control": 7.185,
-    "html": 13.482,
+    "control": 6.635,
+    "html": 9.013,
     "kind": "ratio",
-    "value": 1.876409185803758
+    "value": 1.3584024114544084
    },
    "settings/memory_static_kb.median": {
-    "html": 1187.66796875,
+    "html": 2726.955078125,
     "kind": "mem",
-    "value": 1187.66796875
+    "value": 2726.955078125
    },
    "settings/video_memory_kb.median": {
     "html": 32.0,
@@ -232,42 +232,42 @@
     "value": 32.0
    },
    "tooltips/canvas_items.median": {
-    "html": 16,
+    "html": 25,
     "kind": "abs",
-    "value": 16
+    "value": 25
    },
    "tooltips/frame.draw_calls.median": {
-    "html": 603.0,
+    "html": 604.0,
     "kind": "abs",
-    "value": 603.0
+    "value": 604.0
    },
    "tooltips/frame.render_cpu_ms.median": {
-    "control": 0.451999992132187,
-    "html": 0.160999998450279,
+    "control": 0.164000004529953,
+    "html": 0.119000002741814,
     "kind": "ratio",
-    "value": 0.3561946930370625
+    "value": 0.7256097527733898
    },
    "tooltips/frame.update_ms.median": {
-    "control": 0.473,
-    "html": 1.182,
+    "control": 0.223,
+    "html": 0.437,
     "kind": "ratio",
-    "value": 2.4989429175475686
+    "value": 1.959641255605381
    },
    "tooltips/load_ready_ms.median": {
-    "control": 21.237,
-    "html": 13.973,
+    "control": 21.15,
+    "html": 18.181,
     "kind": "ratio",
-    "value": 0.6579554551019448
+    "value": 0.8596217494089835
    },
    "tooltips/memory_static_kb.median": {
-    "html": 6090.14453125,
+    "html": 12814.8681640625,
     "kind": "mem",
-    "value": 6090.14453125
+    "value": 12814.8681640625
    },
    "tooltips/video_memory_kb.median": {
-    "html": -128.0,
+    "html": 128.0,
     "kind": "mem",
-    "value": -128.0
+    "value": 128.0
    },
    "transitions/canvas_items.median": {
     "html": 3,
@@ -275,39 +275,39 @@
     "value": 3
    },
    "transitions/frame.draw_calls.median": {
-    "html": 122.0,
+    "html": 124.0,
     "kind": "abs",
-    "value": 122.0
+    "value": 124.0
    },
    "transitions/frame.render_cpu_ms.median": {
-    "control": 0.129999995231628,
-    "html": 0.0860000029206276,
+    "control": 0.0450000017881393,
+    "html": 0.0560000017285347,
     "kind": "ratio",
-    "value": 0.6615385082699177
+    "value": 1.2444444334065488
    },
    "transitions/frame.update_ms.median": {
-    "control": 1.406,
-    "html": 0.818,
+    "control": 0.837,
+    "html": 0.44,
     "kind": "ratio",
-    "value": 0.5817923186344239
+    "value": 0.5256869772998806
    },
    "transitions/load_ready_ms.median": {
-    "control": 5.678,
-    "html": 11.542,
+    "control": 5.338,
+    "html": 6.987,
     "kind": "ratio",
-    "value": 2.0327580133849947
+    "value": 1.3089171974522293
    },
    "transitions/memory_static_kb.median": {
-    "html": -562.931640625,
+    "html": 1734.1005859375,
     "kind": "mem",
-    "value": -562.931640625
+    "value": 1734.1005859375
    },
    "transitions/video_memory_kb.median": {
-    "html": -1120.0,
+    "html": 32.0,
     "kind": "mem",
-    "value": -1120.0
+    "value": 32.0
    }
   },
-  "recorded": "2026-12-12"
+  "recorded": "2026-12-14"
  }
 }
