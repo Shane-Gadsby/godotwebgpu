@@ -353,10 +353,18 @@ bool FontResolver::is_first_family_blocked(const ComputedStyle &p_style) {
 
 void FontResolver::clear_font_faces(bool p_release_twins) {
 	State &s = state();
+	// With no face registered there is nothing the resolved chains, the font metrics and the system font lookups could have been made
+	// from: every view's first update comes here, and starting those over for each (the fontconfig lookups and measuring a glyph of each
+	// font) was most of the first layout of a page that loads no @font-face. register_font_face() clears them when a face is added.
+	// A table that has grown large is started over all the same.
+	const bool had_faces = !s.faces.is_empty() || !s.ranged_families.is_empty();
+	const bool keep_resolved = !had_faces && !p_release_twins && s.cache.size() <= 1024 && s.system_family_exists.size() <= 1024;
 	s.faces.clear();
 	s.ranged_families.clear();
-	s.cache.clear();
-	s.fast_cache.clear();
+	if (!keep_resolved) {
+		s.cache.clear();
+		s.fast_cache.clear();
+	}
 	if (p_release_twins) {
 		s.twins.clear();
 	} else {
@@ -375,10 +383,27 @@ void FontResolver::clear_font_faces(bool p_release_twins) {
 			s.twins.erase(id);
 		}
 	}
-	s.emoji_copies.clear();
-	s.twin_rids.clear();
-	s.system_family_exists.clear();
-	clear_font_metrics_cache();
+	// The private copy of an engine font does not depend on any face the page loaded: it stays for the next view (making it again is
+	// the single largest cost of a new view's first layout: the emoji font is opened and its tables decoded, about 25 ms). Only the
+	// copies of fonts that no longer exist go, so the table does not grow.
+	if (p_release_twins) {
+		s.emoji_copies.clear();
+	} else {
+		LocalVector<uint64_t> gone;
+		for (const KeyValue<uint64_t, Ref<Font>> &kv : s.emoji_copies) {
+			if (!ObjectDB::get_instance(ObjectID(kv.key))) {
+				gone.push_back(kv.key);
+			}
+		}
+		for (const uint64_t &id : gone) {
+			s.emoji_copies.erase(id);
+		}
+	}
+	if (!keep_resolved) {
+		s.twin_rids.clear();
+		s.system_family_exists.clear();
+		clear_font_metrics_cache();
+	}
 }
 
 // Colour bitmap emoji (CBDT, sbix) at Chrome's size. Godot scales a strike by its bitmap's width (136 px for Noto Color Emoji, so the

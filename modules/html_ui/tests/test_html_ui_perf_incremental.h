@@ -33,6 +33,7 @@
 #include "core/math/random_pcg.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
+#include "scene/resources/font.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
@@ -1185,6 +1186,44 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] a new view's first update, HUD page") {
 		}
 	}
 	print_line(vformat("first frame (HUD page, ms): load_html_string %.2f, update_now %.2f = sheets %.2f + style %.2f + layout %.2f + display list %.2f + paint %.2f", TestHtmlUIPerf::Sample::median(cols[0]), TestHtmlUIPerf::Sample::median(cols[1]), TestHtmlUIPerf::Sample::median(cols[2]), TestHtmlUIPerf::Sample::median(cols[3]), TestHtmlUIPerf::Sample::median(cols[4]), TestHtmlUIPerf::Sample::median(cols[5]), TestHtmlUIPerf::Sample::median(cols[6])));
+}
+
+// A new view's first update clears the registered faces; with none registered that must not start over the fonts, the metrics and the
+// system font lookups of the last view (task 203: it was most of the first layout), and what a face being added does clear must not
+// make the engine's emoji copy again.
+TEST_CASE("[HtmlUI][Perf][FirstFrame] clearing no faces keeps the resolved fonts, adding one keeps the emoji copy") {
+	FontResolver::clear_font_faces(true);
+	ComputedStyle style;
+	const Ref<Font> first = FontResolver::resolve(style);
+	REQUIRE(first.is_valid());
+	FontResolver::clear_font_faces(); // what a new view does first
+	CHECK(FontResolver::resolve(style) == first);
+	Ref<FontFile> face;
+	face.instantiate();
+	FontResolver::register_font_face("PerfFace", 400, FONT_STYLE_NORMAL, face);
+	const Ref<Font> second = FontResolver::resolve(style);
+	REQUIRE(second.is_valid());
+	CHECK(second != first); // a face was added: the chains are made again
+	// The theme's default font, sized as Chrome sizes emoji, is a copy the engine makes once: both chains use that one.
+	auto fonts_of = [](const Ref<Font> &p_chain) {
+		HashSet<uint64_t> ids;
+		Ref<FontVariation> fv = p_chain;
+		if (fv.is_valid()) {
+			ids.insert(fv->get_base_font()->get_instance_id());
+			const TypedArray<Font> fb = fv->get_fallbacks();
+			for (int i = 0; i < fb.size(); i++) {
+				ids.insert(Object::cast_to<Font>(fb[i])->get_instance_id());
+			}
+		}
+		return ids;
+	};
+	const HashSet<uint64_t> a = fonts_of(first), b = fonts_of(second);
+	bool shared = false;
+	for (const uint64_t &id : a) {
+		shared = shared || b.has(id);
+	}
+	CHECK(shared);
+	FontResolver::clear_font_faces(true);
 }
 
 } // namespace TestHtmlUIIncremental
