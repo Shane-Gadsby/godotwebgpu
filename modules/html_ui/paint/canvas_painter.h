@@ -73,6 +73,7 @@ public:
 		int simple_runs = 0; // of the nodes recorded by the last replay, the runs drawn by the simple variant of the painter's shader (_simple_eligible())
 		int square_clips = 0; // of the nodes recorded by the last replay, the rounded clips drawn as a scissor because their content never reaches a corner (_find_square_clips())
 		int fill_runs = 0; // of the nodes recorded by the last replay, the runs of plain rectangles drawn without the painter's shader (_fill_eligible())
+		int interior_runs = 0; // of the nodes recorded by the last replay, the runs of box interiors drawn as plain rectangles beside the shader run that draws their rings (_box_interior())
 		int rows = 0; // rows of the data texture in use
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
@@ -134,6 +135,7 @@ private:
 		bool square = false; // CLIP: a rounded clip whose content stays out of its corners, drawn as a scissor (_find_square_clips())
 		bool simple = false; // RUN: drawn by the simple variant of the shader (_simple_eligible())
 		bool fill = false; // RUN: plain rectangles drawn by the default canvas shader, no op rows (_fill_eligible())
+		bool interiors = false; // RUN, with fill: the interiors _build_specs() hoisted out of the shader runs in [op_begin, op_end) (the runs of one span), drawn before the first of them
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
 		int op_end = 0;
 		int first_child = -1;
@@ -158,6 +160,8 @@ private:
 	Node *root = nullptr;
 	LocalVector<Spec> specs;
 	LocalVector<uint8_t> square_clips; // per op of the display list: a PUSH_CLIP drawn as a scissor
+	LocalVector<uint8_t> hoisted; // per op of the display list: a PAINT_BOX whose interior is drawn by the run of interiors before its run (_box_interior())
+	bool split_boxes = true;
 	LocalVector<uint64_t> op_hashes;
 	LocalVector<Level> stack;
 	RID parent_item;
@@ -196,9 +200,14 @@ private:
 	Node *_create_node(Node *p_parent, int p_spec);
 	void _record_run(Node *p_node, const Spec &p_spec);
 	bool _fill_eligible(const PaintOp &p_op) const;
+	static int _ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips);
+	bool _layer_keeps_pixels(const PaintOp &p_op) const;
+	bool _box_interior(const PaintOp &p_op, Rect2 &r_interior) const;
+	bool _ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const;
 	bool _simple_eligible(const PaintOp &p_op) const;
 	void _record_fill_run(Node *p_node, const Spec &p_spec);
 	static constexpr float FILL_MIN_AREA = 16384.0f; // px^2 of layout: 128 x 128
+	static constexpr float INTERIOR_MIN_AREA = 256.0f; // px^2 of layout: the least interior worth a rectangle of its own and four strips
 	void _record_group(Node *p_node, const Spec &p_spec);
 	void _apply_layer(Node *p_node, const PaintOp &p_op);
 	uint64_t _layer_params(const PaintOp &p_op) const;
@@ -207,7 +216,7 @@ private:
 	uint64_t _fold_digest(const Node *p_node) const;
 	bool _check_node(const Node *p_node, LocalVector<int> &r_owner, int p_depth, String &r_error) const;
 
-	void _draw_box(const PaintOp &p_op, bool p_snap = true);
+	void _draw_box(const PaintOp &p_op, bool p_snap = true, const Rect2 *p_interior = nullptr);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_polygon(const PaintOp &p_op);
 	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0), const Vector2 &p_period = Vector2());
@@ -270,6 +279,7 @@ public:
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
 	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
+	void set_split_boxes(bool p_enabled) { split_boxes = p_enabled; } // draw box interiors as plain rectangles (_box_interior()); the tests turn it off to compare
 	const Stats &get_stats() const { return stats; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
 	int count_items() const;

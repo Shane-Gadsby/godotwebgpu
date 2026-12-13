@@ -68,6 +68,9 @@ varying flat vec4 v_b1;
 varying flat vec4 v_b2;
 varying flat vec4 v_b3;
 varying flat vec4 v_b4;
+// The half size of the part of a box that is its plain background: more than the largest radius and border width from every edge. A pixel
+// inside it needs no signed distances. Negative for anything that is not a box.
+varying flat vec2 v_ih;
 
 float fl(ivec2 b, int i) {
 	uvec4 t = uvec4(texelFetch(ops, b + ivec2(i, 0), 0) * 255.0 + vec4(0.5));
@@ -87,6 +90,7 @@ void vertex() {
 	v_b2 = vec4(0.0);
 	v_b3 = vec4(0.0);
 	v_b4 = vec4(0.0);
+	v_ih = vec2(-1.0);
 	if (UV.x >= 2.0) {
 		ivec2 sz = textureSize(ops, 0);
 		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
@@ -99,6 +103,9 @@ void vertex() {
 			v_b2 = f(b, 2);
 			v_b3 = f(b, 3);
 			v_b4 = f(b, 4);
+			float inset = max(max(max(v_b1.x, v_b1.y), max(v_b1.z, v_b1.w)), max(max(v_b2.x, v_b2.y), max(v_b2.z, v_b2.w)));
+			inset = max(inset, max(max(v_b3.x, v_b3.y), max(v_b3.z, v_b3.w)));
+			v_ih = v_b0.zw - vec2(inset);
 		}
 	}
 }
@@ -483,6 +490,9 @@ vec4 draw_box(ivec2 b, float aa) {
 	vec4 r2 = v_b2;
 	vec4 bw = v_b3;
 	vec4 bg = v_b4;
+	if (all(lessThan(abs(v_pos - s.xy), v_ih - vec2(aa + 0.5)))) {
+		return bg;
+	}
 	float cov_o = cov(shape_sd(v_pos, s, r1, r2), aa);
 	// The background and the border are one picture inside the outer shape, and the outer edge's coverage applies to it once (as Blink,
 	// which clips the stack, and paints the border as the ring between two shapes): a border over a background that was each
@@ -1366,14 +1376,26 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 // difference of the rounded edges. A border one pixel wide then covers exactly one row of pixels wherever the layout put the box
 // (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
 // (style_apply.cpp _snap_border_width). Radii keep their size.
-void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap) {
-	int row;
-	float *f = _alloc_rows(1, row);
-	ERR_FAIL_NULL(f);
+void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_interior) {
 	RoundedRect shape = p_op.shape;
 	if (p_snap) {
 		shape.rect = snap_box_rect(shape.rect);
 	}
+	// A box that snaps to nothing draws nothing (its row stays allocated: the ranges were counted from the ops).
+	const bool empty = p_snap && (shape.rect.size.x <= 0.0f || shape.rect.size.y <= 0.0f);
+	Rect2 strips[4];
+	int strip_count = 0;
+	if (p_interior) {
+		// The interior is a plain rectangle of the run of interiors before this run: the shader draws only the strips around it, and
+		// nothing at all (no row) where the box is its interior.
+		strip_count = _ring_strips(shape.rect.grow(1.0f), *p_interior, strips);
+		if (strip_count == 0 || empty) {
+			return;
+		}
+	}
+	int row;
+	float *f = _alloc_rows(1, row);
+	ERR_FAIL_NULL(f);
 	put_shape(f, 0, shape);
 	put4(f, 3, p_op.border_widths[0], p_op.border_widths[1], p_op.border_widths[2], p_op.border_widths[3]);
 	put_color(f, 4, p_op.color);
@@ -1382,9 +1404,39 @@ void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap) {
 	}
 	put4(f, 9, p_op.border_styles[0], p_op.border_styles[1], p_op.border_styles[2], p_op.border_styles[3]);
 	put4(f, 15, 0, 0, 0, 0);
-	// A box that snaps to nothing draws nothing (the row stays allocated: the ranges were counted from the ops).
-	const bool empty = p_snap && (shape.rect.size.x <= 0.0f || shape.rect.size.y <= 0.0f);
+	if (p_interior) {
+		for (int i = 0; i < strip_count; i++) {
+			_draw_quad(_run(), strips[i], row);
+		}
+		return;
+	}
 	_draw_quad(_run(), empty ? Rect2(shape.rect.position, Vector2()) : shape.rect.grow(1.0f), row);
+}
+
+// The ring of a box: p_outer (the box's quad, a pixel bigger than the box) without p_interior, as up to four rectangles that share the edges of
+// the interior exactly. None where the interior is the box itself.
+int CanvasPainter::_ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips) {
+	int n = 0;
+	if (p_interior.is_equal_approx(p_outer.grow(-1.0f))) {
+		return 0; // the interior is the whole box, on whole device pixels: no edge to anti-alias, no ring
+	}
+	const Vector2 o0 = p_outer.position;
+	const Vector2 o1 = p_outer.get_end();
+	const Vector2 i0 = p_interior.position;
+	const Vector2 i1 = p_interior.get_end();
+	if (i0.y > o0.y) {
+		r_strips[n++] = Rect2(o0.x, o0.y, o1.x - o0.x, i0.y - o0.y);
+	}
+	if (o1.y > i1.y) {
+		r_strips[n++] = Rect2(o0.x, i1.y, o1.x - o0.x, o1.y - i1.y);
+	}
+	if (i0.x > o0.x) {
+		r_strips[n++] = Rect2(o0.x, i0.y, i0.x - o0.x, i1.y - i0.y);
+	}
+	if (o1.x > i1.x) {
+		r_strips[n++] = Rect2(i1.x, i0.y, o1.x - i1.x, i1.y - i0.y);
+	}
+	return n;
 }
 
 // The rows a mask layer needs: the header and each layer's, which may not straddle a page (so the range has that much slack).
@@ -3303,6 +3355,92 @@ bool CanvasPainter::_fill_eligible(const PaintOp &p_op) const {
 	return true;
 }
 
+// The part of a box that is its plain background, as a rectangle on whole device pixels: inside every corner's curve and the borders, plus a
+// pixel where a curve or a border begins, so that no pixel of it has an anti-aliased edge or a border in it. The
+// painter draws that part as a rectangle of the default canvas shader and its shader only the ring around it (the signed distances cost
+// 3.5 times a plain rectangle a pixel, and a box is mostly interior). The interior is chosen, so it snaps even where the box does not.
+// False for a box too small to be worth four more quads.
+bool CanvasPainter::_box_interior(const PaintOp &p_op, Rect2 &r_interior) const {
+	if (!split_boxes || p_op.type != PAINT_BOX || p_op.color.a <= 0.0f) {
+		return false;
+	}
+	const Rect2 r = snap_box_rect(p_op.shape.rect);
+	if (r.size.x <= 0.0f || r.size.y <= 0.0f) {
+		return false;
+	}
+	const Vector2 *rad = p_op.shape.radii; // top left, top right, bottom right, bottom left
+	const float *bw = p_op.border_widths; // top, right, bottom, left
+	// A corner of the interior may lie on the curve of the corner's ellipse, which is 1 - 1 / sqrt(2) of the radius from the box's corner on
+	// both axes; the curve of the inner edge of the border is the same with the radius less the border's width, from the border's corner.
+	static const float K = 0.2929f;
+	auto corner = [&](float p_radius, float p_border) { return p_border + K * MAX(p_radius - p_border, 0.0f); };
+	const float left = MAX(bw[3], MAX(corner(rad[0].x, bw[3]), corner(rad[3].x, bw[3])));
+	const float top = MAX(bw[0], MAX(corner(rad[0].y, bw[0]), corner(rad[1].y, bw[0])));
+	const float right = MAX(bw[1], MAX(corner(rad[1].x, bw[1]), corner(rad[2].x, bw[1])));
+	const float bottom = MAX(bw[2], MAX(corner(rad[2].y, bw[2]), corner(rad[3].y, bw[2])));
+	const float s = MAX(render_scale, 0.1f);
+	const float x0 = Math::ceil((r.position.x + left) * s - 0.002f) + (left > 0.0f ? 1.0f : 0.0f);
+	const float y0 = Math::ceil((r.position.y + top) * s - 0.002f) + (top > 0.0f ? 1.0f : 0.0f);
+	const float x1 = Math::floor((r.position.x + r.size.x - right) * s + 0.002f) - (right > 0.0f ? 1.0f : 0.0f);
+	const float y1 = Math::floor((r.position.y + r.size.y - bottom) * s + 0.002f) - (bottom > 0.0f ? 1.0f : 0.0f);
+	if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) < INTERIOR_MIN_AREA * s * s) {
+		return false;
+	}
+	r_interior = Rect2(x0 / s, y0 / s, (x1 - x0) / s, (y1 - y0) / s);
+	return true;
+}
+
+// The rectangle that holds everything an op draws, for deciding whether a later interior may be drawn before it. False when it cannot be
+// bounded cheaply (outlines, styleboxes, text with strokes, shadows or effects, vertical text). Ops that draw nothing give an empty rect.
+bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
+	r_bounds = Rect2();
+	switch (p_op.type) {
+		case PAINT_SLOT:
+			return true;
+		case PAINT_BOX:
+			r_bounds = snap_box_rect(p_op.shape.rect).grow(1.0f);
+			return true;
+		case PAINT_SHADOW:
+		case PAINT_GRADIENT:
+		case PAINT_IMAGE:
+			r_bounds = paint_op_bounds(*tree, p_op).grow(2.0f);
+			return true;
+		case PAINT_TEXT: {
+			if (p_op.stroke_width > 0.0f || p_op.fx_count != 0 || p_op.box == INVALID_BOX || (uint32_t)p_op.box >= tree->boxes.size()) {
+				return false;
+			}
+			const Box &box = tree->boxes[p_op.box];
+			if (p_op.text_fragment < 0 || p_op.text_fragment >= box.text_fragments.size()) {
+				return false;
+			}
+			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
+			const ComputedStyle *style = frag.style ? frag.style : box.style;
+			if (frag.flow != FRAME_H || !style || !style->text_shadow.is_empty()) {
+				return false;
+			}
+			r_bounds = frag.rect.grow(2.0f); // a glyph can reach a little past its line box
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
+// A layer whose children land on the same device pixels as they would without it: a plain layer (no viewport, material, filter, mask or
+// group picture, no fade) that moves them by a whole number of device pixels (a scroll position, or no move at all). A plain rectangle
+// or an interior inside it keeps its whole-pixel edges.
+bool CanvasPainter::_layer_keeps_pixels(const PaintOp &p_op) const {
+	if (p_op.viewport_index >= 0 || p_op.resource_index >= 0 || p_op.filter_index >= 0 || p_op.mask_index >= 0 || p_op.group_opacity || p_op.opacity < 1.0f) {
+		return false;
+	}
+	const Transform2D &t = p_op.transform;
+	if (t.columns[0] != Vector2(1, 0) || t.columns[1] != Vector2(0, 1)) {
+		return false;
+	}
+	const Vector2 d = t.columns[2] * render_scale;
+	return Math::abs(d.x - Math::round(d.x)) <= 0.002f && Math::abs(d.y - Math::round(d.y)) <= 0.002f;
+}
+
 // An op the simple variant of the shader draws as the full one does: a box or outline whose borders are none or solid, and what draws
 // no op row of its own (text, images, styleboxes). Shadows and gradients, and any box with a dashed, dotted, double or relief side, are
 // the full shader's.
@@ -3330,8 +3468,27 @@ void CanvasPainter::_record_fill_run(Node *p_node, const Spec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	p_node->row_start = 0;
 	p_node->row_count = 0;
-	stats.fill_runs++;
 	cur_digest = 0xC0FFEEULL;
+	if (p_spec.interiors) {
+		stats.interior_runs++;
+		for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+			Rect2 inner;
+			if (!hoisted[i] || !_box_interior(list->ops[i], inner)) {
+				continue;
+			}
+			const Color &color = list->ops[i].color;
+			rs->canvas_item_add_rect(p_node->item, inner, color);
+			if (record_digest) {
+				cur_digest = hbytes(hbytes(cur_digest, &inner, sizeof(Rect2)), &color, sizeof(Color));
+			}
+		}
+		if (record_digest) {
+			p_node->rows_digest = 0;
+			p_node->digest = hmix(cur_digest, 0);
+		}
+		return;
+	}
+	stats.fill_runs++;
 	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
 		const PaintOp &op = list->ops[i];
 		if (track_repaints) {
@@ -3374,9 +3531,11 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 		switch (op.type) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
-			case PAINT_FOCUS_RING:
-				_draw_box(op);
-				break;
+			case PAINT_FOCUS_RING: {
+				Rect2 inner;
+				const bool split = hoisted[i] && _box_interior(op, inner);
+				_draw_box(op, true, split ? &inner : nullptr);
+			} break;
 			case PAINT_SHADOW:
 				_draw_shadow(op);
 				break;
@@ -4256,13 +4415,27 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		bool nearest = false;
 		bool fill = false; // the run is plain rectangles, drawn without the painter shader (_fill_eligible())
 		bool simple = true; // every op so far is _simple_eligible(): the run takes the simple variant of the shader
-		bool is_layer = false; // a PUSH_LAYER frame (its transform moves everything below it)
+		bool is_layer = false; // a PUSH_LAYER frame that can move the pixels of what is below it (_layer_keeps_pixels()): no box below it is drawn as a plain rectangle
 	};
 	int layers_open = 0;
 	tree = &p_tree;
 	list = &p_list;
 	_find_square_clips();
-	specs.clear();
+	hoisted.resize(p_list.ops.size());
+	for (uint32_t i = 0; i < hoisted.size(); i++) {
+		hoisted[i] = 0;
+	}
+	// A span is the runs between two groups (a clip, a layer, a backdrop or a shader image). The interiors of the span's boxes that can move
+	// before what is drawn around them go into one item of plain rectangles (a "companion", Spec::interiors) placed before the first run that
+	// has one; the shader runs after it draw the rings. An interior may move there only when nothing drawn between the companion and the
+	// box reaches it: run_ink is where those ops draw (from the run that got the companion on). Ink that cannot be bounded stops the
+	// hoisting for the rest of the span.
+	LocalVector<Rect2> run_ink;
+	bool run_unbounded = false;
+	bool run_hoists = false; // the run being built has a hoisted interior
+	uint64_t run_hoist_key = 0; // what the hoisted ops of the run being built draw
+	int span_comp = -1; // the spec of the span's companion, once it has one
+		specs.clear();
 	Spec root_spec;
 	root_spec.kind = Node::ROOT;
 	specs.push_back(root_spec);
@@ -4274,6 +4447,26 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		if (f.count == 0) {
 			return;
 		}
+		if (run_hoists) {
+			if (span_comp < 0) {
+				Spec inner;
+				inner.kind = Node::RUN;
+				inner.fill = true;
+				inner.interiors = true;
+				inner.key = 0xA11D9ULL;
+				inner.op_begin = f.begin;
+				span_comp = _add_spec(f.spec, inner);
+			}
+			Spec &inner = specs[span_comp];
+			inner.key = hmix(inner.key, run_hoist_key);
+			inner.op_end = f.end;
+		}
+		if (span_comp < 0) {
+			run_ink.clear(); // what the span drew so far comes before the companion
+			run_unbounded = false;
+		}
+		run_hoists = false;
+		run_hoist_key = 0;
 		Spec run;
 		run.kind = Node::RUN;
 		const bool simple = f.simple && !f.fill;
@@ -4290,8 +4483,20 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		f.count = 0;
 		f.key = 0;
 	};
+	auto close_span = [&]() {
+		if (span_comp >= 0) {
+			Spec &inner = specs[span_comp];
+			inner.content = inner.key;
+			Frame &f = frames[frames.size() - 1];
+			f.acc = hmix(f.acc, inner.content);
+			span_comp = -1;
+		}
+		run_ink.clear();
+		run_unbounded = false;
+	};
 	auto close_group = [&]() {
 		flush_run();
+		close_span();
 		const Frame f = frames[frames.size() - 1];
 		frames.resize(frames.size() - 1);
 		layers_open -= f.is_layer ? 1 : 0;
@@ -4310,6 +4515,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 			case PAINT_PUSH_CLIP:
 			case PAINT_PUSH_LAYER: {
 				flush_run();
+				close_span();
 				Spec group;
 				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : (op.viewport_index >= 0 ? Node::VIEWPORT : Node::LAYER);
 				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
@@ -4333,12 +4539,13 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				group.op_end = i + 1;
 				Frame f;
 				f.spec = _add_spec(frames[frames.size() - 1].spec, group);
-				f.is_layer = op.type == PAINT_PUSH_LAYER;
+				f.is_layer = op.type == PAINT_PUSH_LAYER && !_layer_keeps_pixels(op);
 				layers_open += f.is_layer ? 1 : 0;
 				frames.push_back(f);
 			} break;
 			case PAINT_BACKDROP_FILTER: {
 				flush_run();
+				close_span();
 				Spec backdrop;
 				backdrop.kind = Node::BACKDROP;
 				backdrop.key = hmix(_hash_op(op), (uint64_t)backdrop.kind);
@@ -4352,6 +4559,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 			} break;
 			case PAINT_SHADER_IMAGE: {
 				flush_run();
+				close_span();
 				Spec shader;
 				shader.kind = Node::SHADER;
 				shader.key = hmix(_hash_op(op), (uint64_t)shader.kind);
@@ -4387,7 +4595,29 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				}
 				f.end = i + 1;
 				f.count++;
-				f.key = hmix(f.key, h);
+				uint64_t key_h = h;
+				Rect2 inner;
+				bool hoist = !fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
+				for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
+					hoist = !run_ink[k].intersects(inner);
+				}
+				Rect2 ink;
+				if (hoist) {
+					hoisted[i] = 1;
+					run_hoists = true;
+					key_h = hfloat(hmix(h, 0x401C0DEULL), render_scale);
+					run_hoist_key = hmix(run_hoist_key, key_h);
+					Rect2 strips[4];
+					const int n = _ring_strips(snap_box_rect(op.shape.rect).grow(1.0f), inner, strips);
+					for (int k = 0; k < n; k++) {
+						run_ink.push_back(strips[k]);
+					}
+				} else if (!_ink_bounds(op, ink)) {
+					run_unbounded = true;
+				} else if (ink.size.x > 0.0f && ink.size.y > 0.0f) {
+					run_ink.push_back(ink);
+				}
+				f.key = hmix(f.key, key_h);
 				if (f.count >= RUN_MAX || (f.count >= RUN_MIN && (h >> 7 & RUN_MASK) == 0)) {
 					flush_run();
 				}
@@ -4399,6 +4629,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		close_group();
 	}
 	flush_run();
+	close_span();
 	Frame &top = frames[0];
 	specs[0].content = hmix(top.acc, 0x2007);
 }
@@ -4435,7 +4666,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		alloc_failed = false;
 		int rows = 1;
 		for (const Spec &spec : specs) {
-			rows += spec.kind == Node::RUN ? _run_rows(spec.op_begin, spec.op_end) : (spec.kind == Node::CLIP ? _clip_rows(list->ops[spec.op_begin]) : _layer_rows(spec));
+			rows += spec.kind == Node::RUN ? (spec.fill ? 0 : _run_rows(spec.op_begin, spec.op_end)) : (spec.kind == Node::CLIP ? _clip_rows(list->ops[spec.op_begin]) : _layer_rows(spec));
 		}
 		_ensure_capacity(rows + rows / 4 + 16);
 		root = memnew(Node);
