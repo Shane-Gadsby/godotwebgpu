@@ -1349,9 +1349,13 @@ static String date_order(const String &p_locale, const String &p_type = "date") 
 	view->update_now();
 	const float m = field_x(view, "datetime-edit-month"), d = field_x(view, "datetime-edit-day"), y = field_x(view, "datetime-edit-year");
 	String am;
-	for (const Box &b : view->get_layout_tree().boxes) {
-		if (b.type == BOX_TEXT && (b.text == "am" || b.text == "AM" || b.text == "a.m.")) {
-			am = b.text;
+	const NodeId ampm = part_of(view, "d", "datetime-edit-ampm");
+	if (ampm != INVALID_NODE) {
+		const String *widest = view->get_dom().get_attribute(ampm, StringName("data-godot-widest")); // "--|AM|PM": the words the field can hold
+		for (const char *w : { "AM", "am", "a.m." }) {
+			if (widest && widest->contains(String("|") + w + "|")) {
+				am = w;
+			}
 		}
 	}
 	memdelete(view);

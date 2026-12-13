@@ -411,7 +411,8 @@ int field_max(FieldKind p_k, int p_year, int p_month) {
 	return 0;
 }
 
-String field_text(FieldKind p_k, int p_v) {
+// p_type: a week and a month input show dashes in their year (Chrome: "Week --, ----"), a date input "yyyy".
+String field_text(FieldKind p_k, int p_v, const String &p_type = String()) {
 	if (p_v < 0) {
 		switch (p_k) {
 			case F_MONTH:
@@ -419,7 +420,7 @@ String field_text(FieldKind p_k, int p_v) {
 			case F_DAY:
 				return date_placeholder(0);
 			case F_YEAR:
-				return date_placeholder(2);
+				return (p_type == "week" || p_type == "month") ? String("----") : date_placeholder(2);
 			case F_HOUR:
 				return "--";
 			case F_MINUTE:
@@ -427,11 +428,11 @@ String field_text(FieldKind p_k, int p_v) {
 			case F_SECOND:
 				return "--";
 			case F_AMPM:
-				return ampm_word(0);
+				return "--"; // (Chrome shows "--:-- --" in an empty time field; the room for AM and PM is the field's, not its text's)
 			case F_WEEK:
 				return "--";
 			case F_MONTHNAME:
-				return "------";
+				return "---------"; // as many dashes as the longest month name has letters
 		}
 	}
 	switch (p_k) {
@@ -654,7 +655,7 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 		if (dom.get(tt).text != t) {
 			dom.set_text(tt, t);
 		}
-		const String ft = (st.dt_active == i && !st.dt_typed.is_empty() && focused) ? st.dt_typed : field_text(fields[i].kind, st.dt_fields[i]);
+		const String ft = (st.dt_active == i && !st.dt_typed.is_empty() && focused) ? st.dt_typed : field_text(fields[i].kind, st.dt_fields[i], type);
 		NodeId fn = INVALID_NODE;
 		for (NodeId c = dom.get(field).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			if (dom.get(c).type == NODE_TEXT) {

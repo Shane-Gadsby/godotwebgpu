@@ -191,6 +191,9 @@ for (const n of todo) {
 const pw = createRequire(path.join(findPlaywright(), "x.js"))("playwright");
 const server = await serve(HERE);
 const port = server.address().port;
+// The date and time fields follow the machine's locale: the engine formats them as en-US does (the references are made so, as the parity ones are).
+process.env.LANG = "en_US.UTF-8";
+process.env.LANGUAGE = "en_US:en";
 const baseArgs = ["--hide-scrollbars", "--mute-audio", "--disable-lcd-text", "--font-render-hinting=none"];
 // A fixture named sb_* is about classic scrollbars: Playwright's headless default hides them, so those run in a Chrome without
 // --hide-scrollbars (the same split as the parity harness).

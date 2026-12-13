@@ -4,6 +4,11 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "form_time_empty": {
+  "channel": 40,
+  "off": 0.016,
+  "mean": 2.1
+ },
  "form_text_selection": {
   "channel": 40,
   "off": 0.009,
