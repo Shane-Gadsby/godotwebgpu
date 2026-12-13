@@ -198,6 +198,33 @@ DateStyle date_style() {
 	return st;
 }
 
+// The day a calendar's week starts on (0 Sunday .. 6 Saturday), as Chrome has it from ICU for the locale: Sunday in the Americas, Japan, Korea,
+// Israel, India, Thailand and a few others, Saturday in most of the Arab world and Iran, Monday elsewhere, which is every region without
+// its own entry (en-AU, en-GB, Europe, China).
+int first_weekday() {
+	const String l = datetime_locale();
+	const String lang = l.get_slicec('_', 0);
+	String region = l.contains("_") ? l.get_slicec('_', 1).to_upper() : String();
+	if (region.is_empty()) {
+		static const char *const LIKELY[][2] = { { "en", "US" }, { "ar", "EG" }, { "fa", "IR" }, { "fil", "PH" }, { "he", "IL" }, { "hi", "IN" }, { "id", "ID" }, { "ja", "JP" }, { "ko", "KR" }, { "pt", "BR" }, { "th", "TH" } };
+		for (const auto &p : LIKELY) {
+			if (lang == p[0]) {
+				region = p[1];
+			}
+		}
+	}
+	auto in = [&](const char *p_list) {
+		return (String(" ") + p_list + " ").contains(" " + region + " ");
+	};
+	if (in("AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY")) {
+		return 6;
+	}
+	if (in("AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN IS JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW")) {
+		return 0;
+	}
+	return 1;
+}
+
 // The words an empty date field and a week field show, as Chrome writes them in the language of the operating system (measured in Chrome 159
 // with each language as its UI language; the languages whose date or week pattern has more to it than these words, and the right-to-left
 // ones, are left out and show the English words). `week` is the text before the week number ("Week 07, 2026"), empty where the pattern is
@@ -1106,10 +1133,10 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		make(header, "calendar-next", String(), "next");
 		const NodeId days = make(picker, "calendar-weekdays");
 		for (int i = 0; i < 7; i++) {
-			make(days, "calendar-weekday", WEEKDAY_SHORT[i]);
+			make(days, "calendar-weekday", WEEKDAY_SHORT[(first_weekday() + i) % 7]);
 		}
 		const NodeId grid = make(picker, "calendar-grid");
-		const int first_wd = weekday(st.pk_year, st.pk_month, 1);
+		const int first_wd = (weekday(st.pk_year, st.pk_month, 1) - first_weekday() + 7) % 7;
 		const int64_t start = days_from_civil(st.pk_year, st.pk_month, 1) - first_wd;
 		const OS::DateTime now = OS::get_singleton()->get_datetime();
 		const int64_t today = days_from_civil(now.year, now.month, now.day);

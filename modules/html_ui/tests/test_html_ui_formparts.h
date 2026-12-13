@@ -1082,6 +1082,39 @@ TEST_CASE("[HtmlUI][FormParts] the calendar is Chrome's: 218 px wide, 28 px cell
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][FormParts] the calendar's week starts on the locale's day (Chrome: ICU): Sunday in en-US, Monday in en-AU, Saturday in ar-EG") {
+	const struct {
+		const char *locale;
+		const char *first;
+		const char *first_cell; // 2024-05-01 is a Wednesday: the cell the grid starts on
+	} rows[] = { { "en_US", "Sun", "day:2024-04-28" }, { "en_AU", "Mon", "day:2024-04-29" }, { "ar_EG", "Sat", "day:2024-04-27" }, { "ja_JP", "Sun", "day:2024-04-28" }, { "de_DE", "Mon", "day:2024-04-29" } };
+	for (const auto &row : rows) {
+		HtmlView *view = make_view("<style>body{margin:0}</style><input id='d' type='date' value='2024-05-17'>", Size2(500, 400));
+		FormControls::set_datetime_locale_override(row.locale); // (make_view sets en_US)
+		Ref<HtmlElement> d = el(view, "d");
+		d->focus();
+		press(view, Key::SPACE);
+		view->update_now();
+		view->update_now();
+		const NodeId picker = part_of(view, "d", "picker");
+		REQUIRE(picker != INVALID_NODE);
+		NodeId first_weekday = INVALID_NODE;
+		for (NodeId c = view->get_dom().get(picker).first_child; c != INVALID_NODE; c = view->get_dom().get(c).next_sibling) {
+			if (view->get_dom().get(c).tag == StringName("-godot-pe-calendar-weekdays")) {
+				first_weekday = view->get_dom().get(c).first_child;
+			}
+		}
+		REQUIRE(first_weekday != INVALID_NODE);
+		CHECK_MESSAGE(view->get_dom().get(view->get_dom().get(first_weekday).first_child).text == row.first, row.locale);
+		const Rect2 first = rect_of(view, cell_of(view, "d", row.first_cell));
+		const Rect2 pr = rect_of(view, picker);
+		CHECK_MESSAGE(first.position.y < pr.position.y + 100.0f, row.locale); // the first row
+		CHECK_MESSAGE(first.position.x < pr.position.x + 13.0f, row.locale); // its first column
+		memdelete(view);
+		FormControls::set_datetime_locale_override("en_US");
+	}
+}
+
 TEST_CASE("[HtmlUI][FormParts] the time picker's columns set the time, the month picker the month, the week picker a week") {
 	HtmlView *view = make_view("<style>body{margin:0}</style><input id='t' type='time' value='09:15'><input id='m' type='month' value='2024-05'><input id='w' type='week' value='2024-W20'>", Size2(500, 500));
 	Ref<HtmlElement> t = el(view, "t");
