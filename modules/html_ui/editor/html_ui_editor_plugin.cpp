@@ -141,6 +141,13 @@ void HtmlUIOverlay::_notification(int p_what) {
 		c_border.a *= p_alpha;
 		c_padding.a *= p_alpha;
 		c_content.a *= p_alpha;
+		if (p_selected && highlight_layer >= 0) {
+			// The layer the box model's pointer is on at full strength, the rest nearly gone.
+			Color *layer_colors[4] = { &c_margin, &c_border, &c_padding, &c_content };
+			for (int i = 0; i < 4; i++) {
+				layer_colors[i]->a = i == highlight_layer ? 0.9f : 0.08f;
+			}
+		}
 		_draw_ring(this, margin, border, c_margin);
 		_draw_ring(this, border, padding, c_border);
 		_draw_ring(this, padding, content, c_padding);
@@ -186,6 +193,13 @@ void HtmlUIOverlay::_notification(int p_what) {
 	}
 	if (has_selection) {
 		draw_box(selection, label, 1.0f, true);
+	}
+}
+
+void HtmlUIOverlay::set_highlight_layer(int p_layer) {
+	if (p_layer != highlight_layer) {
+		highlight_layer = p_layer;
+		queue_redraw();
 	}
 }
 
@@ -303,6 +317,12 @@ int HtmlUIBoxModel::_field_at(const Point2 &p_point) const {
 }
 
 void HtmlUIBoxModel::_notification(int p_what) {
+	if (p_what == NOTIFICATION_MOUSE_EXIT) {
+		hover_field = -1;
+		_set_hover_layer(-1);
+		queue_redraw();
+		return;
+	}
 	if (p_what != NOTIFICATION_DRAW) {
 		return;
 	}
@@ -349,6 +369,7 @@ void HtmlUIBoxModel::_notification(int p_what) {
 
 void HtmlUIBoxModel::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("field_edited", PropertyInfo(Variant::STRING, "property"), PropertyInfo(Variant::STRING, "text")));
+	ADD_SIGNAL(MethodInfo("layer_hovered", PropertyInfo(Variant::INT, "layer")));
 }
 
 void HtmlUIBoxModel::set_box(const HtmlUIOverlay::Box &p_box) {
@@ -363,6 +384,7 @@ void HtmlUIBoxModel::set_box(const HtmlUIOverlay::Box &p_box) {
 void HtmlUIBoxModel::clear() {
 	valid = false;
 	hover_field = -1;
+	_set_hover_layer(-1);
 	if (edit_field >= 0) {
 		_end_edit(false);
 	}
@@ -382,8 +404,38 @@ Control::CursorShape HtmlUIBoxModel::get_cursor_shape(const Point2 &p_pos) const
 	return editable && _field_at(p_pos) >= 0 ? CURSOR_IBEAM : CURSOR_ARROW;
 }
 
+int HtmlUIBoxModel::_layer_at(const Point2 &p_point) const {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	for (int i = 3; i >= 0; i--) {
+		if (layers[i].has_point(p_point)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void HtmlUIBoxModel::_set_hover_layer(int p_layer) {
+	if (p_layer != hover_layer) {
+		hover_layer = p_layer;
+		emit_signal("layer_hovered", p_layer);
+	}
+}
+
+void HtmlUIBoxModel::test_hover_layer(const Point2 &p_point) {
+	_set_hover_layer(valid ? _layer_at(p_point) : -1);
+}
+
 void HtmlUIBoxModel::gui_input(const Ref<InputEvent> &p_event) {
-	if (!editable || !valid) {
+	if (!valid) {
+		return;
+	}
+	Ref<InputEventMouseMotion> hover_motion = p_event;
+	if (hover_motion.is_valid()) {
+		_set_hover_layer(_layer_at(hover_motion->get_position()));
+	}
+	if (!editable) {
 		return;
 	}
 	Ref<InputEventMouseMotion> mm = p_event;
@@ -916,6 +968,7 @@ void HtmlUIEditor::_build_ui() {
 	box_model = memnew(HtmlUIBoxModel);
 	box_model->set_editable(true);
 	box_model->connect("field_edited", callable_mp(this, &HtmlUIEditor::_box_edit));
+	box_model->connect("layer_hovered", callable_mp(overlay, &HtmlUIOverlay::set_highlight_layer));
 	styles_box->add_child(box_model);
 
 	VBoxContainer *computed_box = memnew(VBoxContainer);
@@ -931,6 +984,7 @@ void HtmlUIEditor::_build_ui() {
 	layout_pane->connect("overlays_changed", callable_mp(this, &HtmlUIEditor::_layout_overlays_changed));
 	layout_pane->connect("reveal_requested", callable_mp(this, &HtmlUIEditor::_layout_reveal));
 	layout_pane->get_box_model()->connect("field_edited", callable_mp(this, &HtmlUIEditor::_box_edit));
+	layout_pane->get_box_model()->connect("layer_hovered", callable_mp(overlay, &HtmlUIOverlay::set_highlight_layer));
 	layout_pane->connect(SceneStringName(visibility_changed), callable_mp(this, &HtmlUIEditor::_refresh_layout).bind(false));
 	tabs->add_child(layout_pane);
 
@@ -1070,6 +1124,9 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 		}
 	} else {
 		code_text = FileAccess::get_file_as_string(code_path);
+		if (!change_originals.has(code_path)) {
+			change_originals[code_path] = code_text; // What typing in this sheet changes is measured from here.
+		}
 		_fill_pages(); // Sets `path` to the page the preview shows, and its text.
 	}
 	if (code_role == CODE_PAGE || path.is_empty()) {

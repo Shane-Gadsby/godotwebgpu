@@ -179,6 +179,8 @@ func _scenario() -> void:
 		_check(struck >= 1, "a losing margin declaration is drawn struck (%d)" % struck)
 		await _shot("computed_struck")
 	await _forced_state(view)
+	await _value_editors(view)
+	await _layout_extras(view)
 
 
 func _force_menu() -> MenuButton:
@@ -218,3 +220,196 @@ func _forced_state(view: Control) -> void:
 	await _wait(1.6)
 	state = view.get_forced_state()
 	_check(not state.hover and element.get_computed_style("color") == before, "another selection lets go of the held state (%s)" % str(state))
+
+
+func _mouse_event(point: Vector2, pressed: bool, double := false) -> void:
+	var button := InputEventMouseButton.new()
+	button.button_index = MOUSE_BUTTON_LEFT
+	button.pressed = pressed
+	button.double_click = double
+	button.position = point
+	button.global_position = point
+	if pressed:
+		button.button_mask = MOUSE_BUTTON_MASK_LEFT
+	Input.parse_input_event(button)
+
+
+func _drag(from: Vector2, to: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = from
+	motion.global_position = from
+	Input.parse_input_event(motion)
+	await _frames(2)
+	_mouse_event(from, true)
+	await _frames(2)
+	for i in range(1, 7):
+		var step := InputEventMouseMotion.new()
+		step.position = from.lerp(to, i / 6.0)
+		step.global_position = step.position
+		step.button_mask = MOUSE_BUTTON_MASK_LEFT
+		Input.parse_input_event(step)
+		await _frames(1)
+	_mouse_event(to, false)
+	await _frames(3)
+
+
+# A control's rectangle in the main window: a popup is its own embedded window, so its controls' positions are its own.
+func _main_rect(control: Control) -> Rect2:
+	var rect := control.get_global_rect()
+	var window := control.get_window()
+	if window != null and window != get_tree().root:
+		rect.position += Vector2(window.position)
+	return rect
+
+
+func _css() -> String:
+	return FileAccess.get_file_as_string("res://style.css")
+
+
+func _visible_nodes(root: Node, cls: String) -> Array:
+	return _find_all(root, cls, []).filter(func(n): return n.is_visible_in_tree())
+
+
+func _value_editors(view: Control) -> void:
+	get_tree().root.gui_embed_subwindows = true # Popups lie in the main window, so the screenshots have them.
+	await _show_tab("Styles")
+	var fx = view.query_selector("#fx")
+	_check(fx != null, "the preview shows #fx")
+	await _click_at(view.get_global_transform() * fx.get_bounding_rect().get_center())
+	await _wait(0.8)
+	var scale := EditorInterface.get_editor_scale()
+	var buttons := _find_all(_find("HtmlUIStylesPane"), "Button", []).filter(func(b): return str(b.name).begins_with("ValueEditor") and b.is_visible_in_tree())
+	_check(buttons.size() == 4, "#fx has four value editor buttons: transform, box-shadow, transition, background (%d)" % buttons.size())
+	if buttons.size() != 4:
+		return
+	await _shot("styles_value_buttons")
+	var popup: Window = _find("HtmlUIValueEditorPopup")
+	# Angle: a click on the dial's right side turns it to 90 degrees.
+	buttons[0].pressed.emit()
+	await _wait(0.6)
+	popup = _find("HtmlUIValueEditorPopup")
+	var dial: Control = _visible_nodes(popup, "HtmlUIAngleDial")[0]
+	await _shot("editor_angle_before")
+	var dial_rect := _main_rect(dial)
+	var radius := minf(dial_rect.size.x, dial_rect.size.y) / 2.0 - 6.0 * scale
+	await _click_at(dial_rect.get_center() + Vector2(radius * 0.8, 0))
+	await _wait(0.5)
+	_check(_css().contains("rotate(90deg)"), "the dial wrote rotate(90deg) (%s)" % _css().substr(_css().find("#fx"), 140).replace("\n", " "))
+	await _shot("editor_angle_after")
+	popup.hide()
+	await _wait(0.4)
+	# Shadow: the Y offset field.
+	buttons = _find_all(_find("HtmlUIStylesPane"), "Button", []).filter(func(b): return str(b.name).begins_with("ValueEditor") and b.is_visible_in_tree())
+	buttons[1].pressed.emit()
+	await _wait(0.6)
+	popup = _find("HtmlUIValueEditorPopup")
+	var spins := _visible_nodes(popup, "SpinBox")
+	_check(spins.size() == 4, "the shadow editor has x, y, blur and spread fields (%d)" % spins.size())
+	await _shot("editor_shadow_before")
+	if spins.size() == 4:
+		spins[1].value = 12
+		await _wait(0.5)
+		_check(_css().contains("box-shadow: 0 12px 10px #0004"), "the Y field wrote the shadow (%s)" % _css().substr(_css().find("box-shadow"), 50))
+		spins[2].value = 24
+		await _wait(0.5)
+		await _shot("editor_shadow_after")
+	popup.hide()
+	await _wait(0.4)
+	# Easing: a handle of the curve is dragged.
+	buttons = _find_all(_find("HtmlUIStylesPane"), "Button", []).filter(func(b): return str(b.name).begins_with("ValueEditor") and b.is_visible_in_tree())
+	buttons[2].pressed.emit()
+	await _wait(0.6)
+	popup = _find("HtmlUIValueEditorPopup")
+	var curve: Control = _visible_nodes(popup, "HtmlUIEasingCurve")[0]
+	await _shot("editor_easing_before")
+	var rect := _main_rect(curve)
+	var margin := 24.0 * scale
+	var plot := Rect2(rect.position + Vector2(margin, margin), rect.size - Vector2(margin, margin) * 2.0)
+	var handle := Vector2(plot.position.x + 0.42 * plot.size.x, plot.position.y + (1.5 - 0.0) / 2.0 * plot.size.y)
+	var target := Vector2(plot.position.x + 0.1 * plot.size.x, plot.position.y + (1.5 - 0.9) / 2.0 * plot.size.y)
+	await _drag(handle, target)
+	await _wait(0.5)
+	_check(_css().contains("cubic-bezier("), "dragging a handle wrote a cubic-bezier (%s)" % _css().substr(_css().find("transition"), 80).replace("\n", " "))
+	await _shot("editor_easing_after")
+	popup.hide()
+	await _wait(0.4)
+	# Gradient: the first marker is dragged along the bar, and a stop is added by a double click.
+	buttons = _find_all(_find("HtmlUIStylesPane"), "Button", []).filter(func(b): return str(b.name).begins_with("ValueEditor") and b.is_visible_in_tree())
+	buttons[3].pressed.emit()
+	await _wait(0.6)
+	popup = _find("HtmlUIValueEditorPopup")
+	var bar: Control = _visible_nodes(popup, "HtmlUIGradientBar")[0]
+	await _shot("editor_gradient_before")
+	rect = _main_rect(bar)
+	var bar_left := rect.position.x + 12.0 * scale
+	var bar_width := rect.size.x - 24.0 * scale
+	var marker_y := rect.position.y + 4.0 * scale + 24.0 * scale + 8.0 * scale
+	await _drag(Vector2(bar_left, marker_y), Vector2(bar_left + 0.3 * bar_width, marker_y))
+	await _wait(0.5)
+	_check(_css().contains("30%"), "dragging the first marker wrote its position (%s)" % _css().substr(_css().find("linear-gradient"), 80))
+	var bar_y := rect.position.y + 4.0 * scale + 12.0 * scale
+	var middle := Vector2(bar_left + 0.65 * bar_width, bar_y)
+	_mouse_event(middle, true, true)
+	await _frames(2)
+	_mouse_event(middle, false)
+	await _wait(0.5)
+	_check(_css().substr(_css().find("linear-gradient"), 120).count("%") >= 2, "a double click added a stop (%s)" % _css().substr(_css().find("linear-gradient"), 120))
+	await _shot("editor_gradient_after")
+	popup.hide()
+	await _wait(0.4)
+
+
+func _layout_extras(view: Control) -> void:
+	# A small stage, so the preview is shown at its own size and the overlay's numbers can be read.
+	for spin in _visible_nodes(_find("HtmlUIEditor"), "SpinBox"):
+		if spin.value == 1280.0:
+			spin.value = 560
+		elif spin.value == 720.0:
+			spin.value = 260
+	await _wait(0.8)
+	await _show_tab("Layout")
+	for id in ["gx", "rx", "fl"]:
+		var box: CheckBox = null
+		for c in _visible_nodes(_find("HtmlUILayoutPane"), "CheckBox"):
+			if c.text.contains("#" + id):
+				box = c
+		_check(box != null, "the Layout pane lists #%s" % id)
+		if box != null:
+			box.button_pressed = true
+	var tracks := _checkbox("Show track sizes")
+	if tracks != null:
+		tracks.button_pressed = true
+	for option in _visible_nodes(_find("HtmlUILayoutPane"), "OptionButton"):
+		option.select(0) # No line numbers: the track sizes are what this checks.
+		option.item_selected.emit(0)
+	await _wait(0.8)
+	var state: Dictionary = _find("HtmlUIEditor").get_layout_state()
+	var labels: Array = state.get("labels", [])
+	print("[PANE-TEST] overlay labels: ", labels)
+	var fr_label := false
+	for l in labels:
+		fr_label = fr_label or str(l).contains("1fr")
+	_check(fr_label, "a track label says the fr the template wrote beside its size")
+	_check(state.get("flexes", []).size() == 1 and state.get("grids", []).size() == 2, "two grid overlays and a flex overlay are on")
+	await _shot("layout_overlays")
+	for id in ["gx", "rx", "fl"]:
+		for c in _visible_nodes(_find("HtmlUILayoutPane"), "CheckBox"):
+			if c.text.contains("#" + id):
+				c.button_pressed = false
+	await _wait(0.5)
+	# A box model layer under the pointer is the one the page highlights.
+	var hero = view.query_selector("#fx")
+	await _click_at(view.get_global_transform() * hero.get_bounding_rect().get_center())
+	await _wait(0.6)
+	var box_rect: Rect2 = _find("HtmlUIEditor").get_layout_state().get("box_model_rect", Rect2())
+	var motion := InputEventMouseMotion.new()
+	motion.position = box_rect.position + Vector2(12, 12)
+	motion.global_position = motion.position
+	Input.parse_input_event(motion)
+	await _wait(0.5)
+	await _shot("layer_hover_margin")
+	motion.position = box_rect.get_center()
+	motion.global_position = motion.position
+	Input.parse_input_event(motion)
+	await _wait(0.5)
+	await _shot("layer_hover_content")

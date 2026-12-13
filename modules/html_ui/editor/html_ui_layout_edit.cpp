@@ -75,12 +75,52 @@ bool _content_box(Object *p_element, Rect2 &r_content) {
 	return true;
 }
 
-LayoutGridGeometry _grid_of(Object *p_element) {
+// What the strongest declaration of a property says as written (`1fr 2fr`, `repeat(3, 1fr)`), as the Styles pane lists it; empty
+// when nothing declares it.
+String _declared_of(Object *p_view, Object *p_element, const String &p_property) {
+	if (!p_view || !p_element) {
+		return String();
+	}
+	const Array declarations = p_view->call("get_matched_declarations", p_element);
+	for (int i = 0; i < declarations.size(); i++) {
+		const Dictionary d = declarations[i];
+		if (String(d.get("property", String())) == p_property && !bool(d.get("overridden", false)) && !bool(d.get("disabled", false)) && !bool(d.get("invalid", false))) {
+			return String(d.get("value", String())).strip_edges();
+		}
+	}
+	return String();
+}
+
+LayoutGridGeometry _grid_of(Object *p_view, Object *p_element) {
 	Rect2 content;
 	if (!_content_box(p_element, content)) {
 		return LayoutGridGeometry();
 	}
-	return LayoutModel::grid_geometry(content, _style_of(p_element, "grid-template-columns"), _style_of(p_element, "grid-template-rows"), _style_of(p_element, "grid-template-areas"), _style_of(p_element, "column-gap").to_float(), _style_of(p_element, "row-gap").to_float(), _style_of(p_element, "justify-content"), _style_of(p_element, "align-content"));
+	return LayoutModel::grid_geometry(content, _style_of(p_element, "grid-template-columns"), _style_of(p_element, "grid-template-rows"), _style_of(p_element, "grid-template-areas"), _style_of(p_element, "column-gap").to_float(), _style_of(p_element, "row-gap").to_float(), _style_of(p_element, "justify-content"), _style_of(p_element, "align-content"), _style_of(p_element, "direction") == "rtl", _declared_of(p_view, p_element, "grid-template-columns"), _declared_of(p_view, p_element, "grid-template-rows"));
+}
+
+// A flex item's base size as a border-box size along the main axis: flex-basis, else the width or height, in px or as a share of the
+// container; -1 for one that comes from the content.
+float _flex_base_main(Object *p_item, bool p_column, float p_container_main) {
+	String basis = _style_of(p_item, "flex-basis");
+	if (basis == "auto") {
+		basis = _style_of(p_item, p_column ? "height" : "width");
+	}
+	float size;
+	if (basis.ends_with("px")) {
+		size = basis.to_float();
+	} else if (basis.ends_with("%")) {
+		size = basis.to_float() / 100.0f * p_container_main;
+	} else {
+		return -1;
+	}
+	if (_style_of(p_item, "box-sizing") != "border-box") {
+		const char *sides[2][2] = { { "left", "right" }, { "top", "bottom" } };
+		for (int i = 0; i < 2; i++) {
+			size += _style_of(p_item, vformat("padding-%s", sides[p_column][i])).to_float() + _style_of(p_item, vformat("border-%s-width", sides[p_column][i])).to_float();
+		}
+	}
+	return size;
 }
 
 LayoutFlexGeometry _flex_of(Object *p_element) {
@@ -89,6 +129,7 @@ LayoutFlexGeometry _flex_of(Object *p_element) {
 		return LayoutFlexGeometry();
 	}
 	Vector<LayoutFlexItem> items;
+	const bool column = _style_of(p_element, "flex-direction").begins_with("column");
 	const Array children = p_element->call("get_children");
 	for (int i = 0; i < children.size(); i++) {
 		Object *c = children[i];
@@ -104,13 +145,15 @@ LayoutFlexGeometry _flex_of(Object *p_element) {
 		if (!_border_box(c, item.border)) {
 			continue;
 		}
+		item.order = _style_of(c, "order").to_int();
+		item.base_main = _flex_base_main(c, column, column ? content.size.y : content.size.x);
 		const char *sides[4] = { "top", "right", "bottom", "left" };
 		for (int s = 0; s < 4; s++) {
 			item.margin[s] = _style_of(c, vformat("margin-%s", sides[s])).to_float();
 		}
 		items.push_back(item);
 	}
-	return LayoutModel::flex_geometry(content, _style_of(p_element, "flex-direction"), _style_of(p_element, "flex-wrap"), _style_of(p_element, "justify-content"), items);
+	return LayoutModel::flex_geometry(content, _style_of(p_element, "flex-direction"), _style_of(p_element, "flex-wrap"), _style_of(p_element, "justify-content"), items, _style_of(p_element, "direction") == "rtl");
 }
 
 } // namespace
@@ -166,7 +209,7 @@ void HtmlUIEditor::_refresh_layout(bool p_force) {
 		HtmlUILayoutOverlay::Grid g;
 		g.node = node;
 		g.color = HtmlUILayoutPane::color_for_node(node);
-		g.geometry = _grid_of(o);
+		g.geometry = _grid_of(view, o);
 		if (g.geometry.valid) {
 			grids.push_back(g);
 		}

@@ -874,6 +874,8 @@ public:
 	// browsers' dev tools do, until it is called again: a null element or all three false lets go. The pointer and the keyboard go on
 	// working; an element they have in that state keeps it when it is let go. Only one element is held at a time.
 	void set_forced_state(const Ref<HtmlElement> &p_element, bool p_hover, bool p_active, bool p_focus);
+	// The same by node id, for the debugger's `force_state` message; INVALID_NODE lets go.
+	void set_forced_node_state(HtmlUI::NodeId p_node, bool p_hover, bool p_active, bool p_focus);
 	Dictionary get_forced_state() const;
 	void set_debug_draw(DebugDraw p_mode);
 	DebugDraw get_debug_draw() const { return tooling.draw; }

@@ -90,11 +90,16 @@ private:
 	Vector<Rect2> matches; // The elements the style rule under the code's caret applies to.
 	String matches_label;
 	float zoom = 1.0;
+	int highlight_layer = -1;
 
 protected:
 	void _notification(int p_what);
 
 public:
+	// Which layer of the selection's box the pointer is on in the box model diagram: 0 margin, 1 border, 2 padding, 3 content; -1
+	// none. The overlay then paints that layer and dims the other three, as the dev tools do.
+	void set_highlight_layer(int p_layer);
+	int get_highlight_layer() const { return highlight_layer; }
 	void set_selection(const Box &p_box, const String &p_label);
 	bool has_hover_box() const { return has_hover; }
 	const String &get_hover_label() const { return hover_label; }
@@ -128,12 +133,15 @@ class HtmlUIBoxModel : public Control {
 	bool valid = false;
 	bool editable = false;
 	int hover_field = -1;
+	int hover_layer = -1;
 	LineEdit *field_editor = nullptr;
 	int edit_field = -1;
 	String edit_original;
 
 	void _layout(Rect2 *r_layers, Vector<Field> &r_fields) const;
 	int _field_at(const Point2 &p_point) const;
+	int _layer_at(const Point2 &p_point) const;
+	void _set_hover_layer(int p_layer);
 	void _begin_edit(int p_field);
 	void _end_edit(bool p_commit);
 	void _editor_submitted(const String &p_text);
@@ -156,6 +164,10 @@ public:
 	// The fields as `property=text`, for the tests, and the centre of one in this control's own coordinates (the harness clicks it).
 	Vector<String> describe_fields() const;
 	bool get_field_center(const String &p_property, Point2 &r_center) const;
+	// The layer (0 margin, 1 border, 2 padding, 3 content, -1 none) under a point, and the one the pointer is on now.
+	int get_layer_at(const Point2 &p_point) const { return _layer_at(p_point); }
+	int get_hover_layer() const { return hover_layer; }
+	void test_hover_layer(const Point2 &p_point);
 	// A user types p_text into the field: emits field_edited. False when no such field is shown or the box is not editable.
 	bool test_edit(const String &p_property, const String &p_text);
 	bool is_editing() const { return edit_field >= 0; }

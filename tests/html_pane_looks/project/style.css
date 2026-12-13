@@ -1,2 +1,8 @@
 .card { margin: 1px; colour: red; padding: 4px; }
 .card.big { width: banana; margin: 3px; }
+#fx { width: 120px; height: 40px; margin: 12px; transform: rotate(20deg); box-shadow: 0 4px 10px #0004; transition: opacity 1s ease-in-out; background: linear-gradient(90deg, #f44, #44f); }
+#gx { display: grid; grid-template-columns: 100px 1fr 60px; gap: 8px; width: 400px; padding: 4px; }
+#rx { display: grid; direction: rtl; grid-template-columns: 80px 80px; justify-content: space-between; width: 400px; padding: 4px; }
+#fl { display: flex; width: 300px; padding: 4px; }
+#fl > div { width: 50px; height: 20px; background: #cde; }
+#fl > .grow { flex: 1 1 100px; }

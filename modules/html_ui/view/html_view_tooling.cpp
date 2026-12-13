@@ -362,14 +362,18 @@ void HtmlView::_sync_forced_state() {
 }
 
 void HtmlView::set_forced_state(const Ref<HtmlElement> &p_element, bool p_hover, bool p_active, bool p_focus) {
+	set_forced_node_state(p_element.is_valid() && p_element->is_valid() ? p_element->node : INVALID_NODE, p_hover, p_active, p_focus);
+}
+
+void HtmlView::set_forced_node_state(NodeId p_node, bool p_hover, bool p_active, bool p_focus) {
 	if (_alive(tooling.forced)) {
 		tooling.forced_hover = tooling.forced_active = tooling.forced_focus = false;
 		_sync_forced_state(); // lets go of the old element
 	}
 	tooling.forced = NodeRef();
 	tooling.forced_hover = tooling.forced_active = tooling.forced_focus = false;
-	if (p_element.is_valid() && p_element->is_valid() && (p_hover || p_active || p_focus)) {
-		tooling.forced = _ref(p_element->node);
+	if (p_node != INVALID_NODE && dom.is_alive(p_node) && (p_hover || p_active || p_focus)) {
+		tooling.forced = _ref(p_node);
 		tooling.forced_hover = p_hover;
 		tooling.forced_active = p_active;
 		tooling.forced_focus = p_focus;

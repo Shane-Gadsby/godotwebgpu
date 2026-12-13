@@ -30,6 +30,7 @@
 
 #include "html_ui_styles_pane.h"
 
+#include "html_ui_value_editors.h"
 #include "style_tools.h"
 #include "stylesheet_colors.h"
 
@@ -444,6 +445,7 @@ void HtmlUIStylesPane::_rebuild() {
 		}
 	}
 	rebuilding = false;
+	_refresh_value_popup();
 	_apply_filter();
 
 	if (!pending_rule_key.is_empty()) {
@@ -635,6 +637,26 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 			swatch->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_color_swatch_pressed).bind(index));
 			line->add_child(swatch);
 			row->swatch = swatch;
+		}
+		// One button per part of the value an editor reads: an angle dial, a shadow, an easing curve, a gradient bar.
+		const Vector<HtmlUI::ValueEditors::Span> spans = HtmlUI::ValueEditors::find(p_decl.get("property", String()), shown);
+		for (int i = 0; i < spans.size() && i < 6; i++) {
+			static const char *ICONS[] = { "ToolRotate", "StyleBoxFlat", "CurveEdit", "Gradient" };
+			const String tips[4] = { TTR("Turn the angle with a dial."), TTR("Edit the shadow."), TTR("Shape the easing curve."), TTR("Edit the gradient's stops and direction.") };
+			Button *edit = memnew(Button);
+			edit->set_flat(true);
+			edit->set_name(vformat("ValueEditor%d", i));
+			edit->set_v_size_flags(SIZE_SHRINK_CENTER);
+			if (has_theme_icon(StringName(ICONS[spans[i].kind]), EditorStringName(EditorIcons))) {
+				edit->set_button_icon(get_editor_theme_icon(StringName(ICONS[spans[i].kind])));
+			} else {
+				edit->set_text(spans[i].kind == HtmlUI::ValueEditors::KIND_ANGLE ? String::utf8("∠") : String::utf8("◧"));
+			}
+			edit->set_disabled(!editable);
+			edit->set_tooltip_text(editable ? tips[spans[i].kind] : shown.substr(spans[i].begin, spans[i].end - spans[i].begin));
+			edit->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_value_editor_pressed).bind(index, i));
+			line->add_child(edit);
+			row->value_buttons.push_back(edit);
 		}
 	}
 	if (bool(p_decl.get("important", false))) {
@@ -1027,6 +1049,103 @@ void HtmlUIStylesPane::_color_changed(const Color &p_color) {
 	}
 	row->value->set_text(text);
 	_commit_value(rows.find(row), false);
+}
+
+// ---- Value editors ----
+
+HtmlUIStylesPane::Row *HtmlUIStylesPane::_find_value_row() const {
+	for (Row *r : rows) {
+		if (!r->is_new && String(r->rule.get("key", String())) == value_rule_key && String(r->decl.get("property", String())) == value_property) {
+			return r;
+		}
+	}
+	return nullptr;
+}
+
+void HtmlUIStylesPane::_value_editor_pressed(int p_row, int p_span) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	Row *row = rows[p_row];
+	const String value = row->decl.get("value", String());
+	const Vector<HtmlUI::ValueEditors::Span> spans = HtmlUI::ValueEditors::find(row->decl.get("property", String()), value);
+	ERR_FAIL_INDEX(p_span, spans.size());
+	if (!value_popup) {
+		value_popup = memnew(HtmlUIValueEditorPopup);
+		add_child(value_popup);
+		value_popup->connect("value_changed", callable_mp(this, &HtmlUIStylesPane::_value_editor_changed));
+	}
+	value_rule_key = row->rule.get("key", String());
+	value_property = row->decl.get("property", String());
+	value_span = p_span;
+	value_text = value;
+	const HtmlUI::ValueEditors::Span span = spans[p_span];
+	if (!value_popup->edit(span.kind, value_property, value.substr(span.begin, span.end - span.begin), row->rule.get("file", String()))) {
+		return;
+	}
+	Button *button = p_span < row->value_buttons.size() ? row->value_buttons[p_span] : nullptr;
+	if (button && button->is_inside_tree()) {
+		// Below the button, or above it when the editor would not fit under it; inside the screen either way.
+		const Size2i size = value_popup->get_contents_minimum_size();
+		const Rect2i screen = DisplayServer::get_singleton()->screen_get_usable_rect(get_window()->get_current_screen());
+		const Point2i below = Point2i(button->get_screen_position()) + Point2i(0, int(button->get_size().y));
+		Point2i at = below;
+		if (at.y + size.y > screen.get_end().y) {
+			at.y = Point2i(button->get_screen_position()).y - size.y;
+		}
+		at.x = CLAMP(at.x, screen.position.x, MAX(screen.position.x, screen.get_end().x - size.x));
+		at.y = MAX(at.y, screen.position.y);
+		value_popup->set_position(at);
+		value_popup->popup();
+	}
+}
+
+void HtmlUIStylesPane::_value_editor_changed(const String &p_text) {
+	Row *row = _find_value_row();
+	if (!row || !bool(row->rule.get("editable", false))) {
+		return;
+	}
+	const Vector<HtmlUI::ValueEditors::Span> spans = HtmlUI::ValueEditors::find(value_property, value_text);
+	if (value_span >= spans.size()) {
+		return;
+	}
+	value_text = HtmlUI::ValueEditors::replace(value_text, spans[value_span], p_text);
+	String text = value_text;
+	if (bool(row->decl.get("important", false))) {
+		text += " !important";
+	}
+	row->value->set_text(text);
+	_commit_value(rows.find(row), false);
+}
+
+// After the rows were rebuilt: the editor goes on with the declaration's new text, or closes when it is gone.
+void HtmlUIStylesPane::_refresh_value_popup() {
+	if (!value_popup || value_rule_key.is_empty()) {
+		return;
+	}
+	Row *row = _find_value_row();
+	if (!row) {
+		value_popup->hide();
+		value_rule_key = String();
+		return;
+	}
+	value_text = row->decl.get("value", String());
+	if (value_span >= HtmlUI::ValueEditors::find(value_property, value_text).size()) {
+		value_popup->hide();
+		value_rule_key = String();
+	}
+}
+
+int HtmlUIStylesPane::test_value_editor_count(const String &p_selector, const String &p_property, bool p_inherited) const {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
+	return r ? r->value_buttons.size() : -1;
+}
+
+HtmlUIValueEditorPopup *HtmlUIStylesPane::test_open_value_editor(const String &p_selector, const String &p_property, int p_index, bool p_inherited) {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
+	if (!r || p_index < 0 || p_index >= r->value_buttons.size()) {
+		return nullptr;
+	}
+	_value_editor_pressed(rows.find(r), p_index);
+	return value_popup;
 }
 
 bool HtmlUIStylesPane::test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable) {
