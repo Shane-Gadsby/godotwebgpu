@@ -145,7 +145,6 @@ static EmExtent ruby_em_extent(FlowCtx &p_ctx, BoxId p_block, bool p_central, bo
 	return out;
 }
 
-
 BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
 	{
 		Box &bx = b(p_box);
