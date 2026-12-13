@@ -84,6 +84,7 @@ public:
 		Vector3 local_point;
 		Vector3 local_normal;
 		Vector2 uv;
+		int tri = -1; // SHAPE_CUSTOM: the triangle that was hit (or whose plane an extended ray used)
 	};
 
 private:
@@ -167,7 +168,9 @@ private:
 	void _sync_view();
 	void _sync_size();
 	float _curve_radians() const;
-	Hit _raycast_local(const Vector3 &p_origin, const Vector3 &p_direction, bool p_extended) const;
+	// p_extended carries on past the surface's edge (a held pointer); for SHAPE_CUSTOM that is the plane of triangle p_tri_hint, the
+	// last one the pointer was over, with the triangle's UV mapping continued linearly.
+	Hit _raycast_local(const Vector3 &p_origin, const Vector3 &p_direction, bool p_extended, int p_tri_hint = -1) const;
 	bool _uv_to_local(const Vector2 &p_uv, Vector3 &r_point, Vector3 *r_normal = nullptr) const;
 	Dictionary _hit_to_dictionary(const Hit &p_hit, const Vector3 &p_world_direction) const;
 
@@ -177,6 +180,7 @@ private:
 		bool on_surface = false; // the last ray was on the surface itself
 		bool has_pos = false;
 		Vector2 pos; // page pixels, as last sent
+		int last_tri = -1; // SHAPE_CUSTOM: the triangle the pointer was last over
 		uint32_t buttons = 0; // MouseButtonMask bits held
 		uint64_t last_press_msec = 0; // on HtmlView::interaction_msec()
 		Vector2 last_press_pos;
@@ -191,6 +195,7 @@ private:
 	void _deliver_motion(int p_id, Pointer &p_pointer, const Vector2 &p_pos, const Ref<InputEventWithModifiers> &p_modifiers);
 	void _deliver_button(int p_id, Pointer &p_pointer, MouseButton p_button, bool p_pressed, bool p_double, const Ref<InputEventWithModifiers> &p_modifiers);
 	bool _pointer_blocked(int p_id) const;
+	bool _held_elsewhere(int p_id) const; // another panel's pointer p_id holds a button
 	bool _pointer_move(int p_id, const Vector3 &p_origin, const Vector3 &p_direction, const Ref<InputEventWithModifiers> &p_modifiers);
 	bool _pointer_button(int p_id, MouseButton p_button, bool p_pressed, bool p_double_from_event, const Ref<InputEventWithModifiers> &p_modifiers);
 	bool _is_nearest(const Vector3 &p_origin, const Vector3 &p_direction, float p_t) const;
@@ -198,6 +203,38 @@ private:
 	Camera3D *_get_camera() const;
 	void _mouse_event(const Ref<InputEvent> &p_event);
 	Hit _pointer_hit(int p_id, const Vector3 &p_origin, const Vector3 &p_direction, bool p_drag) const;
+
+	// ---- Drags that leave the panel (view/html_view_3d_drag.cpp, task 252) ----
+	// While a pointer of this panel carries an HTML drag and its ray is off the panel's surface, the drag is routed: to another
+	// panel's page (as a foreign drag target, by ray), or to a Control of this panel's own viewport (can_drop_data and drop_data, by
+	// the ray's screen position), with a ghost on a quad that follows the ray.
+	struct DragRoute {
+		Vector3 origin, direction; // the last ray
+		float distance = 1.0f; // along the ray, where it meets this panel's own plane or cylinder: the ghost rides there over nothing
+		ObjectID target_panel; // the panel whose page has taken the drag as a foreign one
+		Vector2 target_page; // and where, in its page pixels
+		ObjectID target_control; // the Control that said yes to can_drop_data
+		Point2 control_local; // and where, in its own space
+		Point2 screen; // the ray's position on the viewport's screen
+		ObjectID anchor; // the Control that owns the viewport's own Godot drag, so its Controls see DRAG_BEGIN and DRAG_END
+		bool viewport_drag = false;
+		HtmlUI::GhostCopy *ghost = nullptr;
+		ObjectID ghost_root; // top level Node3D with the SubViewport and the quad
+		ObjectID ghost_quad;
+		bool ghost_tried = false;
+	};
+	HashMap<int, DragRoute> drag_routes;
+	void _drag_update(int p_id, const Vector3 &p_origin, const Vector3 &p_direction);
+	void _drag_release(int p_id);
+	void _drag_abort(int p_id, bool p_deferred = false);
+	void _drag_tick();
+	void _drag_leave_targets(DragRoute &p_route);
+	void _drag_free_route(DragRoute &p_route, bool p_deferred = false);
+	void _drag_make_ghost(DragRoute &p_route);
+	void _drag_place_ghost(DragRoute &p_route, const Hit *p_hit, const HtmlView3D *p_over);
+	void _drag_start_viewport_drag(DragRoute &p_route, const Variant &p_data);
+	void _drag_end_viewport_drag(DragRoute &p_route, bool p_deferred = false);
+	Control *_drag_find_control(DragRoute &p_route, const Variant &p_data, Point2 &r_local);
 
 	// ---- HDR ----
 	struct HdrTest {
@@ -319,6 +356,11 @@ public:
 	bool is_pointer_inside(int p_id) const;
 	Vector2 get_pointer_position(int p_id) const;
 	int get_pointer_owner() const { return owner; }
+
+	// The state of a drag this panel's pointer carries off its surface: {active, target_panel (an HtmlView3D or null), target_control
+	// (a Control or null), ghost (the Node3D carrying the ghost quad or null), ghost_quad (the MeshInstance3D or null)}; empty when none.
+	Dictionary get_drag_route(int p_id) const;
+	void tick_drag_for_test() { _drag_tick(); } // the frame's work for routed drags (the node does it in its own process)
 
 	// Keyboard, gamepad and action input goes to the page while it has focus (a press on it focuses it when focus_on_click is on;
 	// one panel at a time has focus).

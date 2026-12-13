@@ -35,6 +35,7 @@
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
+#include "servers/rendering/rendering_server.h"
 
 // HDR UI brightness. On an HDR display the engine draws a HDR 2D viewport as linear half float where 1.0 is the window's
 // reference white (what an SDR page's white is), and the display server knows that reference in nits. A page asks for its own
@@ -68,6 +69,38 @@ void HtmlView::_hdr_apply(float p_multiplier) {
 	}
 	hdr_multiplier = p_multiplier;
 	painter.set_brightness(p_multiplier);
+	_hdr_scale_slots();
+}
+
+void HtmlView::_hdr_scale_slots() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs) {
+		return;
+	}
+	const bool scale = hdr_multiplier != 1.0f;
+	HashSet<ObjectID> now;
+	if (scale) {
+		for (const ObjectID &id : slot_controls) {
+			Control *c = ObjectDB::get_instance<Control>(id);
+			if (!c) {
+				continue;
+			}
+			now.insert(id);
+			// A pure RGB scale: the alpha is the Control's own.
+			const Color m = c->get_modulate();
+			rs->canvas_item_set_modulate(c->get_canvas_item(), Color(m.r * hdr_multiplier, m.g * hdr_multiplier, m.b * hdr_multiplier, m.a));
+		}
+	}
+	// A Control that left its slot, or the multiplier going back to 1: back to the modulate the script set.
+	for (const ObjectID &id : hdr_scaled_slots) {
+		if (!now.has(id)) {
+			Control *c = ObjectDB::get_instance<Control>(id);
+			if (c) {
+				rs->canvas_item_set_modulate(c->get_canvas_item(), c->get_modulate());
+			}
+		}
+	}
+	hdr_scaled_slots = now;
 }
 
 void HtmlView::_hdr_frame(double p_delta) {
@@ -76,6 +109,9 @@ void HtmlView::_hdr_frame(double p_delta) {
 		return;
 	}
 	hdr_poll_time = 0.0;
+	if (hdr_multiplier != 1.0f) {
+		_hdr_scale_slots(); // picks up a modulate the script changed since
+	}
 	bool hdr_output = false;
 	float reference = 0.0f;
 	if (hdr_test.active) {

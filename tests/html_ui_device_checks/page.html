@@ -1,0 +1,98 @@
+<!doctype html>
+<html>
+<head>
+<style>
+	* { box-sizing: border-box; }
+	html, body { height: 100%; }
+	body { margin: 0; background: #0e1220; color: #e8ecf5; font-size: 16px; user-select: none; }
+	.screen { display: flex; flex-direction: column; height: 100%; }
+	h1 { margin: 0; font-size: 18px; color: #9fb3dd; }
+	h2 { margin: 18px 0 8px 0; font-size: 17px; color: #9fb3dd; }
+	h3 { margin: 0 0 6px 0; font-size: 16px; }
+	p { margin: 4px 0; }
+	button { font-size: 16px; padding: 10px 14px; border-radius: 8px; border: 2px solid #2c3556; background: #1b2238; color: #e8ecf5; }
+	button:focus { border-color: #7aa7ff; }
+	input { font-size: 16px; padding: 8px; border-radius: 8px; border: 2px solid #2c3556; background: #141a2d; color: #e8ecf5; user-select: text; }
+
+	/* The top part never scrolls: the pads, the touch toggle and the drag board. */
+	#top { padding: 10px 14px; background: #121830; border-bottom: 2px solid #2c3556; }
+	#pads { color: #9fb3dd; font-size: 14px; margin: 6px 0; }
+	#envrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+	#emu { padding: 8px 12px; }
+	#emu.on { border-color: #ffb45a; }
+	#emu.off { border-color: #7dff9a; }
+	.board-title { font-size: 13px; color: #6f7fa6; margin: 8px 0 4px 0; }
+	.cards, .slots { display: flex; gap: 8px; }
+	.slot { flex: 1; height: 62px; display: flex; align-items: center; justify-content: center; background: #1b2238; border: 2px solid #2c3556; border-radius: 8px; font-size: 13px; color: #6f7fa6; }
+	.slot.full .lab { display: none; }
+	.slot:-godot-drop-target { border-color: #7dff9a; background: #223a2c; }
+	.card { flex: none; width: 23%; height: 62px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #10141f; cursor: grab; touch-action: none; }
+	.slot .card { width: 100%; height: 100%; border-radius: 6px; }
+	.card:focus { outline: 3px solid #7aa7ff; }
+	.card:-godot-dragging { opacity: 0.25; }
+	.card:-godot-drag-image { transform: rotate(-4deg); box-shadow: 0 10px 18px rgba(0, 0, 0, 0.55); }
+	.c1 { background: #ffcf5a; } .c2 { background: #7ec8ff; } .c3 { background: #ff7f9a; } .c4 { background: #b58cff; }
+	#boardinfo { font-size: 13px; color: #9fb3dd; margin-top: 4px; }
+
+	/* The checks scroll. */
+	#checks { flex: 1; overflow: auto; padding: 0 14px 40px 14px; }
+	.check { background: #151b30; border: 2px solid #2c3556; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+	.check.pass { border-color: #4fbf6f; }
+	.check.fail { border-color: #d9534f; }
+	.tag { font-size: 12px; color: #6f7fa6; margin-right: 6px; }
+	.expect { color: #b9c6e8; }
+	.row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+	.row input { flex: 1; min-width: 120px; }
+	.passb.on { background: #2a6b3d; border-color: #4fbf6f; }
+	.failb.on { background: #7b2c2a; border-color: #d9534f; }
+	.state { font-size: 13px; color: #6f7fa6; min-width: 56px; }
+
+	/* Widgets inside the checks. */
+	.widget { margin-top: 10px; padding: 10px; background: #0e1220; border-radius: 8px; border: 1px dashed #2c3556; }
+	.pinch { width: 100%; height: 190px; overflow: hidden; position: relative; border-radius: 8px; background: #1a2440; touch-action: none; }
+	#pinchpanel { position: absolute; left: 50%; top: 50%; width: 140px; height: 90px; margin-left: -70px; margin-top: -45px; background: #3b6fd4; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; transform-origin: 50% 50%; }
+	#hold { width: 160px; padding: 16px; background: #b58cff; color: #10141f; border-radius: 10px; font-weight: bold; text-align: center; cursor: grab; user-select: none; touch-action: auto; }
+	#hold:-godot-dragging { opacity: 0.3; }
+	#holdinfo, #swipeinfo, #pinchinfo, #taps { font-size: 13px; color: #9fb3dd; margin-top: 6px; }
+	#plain { user-select: text; color: #e8ecf5; }
+	#carousel { display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden; padding: 6px 0; }
+	.cell { flex: 0 0 200px; height: 90px; border-radius: 10px; background: #2d4a7a; display: flex; align-items: center; justify-content: center; font-weight: bold; }
+	#list { height: 190px; overflow-y: auto; margin-top: 10px; border-radius: 8px; background: #141a2d; }
+	.rowitem { padding: 14px 12px; border-bottom: 1px solid #2c3556; }
+	.rate { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+	.rate button { padding: 8px 12px; }
+	.rate button.on { background: #3b6fd4; border-color: #7aa7ff; }
+	.ratelabel { min-width: 90px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="screen">
+	<div id="top">
+		<h1>Device checks</h1>
+		<div id="pads">Gamepads: none connected</div>
+		<div id="envrow">
+			<button id="emu" class="on">emulate mouse from touch: ON</button>
+			<span id="touchinfo" style="font-size:13px;color:#9fb3dd"></span>
+		</div>
+		<div class="board-title">Drag board: pick up a card with touch, mouse or pad; slots take one card each</div>
+		<div class="cards" id="cards">
+			<div class="card c1" draggable="true" tabindex="0" data-name="Card 1">Card 1</div>
+			<div class="card c2" draggable="true" tabindex="0" data-name="Card 2">Card 2</div>
+			<div class="card c3" draggable="true" tabindex="0" data-name="Card 3">Card 3</div>
+			<div class="card c4" draggable="true" tabindex="0" data-name="Card 4">Card 4</div>
+		</div>
+		<div class="slots" id="slots" style="margin-top:8px">
+			<div class="slot" tabindex="0" data-slot="1"><span class="lab">slot 1</span></div>
+			<div class="slot" tabindex="0" data-slot="2"><span class="lab">slot 2</span></div>
+			<div class="slot" tabindex="0" data-slot="3"><span class="lab">slot 3</span></div>
+			<div class="slot" tabindex="0" data-slot="4"><span class="lab">slot 4</span></div>
+		</div>
+		<div id="boardinfo">no drag yet</div>
+		<div class="row" style="margin-top:6px"><button id="reset">Put the cards back</button><button id="clear">Clear results</button></div>
+	</div>
+	<div id="checks">
+		{{CHECKS}}
+	</div>
+</div>
+</body>
+</html>

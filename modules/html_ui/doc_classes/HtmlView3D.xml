@@ -20,6 +20,14 @@
 				The mesh that shows the page. An internal node: do not free it.
 			</description>
 		</method>
+		<method name="get_drag_route" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="pointer_id" type="int" default="0" />
+			<description>
+				The state of an HTML drag that this panel's pointer carries off its surface, or an empty dictionary when there is none. While the ray is off the panel, the drag is handed to whatever it points at: another panel's page (as a drag from outside, so its [code]dragenter[/code], [code]dragover[/code] and [code]drop[/code] run), or a [Control] of the viewport the panel is in ([code]_can_drop_data[/code] and [code]_drop_data[/code], found through the ray's position on the screen of the panel's [Camera3D]), and a ghost of the dragged element follows the ray on a quad in the world.
+				Keys: [code]active[/code] ([code]true[/code]), [code]target_panel[/code] (an [HtmlView3D] or [code]null[/code]), [code]target_control[/code] (a [Control] that accepts the drag, or [code]null[/code]), [code]ghost[/code] (the [Node3D] carrying the ghost, or [code]null[/code]), [code]ghost_quad[/code] (its [MeshInstance3D]) and [code]screen[/code] (the ray's position on the screen).
+			</description>
+		</method>
 		<method name="get_pointer_owner" qualifiers="const">
 			<return type="int" />
 			<description>
