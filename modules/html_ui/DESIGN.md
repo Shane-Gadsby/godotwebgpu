@@ -1812,3 +1812,24 @@ the test accessor (not bound to scripts).
   (`LangScriptItem::CONSTANT`, `FontDisplay::OPTIONAL_DISPLAY`, locals). Rule: never name an enumerator or a local `CONST`, `OPTIONAL`,
   `IN`, `OUT`, `ERROR`, `near`, `far` or `small`.
 Not run: a real Windows machine; the build is a cross-compile of the module's objects only (no link), and tests were not built for it.
+
+## Inspector and a freed edited object (task 389)
+
+Cause: `EditorInspector` keeps the edited object as an `ObjectID`, but its `EditorProperty` children hold a raw `Object *`.
+`HtmlUIEditor` held the last `Ref` of a built-in `HtmlDocument` (a resource of no open scene, as the inline source step of
+`tests/html_pane_looks` makes). Opening a scene runs `EditorData::clear_editor_states()`, so `HtmlUIEditorPlugin::clear()` released
+the document and it was freed while the inspector still showed it. The later `EditorInspector::edit(nullptr)` saw
+`ObjectDB::get_instance(id) == nullptr == p_object` and returned early, leaving the property editors; the next refresh
+(`EditorProperty::is_cache_valid` -> `Object::get`) read freed memory (signal 11 a frame after the scene opened).
+
+Fix (`editor/inspector/editor_inspector.cpp`, engine file, two small hunks):
+- `edit()`: an edited object that is no longer alive (valid id, null lookup) still clears the property editors, even when the
+  new object is null; the early return only applies when nothing stale is shown.
+- `NOTIFICATION_PROCESS`: if the edited id is valid but the object is gone, call `edit(nullptr)` first.
+
+Predates task 376: it needs only the inline source of task 364 plus a scene opened afterwards (reproduced with the 376 sheet
+step removed). It is a latent upstream hazard for any plugin that drops the last reference of an inspected resource.
+
+Test: `tests/html_pane_looks` opens `sheet_scene.tscn` with `EditorInterface.open_scene_from_path` right after the inline source
+step and checks the scene is open and the inspector shows no `HtmlDocument`; without the fix the editor dies and the run reports
+"did not finish". Proved: reverting the inspector change gives the crash, restoring it 45/45.
