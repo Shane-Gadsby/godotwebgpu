@@ -273,6 +273,40 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][ValueEditors] the debugger 
 	CHECK(f.box->get_computed_style("color") == "rgb(0, 0, 0)");
 }
 
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][ValueEditors] the debugger tab's box model diagram tells the game which layer the pointer is on, and the game's highlight shows that layer") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	Fixture f;
+	HtmlUIBoxModel *diagram = f.tab->get_box_model();
+	diagram->set_size(Size2(220, 150));
+	CHECK(f.tab->get_last_layer() == -1);
+	// The diagram's pointer on the margin, then the content, then off it.
+	f.tab->test_hover_box_layer(Point2(3, 3));
+	CHECK(f.tab->get_last_layer() == 0);
+	f.tab->test_hover_box_layer(diagram->get_size() / 2);
+	CHECK(f.tab->get_last_layer() == 3);
+	// The game's side of that message: the selected element is highlighted with the layer at full strength.
+	Array a;
+	a.push_back((int64_t)Inspector::view_id(f.view));
+	a.push_back(3);
+	Vector<Inspector::Reply> replies;
+	CHECK(f.view->get_highlight_layer() == -1);
+	Inspector::handle_message("highlight_layer", a, replies);
+	CHECK(f.view->get_highlight_layer() == 3);
+	a[1] = 0;
+	Inspector::handle_message("highlight_layer", a, replies);
+	CHECK(f.view->get_highlight_layer() == 0);
+	a[1] = 99; // Nothing the diagram sends, but a message from another version must not break the view.
+	Inspector::handle_message("highlight_layer", a, replies);
+	CHECK(f.view->get_highlight_layer() == 3);
+	f.tab->test_hover_box_layer(Point2(-5, -5));
+	CHECK(f.tab->get_last_layer() == -1);
+	a[1] = -1;
+	Inspector::handle_message("highlight_layer", a, replies);
+	CHECK(f.view->get_highlight_layer() == -1);
+}
+
 } // namespace TestHtmlUIValueEditorPane
 
 #endif // TOOLS_ENABLED

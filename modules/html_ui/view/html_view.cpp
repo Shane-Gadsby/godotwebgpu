@@ -2541,7 +2541,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_forced_state"), &HtmlView::get_forced_state);
 	ClassDB::bind_method(D_METHOD("set_debug_draw", "mode"), &HtmlView::set_debug_draw);
 	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
-	ClassDB::bind_method(D_METHOD("highlight_element", "element"), &HtmlView::highlight_element);
+	ClassDB::bind_method(D_METHOD("highlight_element", "element", "layer"), &HtmlView::highlight_element, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
 	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at);
 	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);

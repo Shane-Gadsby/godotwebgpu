@@ -371,9 +371,10 @@ void HtmlUIEditor::_fill_pages() {
 		using_it = page_candidates_override;
 	} else {
 		const Vector<Ref<LangDocument>> docs = _project_documents();
-		using_it = PreviewMap::pages_using_stylesheet(docs, code_path);
+		using_it = inline_css_path.is_empty() ? PreviewMap::pages_using_stylesheet(docs, code_path) : _inline_sheet_users();
 		for (const Ref<LangDocument> &d : docs) {
-			if (!using_it.has(d->get_path())) {
+			// A made-up path (an inline document's) is in the index while its editor is open, but is no page to show a sheet on.
+			if (!using_it.has(d->get_path()) && (inline_files.has(d->get_path()) || FileAccess::exists(d->get_path()))) {
 				others.push_back(d->get_path());
 			}
 		}
@@ -411,12 +412,12 @@ void HtmlUIEditor::_fill_pages() {
 	}
 	page_option->select(pick);
 	path = page_paths[pick];
-	source = FileAccess::get_file_as_string(path);
+	source = _read_text(path);
 }
 
 void HtmlUIEditor::_load_page(const String &p_page_path) {
 	path = p_page_path;
-	source = FileAccess::get_file_as_string(path);
+	source = _read_text(path);
 	selected_node = -1;
 	_clear_rule_tint();
 	overlay->clear_matches();
@@ -492,7 +493,7 @@ void HtmlUIEditor::_open_code_file(const String &p_file) {
 	}
 	code_path = p_file;
 	code_role = p_file == path ? CODE_PAGE : CODE_STYLESHEET;
-	code_text = p_file == path ? source : FileAccess::get_file_as_string(p_file);
+	code_text = p_file == path ? source : _read_text(p_file);
 	code_dirty = false;
 	_clear_rule_tint();
 	overlay->clear_matches();

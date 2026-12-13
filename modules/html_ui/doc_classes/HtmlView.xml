@@ -475,8 +475,9 @@
 		<method name="highlight_element" experimental="">
 			<return type="void" />
 			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="layer" type="int" default="-1" />
 			<description>
-				Draws the element's margin, border, padding and content boxes over the page, with a label, as a browser's inspector does. The editor's debugger tab uses it to show the element selected there.
+				Draws the element's margin, border, padding and content boxes over the page, with a label, as a browser's inspector does. The editor's debugger tab uses it to show the element selected there. [param layer] picks one box to draw at full strength and the others nearly gone ([code]0[/code] margin, [code]1[/code] border, [code]2[/code] padding, [code]3[/code] content), as the debugger tab's box model diagram does while the pointer is on a layer; [code]-1[/code] draws all four evenly.
 			</description>
 		</method>
 		<method name="clear_highlight" experimental="">

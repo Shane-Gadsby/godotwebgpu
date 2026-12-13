@@ -72,6 +72,19 @@ func _click_at(point: Vector2) -> void:
 		await _frames(2)
 
 
+func _hide_dialogs(node: Node) -> void:
+	if node is AcceptDialog and (node as AcceptDialog).visible:
+		(node as AcceptDialog).hide()
+	for child in node.get_children(true):
+		_hide_dialogs(child)
+
+
+func _dismiss_dialogs() -> void:
+	# Editing a built-in resource of a scene that is not open makes the editor complain about its path: the look is of the UI screen.
+	_hide_dialogs(get_tree().root)
+	await _frames(2)
+
+
 func _show_tab(title: String) -> void:
 	for tabs in _find_all(_find("HtmlUIEditor"), "TabContainer", []):
 		for i in tabs.get_tab_count():
@@ -182,6 +195,9 @@ func _scenario() -> void:
 	await _value_editors(view)
 	await _layout_extras(view)
 	await _inline_source()
+	await _inline_sheet()
+	await _quick_fix()
+	await _quick_fix_linked()
 
 
 func _force_menu() -> MenuButton:
@@ -422,7 +438,9 @@ func _inline_source() -> void:
 	inline_doc.source = "<!doctype html>\n<html><body><h1 style=\"color: #246\">Inline source</h1><p>Written back to the resource.</p></body></html>\n"
 	inline_doc.resource_path = "res://menu_scene.tscn::HtmlDocument_ab12c"
 	EditorInterface.edit_resource(inline_doc)
-	await _wait(1.5)
+	await _wait(1.0)
+	await _dismiss_dialogs()
+	await _wait(0.5)
 	var editor = _find("HtmlUIEditor")
 	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
 	_check(code.text.contains("Inline source"), "the Source view shows the resource's text")
@@ -432,3 +450,132 @@ func _inline_source() -> void:
 	await _wait(2.0)
 	_check(inline_doc.source.contains("<!-- edited here -->"), "typing is written back to the resource")
 	await _shot("inline_source")
+
+
+func _quick_fix() -> void:
+	# The quick fix menu on a misspelt property in the Source view (task 376): `opcity` offers `opacity`, choosing it rewrites the line.
+	# The menu is made from the problems found for exactly the text, so it must not depend on how far the background analysis is.
+	var doc = load("res://page.html")
+	EditorInterface.edit_resource(doc)
+	EditorInterface.set_main_screen_editor("UI")
+	await _wait(0.3)
+	await _dismiss_dialogs()
+	var editor = _find("HtmlUIEditor")
+	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	var line := -1
+	for i in code.get_line_count():
+		if code.get_line(i).contains("opcity"):
+			line = i
+	_check(line >= 0, "the page's Source view has the misspelt property")
+	if line < 0:
+		return
+	code.grab_focus()
+	code.set_caret_line(line)
+	code.set_caret_column(code.get_line(line).find("opcity") + 2)
+	var problems: Node = _find_all(editor, "HtmlCodeProblems", [])[0] if not _find_all(editor, "HtmlCodeProblems", []).is_empty() else null
+	_check(problems != null, "the Source view has the problems feature")
+	if problems == null:
+		return
+	var shown: bool = problems.show_quick_fixes()
+	_check(shown, "the quick fix menu opens on a misspelt property")
+	var menu: PopupMenu = null
+	for c in problems.get_children(true):
+		if c is PopupMenu:
+			menu = c
+	var fix_id := -1
+	if menu != null:
+		for i in menu.item_count:
+			if menu.get_item_text(i).contains("opacity"):
+				fix_id = menu.get_item_id(i)
+	_check(fix_id >= 0, "the menu offers opacity")
+	await _shot("quick_fix_menu")
+	if fix_id >= 0:
+		menu.id_pressed.emit(fix_id)
+		await _wait(0.5)
+		_check(code.get_line(line).contains("opacity: 0.5") and not code.get_line(line).contains("opcity"), "choosing it rewrites the property")
+
+
+func _inline_sheet() -> void:
+	# A built-in CssStyleSheet (a scene's inline sheet) opens in the UI screen as a style sheet and is applied to a page of the project
+	# (task 376). The scene is saved and loaded, not opened: opening one with an HtmlView in this headless-GL harness crashes the editor.
+	var root := Control.new()
+	root.name = "Menu"
+	var card := HtmlView.new()
+	card.name = "Card"
+	root.add_child(card)
+	card.owner = root
+	var sheet_made := CssStyleSheet.new()
+	sheet_made.source = ".card { outline: 3px solid #c0392b; padding: 8px; }\n"
+	card.stylesheets = [sheet_made]
+	var packed := PackedScene.new()
+	packed.pack(root)
+	ResourceSaver.save(packed, "res://sheet_scene.tscn")
+	root.free()
+	var loaded: Node = (load("res://sheet_scene.tscn") as PackedScene).instantiate()
+	var sheet: CssStyleSheet = loaded.get_node("Card").stylesheets[0]
+	_check(sheet.resource_path.contains("::"), "the scene's sheet is built in (%s)" % sheet.resource_path)
+	EditorInterface.edit_resource(sheet)
+	EditorInterface.set_main_screen_editor("UI")
+	await _wait(1.0)
+	await _dismiss_dialogs()
+	await _wait(0.5)
+	var editor = _find("HtmlUIEditor")
+	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	_check(code.text.contains("outline: 3px"), "the Source view shows the inline sheet's text")
+	var state: Dictionary = editor.get_preview_state()
+	_check(state.get("role") == "stylesheet" and str(state.get("code_path")).ends_with("inline.css"), "the UI screen shows it as the style sheet inline.css (%s)" % state.get("code_path"))
+	_check(str(state.get("page_path")).ends_with(".html"), "the sheet is shown on a page of the project (%s)" % state.get("page_path"))
+	var view: Control = null
+	for v in _find_all(EditorInterface.get_base_control(), "HtmlView", []):
+		if v.query_selector("#hero") != null and v.is_visible_in_tree():
+			view = v
+	_check(view != null, "the preview shows that page")
+	await _shot("inline_sheet")
+	code.set_caret_line(0)
+	code.set_caret_column(code.get_line(0).length())
+	code.insert_text_at_caret(" #hero { color: #2a9d8f; }")
+	await _wait(2.0)
+	_check(sheet.source.contains("#hero { color: #2a9d8f; }"), "typing is written back to the sheet resource")
+	await _shot("inline_sheet_edited")
+	EditorInterface.set_main_screen_editor("UI")
+
+
+
+func _quick_fix_linked() -> void:
+	# A fix that needs the project index (task 376): the page's misspelt class names no rule, so the menu offers the class of the linked
+	# sheet and a new rule there. The index is made by a scan that may still be running, so the menu must not come up empty meanwhile.
+	# The class names are put together here: a script that names a class counts as using it, which hides the problem.
+	var misspelt := "quik" + "fx"
+	var doc = load("res://quickfix.html")
+	EditorInterface.edit_resource(doc)
+	EditorInterface.set_main_screen_editor("UI")
+	await _wait(0.3)
+	var editor = _find("HtmlUIEditor")
+	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	var line := -1
+	for i in code.get_line_count():
+		if code.get_line(i).contains("class=\"" + misspelt + "\""):
+			line = i
+	_check(line >= 0, "the page's Source view has the misspelt class")
+	if line < 0:
+		return
+	code.grab_focus()
+	code.set_caret_line(line)
+	code.set_caret_column(code.get_line(line).find(misspelt) + 1)
+	var problems: Node = _find_all(editor, "HtmlCodeProblems", [])[0]
+	var shown: bool = problems.show_quick_fixes()
+	_check(shown, "the quick fix menu opens on a misspelt class")
+	var menu: PopupMenu = null
+	for c in problems.get_children(true):
+		if c is PopupMenu:
+			menu = c
+	var fix_id := -1
+	if menu != null:
+		for i in menu.item_count:
+			if menu.get_item_text(i).contains("Create the rule '." + misspelt + "'") and menu.get_item_text(i).contains("quickfix.css"):
+				fix_id = menu.get_item_id(i)
+	_check(fix_id >= 0, "the menu offers to create the rule in the linked sheet")
+	if fix_id >= 0:
+		menu.id_pressed.emit(fix_id)
+		await _wait(0.5)
+		_check(FileAccess.get_file_as_string("res://quickfix.css").contains("." + misspelt), "choosing it writes the rule to quickfix.css")
