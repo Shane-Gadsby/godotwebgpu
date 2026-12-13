@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../style/cow_sharded_map.h"
 #include "lang_document.h"
 
 #include "core/object/ref_counted.h"
@@ -91,7 +92,8 @@ class ProjectIndexSnapshot : public RefCounted {
 	uint64_t generation = 0;
 	HashMap<String, Ref<LangDocument>> documents;
 	// Per kind: every declaration and usage of a name. Font families are keyed lower-case (CSS matches them case-insensitively).
-	HashMap<String, Vector<LangSymbolLocation>> by_name[SYMBOL_KIND_COUNT];
+	// Sharded and copy on write, so the snapshot of the next change shares every table it does not touch.
+	CowShardedMap<String, Vector<LangSymbolLocation>> by_name[SYMBOL_KIND_COUNT];
 	StylesheetVariableIndex variables;
 	Vector<LangComponentInfo> components;
 	// Per page: the scripts the scenes that show it give it (the HtmlView's own, then its scene root's), in the order the scenes sort.
@@ -105,7 +107,9 @@ class ProjectIndexSnapshot : public RefCounted {
 	static String _key(LangSymbolKind p_kind, const String &p_name);
 	static LangSymbolLocation _locate(const Ref<LangDocument> &p_doc, const LangSymbol &p_symbol);
 	void _add(const Ref<LangDocument> &p_doc);
-	void _remove(const String &p_path);
+	// p_keep_variables: the file's style sheets stay in the variable index, for the add that follows to replace them in place (what
+	// lets the index resolve only what an edit changed).
+	void _remove(const String &p_path, bool p_keep_variables = false);
 	void _finish();
 	bool _component_tag_for(const String &p_path, String &r_tag) const;
 	Vector<String> _candidate_scripts(const String &p_html_path) const;

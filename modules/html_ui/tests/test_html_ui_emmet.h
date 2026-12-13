@@ -221,7 +221,8 @@ TEST_CASE("[HtmlUI][EditorTools][Emmet] the dialect: bind: and on: attributes, c
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Emmet] what is not an abbreviation") {
-	for (const String &bad : { "", "a>", "a++b", "(a", "a)", "a[b", "a{b", "a>{x}>b", "*3", ">a", "a b", "10", "a#", "a.", "li*", "a*x" }) {
+	for (const char *bad_text : { "", "a>", "a++b", "(a", "a)", "a[b", "a{b", "a>{x}>b", "*3", ">a", "a b", "10", "a#", "a.", "li*", "a*x" }) {
+		const String bad = bad_text;
 		CAPTURE(bad);
 		CHECK(html(bad).begins_with("ERROR"));
 	}
@@ -784,6 +785,259 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Emmet] the wrap prompt previews what
 	CHECK_EQ(s.snippets->get_wrap_preview()->get_text(), String("Not an abbreviation"));
 	s.snippets->get_wrap_edit()->emit_signal("text_submitted", "p.a");
 	CHECK_EQ(s.text(), String("<body>\n\t<p class=\"a\">Hello</p>\n</body>"));
+}
+
+// ---- Task 319: filters, lorem in other languages, at-rules, wrapping in a style sheet, the undo step of a mirrored field ----
+
+static String css_wrap(const String &p_abbreviation, const String &p_content) {
+	const LangEmmetResult r = lang_emmet_expand_css(p_abbreviation, options(), &p_content);
+	return r.ok ? show(r.snippet) : "ERROR: " + r.error;
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Emmet] the c filter puts a comment after an element that has an id or a class") {
+	CHECK_EQ(html("ul>li.item$*2|c"), String("<ul>\n\t<li class=\"item1\">|</li>\n\t<!-- /.item1 -->\n\t<li class=\"item2\">|</li>\n\t<!-- /.item2 -->\n</ul>"));
+	CHECK_EQ(html("div#page.wide.dark>p|c"), String("<div id=\"page\" class=\"wide dark\">\n\t<p>|</p>\n</div>\n<!-- /#page.wide.dark -->"));
+	// No id or class, no comment; a void element has nothing to close.
+	CHECK_EQ(html("div>img.x+br|c"), String("<div><img src=\"|\" alt=\"|\" class=\"x\"><br></div>"));
+	// A | inside brackets or braces is not a filter.
+	CHECK_EQ(html("p{a|b}"), String("<p>a|b</p>"));
+	CHECK_EQ(html("div|nope").begins_with("ERROR: unknown filter"), true);
+	CHECK_EQ(html("div|").begins_with("ERROR:"), true);
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Emmet] the bem filter: - is an element of the nearest block, _ a modifier") {
+	CHECK_EQ(html("div.menu>ul.-list>li.-item._active|bem"), String("<div class=\"menu\">\n\t<ul class=\"menu__list\">\n\t\t<li class=\"menu__item menu__item_active\">|</li>\n\t</ul>\n</div>"));
+	// A modifier on its own is of the block it is in; -- is the block above that.
+	CHECK_EQ(html("div.b>div.-e>div.c>div.--f|bem"), String("<div class=\"b\">\n\t<div class=\"b__e\">\n\t\t<div class=\"c\">\n\t\t\t<div class=\"b__f\">|</div>\n\t\t</div>\n\t</div>\n</div>"));
+	CHECK_EQ(html("div.b>p._big|bem"), String("<div class=\"b\">\n\t<p class=\"b b_big\">|</p>\n</div>"));
+	// Both filters, in order.
+	CHECK(html("div.b>p.-t|bem|c").contains("<!-- /.b__t -->"));
+	// Without the filter nothing changes.
+	CHECK_EQ(html("div.b>p.-t"), String("<div class=\"b\">\n\t<p class=\"-t\">|</p>\n</div>"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Emmet] lorem in other languages: a code after lorem picks the words") {
+	const String latin = html("p>lorem4");
+	CHECK(latin.contains("Lorem ipsum dolor sit"));
+	for (const char *code : { "de", "es", "fr", "it", "pt", "nl", "ru" }) {
+		const String text = html(String("p>lorem") + code + "12");
+		INFO(code);
+		CHECK_FALSE(text.begins_with("ERROR"));
+		CHECK_FALSE(text.contains("ipsum"));
+		CHECK_FALSE(text.contains("dolor"));
+		// 12 words, a capital at the start and a full stop at the end.
+		const String inner = text.substr(3, text.length() - 3 - String("</p>").length());
+		CHECK_EQ(inner.split(" ", false).size(), 12);
+		CHECK(inner.ends_with("."));
+		CHECK_EQ(inner.substr(0, 1), inner.substr(0, 1).to_upper());
+	}
+	// The word count alone, and the same text every time.
+	CHECK_EQ(html("p>loremfr5"), html("p>loremfr5"));
+	CHECK_FALSE(html("p>lorem30").is_empty());
+	// A name that only looks like one is a tag.
+	CHECK_EQ(html("loremxx3"), String("<loremxx3>|</loremxx3>"));
+	// Bare, it is known to the editor as an abbreviation.
+	CHECK_EQ(html("p*2>loremde3").count("<p>"), 2);
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Emmet] CSS at-rule abbreviations") {
+	CHECK_EQ(css("@i"), String("@import url(|);"));
+	CHECK_EQ(css("@media"), String("@media |screen {\n\t|\n}"));
+	CHECK_EQ(css("@m"), css("@media"));
+	CHECK_EQ(css("@mq"), css("@media"));
+	CHECK_EQ(css("@f"), String("@font-face {\n\tfont-family: |name;\n\tsrc: url(|);\n}"));
+	CHECK(css("@kf").begins_with("@keyframes |name {\n\tfrom {"));
+	CHECK(css("@s").contains("@supports (|display: grid)"));
+	CHECK(css("@c").contains("@container (|min-width: 400px)"));
+	CHECK(css("@l").contains("@layer |name"));
+	CHECK(css("@nope").begins_with("ERROR"));
+	// The first stop selects its words.
+	const LangEmmetResult media = lang_emmet_expand_css("@m", options());
+	REQUIRE(media.ok);
+	REQUIRE_EQ(media.snippet.fields.size(), 1);
+	CHECK_EQ(media.snippet.text.substr(media.snippet.fields[0].ranges[0].begin, media.snippet.fields[0].ranges[0].length()), String("screen"));
+	// A property abbreviation is as it was.
+	CHECK_EQ(css("m10"), String("margin: 10px;"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Emmet] an at-rule abbreviation is found between rules and inside a rule") {
+	const Ref<LangDocument> sheet = LangDocument::analyse("res://t.css", ".a { color: red }\n@m");
+	const LangEmmetMatch top = lang_emmet_find(**sheet, sheet->get_text().length(), Ref<ProjectIndexSnapshot>());
+	REQUIRE(top.found);
+	CHECK(top.css);
+	CHECK(top.known);
+	CHECK_EQ(top.abbreviation, String("@m"));
+	CHECK_EQ(top.range.begin, sheet->get_text().length() - 2);
+	const Ref<LangDocument> nested = LangDocument::analyse("res://t.css", ".a {\n\t@m\n}");
+	const LangEmmetMatch inner = lang_emmet_find(**nested, nested->get_text().find("@m") + 2, Ref<ProjectIndexSnapshot>());
+	REQUIRE(inner.found);
+	CHECK_EQ(inner.abbreviation, String("@m"));
+	// Not one: an at-rule that is not an abbreviation.
+	const Ref<LangDocument> other = LangDocument::analyse("res://t.css", "@page");
+	CHECK_FALSE(lang_emmet_find(**other, 5, Ref<ProjectIndexSnapshot>()).found);
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Emmet] wrapping in a style sheet: a selector, or an at-rule with its own prelude") {
+	CHECK_EQ(css_wrap(".card", "color: red;\nmargin: 0;"), String(".card {\n\tcolor: red;\n\tmargin: 0;\n}"));
+	CHECK_EQ(css_wrap("ul > li:hover", "color: red;"), String("ul > li:hover {\n\tcolor: red;\n}"));
+	CHECK_EQ(css_wrap("@media (min-width: 600px)", ".a { color: red }"), String("@media (min-width: 600px) {\n\t.a { color: red }\n}"));
+	// An abbreviation of the at-rule: its stop first, then the end.
+	CHECK_EQ(css_wrap("@m", ".a { color: red }"), String("@media |screen {\n\t.a { color: red }\n}|"));
+	CHECK(css_wrap("@nope", "x").begins_with("ERROR"));
+	CHECK(css_wrap("a(b", "x").begins_with("ERROR"));
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Emmet] wrap with abbreviation in a .css file and in a <style> element") {
+	Session s("res://t.css", ".a { color: red }\n.b { margin: 0 }\n");
+	s.edit->select(0, 0, 1, 14);
+	CHECK(s.snippets->wrap_with_abbreviation("@media (min-width: 600px)"));
+	CHECK(s.text().begins_with("@media (min-width: 600px) {\n\t.a { color: red }\n\t.b { margin: 0 }\n}"));
+	Session t("res://t.css", "\tcolor: red;\n");
+	t.edit->select(0, 1, 0, 12);
+	CHECK(t.snippets->wrap_with_abbreviation(".x"));
+	CHECK(t.text().begins_with("\t.x {\n\t\tcolor: red;\n\t}"));
+	Session h("res://p.html", "<style>\n\t.a { color: red }\n</style>\n");
+	h.edit->select(1, 1, 1, 17);
+	CHECK(h.snippets->wrap_with_abbreviation("@media print"));
+	CHECK(h.text().contains("@media print {"));
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Emmet] an at-rule abbreviation expands with Tab, and the setting turns Emmet's Tab off but not live templates") {
+	Session s("res://t.css", ".a { color: red }\n@m");
+	SEND_GUI_ACTION("ui_text_indent");
+	CHECK(s.text().contains("@media screen {"));
+	CHECK(s.snippets->is_active());
+	s.snippets->cancel();
+	HtmlCodeSnippets::set_emmet_tab_override(0);
+	Session t("res://p.html", "<body>\n\t");
+	send_text("ul>li");
+	CHECK_FALSE(t.snippets->expand_at_caret());
+	CHECK_EQ(t.text(), String("<body>\n\tul>li"));
+	// A live template is a word chosen on purpose: it still expands.
+	Session u("res://t.css", "");
+	send_text("media");
+	CHECK(u.snippets->expand_at_caret());
+	u.snippets->cancel();
+	HtmlCodeSnippets::set_emmet_tab_override(1);
+	Session v("res://p.html", "<body>\n\t");
+	send_text("ul>li");
+	CHECK(v.snippets->expand_at_caret());
+	v.snippets->cancel();
+	HtmlCodeSnippets::set_emmet_tab_override(-1);
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Emmet] two layers of live templates: the project's file over the editor-wide one") {
+	LangTemplate a;
+	a.abbreviation = "card";
+	a.text = "<div>editor</div>";
+	a.contexts = TEMPLATE_HTML;
+	LangTemplate b = a;
+	b.text = "<div>project</div>";
+	LangTemplate other;
+	other.abbreviation = "row";
+	other.text = "<tr></tr>";
+	other.contexts = TEMPLATE_HTML;
+	Vector<LangTemplate> user;
+	user.push_back(a);
+	user.push_back(other);
+	Vector<String> disabled;
+	disabled.push_back("htmlview");
+	Vector<LangTemplate> over;
+	over.push_back(b);
+	Vector<String> over_disabled;
+	over_disabled.push_back("media");
+	lang_templates_layer(user, disabled, over, over_disabled);
+	REQUIRE_EQ(user.size(), 2);
+	CHECK_EQ(user[0].abbreviation, String("row"));
+	CHECK_EQ(user[1].text, String("<div>project</div>"));
+	CHECK(disabled.has("htmlview"));
+	CHECK(disabled.has("media"));
+	const Vector<LangTemplate> merged = lang_templates_merge(user, disabled);
+	int cards = 0;
+	bool has_media = false;
+	for (const LangTemplate &t : merged) {
+		cards += t.abbreviation == "card";
+		has_media = has_media || (t.builtin && t.abbreviation == "media");
+	}
+	CHECK_EQ(cards, 1);
+	CHECK_FALSE(has_media);
+	// Same abbreviation in another context does not replace it.
+	LangTemplate sheet = b;
+	sheet.contexts = TEMPLATE_CSS_SHEET;
+	Vector<LangTemplate> under;
+	under.push_back(a);
+	Vector<LangTemplate> over_sheet;
+	over_sheet.push_back(sheet);
+	Vector<String> none;
+	Vector<String> none2;
+	lang_templates_layer(under, none, over_sheet, none2);
+	CHECK_EQ(under.size(), 2);
+	// The editor-wide file's path is in the editor's config folder, whatever the project says.
+	const String editor_path = HtmlCodeSnippets::get_editor_templates_path();
+	CHECK((editor_path.is_empty() || editor_path.get_file() == "html_ui_templates.json")); // Empty where the editor has no paths (a test run).
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Emmet] typing in a field that is written twice is one undo step with its mirror") {
+	Session s("res://p.html", "<body>\n\t");
+	// A live template with a mirrored field: `$NAME$` twice.
+	LangTemplate t;
+	t.abbreviation = "pair";
+	t.text = "<$NAME$>$END$</$NAME$>";
+	t.contexts = TEMPLATE_HTML;
+	LangSnippet snippet = lang_template_expand(t);
+	s.edit->set_text("<body>\n\t");
+	s.edit->set_caret_line(1);
+	s.edit->set_caret_column(1);
+	s.snippets->insert(snippet, 1, 1, 1);
+	REQUIRE(s.snippets->is_active());
+	CHECK_EQ(s.text(), String("<body>\n\t<></>"));
+	send_text("b");
+	MessageQueue::get_singleton()->flush();
+	CHECK_EQ(s.text(), String("<body>\n\t<b></b>"));
+	send_text("c");
+	MessageQueue::get_singleton()->flush();
+	CHECK_EQ(s.text(), String("<body>\n\t<bc></bc>"));
+	// One undo takes the last key and its mirror away together.
+	s.edit->undo();
+	CHECK_EQ(s.text(), String("<body>\n\t<b></b>"));
+	s.edit->undo();
+	CHECK_EQ(s.text(), String("<body>\n\t<></>"));
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Emmet] surround with live template: the selection goes where $SELECTION$ is, and the template's fields follow") {
+	Session s("res://p.html", "<body>\n\ta\n\tb\n</body>");
+	s.edit->select(1, 0, 2, 2);
+	CHECK(s.snippets->surround_with_template("wrapdiv"));
+	CHECK_EQ(s.text(), String("<body>\n\t<div class=\"box\">\n\t\ta\n\t\tb\n\t</div>\n</body>"));
+	CHECK(s.snippets->is_active());
+	CHECK_EQ(s.snippets->get_active_text(), String("box"));
+	s.snippets->cancel();
+	// A template with no $SELECTION$ is not one that surrounds, and an unknown name is nothing.
+	Session t("res://p.html", "<body>\n\tx\n</body>");
+	t.edit->select(1, 1, 1, 2);
+	CHECK_FALSE(t.snippets->surround_with_template("button"));
+	CHECK_FALSE(t.snippets->surround_with_template("nope"));
+	CHECK_EQ(t.text(), String("<body>\n\tx\n</body>"));
+	// A style sheet: rules inside a media query.
+	Session u("res://t.css", ".a { color: red }\n");
+	u.edit->select(0, 0, 0, 17);
+	CHECK(u.snippets->surround_with_template("wrapmedia"));
+	CHECK(u.text().begins_with("@media (min-width: 600px) {\n\t.a { color: red }\n}"));
+	// One undo step.
+	u.snippets->cancel();
+	u.edit->undo();
+	CHECK_EQ(u.text(), String(".a { color: red }\n"));
+	// The prompt previews what it would make and refuses what is not a surrounding template.
+	Session v("res://p.html", "<body>\n\tHello\n</body>");
+	v.edit->select(1, 1, 1, 6);
+	v.snippets->open_surround_prompt();
+	REQUIRE(v.snippets->get_wrap_edit());
+	v.snippets->get_wrap_edit()->emit_signal(SceneStringName(text_changed), "wrapdiv");
+	CHECK(v.snippets->get_wrap_preview()->get_text().contains("Hello"));
+	v.snippets->get_wrap_edit()->emit_signal(SceneStringName(text_changed), "button");
+	CHECK(v.snippets->get_wrap_preview()->get_text().contains("$SELECTION$"));
+	v.snippets->get_wrap_edit()->emit_signal("text_submitted", "wrapdiv");
+	CHECK(v.text().contains("<div class=\"box\">"));
 }
 
 } // namespace TestHtmlUIEmmet

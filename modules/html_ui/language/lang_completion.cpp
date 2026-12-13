@@ -51,7 +51,7 @@ const char *lang_completion_kind_name(LangCompletionKind p_kind) {
 		"binding", "event", "handler", "member", "row-variable", "keyword", "pseudo-class", "pseudo-element", "at-rule", "keyframes", "font",
 		"path", "slot", "action", "emmet", "template", "media-feature", "method"
 	};
-	return p_kind >= 0 && p_kind < COMPLETION_KIND_COUNT ? names[p_kind] : "";
+	return p_kind < COMPLETION_KIND_COUNT ? names[p_kind] : "";
 }
 
 namespace {
@@ -1017,7 +1017,8 @@ void complete_css(const Env &e, LangCompletionResult &r) {
 			r.word = LangRange(begin, scan_forward(text, caret, [](char32_t c) { return is_ident_char(c) || c == '%' || c == '.'; }));
 			b.add(COMPLETION_VALUE, "from", "from", "keyframe", "The first step: 0%.", 0);
 			b.add(COMPLETION_VALUE, "to", "to", "keyframe", "The last step: 100%.", 1);
-			for (const String &p : { "0%", "25%", "50%", "75%", "100%" }) {
+			for (const char *step : { "0%", "25%", "50%", "75%", "100%" }) {
+				const String p = step;
 				b.add(COMPLETION_VALUE, p, p, "keyframe", String(), 10);
 			}
 			r.automatic = begin < caret;
@@ -1037,12 +1038,14 @@ void complete_css(const Env &e, LangCompletionResult &r) {
 			const bool colon_follows = after < text.length() && text[after] == ':';
 			if (info.at_rule == "font-face") {
 				int rank = 0;
-				for (const String &n : { "font-family", "src", "font-display", "font-weight", "font-style", "font-stretch", "unicode-range", "size-adjust" }) {
+				for (const char *descriptor : { "font-family", "src", "font-display", "font-weight", "font-style", "font-stretch", "unicode-range", "size-adjust" }) {
+					const String n = descriptor;
 					b.add(COMPLETION_PROPERTY, n, colon_follows ? n : n + ": ", "@font-face descriptor", String(), rank++);
 				}
 			} else if (info.at_rule == "property") {
 				int rank = 0;
-				for (const String &n : { "syntax", "inherits", "initial-value" }) {
+				for (const char *descriptor : { "syntax", "inherits", "initial-value" }) {
+					const String n = descriptor;
 					b.add(COMPLETION_PROPERTY, n, colon_follows ? n : n + ": ", "@property descriptor", String(), rank++);
 				}
 			} else {
@@ -1405,7 +1408,8 @@ void add_expression_names(Builder &b, const Env &e, bool p_handler) {
 			b.add(COMPLETION_MEMBER, m.symbol.name, m.symbol.name, (m.symbol.detail.is_empty() ? String("member") : m.symbol.detail) + " " + m.file.get_file(), "A member of `" + m.file + "`. A binding reads it from the model.", 100 + rank++);
 		}
 	}
-	for (const String &k : { "true", "false", "null", "not", "and", "or" }) {
+	for (const char *word : { "true", "false", "null", "not", "and", "or" }) {
+		const String k = word;
 		b.add(COMPLETION_KEYWORD, k, k, "keyword", String(), 1000 + rank++);
 	}
 }

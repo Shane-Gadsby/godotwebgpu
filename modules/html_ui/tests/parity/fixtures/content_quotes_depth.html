@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>content_quotes_depth</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:40px;line-height:50px;overflow:hidden}
+body{margin:0}
+.r{height:50px;white-space:nowrap}
+.m{display:inline-block;white-space:pre}
+.o::before{content:open-quote}
+.c::before{content:close-quote}
+.no::before{content:no-open-quote}
+.nc::before{content:no-close-quote}
+.n{contain:style}
+.f{quotes:"<<" ">>" "<" ">"}
+.none{quotes:none}
+</style>
+</head>
+<body>
+<div class="r" id="r0"><span class="m o" id="q0_0"></span><span class="m o" id="q0_1"></span><span class="m o" id="q0_2"></span><span class="m c" id="q0_3"></span><span class="m c" id="q0_4"></span><span class="m c" id="q0_5"></span><span class="m c" id="q0_6"></span><span class="m o" id="q0_7"></span></div>
+<div class="r" id="r1"><span class="m nc" id="q1_0"></span><span class="m o" id="q1_1"></span></div>
+<div class="r" id="r2"><span class="m o" id="q2_0"></span><span class="m nc" id="q2_1"></span><span class="m o" id="q2_2"></span></div>
+<div class="r" id="r3"><span class="m o" id="q3_0"></span><span class="m o" id="q3_1"></span><span class="m nc" id="q3_2"></span><span class="m o" id="q3_3"></span></div>
+<div class="r" id="r4"><span class="m o" id="q4_0"></span><span class="m o" id="q4_1"></span><span class="m c" id="q4_2"></span><span class="m nc" id="q4_3"></span><span class="m c" id="q4_4"></span></div>
+<div class="r" id="r5"><span class="m o" id="q5_0"></span><span class="n"><span class="m o" id="q5_1"></span><span class="m o" id="q5_2"></span></span><span class="m o" id="q5_3"></span></div>
+<div class="r" id="r6"><span class="m o" id="q6_0"></span><span class="n"><span class="m c" id="q6_1"></span></span><span class="m c" id="q6_2"></span></div>
+<div class="r" id="r7"><span class="m o" id="q7_0"></span><span class="m o" id="q7_1"></span><span class="n"><span class="m c" id="q7_2"></span><span class="m c" id="q7_3"></span></span><span class="m c" id="q7_4"></span></div>
+<div class="r" id="r8"><span class="n"><span class="m o" id="q8_0"></span></span><span class="m o" id="q8_1"></span></div>
+<div class="r" id="r9"><span class="m o" id="q9_0"></span><span class="m o" id="q9_1"></span><span class="n"><span class="m no" id="q9_2"></span></span><span class="m o" id="q9_3"></span></div>
+<div class="r f" id="rf"><span class="m o" id="f0"></span><span class="m o" id="f1"></span><span class="m o" id="f2"></span><span class="m c" id="f3"></span><span class="m c" id="f4"></span></div>
+<div class="r none" id="rn"><span class="m o" id="n0"></span><span class="m c" id="n1"></span></div>
+<div class="r" id="rl1" lang="fr"><span class="m o" id="l0"></span><span class="m o" id="l1"></span><span class="m c" id="l2"></span><span class="m c" id="l3"></span></div>
+<div class="r" id="rl2" lang="it"><span class="m o" id="i0"></span><span class="m o" id="i1"></span><span class="m c" id="i2"></span><span class="m c" id="i3"></span></div>
+<div class="r" id="rl3" lang="nl"><span class="m o" id="j0"></span><span class="m o" id="j1"></span><span class="m c" id="j2"></span><span class="m c" id="j3"></span></div>
+<div class="r" id="rl4" lang="pl"><span class="m o" id="k0"></span><span class="m o" id="k1"></span><span class="m c" id="k2"></span><span class="m c" id="k3"></span></div>
+<div class="r" id="rl5" lang="de"><span class="m o" id="m0"></span><span class="m o" id="m1"></span><span class="m c" id="m2"></span><span class="m c" id="m3"></span></div>
+<div class="r" id="rq1"><q lang="fr" id="qf">x</q> <q lang="de" id="qd">x</q></div>
+<div class="r" id="rq2" lang="fr"><q lang="en" id="qe">x</q> <span class="m o" lang="en" id="qh"></span></div>
+<div class="r" id="rb"><q id="qa">one <q id="qb">two <q id="qc">three</q> after</q> end</q></div>
+</body></html>

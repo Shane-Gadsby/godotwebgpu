@@ -1128,7 +1128,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 				continue;
 			}
 			row.fixed_h = row.fixed_h || c.fixed_h;
-			const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
+			const VerticalAlign::Kind va = b(c.box).frag_top ? VerticalAlign::TOP : st(c.box).vertical_align.kind;
 			const bool by_baseline = va != VerticalAlign::TOP && va != VerticalAlign::MIDDLE && va != VerticalAlign::BOTTOM;
 			if (by_baseline) {
 				const float bl = Math::is_nan(c.baseline) ? 0.0f : c.baseline - b(c.box).border_rect.position.y;
@@ -1283,7 +1283,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			h += g.rows[r].height;
 		}
 		const TRow &row = g.rows[c.row];
-		const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
+		const VerticalAlign::Kind va = b(c.box).frag_top ? VerticalAlign::TOP : st(c.box).vertical_align.kind;
 		if (c.pct_below && h > c.natural_h + 0.01f) {
 			// Blink lays a cell the row stretched out again at the height the row gave it (one that is as tall as it measured keeps what
 			// the first layout made of a percentage height, which was auto): a percentage height below resolves against that, not
@@ -1409,11 +1409,15 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		below_y += cap_bottom_heights[i];
 	}
 
-	// The table's baseline is its first row's: the lowest baseline of that row's single-row cells.
+	// The table's baseline is its first row's, and Chrome 159 takes it from the bottom of the content box of that row's single-row cells (the
+	// lowest one), not from their first line: an inline-table sits on the bottom of its first cell's content, however many lines it has and
+	// wherever vertical-align puts them (probed over thirty tables: captions, rowspans, thead and tfoot, row heights, padding and borders).
 	float table_baseline = NAN;
 	for (const TCell &c : g.cells) {
-		if (c.row == 0 && c.rowspan == 1 && !Math::is_nan(b(c.box).first_baseline)) {
-			table_baseline = Math::is_nan(table_baseline) ? b(c.box).first_baseline : MAX(table_baseline, b(c.box).first_baseline);
+		if (c.row == 0 && c.rowspan == 1) {
+			const Box &cell = b(c.box);
+			const float content_bottom = cell.border_rect.position.y + cell.border_rect.size.y - cell.border.bottom - cell.padding.bottom;
+			table_baseline = Math::is_nan(table_baseline) ? content_bottom : MAX(table_baseline, content_bottom);
 		}
 	}
 	b(p_table).first_baseline = table_baseline;

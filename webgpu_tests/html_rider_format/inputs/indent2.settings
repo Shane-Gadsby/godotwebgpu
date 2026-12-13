@@ -1,0 +1,3 @@
+# Two spaces (the continuation indent stays 8).
+indent.INDENT_SIZE=2
+indent.TAB_SIZE=2

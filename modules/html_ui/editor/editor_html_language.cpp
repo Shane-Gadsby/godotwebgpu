@@ -46,6 +46,9 @@ EditorHtmlLanguage::EditorHtmlLanguage() {
 }
 
 EditorHtmlLanguage::~EditorHtmlLanguage() {
+	if (poll_timer.is_valid() && poll_timer->is_connected("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout))) {
+		poll_timer->disconnect("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout));
+	}
 	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
 		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
 	}
@@ -65,6 +68,7 @@ void EditorHtmlLanguage::create() {
 	singleton = memnew(EditorHtmlLanguage);
 	singleton->_connect_filesystem();
 	singleton->refresh();
+	singleton->_arm_poll();
 	EditorHtmlIdeFiles::create(); // The Web-Types and VS Code files, written from this index.
 }
 
@@ -88,6 +92,52 @@ void EditorHtmlLanguage::_connect_filesystem() {
 
 void EditorHtmlLanguage::_filesystem_changed() {
 	refresh();
+}
+
+void EditorHtmlLanguage::_arm_poll() {
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!tree || poll_interval <= 0.0 || poll_timer.is_valid()) {
+		return;
+	}
+	poll_timer = tree->create_timer(poll_interval, true, false, true);
+	poll_timer->connect("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout), CONNECT_ONE_SHOT);
+}
+
+void EditorHtmlLanguage::_poll_timeout() {
+	poll_timer.unref();
+	poll_external_edits();
+	_arm_poll();
+}
+
+void EditorHtmlLanguage::set_poll_interval(double p_seconds) {
+	poll_interval = p_seconds;
+	if (poll_interval <= 0.0 && poll_timer.is_valid()) {
+		poll_timer->disconnect("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout));
+		poll_timer.unref();
+	}
+	_arm_poll();
+}
+
+bool EditorHtmlLanguage::poll_external_edits() {
+	if (scan_running || indexed.is_empty()) {
+		return false;
+	}
+	Vector<String> paths;
+	bool changed = false;
+	for (const KeyValue<String, uint64_t> &kv : indexed) {
+		if (!FileAccess::exists(kv.key)) {
+			changed = true; // left out of the job: the scan drops it from the index
+			continue;
+		}
+		paths.push_back(kv.key);
+		changed = changed || FileAccess::get_modified_time(kv.key) != kv.value;
+	}
+	if (!changed) {
+		return false;
+	}
+	_set_job_files(paths);
+	_start_scan(false);
+	return true;
 }
 
 void EditorHtmlLanguage::_resources_reimported(const PackedStringArray &p_resources) {
@@ -258,10 +308,14 @@ void EditorHtmlLanguage::_restore_buffers() {
 	// The scan read the files from disk; an unsaved buffer is newer than its file.
 	Vector<Ref<LangDocument>> stale;
 	const Ref<ProjectIndexSnapshot> snapshot = index->get_snapshot();
-	for (const KeyValue<String, Ref<LangDocument>> &kv : open_buffers) {
+	for (const KeyValue<String, Vector<OpenBuffer>> &kv : open_buffers) {
+		if (kv.value.is_empty()) {
+			continue;
+		}
+		const Ref<LangDocument> &latest = kv.value[kv.value.size() - 1].document;
 		const Ref<LangDocument> held = snapshot->get_document(kv.key);
-		if (held.is_null() || held->get_text() != kv.value->get_text()) {
-			stale.push_back(kv.value);
+		if (held.is_null() || held->get_text() != latest->get_text()) {
+			stale.push_back(latest);
 		}
 	}
 	if (!stale.is_empty()) {
@@ -286,50 +340,84 @@ void EditorHtmlLanguage::_put_buffer(const Ref<LangDocument> &p_document) {
 void EditorHtmlLanguage::flush_buffers() {
 	flush_scheduled = false;
 	Vector<String> paths;
-	for (const KeyValue<String, Ref<LangDocument>> &kv : pending_buffers) {
-		paths.push_back(kv.key);
+	for (const String &path : pending_buffers) {
+		paths.push_back(path);
 	}
 	pending_buffers.clear();
 	for (const String &path : paths) {
 		// Closed or saved while it waited: the file is the truth.
-		HashMap<String, Ref<LangDocument>>::Iterator it = open_buffers.find(path);
-		if (it) {
-			_put_buffer(it->value);
+		HashMap<String, Vector<OpenBuffer>>::Iterator it = open_buffers.find(path);
+		if (it && !it->value.is_empty()) {
+			_put_buffer(it->value[it->value.size() - 1].document);
 		}
 	}
 }
 
-void EditorHtmlLanguage::update_buffer_document(const Ref<LangDocument> &p_document, bool p_unsaved) {
+void EditorHtmlLanguage::update_buffer_document(const Ref<LangDocument> &p_document, bool p_unsaved, uint64_t p_owner) {
 	ERR_FAIL_COND(p_document.is_null());
 	const String path = p_document->get_path();
 	if (path.is_empty() || !ProjectIndex::is_indexed_path(path)) {
 		return;
 	}
+	Vector<OpenBuffer> &list = open_buffers[path];
+	for (int i = 0; i < list.size(); i++) {
+		if (list[i].owner == p_owner) {
+			list.remove_at(i);
+			break;
+		}
+	}
 	if (!p_unsaved) {
-		open_buffers.erase(path);
-		pending_buffers.erase(path);
+		if (list.is_empty()) {
+			open_buffers.erase(path);
+			pending_buffers.erase(path);
+		} else {
+			// Another editor of the file still has text of its own: that is the index's.
+			pending_buffers.insert(path);
+			flush_buffers();
+		}
 		return;
 	}
-	open_buffers[path] = p_document;
+	list.push_back({ p_owner, p_document });
 	SceneTree *tree = SceneTree::get_singleton();
 	if (buffer_delay <= 0.0 || !tree) {
 		_put_buffer(p_document);
 		return;
 	}
-	pending_buffers[path] = p_document;
+	pending_buffers.insert(path);
 	if (!flush_scheduled) {
 		flush_scheduled = true;
 		tree->create_timer(buffer_delay)->connect("timeout", callable_mp(this, &EditorHtmlLanguage::flush_buffers), CONNECT_ONE_SHOT);
 	}
 }
 
-void EditorHtmlLanguage::forget_buffer(const String &p_path) {
-	pending_buffers.erase(p_path);
-	if (open_buffers.erase(p_path)) {
-		// The index holds text the user may have thrown away: the file's own text comes back with a scan (the path is dirty).
-		dirty_paths.insert(p_path);
-		refresh();
+void EditorHtmlLanguage::forget_buffer(const String &p_path, uint64_t p_owner) {
+	HashMap<String, Vector<OpenBuffer>>::Iterator it = open_buffers.find(p_path);
+	if (!it) {
+		pending_buffers.erase(p_path);
+		return;
 	}
+	bool removed = false;
+	for (int i = 0; i < it->value.size(); i++) {
+		if (it->value[i].owner == p_owner) {
+			it->value.remove_at(i);
+			removed = true;
+			break;
+		}
+	}
+	if (!removed) {
+		return;
+	}
+	if (!it->value.is_empty()) {
+		// Another editor of the file is still open with text of its own: the index follows it.
+		pending_buffers.insert(p_path);
+		flush_buffers();
+		return;
+	}
+	open_buffers.erase(p_path);
+	pending_buffers.erase(p_path);
+	// The index holds text the user may have thrown away: the file's own text comes back with a scan (the path is dirty).
+	dirty_paths.insert(p_path);
+	refresh();
 }
 
 Ref<LangDocument> EditorHtmlLanguage::analyse_buffer(const String &p_path, const String &p_text, uint64_t p_version) {

@@ -119,8 +119,100 @@ Separators _separators(const String &p_locale) {
 
 static String _format_number_with(double p_value, int p_decimals, const String &p_locale, const Separators &sep);
 
+// How Intl writes a plain number and a percentage in each locale (tools/gen_number_data.mjs, from Chrome).
+#include "html_locale_number_data.h"
+
+namespace {
+
+const NumberLocaleData *_number_locale_data(const String &p_locale) {
+	const String full = _locale_of(p_locale);
+	const String lang = _language_of(p_locale);
+	const NumberLocaleData *by_language = nullptr, *english = nullptr;
+	for (const NumberLocaleData &d : number_locale_data) {
+		if (full == d.key) {
+			return &d;
+		}
+		if (lang == d.key) {
+			by_language = &d;
+		}
+		if (!english && String(d.key) == "en") {
+			english = &d;
+		}
+	}
+	return by_language ? by_language : english;
+}
+
+// The digits of an absolute value written as Latin digits with a "." for the decimal point: p_decimals fraction digits, or as many as the value has
+// (up to 6) for -1.
+String _plain_digits(double p_abs, int p_decimals) {
+	String digits;
+	if (p_decimals >= 0 && p_decimals <= 9 && p_abs < 1e15) {
+		// A fixed number of decimals, rounded half away from zero and padded with zeros (Intl's minimumFractionDigits).
+		const int64_t scale = (int64_t)Math::pow(10.0, (double)p_decimals);
+		const int64_t scaled = (int64_t)Math::round(p_abs * (double)scale);
+		digits = itos(scaled / scale);
+		if (p_decimals > 0) {
+			String frac = itos(scaled % scale);
+			while (frac.length() < p_decimals) {
+				frac = "0" + frac;
+			}
+			digits += "." + frac;
+		}
+	} else {
+		digits = String::num(p_abs, p_decimals >= 0 ? p_decimals : 6);
+		if (p_decimals < 0 && digits.find_char('.') >= 0) {
+			digits = digits.rstrip("0").rstrip(".");
+		}
+	}
+	return digits;
+}
+
+// A number in a locale's digits, separators and grouping, without its sign.
+String _localised_digits(const String &p_digits, const NumberLocaleData &p_data, bool p_percent = false) {
+	String whole = p_digits, frac;
+	const int dot = p_digits.find_char('.');
+	if (dot >= 0) {
+		whole = p_digits.substr(0, dot);
+		frac = p_digits.substr(dot + 1);
+	}
+	const String group = String::utf8(p_data.group);
+	String out;
+	const int n = whole.length();
+	const bool grouped = p_data.min_group == 0 ? n >= 4 : (p_data.min_group == 1 ? n >= 5 : false);
+	for (int i = 0; i < n; i++) {
+		out += String::chr(p_data.zero + (whole[i] - '0'));
+		const int left = n - 1 - i; // digits still to come
+		if (grouped && left > 0) {
+			const int second = p_percent ? p_data.percent_second : p_data.second;
+			const bool boundary = second ? (left == 3 || (left > 3 && (left - 3) % second == 0)) : left % 3 == 0;
+			if (boundary) {
+				out += group;
+			}
+		}
+	}
+	if (!frac.is_empty()) {
+		out += String::utf8(p_data.decimal);
+		for (int i = 0; i < frac.length(); i++) {
+			out += String::chr(p_data.zero + (frac[i] - '0'));
+		}
+	}
+	return out;
+}
+
+} // namespace
+
 String format_number(double p_value, int p_decimals, const String &p_locale) {
-	return _format_number_with(p_value, p_decimals, p_locale, _separators(p_locale));
+	if (Math::is_nan(p_value)) {
+		return "NaN";
+	}
+	const NumberLocaleData *d = _number_locale_data(p_locale);
+	ERR_FAIL_NULL_V(d, String());
+	if (Math::is_inf(p_value)) {
+		return String::utf8(d->negative).replace("#", String::chr(0x221E)).replace("-", p_value < 0 ? "-" : "");
+	}
+	const bool negative = p_value < 0.0 || (p_value == 0.0 && std::signbit(p_value));
+	const String number = _localised_digits(_plain_digits(Math::abs(p_value), p_decimals), *d);
+	return negative ? String::utf8(d->negative).replace("#", number) : number;
 }
 
 static String _format_number_with(double p_value, int p_decimals, const String &p_locale, const Separators &sep) {
@@ -185,16 +277,15 @@ static String _format_number_with(double p_value, int p_decimals, const String &
 }
 
 String format_percent(double p_fraction, int p_decimals, const String &p_locale) {
-	const Separators sep = _separators(p_locale);
-	String sign = "%";
-	const String lang = _language_of(p_locale);
-	if (TS.is_valid() && !lang.is_empty()) {
-		sign = TS->percent_sign(lang);
-		if (sign.is_empty()) {
-			sign = "%";
-		}
+	if (Math::is_nan(p_fraction)) {
+		return "NaN%";
 	}
-	return format_number(p_fraction * 100.0, p_decimals, p_locale) + sep.percent_gap + sign;
+	const NumberLocaleData *d = _number_locale_data(p_locale);
+	ERR_FAIL_NULL_V(d, String());
+	const bool negative = p_fraction < 0.0 || (p_fraction == 0.0 && std::signbit(p_fraction));
+	const double value = Math::abs(p_fraction) * 100.0;
+	const String number = Math::is_inf(value) ? String::chr(0x221E) : _localised_digits(_plain_digits(value, p_decimals), *d, true);
+	return String::utf8(negative ? d->negative_percent : d->percent).replace("#", number);
 }
 
 namespace {

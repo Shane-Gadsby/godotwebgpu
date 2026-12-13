@@ -96,6 +96,7 @@ background .3s;}
     color: red;
     background: url(x.png) no-repeat
 }
+
 .b {
     margin: 0 auto
 }
@@ -106,13 +107,15 @@ h3 > p, a:hover {
     font-size: 2em;
     line-height: 1.5; /* trailing */
     transition: color .2s ease-in-out,
-        background .3s;
+    background .3s;
 }
+
 @media (min-width: 600px) and (max-width: 900px) {
     .card {
         padding: 4px 8px !important
     }
 }
+
 @keyframes spin {
     from {
         transform: rotate(0)
@@ -121,8 +124,10 @@ h3 > p, a:hover {
         transform: rotate(360deg)
     }
 }
+
 .empty {
 }
+
 :root {
     --x: #AbC;
     --json: {"a":1};
@@ -189,6 +194,8 @@ body{margin:0}
 </body>
 </html>
 )FX";
+	// Rider's layout, but for what would show on the page: the two buttons touch, so no line break is put between them (Rider breaks
+	// there), and a `{{ }}` binding is one word whatever is inside it.
 	const String expected = R"FX(<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -198,6 +205,7 @@ body{margin:0}
         body {
             margin: 0
         }
+
         .card, .panel > p {
             color: #FFF
         }
@@ -205,12 +213,12 @@ body{margin:0}
 </head>
 <body class="x">
 <main class="menu">
-    <header class="title">
-        <p class="eyebrow">A game jam game</p>
-        <h1>Lantern Run</h1>
-    </header>
+    <header class="title"><p class="eyebrow">A game jam game</p>
+        <h1>Lantern Run</h1></header>
     <nav class="buttons">
-        <button id="play" class="btn" on:click="_on_play">Play</button><button class="btn" on:click="_on_inventory">Inventory</button>
+        <button id="play" class="btn" on:click="_on_play">Play</button><button class="btn" on:click="_on_inventory">
+        Inventory
+    </button>
         <button class="btn danger" on:click="_on_quit">Quit</button>
     </nav>
     <ul>
@@ -248,17 +256,18 @@ TEST_CASE("[HtmlUI][Format] HTML: preformatted text, scripts and comments keep t
 <span> inline </span><span>two</span>
 </div>
 )FX";
+	// A comment's lines are not moved, a script's text moves as a block (it is not formatted), a component's tag is part of its line.
 	const String expected = R"FX(<div>
     <!-- a comment
-         over two lines -->
+     over two lines -->
     <pre>
    keep   this
       as is   </pre>
     <textarea rows="2">  keep
    me </textarea>
     <script>
-    func _on_play():
-        pass
+        func _on_play():
+            pass
     </script>
     <my-card bind:text="label" on:click="go( 1 )"><slot name="x"></slot></my-card>
     <my-icon name="star"/>
@@ -277,17 +286,17 @@ TEST_CASE("[HtmlUI][Format] HTML: white space that means something is not added 
 	// Between inline things only an existing white space is kept (as one space, or the line break that was there).
 	CHECK_EQ(format("a.html", "<p>a<b>b</b>c <i>d</i>\n\n\n\ne</p>"), String("<p>a<b>b</b>c <i>d</i>\n\n\n    e</p>"));
 	// A page that makes something inline adds no white space between elements that touch.
-	CHECK_EQ(format("a.html", "<style>li{display:inline}</style><ul><li>a</li><li>b</li></ul>"), String("<style>\n    li {\n        display: inline\n    }\n</style><ul>\n    <li>a</li><li>b</li>\n</ul>"));
+	CHECK_EQ(format("a.html", "<style>li{display:inline}</style><ul><li>a</li><li>b</li></ul>"), String("<style>li {\n    display: inline\n}</style><ul><li>a</li><li>b</li></ul>"));
 	// A span's space inside stays; a div's goes.
-	CHECK_EQ(format("a.html", "<span> x </span><div> y </div>"), String("<span> x </span>\n<div>y</div>"));
+	CHECK_EQ(format("a.html", "<span> x </span><div> y </div>"), String("<span> x </span>\n<div> y</div>"));
 }
 
 TEST_CASE("[HtmlUI][Format] HTML: attributes wrap where they pass the margin, aligned under the first, and keep their line breaks") {
 	LangFormatOptions narrow = rider();
 	narrow.max_line_length = 39;
 	CHECK_EQ(format("a.html", "<div aaaa=\"1111\" bbbb=\"2222\" cccc=\"3333\" dddd=\"4444\">x</div>", narrow),
-			String("<div aaaa=\"1111\" bbbb=\"2222\"\n     cccc=\"3333\" dddd=\"4444\">x</div>"));
-	CHECK_EQ(format("a.html", "<div a=\"1\"\n  b=\"2\">x</div>"), String("<div a=\"1\"\n     b=\"2\">x</div>"));
+			String("<div aaaa=\"1111\" bbbb=\"2222\"\n     cccc=\"3333\" dddd=\"4444\">x\n</div>"));
+	CHECK_EQ(format("a.html", "<div a=\"1\"\n  b=\"2\">x</div>"), String("<div a=\"1\"\n     b=\"2\">x\n</div>"));
 	// Spaces around = and in the tag go; the value is as written.
 	CHECK_EQ(format("a.html", "<a  href = 'x y'   class=b >t</a >"), String("<a href='x y' class=b>t</a>"));
 	// Text wraps at a space.
@@ -302,15 +311,15 @@ TEST_CASE("[HtmlUI][Format] HTML and CSS: the dialect survives: {{ }}, bind:, on
 	unwrapped.max_line_length = 0;
 	CHECK_EQ(format("a.html", html, unwrapped), String("<my-card bind:text=\"label\" bind:class.active=\"on\" on:click='go( 1, \"a\" )'><slot name=\"x\"></slot>{{  a  +  b  }} and {{ c }}</my-card>"));
 	CHECK_EQ(format("a.css", "button{-godot-icon-max-width:4px;-godot-theme-type:Button}:-godot-gamepad{outline:0}"),
-			String("button {\n    -godot-icon-max-width: 4px;\n    -godot-theme-type: Button\n}\n:-godot-gamepad {\n    outline: 0\n}"));
+			String("button {\n    -godot-icon-max-width: 4px;\n    -godot-theme-type: Button\n}\n\n:-godot-gamepad {\n    outline: 0\n}"));
 	// A style element inside a page, and a style attribute, which is left as written.
-	CHECK_EQ(format("a.html", "<div style=\"color:red;  margin:0\"><style>a{b:c}</style></div>"), String("<div style=\"color:red;  margin:0\">\n    <style>\n        a {\n            b: c\n        }\n    </style>\n</div>"));
+	CHECK_EQ(format("a.html", "<div style=\"color:red;  margin:0\"><style>a{b:c}</style></div>"), String("<div style=\"color:red;  margin:0\">\n    <style>a {\n        b: c\n    }</style>\n</div>"));
 }
 
 TEST_CASE("[HtmlUI][Format] Indentation, line ends and the final line break follow the options") {
 	LangFormatOptions tabs = rider();
 	tabs.indent = "\t";
-	CHECK_EQ(format("a.html", "<div><p>x</p></div>", tabs), String("<div>\n\t<p>x</p>\n</div>"));
+	CHECK_EQ(format("a.html", "<div><ul><li>x</li></ul></div>", tabs), String("<div>\n\t<ul>\n\t\t<li>x</li>\n\t</ul>\n</div>"));
 	LangFormatOptions crlf = rider();
 	crlf.eol = "\r\n";
 	crlf.final_newline = 1;
@@ -322,7 +331,7 @@ TEST_CASE("[HtmlUI][Format] Indentation, line ends and the final line break foll
 	CHECK_EQ(format("a.css", "a{b:c}\n\n\n", none), String("a {\n    b: c\n}"));
 	LangFormatOptions flat = rider();
 	flat.html_no_indent_children = "";
-	CHECK_EQ(format("a.html", "<html><body><p>x</p></body></html>", flat), String("<html>\n    <body>\n        <p>x</p>\n    </body>\n</html>"));
+	CHECK_EQ(format("a.html", "<html><body><p>x</p></body></html>", flat), String("<html>\n    <body><p>x</p></body>\n</html>"));
 }
 
 TEST_CASE("[HtmlUI][Format] A file that cannot be read cleanly is refused with its line, never guessed at") {
@@ -620,6 +629,170 @@ TEST_CASE("[SceneTree][HtmlUI][Format][EditorTools] The editor's action formats 
 	CHECK(edit->has_meta(SNAME("reformat_code")));
 	SceneTree::get_singleton()->get_root()->remove_child(edit);
 	memdelete(edit);
+}
+
+// ---- Task 318: what a real Rider does (webgpu_tests/html_rider_format records it) ----
+
+TEST_CASE("[HtmlUI][Format][Rider] CSS: blank lines between rules and around nested ones, none between keyframes, an empty rule's own lines") {
+	CHECK_EQ(format("a.css", ".a{}.b{ }\n.c{\n\n}"), String(".a {\n}\n\n.b {\n}\n\n.c {\n\n}"));
+	CHECK_EQ(format("a.css", ".a{color:red;&:hover{color:blue}.t{x:y}}"), String(".a {\n    color: red;\n\n    &:hover {\n        color: blue\n    }\n\n    .t {\n        x: y\n    }\n}"));
+	CHECK_EQ(format("a.css", "@keyframes k{from{a:b}50%{a:c}to{a:d}}"), String("@keyframes k {\n    from {\n        a: b\n    }\n    50% {\n        a: c\n    }\n    to {\n        a: d\n    }\n}"));
+	CHECK_EQ(format("a.css", "@layer a,b;@layer a{x{y:z}}@import url(a.css);.q{r:s}"), String("@layer a, b;\n\n@layer a {\n    x {\n        y: z\n    }\n}\n\n@import url(a.css);\n.q {\n    r: s\n}"));
+	// A comment on the line of a closing brace is the next block's, on a line of its own.
+	CHECK_EQ(format("a.css", ".a{b:c} /* after */\n.d{e:f}"), String(".a {\n    b: c\n}\n\n/* after */\n.d {\n    e: f\n}"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] CSS: values, conditions and selectors as Rider spaces them") {
+	// A line break after a comma stays, under the property; one anywhere else is joined.
+	CHECK_EQ(format("a.css", "a{transition:color .2s,\nbackground .3s;margin:0\n10px}"), String("a {\n    transition: color .2s,\n    background .3s;\n    margin: 0 10px\n}"));
+	// calc() and its operators, and white space inside url().
+	CHECK_EQ(format("a.css", "a{w:calc(100%/3);h:calc(1px*2);b:url( x.png )}"), String("a {\n    w: calc(100% / 3);\n    h: calc(1px * 2);\n    b: url(x.png)\n}"));
+	// grid-template* gets no space after its colon, and keeps one it has.
+	CHECK_EQ(format("a.css", "a{grid-template-columns:repeat(2,1fr);grid-template-rows: 1fr 2fr}"), String("a {\n    grid-template-columns:repeat(2, 1fr);\n    grid-template-rows: 1fr 2fr\n}"));
+	// @media is laid out, with a space after the keyword and around range operators; @supports and @container are left as written.
+	CHECK_EQ(format("a.css", "@media(min-width:1px) and (width>=2px){a{b:c}}"), String("@media (min-width: 1px) and (width >= 2px) {\n    a {\n        b: c\n    }\n}"));
+	CHECK_EQ(format("a.css", "@supports (display:grid){a{b:c}}@container (min-width:400px){a{b:c}}"), String("@supports (display:grid) {\n    a {\n        b: c\n    }\n}\n\n@container (min-width:400px) {\n    a {\n        b: c\n    }\n}"));
+	// The arguments of a pseudo-class keep their spacing.
+	CHECK_EQ(format("a.css", "a:is(.x,.y), b:where(.x , .y){c:d}"), String("a:is(.x,.y), b:where(.x , .y) {\n    c: d\n}"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: attributes on lines of their own stay so, two levels in; a wrapped block's end tag has its own line") {
+	CHECK_EQ(format("a.html", "<div\n   class=\"a\"\n   id=\"b\">text</div>"), String("<div\n        class=\"a\"\n        id=\"b\">text\n</div>"));
+	// An inline element does not move its end tag.
+	CHECK_EQ(format("a.html", "<a\n href=\"x\">t</a>"), String("<a\n        href=\"x\">t</a>"));
+	// And it is a fixed point.
+	const String once = format("a.html", "<div\n   class=\"a\"\n   id=\"b\">text</div>");
+	CHECK_EQ(format("a.html", once), once);
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: a script moves as a block under its tag unless its text depends on its white space") {
+	CHECK_EQ(format("a.html", "<div>\n<script>\nfunction f() {\n    return 1;\n}\n\nvar a = 2;\n</script>\n</div>"),
+			String("<div>\n    <script>\n        function f() {\n            return 1;\n        }\n\n        var a = 2;\n    </script>\n</div>"));
+	// A template literal holds new lines that are part of the string: left alone.
+	const String literal = "<div>\n<script>\nvar t = `a\n   b`;\n</script>\n</div>";
+	CHECK(format("a.html", literal).contains("var t = `a\n   b`;"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] Lines asked for: each range by itself, and the indentation follows the line that holds them as it is") {
+	// Two ranges, the lines between them untouched.
+	Vector<Vector2i> two;
+	two.push_back(Vector2i(2, 2));
+	two.push_back(Vector2i(4, 4));
+	const LangFormatResult result = run("a.html", "<div>\n<ul><li>a</li></ul>\n<p>b</p>\n<ul><li>c</li></ul>\n</div>", rider(), two);
+	REQUIRE_EQ(result.error, OK);
+	CHECK_EQ(result.text, String("<div>\n    <ul>\n        <li>a</li>\n    </ul>\n<p>b</p>\n    <ul>\n        <li>c</li>\n    </ul>\n</div>"));
+	CHECK_EQ(result.pieces.size(), 2);
+	// Offsets of both pieces and of what lies between them follow their characters.
+	for (const String word : { "a</li>", "b</p>", "c</li>", "</div>" }) {
+		const String source = "<div>\n<ul><li>a</li></ul>\n<p>b</p>\n<ul><li>c</li></ul>\n</div>";
+		const int at = source.find(word);
+		CHECK_EQ(result.text.substr(result.map_offset(at), word.length()), word);
+	}
+	// A holder that is misindented in the text: its children are indented from where it is, not from where the file would put it.
+	Vector<Vector2i> inner;
+	inner.push_back(Vector2i(3, 4));
+	const LangFormatResult nested = run("a.html", "<div>\n          <section>\n<p>x</p>\n<p>y</p>\n          </section>\n</div>", rider(), inner);
+	REQUIRE_EQ(nested.error, OK);
+	CHECK_EQ(nested.text, String("<div>\n          <section>\n              <p>x</p>\n              <p>y</p>\n          </section>\n</div>"));
+	Vector<Vector2i> css_lines;
+	css_lines.push_back(Vector2i(3, 4));
+	CHECK_EQ(run("a.css", ".a{color:red}\n          .b{\nmargin:0;\npadding:0\n          }\n.c{color:blue}", rider(), css_lines).text,
+			String(".a{color:red}\n          .b{\n              margin: 0;\n              padding: 0\n          }\n.c{color:blue}"));
+	// In a style sheet the blank line before the first rule of a range is the layout's too (and none is added after its last).
+	Vector<Vector2i> sheet;
+	sheet.push_back(Vector2i(1, 1));
+	sheet.push_back(Vector2i(3, 3));
+	CHECK_EQ(run("a.css", "a{b:c}\nd{e:f}\ng{h:i}", rider(), sheet).text, String("a {\n    b: c\n}\nd{e:f}\n\ng {\n    h: i\n}"));
+}
+
+// ---- Task 373: Rider's HTML layout (webgpu_tests/html_rider_format records it) ----
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: a block breaks the line before it, what is inline or holds only inline things stays on the line") {
+	const char *cases[][2] = {
+		// The paragraph holds only inline things, so it stays where it is; the list is a block and goes to a line of its own.
+		{ "<div><p>hi</p>\n<ul><li>1</li><li>2</li></ul></div>", "<div><p>hi</p>\n    <ul>\n        <li>1</li>\n        <li>2</li>\n    </ul>\n</div>" },
+		{ "<ul> <li>a</li> <li>b</li> </ul>", "<ul>\n    <li>a</li>\n    <li>b</li>\n</ul>" },
+		// Text and inline tags are laid out as one line; white space between them is one space, or the line break there was.
+		{ "<div>a<b>x</b>c</div>", "<div>a<b>x</b>c</div>" },
+		{ "<div>a   b    c</div>", "<div>a b c</div>" },
+		{ "<div><b>x</b>\n<i>y</i></div>", "<div><b>x</b>\n    <i>y</i></div>" },
+		// A block's end tag has a line of its own when its text does, and when it holds a block last.
+		{ "<div> text </div>", "<div> text</div>" },
+		{ "<div>\ntext</div>", "<div>\n    text\n</div>" },
+		{ "<div>text\n</div>", "<div>text\n</div>" },
+		{ "<p>\ntext</p>", "<p>\n    text</p>" },
+		{ "<div><div>x</div></div>", "<div>\n    <div>x</div>\n</div>" },
+		// What a span holds is left as written.
+		{ "<span>\n  a   b\n</span>", "<span>\n  a   b\n</span>" },
+		// A tag's own line breaks are kept, the attributes wrapped under the first.
+		{ "<div class=\"a\"\n id=\"b\"><b>x</b></div>", "<div class=\"a\"\n     id=\"b\"><b>x</b></div>" },
+		{ "<div\nclass=\"a\" id=\"b\">x</div>", "<div\n        class=\"a\" id=\"b\">x\n</div>" },
+	};
+	for (const auto &c : cases) {
+		INFO(String(c[0]));
+		CHECK_EQ(format("a.html", c[0]), String(c[1]));
+		CHECK_EQ(format("a.html", String(c[1])), String(c[1]));
+	}
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: a line that runs over the margin breaks at the last place it can, an end tag that does not fit goes to a line of its own") {
+	const String head = "<div id=\"d0\" style=\"width:110px\">aaaaaaa bbbbbbbbb ccccc dddd eeeeeeee ff gggggg aaaaaaa bbbbbbbbb ccccc dddd ";
+	// The end tag's `</` fits but not its name: the end tag moves, the word stays.
+	CHECK_EQ(format("a.html", head + "zzzzzzzz</div>"), head + "zzzzzzzz\n</div>");
+	// The `</` itself runs over: the word before it goes to the next line first, and the end tag follows it.
+	CHECK_EQ(format("a.html", head + "zzzzzzzzz</div>"), head.substr(0, head.length() - 1) + "\n    zzzzzzzzz\n</div>");
+	// It all fits.
+	const String fits = "<div id=\"d0\" style=\"width:110px\">aaaaaaa bbbbbbbbb ccccc dddd eeeeeeee ff gggggg aaaaaaa bbbbbbbbb ccccc dd zz</div>";
+	CHECK_EQ(format("a.html", fits), fits);
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: the code style options of Rider's HTML page are .editorconfig keys") {
+	LangFormatOptions options;
+	CHECK(lang_format_set_option(options, "html_keep_line_breaks_in_text", "false"));
+	CHECK(lang_format_set_option(options, "html_align_attributes", "false"));
+	CHECK(lang_format_set_option(options, "html_inline_elements", "span,b"));
+	CHECK(lang_format_set_option(options, "continuation_indent_size", "4"));
+	CHECK(lang_format_set_option(options, "html_render_safe", "false"));
+	CHECK_FALSE(options.html_keep_line_breaks_in_text);
+	CHECK_FALSE(options.html_align_attributes);
+	CHECK_EQ(options.html_inline_elements, String("span,b"));
+	CHECK_EQ(options.continuation_indent, 4);
+	CHECK_FALSE(options.html_render_safe);
+	// A line break in text is not kept without the option, and a tag of the inline list is not one that breaks the line.
+	LangFormatOptions text = rider();
+	text.html_keep_line_breaks_in_text = false;
+	CHECK_EQ(format("a.html", "<div>a\nb</div>", text), String("<div>a b</div>"));
+	LangFormatOptions inlines = rider();
+	inlines.html_render_safe = false;
+	inlines.html_inline_elements = "span,b,i";
+	CHECK_EQ(format("a.html", "<div><a href=\"#\">one</a><a href=\"#\">two</a></div>", inlines), String("<div>\n    <a href=\"#\">one</a>\n    <a href=\"#\">two</a>\n</div>"));
+	LangFormatOptions wide = rider();
+	wide.continuation_indent = 4;
+	CHECK_EQ(format("a.html", "<div\n a=\"1\">x</div>", wide), String("<div\n    a=\"1\">x\n</div>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: white space that would show on the page is not added or taken away, and Rider's exact layout is an option") {
+	// A button next to a button, a component and text next to an element, a page that makes things inline.
+	CHECK_EQ(format("a.html", "<div><button>a</button><button>b</button></div>"), String("<div>\n    <button>a</button><button>b</button>\n</div>"));
+	CHECK_EQ(format("a.html", "<div><my-a>x</my-a><my-b>y</my-b></div>"), String("<div>\n    <my-a>x</my-a><my-b>y</my-b>\n</div>"));
+	CHECK_EQ(format("a.html", "<b> </b>x"), String("<b> </b>x"));
+	CHECK_EQ(format("a.html", "<style>div{position:absolute}</style><div>t<div>a</div>u</div>"), String("<style>div {\n    position: absolute\n}</style>\n<div>t<div>a</div>u</div>"));
+	LangFormatOptions exact = rider();
+	exact.html_render_safe = false;
+	CHECK_EQ(format("a.html", "<div><button>a</button><button>b</button></div>", exact), String("<div>\n    <button>a</button>\n    <button>b</button>\n</div>"));
+	// With no risk in the page, a block after text gets its line.
+	CHECK_EQ(format("a.html", "<li>one<ul><li>nested</li></ul></li>"), String("<li>one\n    <ul>\n        <li>nested</li>\n    </ul>\n</li>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: line ends, tabs and a document with no end tags") {
+	LangFormatOptions crlf = rider();
+	crlf.eol = "\r\n";
+	CHECK_EQ(format("a.html", "<ul>\r\n<li>a</li></ul>\r\n<!-- c\r\n  d -->", crlf), String("<ul>\r\n    <li>a</li>\r\n</ul>\r\n<!-- c\r\n  d -->"));
+	LangFormatOptions tabs = rider();
+	tabs.indent = "\t";
+	// An attribute on a line of its own is indented by a continuation of 8 columns, two tabs more.
+	CHECK_EQ(format("a.html", "<div>\n<p\nclass=\"a\">x</p></div>", tabs), String("<div>\n\t<p\n\t\t\tclass=\"a\">x</p></div>"));
+	CHECK_EQ(format("a.html", "<ul><li>a<li>b</ul>"), String("<ul>\n    <li>a\n    <li>b\n</ul>"));
 }
 
 } // namespace TestHtmlUIFormat

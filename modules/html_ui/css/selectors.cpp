@@ -127,6 +127,7 @@ class SelectorParser {
 	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
 	int argument_depth = 0; // :is(:is(:is(...))): how many parsers deep this one is.
 	static constexpr int MAX_ARGUMENT_DEPTH = 16;
+	bool user_action_only = false; // The compound being parsed holds a `::-webkit-*` part: Chrome accepts only the user action pseudo-classes after it.
 
 	_FORCE_INLINE_ bool at_end() const { return i >= end; }
 
@@ -449,6 +450,8 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_PLACEHOLDER;
 		} else if (p_name == "selection") {
 			r_out = PSEUDO_ELEMENT_SELECTION;
+		} else if (p_name == "search-text") {
+			r_out = PSEUDO_ELEMENT_SEARCH_TEXT;
 		} else if (p_name == "marker") {
 			r_out = PSEUDO_ELEMENT_MARKER;
 		} else if (p_name == "backdrop") {
@@ -593,6 +596,8 @@ class SelectorParser {
 			{ "-godot-native-auto", PSEUDO_NATIVE_AUTO },
 			{ "-godot-native-base", PSEUDO_NATIVE_BASE },
 			{ "-godot-themed", PSEUDO_THEMED },
+			{ "-godot-vertical", PSEUDO_VERTICAL },
+			{ "-godot-vertical-lr", PSEUDO_VERTICAL_LR },
 			{ "open", PSEUDO_OPEN },
 			{ "popover-open", PSEUDO_POPOVER_OPEN },
 			{ "-godot-top-layer", PSEUDO_TOP_LAYER },
@@ -642,6 +647,41 @@ public:
 	}
 
 private:
+	// Whether a selector list (a :not(), :is() or :where() argument) names nothing but user action pseudo-classes, as Chrome requires after a
+	// `::-webkit-*` part: `::-webkit-slider-thumb:not(:hover)` and `:is(:hover, :active)` stand, `:not([disabled])` and `:disabled` do not.
+	static bool is_user_action_list(const SelectorList *p_list) {
+		if (!p_list) {
+			return false;
+		}
+		for (const Selector &sel : p_list->selectors) {
+			for (const CompoundSelector &compound : sel.compounds) {
+				for (const SimpleSelector &ss : compound.simple) {
+					if (ss.type != SEL_PSEUDO_CLASS) {
+						return false;
+					}
+					switch (ss.pseudo) {
+						case PSEUDO_HOVER:
+						case PSEUDO_ACTIVE:
+						case PSEUDO_FOCUS:
+						case PSEUDO_FOCUS_VISIBLE:
+						case PSEUDO_FOCUS_WITHIN:
+							break;
+						case PSEUDO_NOT:
+						case PSEUDO_IS:
+						case PSEUDO_WHERE:
+							if (!is_user_action_list(ss.argument)) {
+								return false;
+							}
+							break;
+						default:
+							return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
 	bool parse_pseudo(CompoundSelector &r_compound) {
 		// T[i] is ':'.
 		int j = i + 1;
@@ -746,6 +786,7 @@ private:
 				simple.type = SEL_PSEUDO_ELEMENT;
 				simple.pseudo_element = PSEUDO_ELEMENT_PART;
 				simple.name = part_tag;
+				user_action_only = name.begins_with("-webkit-") && name != "-webkit-resizer"; // (the resizer, like the scrollbar, takes more)
 			} else if (double_colon || name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
 				// Single-colon ::before, ::after, ::first-line and ::first-letter are the CSS 2 spelling every browser keeps.
 				if (!pseudo_element_by_name(name, element)) {
@@ -753,9 +794,17 @@ private:
 				}
 				simple.type = SEL_PSEUDO_ELEMENT;
 				simple.pseudo_element = element;
+			} else if (name == "current" && !r_compound.simple.is_empty() && r_compound.simple[r_compound.simple.size() - 1].type == SEL_PSEUDO_ELEMENT && r_compound.simple[r_compound.simple.size() - 1].pseudo_element == PSEUDO_ELEMENT_SEARCH_TEXT) {
+				// ::search-text:current is the one match find in page is on (Highlight Pseudo-elements 4).
+				r_compound.simple.write[r_compound.simple.size() - 1].pseudo_element = PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT;
+				i = j + 1;
+				return true;
 			} else if (pseudo_class_by_name(name, pseudo)) {
 				simple.type = SEL_PSEUDO_CLASS;
 				simple.pseudo = pseudo;
+				if (user_action_only && pseudo != PSEUDO_HOVER && pseudo != PSEUDO_ACTIVE && pseudo != PSEUDO_FOCUS && pseudo != PSEUDO_FOCUS_VISIBLE && pseudo != PSEUDO_FOCUS_WITHIN) {
+					return false; // Chrome drops the rule
+				}
 			} else {
 				return false;
 			}
@@ -795,9 +844,15 @@ private:
 			return true;
 		}
 		simple.type = SEL_PSEUDO_CLASS;
+		if (user_action_only && name != "not" && name != "is" && name != "where" && name != "matches" && name != "-webkit-any" && name != "-moz-any") {
+			return false; // :has(), :nth-child(), :lang() and the rest are not user action pseudo-classes
+		}
 		if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "-webkit-any" || name == "-moz-any") {
 			simple.pseudo = name == "not" ? PSEUDO_NOT : (name == "where" ? PSEUDO_WHERE : PSEUDO_IS);
 			if (!parse_selector_argument(j + 1, close, name != "not", simple)) {
+				return false;
+			}
+			if (user_action_only && !is_user_action_list(simple.argument)) {
 				return false;
 			}
 		} else if (name == "has") {
@@ -896,6 +951,7 @@ private:
 
 	bool parse_compound(CompoundSelector &r_compound) {
 		bool any = false;
+		user_action_only = false;
 		if (!at_end()) {
 			if (T[i].type == CSS_TOKEN_IDENT) {
 				SimpleSelector simple;
@@ -1528,6 +1584,8 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_NATIVE_AUTO:
 		case PSEUDO_NATIVE_BASE:
 		case PSEUDO_THEMED:
+		case PSEUDO_VERTICAL:
+		case PSEUDO_VERTICAL_LR:
 			return true; // The style engine decides whether this rule applies (appearance).
 		case PSEUDO_OPEN:
 			return node.state & STATE_OPEN;

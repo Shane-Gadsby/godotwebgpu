@@ -36,6 +36,7 @@
 #include "../paint/display_list.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
+#include "../style/stylesheet_variables.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
 #include "html_accessibility.h"
@@ -272,6 +273,8 @@ private:
 
 	bool style_full = true;
 	bool layout_forced = true;
+	bool images_read_viewport = false; // a layout chose an image source with the viewport's size (srcset sizes, <source media>): a resize lays out in full
+	void _layout_main(const Size2 &p_size);
 	bool picture_in_picture_enabled = false;
 	bool paint_forced = true;
 	HtmlUI::FindState find; // find in page
@@ -661,6 +664,12 @@ private:
 	bool variant_attr_had_author = false;
 	String variant_attr_author;
 	void _sync_theme_variant_attribute();
+	// The variant this page is in: its own theme_variant, else the one of the nearest Theme up the tree that has one
+	// (Theme.stylesheet_variant, so a subtree can be in another variant), else the project's. What the page last saw is kept to
+	// restyle when a Theme above it changes only that.
+	String theme_variant;
+	String seen_theme_variant;
+	String _get_effective_theme_variant() const;
 	void _on_theme_variant_changed(const String &p_variant);
 	void _on_root_font_scale_changed(float p_scale);
 	HtmlUI::MediaEnvironment _make_environment() const;
@@ -739,6 +748,13 @@ private:
 	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
 	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
 	Rect2 _visual_rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	// The four corners (top left, top right, bottom right, bottom left) of the element's border box where they end up with every transform
+	// and the scrolling above it applied (the quad _visual_rect_of() takes the bounds of). False when it has no box.
+	bool _visual_quad_of(HtmlUI::NodeId p_node, bool p_apply_scroll, Vector2 *r_corners) const;
+	// The point of the element's border box (layout coordinates, scrolling not applied) that p_view_point (the view's own coordinates) is
+	// over, undoing the transforms (rotation, scale, skew, perspective) of the element and everything above it. False when it has no
+	// box or its transformed box has no area.
+	bool _view_point_to_box(HtmlUI::NodeId p_node, const Vector2 &p_view_point, Vector2 &r_local) const;
 	void _sync_form_state(HtmlUI::NodeId p_node);
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
@@ -1092,6 +1108,13 @@ public:
 	// True while an update that ran over update_budget_ms keeps the page as it was last drawn.
 	bool is_update_suspended() const { return update_suspended; }
 	// ---- Accessibility (view/html_view_accessibility.cpp; DESIGN.md "Accessibility") ----
+	void set_theme_variant(const String &p_variant);
+	String get_theme_variant() const { return theme_variant; }
+	// The variant names the page's own style sheets have rules for ([data-theme="x"], prefers-color-scheme, prefers-contrast).
+	PackedStringArray get_theme_variants() const;
+	static void collect_page_theme_variants(HashSet<String> &r_variants);
+	// The @font-face rules of the page's own sheets (<style> and linked), with the file they came from: the document's for an inline one.
+	void collect_font_faces(Vector<HtmlUI::StylesheetFontFace> &r_faces) const;
 	void set_color_scheme(ColorScheme p_scheme);
 	ColorScheme get_color_scheme() const { return color_scheme; }
 	void set_reduced_motion(MotionPreference p_preference);

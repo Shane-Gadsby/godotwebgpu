@@ -300,6 +300,190 @@ TEST_CASE("[HtmlUI][EditorTools][Colors] WCAG contrast: the ratio, and a warning
 	CHECK_EQ(page->get_text_in(page_problems[0].range), String("#aaa"));
 }
 
+static Vector<String> cascade_problems(const String &p_path, const String &p_text, Vector<String> *r_per_rule = nullptr) {
+	const Ref<LangDocument> doc = LangDocument::analyse(p_path, p_text);
+	const StylesheetVariableIndex index = index_of(doc);
+	const Vector<LangColorSpan> spans = lang_find_colors(**doc, &index);
+	const Vector<LangDiagnostic> known = lang_find_contrast_problems(**doc, spans);
+	if (r_per_rule) {
+		for (const LangDiagnostic &d : known) {
+			r_per_rule->push_back(d.value);
+		}
+	}
+	Vector<String> out;
+	for (const LangDiagnostic &d : lang_find_cascade_contrast_problems(**doc, spans, known)) {
+		CHECK_EQ(d.code, String("css.low-contrast"));
+		CHECK_EQ(doc->get_text_in(d.range), d.value);
+		out.push_back(d.selector + " " + d.value);
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Colors] contrast across the cascade: the text colour of one rule on the background of another, or of an ancestor") {
+	const String head = "<style>\n.hero { background-color: #ffffff; }\n.hero p { color: #888888; }\n.fine { color: #000000; }\n</style>\n";
+	// A text colour of one rule on a background another rule gives the parent.
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", head + "<div class=\"hero\"><p>Hello</p></div>")), String(".hero p #888888"));
+	// No element has both: nothing to say. An element with no text of its own shows no colour either.
+	CHECK(cascade_problems("res://t.html", head + "<div class=\"hero\"><span class=\"fine\">ok</span></div>").is_empty());
+	CHECK(cascade_problems("res://t.html", head + "<div class=\"hero\"><p></p></div>").is_empty());
+	CHECK(cascade_problems("res://t.html", head + "<p>Hello</p>").is_empty());
+	// The colour is inherited from an ancestor, the background too.
+	const String inherited = "<style>\nbody { color: #999999; }\n.panel { background: #ffffff; }\n</style>\n<body><div class=\"panel\"><section><b>text</b></section></div></body>";
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", inherited)), String("body #999999"));
+	// The winner is by specificity, then by order: a more specific black beats the grey that comes later.
+	const String specific = "<style>\n.hero { background: #fff; }\n.hero p { color: #000; }\np { color: #888; }\n#x { color: #888 }\n</style>\n";
+	CHECK(cascade_problems("res://t.html", specific + "<div class=\"hero\"><p>a</p></div>").is_empty());
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", specific + "<div class=\"hero\"><p id=\"x\">a</p></div>")), String("#x #888"));
+	// A background that is not opaque says nothing about what is below it; a rule that has both is the per-rule check's, not repeated.
+	CHECK(cascade_problems("res://t.html", "<style>.hero { background: rgb(255 255 255 / 0.5); }\np { color: #888; }</style><div class=\"hero\"><p>a</p></div>").is_empty());
+	Vector<String> per_rule;
+	CHECK(cascade_problems("res://t.html", "<style>p { color: #888; background: #fff; }</style><p>a</p>", &per_rule).is_empty());
+	CHECK_EQ(per_rule.size(), 1);
+	// A rule inside an at-rule whose condition nobody knows here is not looked at (@supports, @container, @layer), and a style sheet has
+	// no elements.
+	CHECK(cascade_problems("res://t.html", "<style>.hero { background: #fff; }\n@supports (display: grid) { p { color: #888; } }</style><div class=\"hero\"><p>a</p></div>").is_empty());
+	CHECK(cascade_problems("res://t.html", "<style>.hero { background: #fff; }\n@layer base { p { color: #888; } }</style><div class=\"hero\"><p>a</p></div>").is_empty());
+	CHECK(cascade_problems("res://t.css", ".hero { background: #fff; }\n.hero p { color: #888; }").is_empty());
+	// The warning is one per text colour, however many elements it fails on, and says whose background it is.
+	const Vector<String> many = cascade_problems("res://t.html", head + "<div class=\"hero\"><p>a</p><p>b</p><p>c</p></div>");
+	CHECK_EQ(many.size(), 1);
+}
+
+// The page's warnings with the style sheets it links (path -> text) analysed as the editor does; r_messages gets each message, r_ranges
+// the text each warning sits on.
+static Vector<String> linked_cascade_problems(const String &p_page_path, const String &p_page, const HashMap<String, String> &p_files, Vector<String> *r_messages = nullptr, Vector<String> *r_ranges = nullptr) {
+	const Ref<LangDocument> doc = LangDocument::analyse(p_page_path, p_page);
+	const StylesheetVariableIndex index = index_of(doc);
+	const Vector<LangColorSpan> spans = lang_find_colors(**doc, &index);
+	const Vector<LangDiagnostic> known = lang_find_contrast_problems(**doc, spans);
+	Vector<LangLinkedSheet> linked;
+	for (const LangSheetLink &link : lang_find_sheet_links(**doc)) {
+		const String *text = p_files.getptr(link.path);
+		if (!text) {
+			continue;
+		}
+		LangLinkedSheet sheet;
+		sheet.link = link;
+		sheet.document = LangDocument::analyse(link.path, *text);
+		const StylesheetVariableIndex linked_index = index_of(sheet.document);
+		sheet.colors = lang_find_colors(**sheet.document, &linked_index);
+		linked.push_back(sheet);
+	}
+	Vector<String> out;
+	for (const LangDiagnostic &d : lang_find_cascade_contrast_problems(**doc, spans, known, linked)) {
+		CHECK_EQ(d.code, String("css.low-contrast"));
+		CHECK_EQ(doc->get_text_in(d.range), d.value);
+		out.push_back(d.selector + " " + d.value);
+		if (r_messages) {
+			r_messages->push_back(d.message);
+		}
+		if (r_ranges) {
+			r_ranges->push_back(doc->get_text_in(d.range));
+		}
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Colors] contrast across the cascade: rules inside @media are asked in the environments a page opens in") {
+	const String hero = "<style>\n.hero { background: #ffffff; }\n";
+	const String body = "</style>\n<div class=\"hero\"><p>Hello</p></div>";
+	// A condition that holds in the default window (1280 wide, light): the rule is in the cascade.
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", hero + "@media (min-width: 600px) { p { color: #888888; } }\n" + body)), String("p #888888"));
+	CHECK(cascade_problems("res://t.html", hero + "@media (min-width: 5000px) { p { color: #888888; } }\n" + body).is_empty());
+	CHECK(cascade_problems("res://t.html", hero + "@media print { p { color: #888888; } }\n" + body).is_empty());
+	// @media inside @media, both holding.
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", hero + "@media screen { @media (min-width: 600px) { p { color: #888888; } } }\n" + body)), String("p #888888"));
+	CHECK(cascade_problems("res://t.html", hero + "@media screen { @media (min-width: 5000px) { p { color: #888888; } } }\n" + body).is_empty());
+	// A later rule in an @media that holds beats the earlier one outside it: the media rule is not only an add-on. It does not hold on a
+	// narrow screen, where the grey wins, and the warning says where.
+	{
+		Vector<String> messages;
+		CHECK_EQ(String(",").join(linked_cascade_problems("res://t.html", hero + "p { color: #888888; }\n@media (min-width: 600px) { p { color: #000000; } }\n" + body, HashMap<String, String>(), &messages)), String("p #888888"));
+		REQUIRE_EQ(messages.size(), 1);
+		CHECK(messages[0].contains("on a narrow screen"));
+	}
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", hero + "p { color: #000000; }\n@media (min-width: 600px) { p { color: #888888; } }\n" + body)), String("p #888888"));
+	// Only dark mode: a dark background that the text colour of the default does not suit, and the warning says so.
+	const String dark = "<style>\nbody { background: #ffffff; color: #222222; }\n@media (prefers-color-scheme: dark) { body { background: #1a1a1a; } }\n</style>\n<body><p>Hello</p></body>";
+	{
+		const Ref<LangDocument> doc = LangDocument::analyse("res://t.html", dark);
+		const StylesheetVariableIndex index = index_of(doc);
+		const Vector<LangColorSpan> spans = lang_find_colors(**doc, &index);
+		const Vector<LangDiagnostic> found = lang_find_cascade_contrast_problems(**doc, spans, lang_find_contrast_problems(**doc, spans));
+		// body has both colours in one rule; the dark rule has only a background, so the pair across the cascade is the dark one.
+		REQUIRE_EQ(found.size(), 1);
+		CHECK(found[0].message.contains("in dark mode"));
+		CHECK(found[0].message.contains("#222222 text on the #1a1a1a background"));
+		CHECK_EQ(doc->get_text_in(found[0].range), String("#222222"));
+	}
+	// Only on a narrow screen.
+	{
+		const String narrow = "<style>\np { color: #666666; }\n.hero { background: #ffffff; }\n@media (max-width: 500px) { .hero { background: #555555; } }\n</style>\n<div class=\"hero\"><p>Hello</p></div>";
+		Vector<String> found = cascade_problems("res://t.html", narrow);
+		CHECK_EQ(String(",").join(found), String("p #666666"));
+	}
+	// A pair that fails in every environment is said once, with no environment named.
+	{
+		const Ref<LangDocument> doc = LangDocument::analyse("res://t.html", hero + "p { color: #aaaaaa; }\n@media (prefers-color-scheme: dark) { .hero { background: #fefefe; } }\n" + body);
+		const StylesheetVariableIndex index = index_of(doc);
+		const Vector<LangColorSpan> spans = lang_find_colors(**doc, &index);
+		const Vector<LangDiagnostic> found = lang_find_cascade_contrast_problems(**doc, spans, lang_find_contrast_problems(**doc, spans));
+		REQUIRE_EQ(found.size(), 1);
+		CHECK_FALSE(found[0].message.contains("dark mode"));
+	}
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Colors] contrast across linked style sheets") {
+	HashMap<String, String> files;
+	files["res://css/site.css"] = ".hero { background: #ffffff; }\n.hero p { color: #888888; }\n";
+	files["res://css/bg.css"] = ".hero { background: #ffffff; }\n";
+	files["res://css/ink.css"] = "p { color: #000000; }\n";
+	const String link = "<link rel=\"stylesheet\" href=\"css/site.css\">\n";
+	const String page = "<div class=\"hero\"><p>Hello</p></div>";
+
+	// The text colour is in the linked sheet: the warning is on the link, and says where the colour is.
+	Vector<String> messages;
+	Vector<String> ranges;
+	CHECK_EQ(String(",").join(linked_cascade_problems("res://t.html", link + page, files, &messages, &ranges)), String(".hero p css/site.css"));
+	REQUIRE_EQ(ranges.size(), 1);
+	CHECK_EQ(ranges[0], String("css/site.css"));
+	CHECK(messages[0].contains("#888888 text on the #ffffff background of .hero"));
+	CHECK(messages[0].contains("site.css, line 2"));
+	// Without the linked sheets given, the page alone has nothing to compare.
+	CHECK(cascade_problems("res://t.html", link + page).is_empty());
+
+	// The background is in the linked sheet and the text colour in the page: the warning is on the page's colour.
+	messages.clear();
+	ranges.clear();
+	CHECK_EQ(String(",").join(linked_cascade_problems("res://t.html", "<link rel=\"stylesheet\" href=\"css/bg.css\">\n<style>p { color: #888888; }</style>\n" + page, files, &messages, &ranges)), String("p #888888"));
+	CHECK_EQ(ranges[0], String("#888888"));
+	CHECK(messages[0].contains("of .hero in bg.css"));
+
+	// Document order decides: a linked sheet after the page's own <style> wins on equal specificity, one before it loses.
+	const String own = "<style>.hero { background: #ffffff; }\np { color: #888888; }</style>\n";
+	CHECK(linked_cascade_problems("res://t.html", own + "<link rel=\"stylesheet\" href=\"css/ink.css\">\n" + page, files).is_empty());
+	CHECK_EQ(String(",").join(linked_cascade_problems("res://t.html", "<link rel=\"stylesheet\" href=\"css/ink.css\">\n" + own + page, files)), String("p #888888"));
+
+	// @import of a sheet in a <style>: the imported rules come before the importing sheet's own.
+	CHECK_EQ(String(",").join(linked_cascade_problems("res://t.html", "<style>@import \"css/ink.css\";\n.hero { background: #ffffff; }\np { color: #888888; }</style>\n" + page, files)), String("p #888888"));
+	CHECK(linked_cascade_problems("res://t.html", "<style>@import \"css/ink.css\";\n.hero { background: #ffffff; }\n</style>\n" + page, files).is_empty());
+	Vector<String> ranges2;
+	CHECK_EQ(String(",").join(linked_cascade_problems("res://t.html", "<style>@import \"css/site.css\";</style>\n" + page, files, nullptr, &ranges2)), String(".hero p css/site.css"));
+	CHECK_EQ(ranges2[0], String("css/site.css"));
+
+	// What is not a link to a sheet of the project.
+	const Ref<LangDocument> doc = LangDocument::analyse("res://pages/t.html",
+			"<link rel=\"stylesheet\" href=\"../css/a.css\"><link rel=\"stylesheet\" href=\"https://x.test/b.css\"><link rel=\"stylesheet\" media=\"print\" href=\"c.css\">"
+			"<link rel=\"icon\" href=\"d.css\"><link rel=\"alternate stylesheet\" href=\"e.css\"><link rel=\"stylesheet\" href=\"f.txt\">"
+			"<style>@import url(g.css) screen; @import url(h.css) layer(x); @import url(\"i.css\");</style>");
+	Vector<String> paths;
+	for (const LangSheetLink &l : lang_find_sheet_links(**doc)) {
+		paths.push_back(l.path + (l.imported ? "!" : ""));
+	}
+	CHECK_EQ(String(",").join(paths), String("res://css/a.css,res://pages/i.css!"));
+	CHECK(lang_find_sheet_links(**LangDocument::analyse("res://t.css", "@import \"a.css\";")).is_empty());
+}
+
 // ---- The editor ----
 
 static CodeEdit *make_edit(const String &p_path, const String &p_text) {
@@ -324,7 +508,7 @@ static void show_edit(CodeEdit *p_edit) {
 	MessageQueue::get_singleton()->flush();
 }
 
-static void redraw(CodeEdit *p_edit) {
+[[maybe_unused]] static void redraw(CodeEdit *p_edit) {
 	p_edit->queue_redraw();
 	MessageQueue::get_singleton()->flush();
 }
@@ -442,7 +626,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a click on a swatch opens th
 	close_edit(edit);
 }
 
-TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the variable's colour; a plain pick replaces it, a variable of the picker's list writes var(--name)") {
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the variable's colour; a plain pick edits the variable, Shift+click replaces the use, a variable of the picker's list writes var(--name)") {
 	const String css = ":root { --brand: #3366ff; --ink: #222; }\n.a { color: var(--brand); }\n";
 	CodeEdit *edit = make_edit("res://t.css", css);
 	show_edit(edit);
@@ -455,14 +639,35 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the var
 	// The swatch of the variable's own declaration is a swatch too.
 	CHECK_EQ(colors->get_colors()[0].text, String("#3366ff"));
 
+	// A plain pick on the var() changes --brand, in the notation it was written in, and leaves the use as it is.
 	REQUIRE(colors->open_picker(2));
 	CHECK(colors_near(colors->get_picker()->get_pick_color(), rgb8(0x33, 0x66, 0xff)));
-	// A variable chosen in the picker comes first and says which, then the colour.
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #00ff00; --ink: #222; }"));
+	CHECK_EQ(edit->get_line(1), String(".a { color: var(--brand); }"));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(1, 0, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #ff0000; --ink: #222; }"));
+	colors->close_picker();
+	edit->undo();
+	CHECK_EQ(edit->get_text(), css);
+
+	// A variable chosen in the picker comes first and says which, then the colour: this use points at it, the declarations stay.
+	REQUIRE(colors->open_picker(2));
 	colors->get_picker()->emit_signal(SNAME("named_color_picked"), "--ink", Variant(), Dictionary());
 	colors->get_picker()->emit_signal(SNAME("color_changed"), rgb8(0x22, 0x22, 0x22));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #3366ff; --ink: #222; }"));
 	CHECK_EQ(edit->get_line(1), String(".a { color: var(--ink); }"));
-	// A pick that is not from the list is a colour in the notation of the original: hex, a var() having none.
+	// A pick that is not from the list afterwards replaces the use: a colour in the notation of the original, hex, a var() having none.
 	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(1), String(".a { color: #00ff00; }"));
+	colors->close_picker();
+	edit->undo();
+	CHECK_EQ(edit->get_text(), css);
+
+	// Shift+click: the var() itself is replaced.
+	REQUIRE(colors->open_picker(2, Rect2(), true));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #3366ff; --ink: #222; }"));
 	CHECK_EQ(edit->get_line(1), String(".a { color: #00ff00; }"));
 	colors->close_picker();
 	edit->undo();
@@ -472,6 +677,26 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the var
 	edit->set_editable(false);
 	CHECK_FALSE(colors->open_picker(2));
 	edit->set_editable(true);
+	close_edit(edit);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a pick follows a var() of a var() to the declaration that holds the colour, and keeps !important") {
+	const String css = ":root { --base: rgb(10 20 30) !important; --alias: var(--base); --none: var(--missing); }\n.a { color: var(--alias); }\n";
+	CodeEdit *edit = make_edit("res://t.css", css);
+	show_edit(edit);
+	HtmlCodeColors *colors = HtmlCodeColors::get_for(edit);
+	REQUIRE(colors);
+	int use = -1;
+	for (int i = 0; i < colors->get_colors().size(); i++) {
+		if (colors->get_colors()[i].text == "var(--alias)" && colors->get_colors()[i].range.begin > css.find("\n")) {
+			use = i;
+		}
+	}
+	REQUIRE_GE(use, 0);
+	REQUIRE(colors->open_picker(use));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --base: rgb(0 255 0) !important; --alias: var(--base); --none: var(--missing); }"));
+	colors->close_picker();
 	close_edit(edit);
 }
 

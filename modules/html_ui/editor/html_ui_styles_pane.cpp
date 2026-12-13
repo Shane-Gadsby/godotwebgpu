@@ -626,17 +626,20 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 
 	String shown = p_decl.get("value", String());
 	if (!p_new) {
-		Color swatch_color;
-		if (EditorStylesheetColors::find_color_in_value(p_decl.get("property", String()), shown, p_block->rule.get("file", String()), swatch_color, row->swatch_begin, row->swatch_end)) {
-			const int swatch_size = int(14 * EDSCALE);
-			ColorPresetButton *swatch = memnew(ColorPresetButton(swatch_color, swatch_size, true));
+		const Vector<EditorStylesheetColors::ValueColor> colors = EditorStylesheetColors::find_colors_in_value(p_decl.get("property", String()), shown, p_block->rule.get("file", String()));
+		const int swatch_size = int(14 * EDSCALE);
+		for (int k = 0; k < colors.size(); k++) {
+			ColorPresetButton *swatch = memnew(ColorPresetButton(colors[k].color, swatch_size, true));
 			swatch->set_toggle_mode(false);
 			swatch->set_v_size_flags(SIZE_SHRINK_CENTER);
 			swatch->set_disabled(!editable);
 			swatch->set_tooltip_override(editable ? vformat(TTR("%s\nPick a colour or a stylesheet variable."), shown) : shown);
-			swatch->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_color_swatch_pressed).bind(index));
+			swatch->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_color_swatch_pressed).bind(index, k));
 			line->add_child(swatch);
-			row->swatch = swatch;
+			row->swatches.push_back({ swatch, colors[k].begin, colors[k].end });
+			if (k == 0) {
+				row->swatch = swatch;
+			}
 		}
 		// One button per part of the value an editor reads: an angle dial, a shadow, an easing curve, a gradient bar.
 		const Vector<HtmlUI::ValueEditors::Span> spans = HtmlUI::ValueEditors::find(p_decl.get("property", String()), shown);
@@ -1015,19 +1018,21 @@ HtmlUIStylesPane::Row *HtmlUIStylesPane::_find_color_row() const {
 	return nullptr;
 }
 
-void HtmlUIStylesPane::_color_swatch_pressed(int p_row) {
+void HtmlUIStylesPane::_color_swatch_pressed(int p_row, int p_swatch) {
 	ERR_FAIL_INDEX(p_row, rows.size());
 	Row *row = rows[p_row];
-	if (!row->swatch) {
+	if (p_swatch < 0 || p_swatch >= row->swatches.size()) {
 		return;
 	}
+	ColorPresetButton *button = row->swatches[p_swatch].button;
+	color_swatch = p_swatch;
 	_ensure_color_popup();
 	color_rule_key = row->rule.get("key", String());
 	color_property = row->decl.get("property", String());
 	color_named_variable = String();
-	color_picker->set_pick_color(row->swatch->get_preset_color());
-	if (row->swatch->is_inside_tree()) {
-		color_popup->set_position(row->swatch->get_screen_position() + Vector2(0, row->swatch->get_size().y));
+	color_picker->set_pick_color(button->get_preset_color());
+	if (button->is_inside_tree()) {
+		color_popup->set_position(button->get_screen_position() + Vector2(0, button->get_size().y));
 		color_popup->popup();
 	}
 }
@@ -1043,7 +1048,11 @@ void HtmlUIStylesPane::_color_changed(const Color &p_color) {
 	if (!row || !bool(row->rule.get("editable", false))) {
 		return;
 	}
-	String text = EditorStylesheetColors::write_color_in_value(row->decl.get("value", String()), row->swatch_begin, row->swatch_end, p_color, variable);
+	if (color_swatch < 0 || color_swatch >= row->swatches.size()) {
+		return;
+	}
+	const Row::Swatch &target = row->swatches[color_swatch];
+	String text = EditorStylesheetColors::write_color_in_value(row->decl.get("value", String()), target.begin, target.end, p_color, variable);
 	if (bool(row->decl.get("important", false))) {
 		text += " !important";
 	}
@@ -1148,12 +1157,12 @@ HtmlUIValueEditorPopup *HtmlUIStylesPane::test_open_value_editor(const String &p
 	return value_popup;
 }
 
-bool HtmlUIStylesPane::test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable) {
+bool HtmlUIStylesPane::test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable, int p_swatch) {
 	Row *r = _find_row(p_selector, p_property);
-	if (!r || !r->swatch) {
+	if (!r || p_swatch < 0 || p_swatch >= r->swatches.size()) {
 		return false;
 	}
-	_color_swatch_pressed(rows.find(r));
+	_color_swatch_pressed(rows.find(r), p_swatch);
 	if (!p_variable.is_empty()) {
 		color_picker->emit_signal(SNAME("named_color_picked"), p_variable, Variant(), Dictionary());
 	}
@@ -1161,13 +1170,18 @@ bool HtmlUIStylesPane::test_pick_color(const String &p_selector, const String &p
 	return true;
 }
 
-bool HtmlUIStylesPane::test_get_swatch(const String &p_selector, const String &p_property, Color &r_color) const {
+bool HtmlUIStylesPane::test_get_swatch(const String &p_selector, const String &p_property, Color &r_color, int p_swatch) const {
 	Row *r = _find_row(p_selector, p_property);
-	if (!r || !r->swatch) {
+	if (!r || p_swatch < 0 || p_swatch >= r->swatches.size()) {
 		return false;
 	}
-	r_color = r->swatch->get_preset_color();
+	r_color = r->swatches[p_swatch].button->get_preset_color();
 	return true;
+}
+
+int HtmlUIStylesPane::test_get_swatch_count(const String &p_selector, const String &p_property) const {
+	Row *r = _find_row(p_selector, p_property);
+	return r ? r->swatches.size() : 0;
 }
 
 bool HtmlUIStylesPane::reveal_rule(const String &p_key) {

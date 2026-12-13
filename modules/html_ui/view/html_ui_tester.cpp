@@ -197,7 +197,7 @@ bool HtmlUITester::_is_visible(NodeId p_node) const {
 	if (!v || !v->get_dom().is_alive(p_node)) {
 		return false;
 	}
-	const Rect2 r = v->get_node_rect(p_node, true);
+	const Rect2 r = v->get_node_transformed_rect(p_node); // where it is drawn: a transform moves the box
 	if (r.size.x <= 0.0f || r.size.y <= 0.0f) {
 		return false;
 	}
@@ -209,7 +209,7 @@ bool HtmlUITester::_is_visible(NodeId p_node) const {
 			continue;
 		}
 		if (ae->get_computed_style("overflow-x") != "visible" || ae->get_computed_style("overflow-y") != "visible") {
-			shown = shown.intersection(v->get_node_rect(a, true));
+			shown = shown.intersection(v->get_node_transformed_rect(a));
 		}
 	}
 	if (shown.size.x <= 0.0f || shown.size.y <= 0.0f) {
@@ -304,7 +304,7 @@ Rect2 HtmlUITester::get_rect(const Variant &p_target) {
 	if (!v || n == INVALID_NODE) {
 		return Rect2();
 	}
-	return v->get_node_rect(n, true);
+	return v->get_node_transformed_rect(n); // getBoundingClientRect(): the box where the transforms put it
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -356,7 +356,7 @@ bool HtmlUITester::_center_of(NodeId p_node, Vector2 &r_point, const char *p_wha
 	HtmlView *v = _view();
 	v->update_now();
 	v->scroll_node_into_view(p_node);
-	const Rect2 r = v->get_node_rect(p_node, true);
+	const Rect2 r = v->get_node_transformed_rect(p_node); // where it is drawn, so a click lands on a rotated or projected element
 	if (r.size.x <= 0.0f || r.size.y <= 0.0f) {
 		return _fail(vformat("%s: %s has no box (display: none, or not laid out).", p_what, _describe(p_node)));
 	}

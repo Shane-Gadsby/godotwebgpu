@@ -194,7 +194,7 @@ static HtmlView *video_view(const String &p_attrs, float p_left, float p_width, 
 	return view;
 }
 
-static float overflow_x(HtmlView *p_view) {
+[[maybe_unused]] static float overflow_x(HtmlView *p_view) {
 	return part_rect(p_view, "media-overflow-button").get_center().x;
 }
 

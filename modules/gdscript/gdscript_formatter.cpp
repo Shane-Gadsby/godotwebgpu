@@ -2374,12 +2374,30 @@ GDScriptFormatter::Result GDScriptFormatter::convert(const String &p_source, con
 			int offset = 0;
 			int order = 0;
 			bool replaces_colon = false;
+			bool after_comment = false; // The `}` goes on a line of its own after the comment that ends the block's last line.
 		};
 		Vector<Edit> edits;
 		for (int i = 0; i < blocks.size(); i++) {
 			// Blocks are logged as they finish, inner first, so `order` puts an inner `}` before an outer one.
-			edits.push_back({ offset_of(blocks[i].colon_line, blocks[i].colon_column), i, true });
-			edits.push_back({ offset_of(blocks[i].end_line, blocks[i].end_column), i, false });
+			edits.push_back({ offset_of(blocks[i].colon_line, blocks[i].colon_column), i, true, false });
+			int end = offset_of(blocks[i].end_line, blocks[i].end_column);
+			bool after_comment = false;
+			if (!p_keep_lines) {
+				// A comment at the end of the block's last line stays on that line: `}` after it would be part of the comment, so it
+				// follows on the next line, where the formatter indents it (task 239).
+				int k = end;
+				while (k < source.length() && (source[k] == ' ' || source[k] == '\t')) {
+					k++;
+				}
+				if (k < source.length() && source[k] == '#') {
+					while (k < source.length() && source[k] != '\n') {
+						k++;
+					}
+					end = k;
+					after_comment = true;
+				}
+			}
+			edits.push_back({ end, i, false, after_comment });
 		}
 		struct EditOrder {
 			bool operator()(const Edit &p_a, const Edit &p_b) const {
@@ -2403,7 +2421,7 @@ GDScriptFormatter::Result GDScriptFormatter::convert(const String &p_source, con
 				converted += spaced ? "{" : " {";
 				copied++;
 			} else {
-				converted += " }";
+				converted += edit.after_comment ? "\n}" : " }";
 			}
 		}
 		converted += source.substr(copied);

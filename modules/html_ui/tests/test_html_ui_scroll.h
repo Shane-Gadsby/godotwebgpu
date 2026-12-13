@@ -658,7 +658,7 @@ TEST_CASE("[HtmlUI][Scroll] the shoulder buttons page a snap container") {
 
 TEST_CASE("[HtmlUI][Scroll] overscroll-behavior stops the scroll from chaining to the container outside") {
 	const String page = "<div id='outer' style='overflow-y:auto;height:150px;width:200px'><div id='inner' style='overflow-y:auto;height:100px;%s'><div style='height:300px'></div></div><div style='height:600px'></div></div>";
-	for (const String style : { String(""), String("overscroll-behavior: contain"), String("overscroll-behavior-y: none") }) {
+	for (const String &style : { String(""), String("overscroll-behavior: contain"), String("overscroll-behavior-y: none") }) {
 		HtmlView *view = make_view(vformat(page, style));
 		Ref<HtmlElement> inner = view->get_element_by_id("inner");
 		Ref<HtmlElement> outer = view->get_element_by_id("outer");
@@ -929,6 +929,69 @@ TEST_CASE("[HtmlUI][Scroll] Chrome's scrollbar: thin bars, the dark scheme, scro
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Scroll] Chrome's arrows on bars too short for its triangle table have the rows it draws (task 346)") {
+	HtmlView *view = make_view("<style>body{margin:0}.s{position:absolute;overflow:scroll;left:10px}.v{overflow-x:hidden;width:20px}.h{overflow-y:hidden;height:20px}.i{display:block;width:5px;height:600px}.j{display:block;height:5px;width:600px}</style>"
+							   "<div id='v6' class='s v' style='top:10px;height:6px'><i class='i'></i></div><div id='v4' class='s v' style='top:30px;height:4px'><i class='i'></i></div>"
+							   "<div id='h8' class='s h' style='top:60px;width:8px'><i class='j'></i></div><div id='h12' class='s h' style='top:90px;width:12px'><i class='j'></i></div>"
+							   "<div id='h5' class='s h' style='top:120px;width:5px'><i class='j'></i></div>");
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	ScrollbarVisual vis;
+	auto bar = [&](const char *p_id, bool p_vertical) -> const ScrollbarBarVisual & {
+		REQUIRE(view->get_scrollbars().describe(box_of(view, view->get_element_by_id(p_id)), vis));
+		for (int i = 0; i < 2; i++) {
+			if (vis.bars[i].present && vis.bars[i].vertical == p_vertical) {
+				return vis.bars[i];
+			}
+		}
+		FAIL("no bar");
+		return vis.bars[0];
+	};
+	// A vertical bar of 6 px: a 1 px tip and a 5 px row at the top, and at the bottom the other way round.
+	{
+		const ScrollbarBarVisual &b = bar("v6", true);
+		CHECK(b.arrows[0].size_count == 2);
+		CHECK(b.arrows[0].sizes[0] == 1);
+		CHECK(b.arrows[0].sizes[1] == 5);
+		CHECK(b.arrows[1].size_count == 2);
+		CHECK(b.arrows[1].sizes[0] == 5);
+		CHECK(b.arrows[1].sizes[1] == 1);
+		CHECK(b.arrows[0].rect.size == Vector2(5, 2));
+		CHECK(b.arrows[1].rect.position.y == b.bar.position.y + 4.0f);
+	}
+	{
+		const ScrollbarBarVisual &b = bar("v4", true); // one row of 6 at each end
+		CHECK(b.arrows[0].size_count == 1);
+		CHECK(b.arrows[0].sizes[0] == 6);
+		CHECK(b.arrows[1].rect.position.y == b.bar.position.y + 3.0f);
+	}
+	// A horizontal bar of 8 px: two columns, 4 and 6 tall, from the edge in (the triangle's tip is cut off).
+	{
+		const ScrollbarBarVisual &b = bar("h8", false);
+		CHECK(b.arrows[0].size_count == 2);
+		CHECK(b.arrows[0].sizes[0] == 4);
+		CHECK(b.arrows[0].sizes[1] == 6);
+		CHECK(b.arrows[1].sizes[0] == 6);
+		CHECK(b.arrows[1].sizes[1] == 4);
+		CHECK(b.arrows[0].rect.position.x == b.bar.position.x);
+	}
+	// At 12 px the two ends differ, as Chrome's do: 2, 4, 6 at the start and 8, 6, 4 at the end.
+	{
+		const ScrollbarBarVisual &b = bar("h12", false);
+		CHECK(b.arrows[0].size_count == 3);
+		CHECK(b.arrows[0].sizes[0] == 2);
+		CHECK(b.arrows[0].sizes[2] == 6);
+		CHECK(b.arrows[1].sizes[0] == 8);
+		CHECK(b.arrows[1].sizes[2] == 4);
+	}
+	{
+		const ScrollbarBarVisual &b = bar("h5", false); // too short for any
+		CHECK(b.arrows[0].size_count == 0);
+		CHECK(b.arrows[0].rect.size == Vector2());
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Scroll] color-scheme parses, inherits and serialises") {
 	HtmlView *view = make_view("<div id='a' style='color-scheme:dark'><p id='b'></p></div><div id='c' style='color-scheme:light dark'></div><div id='d' style='color-scheme:only light'></div><div id='e' style='color-scheme:dark;color-scheme:bogus 3'></div><div id='f'></div>");
 	CHECK(view->get_computed_style(view->get_element_by_id("a"), "color-scheme") == "dark");
@@ -1051,6 +1114,16 @@ TEST_CASE("[HtmlUI][Scroll] overlay scrollbars: a thin thumb that can be dragged
 	CHECK(vis.bars[0].thumb.size.x == doctest::Approx(6.0f));
 	CHECK(vis.bars[0].thumb_color == Color(1, 0, 0, 1));
 	CHECK(vis.bars[0].track_color == Color(0, 1, 0, 1));
+	// Under the pointer the thumb takes the hover colour of a scrollbar-color pair, as Chrome's own bar does (task 346).
+	view->gui_input(mouse_motion(vis.bars[0].thumb.get_center()));
+	view->update_now();
+	REQUIRE(view->get_scrollbars().describe(box_of(view, s), vis));
+	CHECK(vis.bars[0].thumb_color != Color(1, 0, 0, 1));
+	CHECK(vis.bars[0].thumb_color.r < 0.95f);
+	view->gui_input(mouse_motion(Vector2(300, 250)));
+	view->update_now();
+	REQUIRE(view->get_scrollbars().describe(box_of(view, s), vis));
+	CHECK(vis.bars[0].thumb_color == Color(1, 0, 0, 1));
 	s->set_style("scrollbar-width", "thin");
 	view->update_now();
 	REQUIRE(view->get_scrollbars().describe(box_of(view, s), vis));

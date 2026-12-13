@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  transform_context.h                                                    */
+/*  transform_context.h                                                   */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -41,10 +41,17 @@
 // planes: a child that has a transform (any of the four properties), a perspective or preserve-3d of its own, or backface-visibility:
 // hidden, is a participant, and is drawn as a plane of its own with the matrix of everything above it. The children of a participant
 // that is not itself preserve-3d are flattened into it. The element where a chain of preserve-3d starts is the context root.
-// Planes are ordered by the depth of their centres (back to front), which is what Chrome's compositor does apart from splitting
-// planes that cross: two planes that intersect are not cut along the line.
+// Planes are ordered back to front the way Chrome's compositor does: a BSP tree over the planes as polygons in the projected space
+// (x / w, y / w, z / w), where a plane that crosses another is cut along the line of intersection and its two pieces are drawn on either
+// side of it (task 236). A cut plane is several TransformPlane entries with the same box; each carries the half-planes (in the box's own
+// coordinates) that bound its piece.
 
 namespace HtmlUI {
+
+// A half-plane of a plane's own coordinates: a * x + b * y + c >= 0 is inside, (a, b) a unit vector, c in px.
+struct PlaneCut {
+	double a = 0.0, b = 0.0, c = 0.0;
+};
 
 struct TransformPlane {
 	BoxId box = INVALID_BOX;
@@ -54,6 +61,12 @@ struct TransformPlane {
 	double depth = 0.0; // z / w of the centre: larger is nearer the viewer
 	bool in_front = true; // the centre is in front of the viewer (w > 0)
 	int seq = 0; // the order the planes were found in: the tie-break
+	// The piece of the plane left by BSP splitting: the intersection of these half-planes. Empty for a plane no other cuts.
+	Vector<PlaneCut> cuts;
+
+	bool is_piece() const { return !cuts.is_empty(); }
+	// Whether a point in the box's own coordinates is inside the piece.
+	bool contains(const Vector2 &p_point) const;
 };
 
 // The box's parent, skipping anonymous boxes.
@@ -75,8 +88,14 @@ Matrix4 transform_box_matrix(const LayoutTree &p_tree, BoxId p_box, bool *r_any 
 // The perspective of the logical parent (with its scrolled content accounted for) alone.
 Matrix4 transform_parent_perspective(const LayoutTree &p_tree, BoxId p_box);
 
-// The planes of the 3D rendering context rooted at p_root (the root's own first), back to front.
-void transform_collect_planes(const LayoutTree &p_tree, BoxId p_root, LocalVector<TransformPlane> &r_planes);
+// The planes of the 3D rendering context rooted at p_root, back to front: BSP order, planes that cross split into pieces. Planes that take
+// no part come first (turned away, edge on, behind the viewer, and with p_for_paint the ones that draw nothing of their own: a card or a
+// cube that only groups its faces, which Chrome makes no layer of and so does not cut anything for).
+void transform_collect_planes(const LayoutTree &p_tree, BoxId p_root, LocalVector<TransformPlane> &r_planes, bool p_for_paint = false);
+
+// Whether the box's own plane may draw something: a background, a border, a shadow, an outline, a filter or content of its own that is not a
+// plane of the context itself. False for a pure grouping element.
+bool transform_plane_may_paint(const LayoutTree &p_tree, BoxId p_box);
 
 // Whether the plane's front is turned away from the viewer: the mirror image (negative determinant of the plane's homography).
 bool transform_plane_is_backface(const Matrix4 &p_matrix);

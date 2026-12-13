@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_self_wm</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* justify-self and align-self on a box with both insets set and no position-area, with the box's writing mode different from its containing block's, and the try tactics that flip them (Chrome 159). */
+.w{position:absolute;width:180px;height:100px;background:#eee;anchor-scope:--a}
+.a{position:absolute;width:30px;height:20px;background:#ccc;left:75px;top:40px;anchor-name:--a}
+.t{position:absolute;background:#aaa;position-anchor:--a;width:40px;height:30px;left:10px;right:10px;top:10px;bottom:10px}
+
+</style>
+</head>
+<body>
+<div class="w" style="left:5px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t0" style="writing-mode:horizontal-tb;justify-self:start;align-self:end"></div></div>
+<div class="w" style="left:200px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t1" style="writing-mode:horizontal-tb;justify-self:end;align-self:start"></div></div>
+<div class="w" style="left:395px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t2" style="writing-mode:horizontal-tb;justify-self:center;align-self:anchor-center"></div></div>
+<div class="w" style="left:590px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t3" style="writing-mode:horizontal-tb;justify-self:self-start;align-self:self-end"></div></div>
+<div class="w" style="left:5px;top:115px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t4" style="writing-mode:vertical-lr;justify-self:start;align-self:end"></div></div>
+<div class="w" style="left:200px;top:115px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t5" style="writing-mode:vertical-lr;justify-self:end;align-self:start"></div></div>
+<div class="w" style="left:395px;top:115px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t6" style="writing-mode:vertical-lr;justify-self:center;align-self:anchor-center"></div></div>
+<div class="w" style="left:590px;top:115px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t7" style="writing-mode:vertical-lr;justify-self:self-start;align-self:self-end"></div></div>
+<div class="w" style="left:5px;top:225px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t8" style="writing-mode:horizontal-tb;justify-self:start;align-self:end"></div></div>
+<div class="w" style="left:200px;top:225px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t9" style="writing-mode:horizontal-tb;justify-self:end;align-self:start"></div></div>
+<div class="w" style="left:395px;top:225px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t10" style="writing-mode:horizontal-tb;justify-self:center;align-self:anchor-center"></div></div>
+<div class="w" style="left:590px;top:225px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t11" style="writing-mode:horizontal-tb;justify-self:self-start;align-self:self-end"></div></div>
+<div class="w" style="left:5px;top:335px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t12" style="writing-mode:vertical-lr;justify-self:start;align-self:end"></div></div>
+<div class="w" style="left:200px;top:335px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t13" style="writing-mode:vertical-lr;justify-self:end;align-self:start"></div></div>
+<div class="w" style="left:395px;top:335px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t14" style="writing-mode:vertical-lr;justify-self:center;align-self:anchor-center"></div></div>
+<div class="w" style="left:590px;top:335px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t15" style="writing-mode:vertical-lr;justify-self:self-start;align-self:self-end"></div></div>
+</body></html>

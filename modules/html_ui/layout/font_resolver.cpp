@@ -1166,9 +1166,16 @@ HashMap<uint64_t, FontMetricsPx> &metrics_cache() {
 	return *c;
 }
 
-// The font file's line gap in em (hhea lineGap over unitsPerEm), cached per file: reading it means parsing the font's tables.
-HashMap<ObjectID, float> &line_gap_cache() {
-	static HashMap<ObjectID, float> *c = memnew((HashMap<ObjectID, float>));
+// The font file's hhea ascender, descender and line gap in em, cached per file: reading them means parsing the font's tables.
+struct VerticalEm {
+	bool valid = false;
+	float ascent = 0.0f;
+	float descent = 0.0f; // positive below the baseline
+	float line_gap = 0.0f;
+};
+
+HashMap<ObjectID, VerticalEm> &line_gap_cache() {
+	static HashMap<ObjectID, VerticalEm> *c = memnew((HashMap<ObjectID, VerticalEm>));
 	return *c;
 }
 
@@ -1190,21 +1197,24 @@ Ref<FontFile> primary_font_file(const Ref<Font> &p_font) {
 	return Ref<FontFile>();
 }
 
-float font_line_gap_em(const Ref<Font> &p_font, int p_face_index) {
+VerticalEm font_vertical_em(const Ref<Font> &p_font, int p_face_index) {
 	const Ref<FontFile> ff = primary_font_file(p_font);
 	if (ff.is_null()) {
-		return 0.0f;
+		return VerticalEm();
 	}
-	if (const float *known = line_gap_cache().getptr(ff->get_instance_id())) {
+	if (const VerticalEm *known = line_gap_cache().getptr(ff->get_instance_id())) {
 		return *known;
 	}
-	float gap = 0.0f;
+	VerticalEm out;
 	FontVerticalMetrics vm;
 	if (read_font_vertical_metrics(ff->get_data(), p_face_index, vm)) {
-		gap = (float)vm.line_gap / (float)vm.units_per_em;
+		out.valid = true;
+		out.ascent = (float)vm.ascender / (float)vm.units_per_em;
+		out.descent = (float)-vm.descender / (float)vm.units_per_em;
+		out.line_gap = (float)vm.line_gap / (float)vm.units_per_em;
 	}
-	line_gap_cache()[ff->get_instance_id()] = gap;
-	return gap;
+	line_gap_cache()[ff->get_instance_id()] = out;
+	return out;
 }
 
 // Highest y of a glyph's outline (px above the baseline at p_size), 0 when the font has no outline for it.
@@ -1269,6 +1279,14 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 		a = m.font->get_ascent(S) * k;
 		d = (m.font->get_height(S) - m.font->get_ascent(S)) * k;
 	}
+	// The text server's ascent and descent are whole units at the 1000 px measuring size, which puts a descent of 3.4976 px at 3.509 and
+	// rounds it up (Inter at 14.5 px: Chrome's line is 17 px, not 18). The font's own hhea numbers give the exact values, as Skia reads
+	// them, when they agree with the text server's to a unit (they do not for a font the server reads other numbers from).
+	const VerticalEm vertical = !rids.is_empty() ? font_vertical_em(m.font, (int)TextServerManager::get_singleton()->get_primary_interface()->font_get_face_index(rids[0])) : VerticalEm();
+	if (vertical.valid && vertical.ascent + vertical.descent > 0.0f && Math::abs(vertical.ascent * S - a / k) < 1.0f && Math::abs(vertical.descent * S - d / k) < 1.0f) {
+		a = vertical.ascent * fs;
+		d = vertical.descent * fs;
+	}
 	float ra = Math::round(a);
 	float rd = Math::round(d);
 	// Chrome (Linux, headless) does not borrow a pixel from the ascent when the descent rounds down: that needs sub-pixel
@@ -1277,10 +1295,10 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	m.ascent_exact = a;
 	m.descent = rd;
 	// Skia's leading is the font's line gap at this size; Blink rounds it too, and `line-height: normal` is the three rounded sums.
-	m.line_gap = !rids.is_empty() ? Math::round(font_line_gap_em(m.font, (int)TextServerManager::get_singleton()->get_primary_interface()->font_get_face_index(rids[0])) * fs) : 0.0f;
+	m.line_gap = vertical.valid ? Math::round(vertical.line_gap * fs) : 0.0f;
 	m.x_height = glyph_top(m.font, 'x', S) * k;
 	m.cap_height = glyph_top(m.font, 'H', S) * k;
-	m.zero_advance = m.font->get_char_size('0', S).x * k;
+	m.zero_advance = m.font->get_char_size('0', S).x * k * (fs > 0.0f ? Math::floor(fs * 64.0f) / 64.0f / fs : 1.0f); // Skia sizes in 26.6 fixed point: 13.333 px is 13.328 px, so `34ch` of a 0.6 em font is 271.9, not 272.04
 	if (m.x_height <= 0.0f) {
 		m.x_height = fs * 0.5f;
 	}

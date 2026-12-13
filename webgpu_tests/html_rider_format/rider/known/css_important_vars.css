@@ -1,0 +1,15 @@
+:root {
+    --a: 1px;
+    --b: calc(var(--a) * 2);
+    --c: {
+        x: y
+    };
+    --d: "s";
+    --e: rgb(0 0 0 / 50%)
+}
+
+.a {
+    margin: var(--a, 4px);
+    padding: var(--b) !important;
+    color: RED !IMPORTANT
+}

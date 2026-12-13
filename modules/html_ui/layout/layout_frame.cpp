@@ -252,7 +252,10 @@ float upright_glyph_advance(TextServer *p_ts, const Glyph &p_glyph) {
 	if (Math::abs(v - (float)p_glyph.font_size) < 0.5f) {
 		return (float)p_glyph.font_size; // one em (the glyph's advance as the text server scales it is a little over, which adds up along a line)
 	}
-	return (float)(p_ts->font_get_ascent(p_glyph.font_rid, p_glyph.font_size) + p_ts->font_get_descent(p_glyph.font_rid, p_glyph.font_size));
+	// A Latin letter standing upright advances by the font's rounded ascent plus its rounded descent (Chrome, the sizes unhinted and linear:
+	// measured big and scaled, as the line metrics are).
+	const float k = (float)p_glyph.font_size / 1000.0f;
+	return Math::round(p_ts->font_get_ascent(p_glyph.font_rid, 1000) * k) + Math::round(p_ts->font_get_descent(p_glyph.font_rid, 1000) * k);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -418,6 +421,9 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 				p_xf.baseline(f.alpha_baseline, was_x, f.alpha_baseline, unused);
 			}
 			p_xf.baseline(f.baseline, was_x, f.baseline, f.baseline_x);
+		}
+		for (int i = 0; i < bx.hidden_text.size(); i++) {
+			bx.hidden_text.write[i].rect = p_xf.rect(bx.hidden_text[i].rect);
 		}
 		for (int i = 0; i < bx.inline_fragments.size(); i++) {
 			InlineFragment &f = bx.inline_fragments.write[i];

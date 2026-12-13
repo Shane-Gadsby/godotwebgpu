@@ -1322,3 +1322,354 @@ A `<video>` is a `VideoStreamPlayer` whose `preserve_pitch` follows `preservesPi
 ## Containment, content-visibility on tables and find in page (task 343)
 
 `ComputedStyle::contain` holds the bits (`ContainBits`). `contain_box_applies()` and `contain_size_applies()` say where it applies: not a non-atomic inline, ruby, or an internal table box except cell and caption; size also not a table or cell. `used_contain()` adds layout, style and paint for `content-visibility` auto and hidden, including on a table. `contains_layout()`, `contains_paint()` and `clips_contents()` are the answers layout and paint read. `size_contained_axes()` ORs in `contain: size` and `inline-size`. `used_content_visibility()` is `content-visibility` as it takes effect: visible on a table and on every table part except a cell and a caption, and `can_skip_contents()` follows the same rule. Layout and paint containment add to `makes_containing_block()`, `establishes_bfc` and `is_stacking_context`; `clips_contents()` drives `clips()`, `compute_overflow` and hit testing (paint containment clips like `overflow: clip` but computed `overflow` stays `visible`). A layout-contained box has NaN baselines (set before `cache_store` in `layout_block` and `layout_box`, so an inline-block sits on its bottom margin edge), and `layout_block` records its inputs, so a size-contained auto-size block with a formatting context is an incremental region root (`size_axes` in the `isolated` test). A size-contained flex or grid container has a definite block size, so its items stretch to it. Find: `view/html_view_find.cpp` builds streams per inline formatting context from DOM text (a block, `<br>` or inline-block ends a run); a laid-out node contributes its box's processed text, an unlaid one its collapsed text. Rectangles come from `html_ui_text_range_rects()` (`layout/text_range_rects.*`, the shaped text's selection). `FindHighlights` reaches the builder through `DisplayListContext::find`, keyed by `BoxId`, rebuilt after each layout; `emit_text` paints a box behind a match (Chrome's #ffff00, current #ff9632). A current match under a closed `<details>`, `hidden=until-found` or skipped `content-visibility: auto` is revealed through `_reveal_ancestors` (`beforematch`).
+
+## Paint leftovers (tasks 327, 306, 345, 338)
+
+A rounded overflow clip is a CLIP_ONLY canvas group, and a backdrop pass cannot read through one. When `subtree_has_backdrop()` finds a backdrop-filter below it, the padding-box content is pushed as a normal-blend viewport layer inside the clip group, which cuts that picture to the rounded shape. This is a backdrop root, so the page behind a translucent box is not in it.
+
+`svg_external_reference()` writes another file's `<mask>` or `<clipPath>` under a root of our own. The file's content goes into `<defs>`, user space is the element's box in px, and an alpha mask becomes the group it holds.
+
+`MaskSpec` image layers beyond `MAX_TEXTURES` are packed by `pack_mask_images()` into one ImageTexture (shelf, 1 px extruded edge, cached in `mask_border_cache`, at most 4096 square). The painter gives layers with the same texture one sampler slot.
+
+`html_ui_rasterise_gradient()` (`canvas_painter.cpp`, sharing `gradient_geometry()` and `resolve_stops()` with the shader rows) rasterises a gradient for the sliced mask-border path. Gradient op rows carry the `mask-repeat: space` period in slot 11.
+
+Elliptical dashed corners: `path_dash` uses `ell_foot` (Newton, nearest point on the centre-line ellipse) and `ell_share` (Gauss-Legendre arc length).
+
+The 3D pointer: `proj_active`, `proj_matrix`, `proj_outer` and `proj_base` in the builder's layer state carry the projection that `pointer_for()` unprojects through (`Matrix4::unproject_to_plane`). An element's own projection is passed as `p_projection`. Nested projections are not handled. `bg_node` names the element whose own painting is being emitted, for script shader parameters on its backgrounds. A shader background that reads the pointer gets a material spec per tile (2 to 256 tiles). Tests: `test_html_ui_paint_leftovers.h`.
+
+## Theme variants per subtree, stylesheet link components (tasks 329, 323)
+
+Append to "Theme variants and root font scale (task 266)": `Theme::stylesheet_variant` (a saved property) replaces `ThemeDB`'s effective variant in that Theme's `_apply_stylesheet` (a name that says no colour scheme is light). With no sheet it still emits `changed`, so the pages under it restyle. `HtmlView::_get_effective_theme_variant` is the view's own `theme_variant`, else the nearest Theme up the Control/Window chain with a variant, else ThemeDB's; `_sync_theme_variant_attribute` and `_apply_accessibility_environment` use it, and `NOTIFICATION_THEME_CHANGED` restyles when it moved. `ThemeDB::page_variants_collector` (set by `register_types`) lets `get_theme_variants()` add `HtmlView::collect_page_theme_variants` (`ThemeStylesheet::collect_variants` over each live view's sheets). Follow-OS also polls: `ThemeDB::_arm_os_poll` arms a one-shot `SceneTree` timer of `os_poll_interval` (1 s, scaled time, process-always), re-armed from `_poll_os_color_scheme` and on a new SceneTree. The web `DisplayServer` reports `matchMedia('(prefers-color-scheme: dark)')`.
+
+Append to "Stylesheet links (task 264)": `expand_imports` wraps what an `@import` brings in the rules its conditions name (`import_wrapper`: `@layer name {`, `@supports (…) {`, `@media … {`), opening on the piece's first line and closing on its own line after it, so `Segment` line mapping is unchanged and nested imports compose. A vector component is a `PathTarget` whose info takes the parent's hint (`INT` for the `i` vectors); `StylesheetLinkEditor::_decorate_components` adds one `StylesheetLinkButton` per component, and `set_link_with_undo` sets the value through the whole vector. `StylesheetLinks::get_font_faces` also asks `HtmlView::get_live_views()` (`collect_font_faces`). `EditorHtmlLanguage::poll_external_edits` (2 s timer) stats the indexed files and rescans on a change or removal. `EditorStylesheetColors::variables_changed` fires on any variable or `@font-face` change (`changed` is colours only), and `StylesheetLinkEditor` follows it. Trap: a signal that means "a colour group changed" is not "the index changed".
+
+## Theme sheet leftovers: StyleBoxCss, resolve reuse, export speed (tasks 353, 326, 328)
+
+`theme/style_box_css.{h,cpp}`: `StyleBoxCss` is a StyleBox of a StyleBoxFlat (`fill`: colour; `outline`: border) and meshes, made by `make_stylebox` (`css_box`) when a rule has an inset or second shadow, or an image or gradient on a shaped box. `build_meshes(rect, part, out)` is the geometry (part 0 outer shadows, 1 layers, 2 inner shadows) that `draw()` hands to `canvas_item_add_triangle_array`, and what the tests check. Every contour has 4x9 points so two can always be joined; a shadow is eight rings whose alpha follows a logistic stand-in for the Gaussian edge (sigma = blur/2). An outer shadow is cut out of the border box (Sutherland-Hodgman, subtracting a convex contour) when the background is not opaque; inner shadows are clipped to the padding box. It uses no material because a canvas item has one and the Control owns it, so the HTML painter's data-texture shader cannot be used from a StyleBox. `ThemeStylesheet::collect_warnings` (a mutex-guarded map keyed by the sheet's ObjectID, read only for sheets still alive) feeds `HtmlCodeProblems::_theme_sheet_problems` (`css.theme-sheet`); the watch on the sheet's resource holds an ObjectID, never a Ref (a held Ref kept the cache entry and broke reloads).
+
+`SheetResolve` (per target: items, variation, own warnings; the fingerprint of the text and environment; the overrides) is kept on the sheet in `CssStyleSheet::theme_cache` (never in a static: it holds resources). `_prepare_reuse` builds on it only when the fingerprint matches and an override changed; a reload with nothing changed reads everything. `Resolver::affected_targets` closes the changed variables over custom properties made from them, then classifies each rule that uses one by its selectors' subjects (a theme type, a class a variation names, a non-theme type reaches nothing; `:root`, `*`, html/body, `:is()`/`:not()`, nesting reach everything). A custom property only read through `var()` is not a use by itself unless it is `--godot-*` or `--Type-item`. `Target::reused` skips the stand-ins and evaluation; the cached items, variation and own warnings are put back. `add_item` uses a hash index. `StylesheetLinks::get_link_through(owner, target, property, &key)` finds a link a node holds for a sub-resource's property; the inspector asks every EditorInspector above the row.
+
+`ThemeToStylesheet::convert` formats the sheet with `lang_format` (`Options::format`). `MediaEnvironment::allow_hdr_colors` and `StyleContext::allow_hdr_colors` are set only by the Theme resolver: `color(srgb ...)` keeps channels above 1 there. The exporter keeps each asset it wrote, read back once (`saved_assets`), because a resource nobody holds leaves the cache and every importer round read every file again (195 of 210 s on the editor's theme); a FontVariation of an unfiled FontFile saves the file once (`<hint>-base.res`) and a copy of the variation refers to it.
+
+## Hover words for every keyword, media queries and scripts (task 317)
+
+`lang_docs_data.h` gains 288 keyword rows (`ValueRow`, one per group of properties) and `media_value_rows`/`media_word_rows`, served by `LangDocs::get_media_value()` and `get_media_word()`. `lang_hover.cpp` has `media_prelude_card()`, which reads the feature before the colon for a value and is used by both the keyword and the generic path in an `@media`/`@container`/`@import` prelude, plus `script_text_card()`. New kinds: `LANG_HOVER_MEDIA_VALUE`, `LANG_HOVER_MEDIA_WORD`, `LANG_HOVER_SCRIPT_TEXT`. Media features without a docs row fall back to `LangMedia::find_feature()`. A test counts the keywords without words and fails above 9. The quick documentation shortcut is Ctrl+F1.
+
+## The formatter held to Rider (task 318)
+
+`webgpu_tests/html_rider_format/` (README in `run.sh`'s header) compares every `inputs/<group>/<file>` with `rider/`, recorded by `record.sh` through the plugin repo's `HtmlRiderReferenceTest`; `inputs/known/` lists the differences on purpose. Ranges: `LangFormatResult::pieces` (`LangFormatPiece`) replaces `merge_*`; each merged line range is a piece; `_range_indent_shift()` moves a piece by the columns its holder's line differs between text and layout; in `.css` a piece starts at the gap before it. `CssFormatter`: `keep_spacing` (`@supports`, `@container`), `at_media`, `grid_template`, `selector_parens`, `closing_blank`, `p_keyframes`, `_range_op`. `HtmlFormatter`: `last_tag_wrapped` and `is_rider_inline_tag()`; own-line attributes at `p_level + 2`. `_emit_script` reindents through `emit_comment` unless the text holds a backtick or a backslash-newline. `css_blank_lines_between_rules_min` defaults to 1.
+
+## Emmet filters, CSS at-rules and wrap, surround with template (task 319)
+
+`lang_emmet.cpp`: `split_filters()` (a `|` outside brackets, braces and quotes), `apply_bem()`, `apply_comments()` (the comment node is an `own_line` text node), `LOREM_LANGUAGES`, `CSS_AT_RULES` and `css_block_snippet()` (`[[words]]` is a stop with selected text, `|` an empty stop, `{BODY}` the block's body or the wrapped text); `lang_emmet_expand_css(abbr, options, wrap)`. `lang_snippet.*`: `lang_templates_layer()`, the `$SELECTION$` multi-line indent, four `wrap*` built-in templates. `html_code_snippets.*`: `get_editor_templates_path()` (cache keyed on both files' modification times); `surround_with_template()` and `open_surround_prompt()` (the prompt is shared with Wrap, `surround_mode`); `is_emmet_tab_enabled()` and `set_emmet_tab_override()`; `_open_keystroke()`, `_close_keystroke()` and `_close_keystroke_later()` (a complex operation opened before a key that edits a field with mirrors, closed once the mirrors are written, two deferred hops). At-rule abbreviations expand even where no live template is offered (`at_rule_only` in `_expand_at_caret`).
+
+## Project index patches and contrast across linked sheets (tasks 349, 369)
+
+`ProjectIndexSnapshot`'s symbol tables and `StylesheetVariableIndex::by_name` are `CowShardedMap`s (`style/cow_sharded_map.h`, 1,024 shards, reference counted, copy on write): a snapshot shares every shard it does not touch; one thread writes a map copy at a time. `StylesheetVariableIndex::set_file` on a file already in the index diffs old and new declarations by name, rule, scope and value (not position) and records changed names; `resolve()` re-resolves those names and every declaration that reads one, to any depth (reader closure over any `--name` identifier in a value), and nothing else. A file added or removed, or `clear()`, makes `resolve()` resolve all of it. `ProjectIndex::_apply` replaces a file's sheets in place. A patch at 9,000 custom properties went from about 27 ms to about 1 ms; a random-edit test checks the patched index equals a fresh one.
+
+`lang_find_sheet_links(doc)` lists the sheets an HTML page pulls in (`<link rel="stylesheet">` for all/screen, plain `@import` of a `.css` in a `<style>`; not followed further). `lang_find_cascade_contrast_problems(doc, colors, known, linked, max_elements)` builds candidates from the page's `<style>` sheets and the linked ones in cascade order (page position, an `@import` before its importing sheet); a candidate may sit in `@media` rules. Each environment of {default 1280 light, dark, narrow 390x844} keeps the candidates whose media conditions match and runs the element walk; an environment whose candidate set equals the default's is skipped. A pair is reported once per text colour, in the first environment where it fails. A text colour from a linked file is reported on the link's href (a range must lie in the page), naming file, line and rule. `@supports`, `@container`, `@layer` and `@scope` rules are skipped.
+
+## Colour and tag-name editing leftovers (tasks 350, 310, 352)
+
+The project index keeps an unsaved editor buffer per owner (the code editor's instance id: `update_buffer_document(doc, unsaved, owner)`, `forget_buffer(path, owner)`). The newest one is the index's, and when an editor lets go the previous owner's text takes over; with none left the file's own text returns at the next scan. `EditorStylesheetColors::find_colors_in_value` lists every colour of a declaration value (capped at 8); the Styles pane makes one swatch for each, and a pick writes through that swatch's range.
+
+`HtmlCodeColors` resolves a `var()` swatch to the declaration that holds the colour (`StylesheetVariableIndex::find_variable`, following `var(--other)` aliases). A pick writes the new value in the notation the declaration used, through the code edit's own text for this file and `HtmlUIStyleFiles::write_text` for another; Shift+click (`open_picker(..., p_replace_use)`) replaces the use. `lang_find_cascade_contrast_problems` gives each element of an HTML page the winning `color` and the nearest opaque background from the page's top-level style rules (conditional at-rules skipped, 4000 element cap) and warns at the winning text colour, once per colour; a pair inside one rule stays the per-rule check's.
+
+`HtmlCodeEditor::_handle_key` sends `ui_paste` (when the clipboard is one name) and `ui_cut` (a selection inside a tag name) through the same `lang_replace_in_tag_name` as typing. IME commits arrive as key events and so already follow it. In the Rider plugin, `HtmlUiComponentGoto.kt` (a `GotoDeclarationHandler`) opens `<tag>.html` for a component tag, because Rider resolves a Web-Types tag to the symbol itself and never asks the language server.
+
+## Editor tooling leftovers: @media lint, debug draws through layers, error list, invalid declarations, Computed grouping, forced state (tasks 222, 336, 341)
+
+`CssWarning::UNKNOWN_MEDIA_FEATURE` (`unknown_media_feature`, `css.unknown-media-feature`) and `css_media_query_problems()` in `style/style_media.cpp`: the cascade's own evaluator runs with a problem sink over every part of a comma list (unknown feature, `min-`/`max-` on a keyword feature, a value the feature does not take, unknown function); the debugger lint and the code editor's underlines both read it. `paint_layer_map_rect()` and `paint_map_to_view()` (`paint/paint_debug.*`) map a rect through the op's own layer and every enclosing layer and clip (viewport layers through their own transform, projected planes by their quad's bounds); `compute_overdraw` and paint flashing (`CanvasPainter::Stats::repainted_ops`) use them. `HtmlCodeProblems` drives the script editor's `CodeTextEditor` error and warning counts and first error, and its show_errors_panel/show_warnings_panel signals open the problem list; the in-editor badge is hidden while the status bar shows counts (it remains for notes and hints).
+
+`get_matched_declarations` entries may be `invalid` with `invalid_reason` (`css_declaration_invalid_reason()`); the Styles pane strikes them with an `InvalidMark`, and computed traces, rule picking and new-rule scoring ignore them. `ComputedModel::Options{show_all, group, sort}` and `category_of()` (Layout, Text, Appearance, Animation, Other); overridden traces are struck by Tree custom cells. `HtmlView::sheet_overrides` keeps a `<link>` sheet's edited text per file, valid while the file's mtime is unchanged and cleared on a real page load, so game-side edits survive a sheet rebuild.
+
+`HtmlView.set_forced_state(element, hover, active, focus)` / `get_forced_state()`: hover and active also go on the ancestors, focus-within on the ancestors for focus; `tooling.forced` is re-asserted at step 0 of each update from the real hover, active and focus state, so letting go leaves a really hovered element hovered. The Styles pane's `:hov` menu emits `forced_state_changed(hover, active, focus)`; selecting another element lets go. Tab and Shift+Tab in `HtmlUIBoxModel::_editor_gui_input` commit a field and open the next or previous one.
+
+## Names across files, quick fixes across files, language server leftovers (tasks 315, 316, 322)
+
+`lang_can_rename_kind` now allows components, handlers, models and members. `LangRenamePlan` gained `file_renames` and `LangRenameSite::in_script`. `get_rename_edits` pools MODEL with MEMBER and adds the declaring script's own uses (`lang_find_script_name_uses`, `lang_script_refs.*`, a line scan, not a GDScript parse: it skips comments, strings, `$Node` paths and `other.x`, so the preview marks those rows). It quotes a font family that needs it. `lang_find_tag_pair` and `lang_plan_tag_pair_rename` serve the tag pair. `HtmlCodeNavigation::attach_script` serves script texts (attached on `editor_script_changed`). `TextEditorBase` text commands `go_to_declaration`, `find_usages` and `rename` (`has_text_command`/`run_text_command`, moved up from `TextEditor`) fill the Go To, Edit and context menus. `LangQuickFix::file_edits` (`LangFileEdit`) is the multi-file fix, applied by `HtmlNavigation::apply_file_edits`, which checks each file still holds the indexed text. `ProjectIndexSnapshot::get_own_script` is a component's own script, else the first script of a scene that shows the page. `ProjectIndexSnapshot::is_named_by_script` also matches run-time prefixes and suffixes (`"btn-" + kind`) and reads scene values and `<script>` strings (`lang_scan_string_words`). `css.missing-file` and `html.missing-file` (`LangProblemOptions::missing_files`, setting `html_ui/editor/problems/missing_files`); `HtmlCodeProblems` has a gutter with the worst severity per line. `lang_server.cpp` calls `lang_complete`, `LangHover`, `lang_format`, `lang_quick_fixes` and `lang_collect_goto_entries`; a component rename answers `documentChanges` with a `rename` resource operation only when the client announces it. Tests: `[HtmlUI][Navigation][Names]`, `[HtmlUI][Problems][Files]`, `[HtmlUI][LanguageServer]`, `tests/html_name_navigation/run.sh`.
+
+## Styles pane value editors, layout overlay details, inline source, cross-file quick fixes, semantic tokens (tasks 341, 364)
+
+`editor/value_editors.*` (pure, no scene types): `ValueEditors::find(property, value)` returns the parts of a value an editor reads (`Span{kind, begin, end}`, only those that parse), with `parse_*`/`format_*` for angles (deg/rad/grad/turn), shadows (`Length{value, unit}` so a unit is kept), easings (keyword bezier or `steps()`; a bezier on a preset is written as the keyword) and gradients (`Gradient{function, prelude, stops}`; percent positions only, a second position kept as text; `resolved_positions()` fills gaps as the page does). `editor/html_ui_value_editors.*`: `HtmlUIAngleDial`, `HtmlUIEasingCurve`, `HtmlUIGradientBar` and `HtmlUIValueEditorPopup` (`edit(kind, property, text, file)`, signal `value_changed(text)`, written when a drag ends). `HtmlUIStylesPane` keeps one popup, targets a declaration by rule key and property and the part by its index in `find()`, and writes through `_commit_value`. `LayoutModel`: `grid_geometry(..., justify, align, rtl, columns_specified, rows_specified)` (space-* distribution, an RTL axis mirrored across the content box, `LayoutGridTrack::label` from `track_labels()`), `flex_geometry(..., items, rtl)` (`LayoutFlexItem::order` and `base_main`, `LayoutFlexGeometry::arrows`). `HtmlUIBoxModel` says `layer_hovered(layer)` (0 margin .. 3 content) and `HtmlUIOverlay::set_highlight_layer()` paints that layer. The debugger's `force_state [view, node, hover, active, focus]` message calls `HtmlView::set_forced_node_state()`. `_set_document` registers a sheet opened as Source in `change_originals`, and `_preview_timeout` ends in `_reload_preview()`, which refreshes the Changes tab.
+
+Inline source: `HtmlUIEditor::inline_path` (`<scene dir>/inline.html`) is the page's path while a built-in HtmlDocument is open; `_write_file()` for that path calls `_write_inline()` (`set_source` plus `EditorUndoRedoManager::set_history_as_unsaved`), and the document's `changed` signal feeds `_inline_document_changed()` (ignored when the text is the editor's own). `Fixer::add_text_in_linked_sheets()` and `root_declaration_edit()` make the variable and `@keyframes` fixes that write into linked sheets. `LangServer::_semantic_tokens` maps `LangTokenKind` to a legend of 13 LSP types plus `declaration` (full and range, UTF-16 delta encoding). `ProjectIndexConfig::res_root` and `ProjectIndexSnapshot::resolve_res()` let an index keyed by absolute paths (the server) match `res://` path uses; empty in the editor.
+
+## Ellipsis keeps the cut pieces (task 348)
+
+`Piece::hidden` marks a piece of an ellipsized line that the cut took. It stays in `pieces` at its natural x, counts in no width (`used`, alignment, justification) and takes part in the line's metrics. For a left-to-right paragraph without bidi, `cut_logical` marks every text, atomic and edge piece after the cut. The right-to-left visual path marks those before the boundary and places them left of the shown text, back from where the cut piece would begin. `Piece::cut_lo` and `cut_hi` restore a piece the cut left nothing of. Hidden text goes to `Box::hidden_text` (`after` is how many `text_fragments` precede it). It is never painted, hit or selected. `shift_subtree`, the frame mapping and multicol move it, and `LayoutTree::dump()` reports it in line order. A hidden inline-block is laid out and placed, with `position_hidden` set so it is not painted or hit. Line-clamp lines and left-to-right lines with bidi still drop what is cut.
+
+## Anchors past the containing block's edge, two-axis flips (task 357)
+
+`AnchorSession::area_excess_lo` and `area_excess_hi` hold, per axis, how far the position-area cell's edges lie outside the grid lines clamped into the containing block. `place()` uses the unclamped cell, and keeps the box inside the containing block widened to reach the cell (`cb_hi = max(cb_hi, range_lo)`, `cb_lo = min(cb_lo, range_hi)`), so a box beside an anchor that passes the edge hangs flush with the anchor. `FlipCtx::keywords_vertical` and `keywords_horizontal` are the axes the option's `flip-block` and `flip-inline` mirror `anchor()` sides on, in the containing block's mode, over the whole option. `flip_style` receives them, so a moved inset's keywords follow every tactic of the option, not only the one that moved the inset.
+
+## Upright Latin advance and vertical-lr leading (task 342)
+
+`upright_glyph_advance()` falls back to round(ascent) + round(descent), measured at 1000 and scaled (unhinted metrics are linear). In vertical-lr, `leaded_extents` always gives the half-leading's floor to the over side (the frame's bottom), including central-baseline lines. Open: form controls in vertical modes (task 360).
+
+## Forms, containment, find and paint-order leftovers (tasks 355, 356, 357 and 348 fixes)
+
+`font_control_char_width` is the average character width at the size, rounded only when its fraction is 0.5 or more, with no 1/64 px quantising. `measure_font_metrics` takes ascent and descent from the font's hhea (`font_vertical_em`, cached beside the line gap) when they agree with the text server's to a unit, so `line-height: normal` rounds exact values. An atomic inline flex or grid box keeps its first baseline even when it scrolls (`measure_atomic`); only a block container's last line gives way to the margin edge. `SelectorParser::user_action_only` rejects, after a `-webkit-` part other than the resizer, any pseudo-class that is not user-action, and functional ones whose argument is not made of them (Chrome 159 drops such rules). The base-select UA rules set `white-space: normal`, un-clip `::-godot-select-line` and `::-godot-select-text`, and stretch `::picker-icon` with `top: 0.5lh` for the glyph.
+
+`CounterScope::push_isolated_frame()` saves the stack and starts an empty one, and `pop_frame()` restores it; `build_children` wraps its work in one for an element with style containment (`counters_contained`: `contain | used_contain()` has `CONTAIN_STYLE`, not `display: contents`). `counters_apply(..., p_contained)` skips `counter-reset` and a list's implicit reset for the element itself; its `::before` and `::after` are built outside the scope. `table_layout` sets a table's first baseline to the lowest bottom of the content box of the first row's rowspan-1 cells. Find folds each character (`FIND_FOLD_TABLE` in `find_fold_table.inc`, then `TextServer::strip_diacritics()`, ß as ss, lower case) and keeps a folded-to-original index map; case-sensitive find keeps accents.
+
+`DisplayListBuilder`: `own_outlines` is true for a stacking context or any positioned box; its outlines are flushed before its z-index 0 and positive layers (when it does not clip) or at its end, so an outline paints with its element as in Chrome. `inline_layout` `emit()` cuts a fragment's shaped text at `shaped_end()`, which leaves out trailing spaces standing between two strong characters of one direction other than the paragraph's (so bidi rule L1 does not move them); the rectangle keeps their width.
+
+## Date field widths, details, find in form values, ::search-text, quotes (tasks 272, 368)
+
+Date and time fields: `FormControls::_sync_datetime` writes `data-godot-widest` (the strings a field must have room for) on each field part. `datetime_edit_slack()` in `layout/box_tree.cpp` measures them in the field's font (Skia's 26.6 size), sums fields, their padding and the separators, rounds the sum up (tolerance 0.08 px) and pads the end of `::-webkit-datetime-edit` with the room the shown values leave. Skia's 26.6 font size (`floor(size*64)/64`) is also used for the textarea cols width and the `ch` unit. A `<details>` with no `<summary>` gets an anonymous list-item box with a disclosure marker and the text "Details" (`build_children_in_scope`). A textarea's rows use its computed line-height.
+
+Find in page (`view/html_view_find.cpp`) streams a text field's or textarea's `FormControls::find_text()` (the shaped string, the placeholder while it shows, never a password) as a segment whose box is the control; `FormControls::_paint_text` paints each range from the lines' shaped selections behind the text. `::search-text` and `::search-text:current` are pseudo-elements (`PSEUDO_ELEMENT_SEARCH_TEXT`, `_CURRENT`); `find_match_background()` and `find_match_color()` in `paint/display_list_builder.cpp` read them and fall back to Chrome's yellow and orange. Quotes: `ContentItem::OPEN_QUOTE`, `CLOSE_QUOTE`, `NO_OPEN_QUOTE`, `NO_CLOSE_QUOTE` resolve in `evaluate_content` through `quote_text()` with `FlowCtx::quote_depth` (open uses its depth's pair, the last pair deeper, then deepens; close lessens first and shows nothing at 0); `build_children` restores the depth after a `contain: style` element. `ComputedStyle::quotes_mode` is 0 auto, 1 none, 2 pairs; `auto_quotes()` holds the language table, measured in Chrome 159.
+
+## Form controls in vertical writing modes (task 360)
+
+A text field, textarea, input button, select and button take the page's `writing-mode` (the UA rule that forced `horizontal-tb` on them is gone; only `progress`, `meter`, `input[type=range]` and `input[type=color]` keep it, their parts being drawn horizontally). The UA paddings are logical (`padding-block: 1px; padding-inline: 2px`), the select's sizer is `block-size: 0` and its text part has `margin-inline-start`, and `box_tree.cpp` gives a control's intrinsic size in its own (inline, block) axes, swapped for a vertical one so that `transpose_intrinsics()` turns it into the frame's.
+
+The form code works in the control's own frame. `FormControls::State::flow` is `Box::frame`; `to_logical` maps the page to a box-relative frame (box origin, then `physical_to_frame()`), `to_page` is its inverse; both are identity for a horizontal control, which keeps page coordinates as before. `_build_text()` measures `content`, `lines`, `selection_rects`, `ime_rects`, `caret_rect` and the ellipsis clips in that frame, and at its end maps each `TextFragment` (`rect`, baseline, `flow`, `baseline_x`, `alpha_baseline`, `central = false`, sideways glyphs) the way `map_frame_subtree()` maps the ones layout makes. In vertical-lr the half-leading's floor goes to the frame's bottom (the page's right), as in `inline_layout.cpp`. `_paint_text()` maps every rectangle it emits through `to_page` (`R()`); a pointer position goes through `to_logical` in `_index_at()` (`_index_at_frame()` takes a frame point); the arrow keys go through `to_logical.vec()` first (along the line is up and down, across the lines left and right; a number field's up and down keep stepping); `_update_ime_position()`, `get_text_access()` and `preedit_underlines()` map back to the page. Not done: upright (CJK) glyphs in a field (every glyph is sideways), the number spin button and the search clear button (hidden in a vertical field), range, progress, meter and colour (horizontal), the date fields' text and calendar icon, list boxes, the select popup (horizontal).
+
+Atomic inlines on a central baseline (vertical `mixed`) sit by the middle of their border box when they are form controls (`input`, `select`, `button`, Chrome with a margin on one side only) and by the middle of their margin box otherwise (a text area, an image, an inline-block).
+
+New selector pseudo-classes for the UA sheet: `:-godot-vertical` (a pseudo-element or part whose originating element has a vertical writing mode, decided by the style engine like `:-godot-native`, `native_mask` bit 16) and `:-godot-vertical-lr` (bit 32). The select's arrow (`::picker-icon` and its strokes) and the checkbox and radio mark use them: Chrome turns the arrow with the text, a quarter clockwise in vertical-rl (it points left) and reflected in vertical-lr (it points right).
+
+A textarea breaks its lines at words (`BREAK_ADAPTIVE`, was `BREAK_GRAPHEME_BOUND`, which broke inside words). `FormControls::fit_parts()` sizes the select sizer with `inline-size` and a list box's rows with `block-size`.
+
+## Quotes language, date and time fields follow the locale (tasks 368, 272)
+
+`quotes: auto` uses the language of the quote's parent when the element is a `<q>` (Chrome ignores a `<q>`'s own `lang`), the element's own otherwise. The fields of `date`, `time`, `datetime-local`, `month` and `week` follow the operating system's locale, as Chrome follows its own (`date_style()` in `view/form_pickers.cpp`: order month-day-year, day-month-year or year-month-day, the separator, a 24-hour clock without an AM/PM field except for en-US, en-PH, hi, ar, ko and fil, and am/pm in lower case for other Englishes). Chrome treats every English other than en-US as en-GB (en-AU gives dd/mm/yyyy and 24-hour times). `FormControls::set_datetime_locale_override()` (tests) and the `GODOT_HTML_UI_LOCALE` environment variable (the parity and pixel `run.sh` set it to `en_US`, which the Chrome references are made with) override the locale. Not done: the field placeholders (dd, mm, yyyy) and `Week` in other languages.
+
+## Locale number data and fragmented table rows (tasks 361, 272)
+
+**Numbers and percentages.** `LocaleFormat::format_number()` and `format_percent()` (`view/html_locale_format.cpp`) no longer carry
+hand-written separator rules. They read `NumberLocaleData` rows from `view/html_locale_number_data.h`, generated by
+`tools/gen_number_data.mjs` from Chrome's `Intl.NumberFormat` (run it through Playwright with `PLAYWRIGHT_DIR`, as
+`gen_currency_data.mjs`; Node's ICU differs). A row holds the group and decimal separators, the code point of the digit zero, the
+minimum grouping (`min_group`: 0 groups 1,234; 1 groups from 12,345; 2 never), the size of the second group for a number and for a
+percentage (Indian grouping), and three patterns with `#` for the number: negative number, positive percentage, negative percentage
+(so the Arabic and Hebrew bidi marks, the Turkish `%25` and the Persian minus come from data). Lookup: full tag (`de_ch`), then the
+language, then English. A locale equal to its language is left out of the table. A bare language writes what Chrome writes for the
+bare tag. Test: `tests/test_html_ui_leftovers361.h`; the generator was checked against 5,335 Chrome cases over 100 locales.
+Currency still uses its own table (`html_locale_currency_data.h`).
+
+**Date and time field widths.** A field's room is the widest of its placeholder and its largest value (`widest_candidates()` in
+`view/form_pickers.cpp`); the smallest value ("000001") is no longer a candidate, it made bold faces 1 to 2 px too wide.
+
+**Table rows cut by a column.** Chrome 159 aligns the cells of a table row that a column break cuts through to the top, whatever
+`vertical-align` says. `MulticolState::mark_cut_rows()` (`layout/multicol_layout.cpp`) sets `Box::frag_top` on the cells of every row
+the chosen column starts pass through (and clears it elsewhere); `layout_multicol()` then lays the run out a second time, once, when a
+mark changed, and `layout_table()` treats a marked cell as `vertical-align: top` (also for the row's baseline). Fixtures:
+`multicol_table_valign`, `multicol_clone_bands` (flex, grid and display:table bands with `box-decoration-break: clone` already matched).
+
+**List boxes.** `select::-godot-select-list` is `overflow: hidden scroll` (Chrome always shows the track, even when the options fit)
+and inherits `scrollbar-width` and `scrollbar-color` from the select; a disabled list box keeps a white field and a pale edge.
+Pixel fixtures `sb_form_listbox` (classic bars) and `form_details_marker`.
+
+Known gaps: a table with `width: 100%` and padding or a border inside columns is laid out 393 to 600 px wide (Chrome clamps to the
+column); the table box keeps the trailing border-spacing that Chrome drops in columns; `datetime-local` with am/pm in proportional
+fonts is 0.5 to 3 px narrower than Chrome; an author `overflow` on a list box select does not reach its list part.
+
+## Lottie round 2: culling, dotLottie, old colours (task 258)
+
+`MediaHost::tick` rasterises an animation only while `_lottie_on_screen()` (the content-visibility test `_cv_on_screen`, margin half a view) holds; the clock always advances. `view/dotlottie.*` (`DotLottie::read`, needs `MODULE_ZIP_ENABLED`) turns a `.lottie` (manifest version 1 `animations/` + `images/`, version 2 `a/` + `i/`) into plain JSON with image files embedded as data URIs; `media_is_lottie_path()` accepts `.lottie`. `view/lottie_json.*`: `LottieJson::stringify()` puts integers back after Godot's JSON writes `2.0`, and `normalise_legacy_colours()` is lottie-web's `checkColors` (version below 4.1.9: colours 0..255 become 0..1), called from `LottiePlayer::load`, which parses a file only when its first string `"v"` is that old. ThorVG patch 0003 skips glyph children that are not groups of paths (it cast a fill to a path and crashed). Known: merge paths (`mm`) are skipped by ThorVG 1.1.3 (adrock frame 100 is 21% off); no LottieTexture outside HtmlView; named-font text layers are not drawn.
+
+`html_ui_emoji_font` (332, checked in 358): `tests/emoji_web/run.mjs` exports a page of emoji with a given nothreads web template and counts coloured pixels in real-GPU Chrome; the face adds 10 MB to the template (zip 15.4 to 25.4 MB, wasm 47.6 to 58.4 MB). UI kit `hud.set_hotbar` icons (321): a value containing `/` is an `<img>`, otherwise text; `name` is the aria-label.
+
+## Typewriter, scrollbar and clip leftovers (tasks 351, 346, 239, kit goldens)
+
+Text effect roots are keyed by `NodeId`; for a `::before` or `::after` the key is the node with `ROOT_KEY_BEFORE` or `ROOT_KEY_AFTER` set (`root_key_node()` gives the element). `sync()` also scans pseudo boxes (`pseudo_box` maps key to box); `_style_of_root`, `_alive` and `_queue` take keys, and events and sounds go to the element. `Walk::add_generated` records a typewriter pseudo-element as a `Delegate` run when the owner has a typewriter, and an effect-only element or pseudo-element as an `effect_runs` entry (outermost typewriter only). `TextFx::tick` sets the effect root's `elapsed` after the typewriters have advanced (`clock_parent`, `clock_start`; `elapsed = typewriter.elapsed - revealed_at[start]`, 0 until revealed); `_restart` resets them. `add_pause` drops a wait while `nested_depth > 0`; waits at grapheme 0 are valid.
+
+Scrollbar bars shorter than the arrow table (vertical under 8, horizontal under 14) take explicit row sizes from `scrollbar_tiny_arrow()` in `html_view_scroll.cpp`, read from the `sb_tiny_bars*` fixtures: `ScrollbarArrow::sizes`/`size_count` (in bar order; `tip` is 0), start and end differ at 12 and 13 px horizontal, and `shift` handles a thin 4 or 5 px bar's rounding. A pressed tiny arrow keeps all its rows. The overlay thumb with `scrollbar-color` uses `palette(st).hover` when hot or active.
+
+The CLIP_ONLY mask shader (`mask_shader_code`) un-premultiplies the group's picture and multiplies its alpha by the shape's coverage, so a transparent child stays transparent (fixture `clip_transparent_box`; this was the cause of the UI kit's black inventory tabs).
+
+`GDScriptFormatter::convert` (`.gd` to `.gdb`): a block end followed by a `#` comment on its line puts `\n}` after the comment instead of ` }` before it, unless `keep_lines`.
+
+## LottieTexture, dotLottie themes and manifest, legacy closed paths (tasks 362, 258, 367)
+
+`LottieTexture` (view/lottie_texture.*) is a Texture2D over `LottiePlayer` for use outside HtmlView: it keeps one RID through size and file changes (`LottiePlayer::set_keep_texture`), follows SceneTree `process_frame` while playing (`advance()` for manual clocks), and emits `looped` and `finished`. `DotLottie::read` fills `Info` (manifest autoplay, loop, speed, direction, bounce, initial theme, themes as slot JSON, state machine count); `DotLottie::theme_to_slots` converts theme rules (Color, Scalar, Vector; values or keyframes; filtered by animation id); `LottieRenderer::set_slots` (modules/svg) applies them through ThorVG's `gen`/`apply`. `MediaHost` uses them for `<lottie>` (`theme` attribute, `"none"` for no theme; manifest autoplay, loop and speed are defaults when the element has no attribute). State machines are not played (they would need the `s/` JSON, a runtime over the player, input and pointer hit-testing on layers). `LottieJson::normalise_legacy_colours` also closes paths for files below 4.4.18 (shape `closed`, mask `cl`), like lottie-web's `checkShapes`.
+
+Test isolation: the GDScript test runner's `init_language()` points `res://` at `modules/gdscript/tests/scripts`; `finish_language()` now restores the previous resource path (`TestProjectSettingsInternalsAccessor`), since `ProjectSettings::setup()` keeps a `res://` it already has and every later test reading `res://modules/...` loaded nothing.
+
+## Theme sheet web check: a moving runtime variable in a real export (task 365)
+
+`modules/html_ui/tests/theme_stylesheet/export.sh` exports `examples/theme_stylesheet` with the worktree's editor and the nothreads WebGPU template and runs it in real-GPU Chrome on Xvfb (`export_check.mjs`). With `RUNVAR=1` it appends `runvar_addendum.gd` to the project's `main.gd`: after 30 frames of settling the page holds still for 60 frames, then moves `--surface-hi` with `Theme.set_stylesheet_variable_override()` every frame for 120 frames (task 326's incremental re-resolve) and prints `RUNVAR still_ms=... moving_ms=...`; the check expects the plain button's pixel to end on the last value (#cc3399). Run on 2026-12-13 at hu-pkgF: all checks pass, 28.4 ms a frame still and 41.0 ms with the variable moving (Xvfb, other builds running). Threads and dlink templates were not built (only the nothreads release is allowed in a worker), the `:not()` guards for incomplete types in the theme export (a redesign of the tier rules) and the shutdown timer error (never reproduced) are not done.
+
+## dotLottie state machines, play modes, more theme rules (task 375)
+
+`view/dotlottie_state_machine.*` ports dotlottie-rs 0.1.x's state machine (states, instant and tweened transitions, Numeric/String/Boolean/Event inputs with guards, the 17 actions, pointer and completion interactions, the same load-time refusals, an InfiniteLoop stop after 20 cycles) over `LottiePlayer`. It is not tied to `HtmlView`: a host calls `tick()` in place of `LottiePlayer::advance()`, calls `post_pointer()` with texture pixels and drains `take_events()`. `MediaHost` is the host for `<lottie>` (the `state-machine` attribute, `HtmlElement.state_machine_*`, the `lottie_pointer()` hook in `_fire_mouse`, the `statemachine*` events carrying `HtmlEvent.message/input_name/old_value/new_value`); `LottieTexture` is the host for the texture. Pointer hit tests are ThorVG's oriented layer boxes (`LottieRenderer::get_layer_obb`, in the texture's pixels); tweens use `LottieAnimation::tween` through `LottiePlayer::start_tween`. `LottiePlayer` has forward/reverse/bounce/reverse-bounce and `loop_count`; `autoplay="false"`/`loop="false"` override a manifest. `MediaProvider::get_lottie_texture` takes the draw rect so a view position maps to picture pixels. Theme rules take Gradient, Text and Image (data URI) slots, and dotLottie keyframes are converted to Lottie's `{t, s, i, o, ti, to, h}`. Held to dotlottie-web by `tests/lottie/state_machine_*` (7 scenarios replayed in Chrome and here).
+
+## Lottie leftovers: fonts, merge paths, state machine extras, pointer through transforms (task 377)
+
+**Named-font and file-font text layers.** `thirdparty/thorvg/src/loaders/sfnt` (TrueType only) is now built with the `lottie` option, so ThorVG's `Text` can draw a layer that has no glyph outlines. Fonts come from three places: a data URI in the font list's `fPath` (ThorVG loads it itself); a font file a dotLottie holds under `f/` (`DotLottie::Info::fonts`, by archive path and by file name, handed to `LottiePlayer::load(..., p_fonts)` and on to `LottieRenderer::load(..., p_fonts)`, which answers ThorVG's asset resolver with it; `src` is the `fPath` string or `name:<fName>`); else the fallback, DM Sans cut to ASCII (`modules/svg/lottie_fallback_font.h`, the same bytes dotlottie-rs ships, loaded as ThorVG's "default"). A font a renderer loads is keyed `lottie<ptr>:<src>`, so two animations with the same file name do not share. ThorVG patch 0004: a font `fPath` is never opened from disk (like 0002 for images); define `THORVG_LOTTIE_EXTERNAL_ASSETS` to undo both.
+
+**Merge paths.** ThorVG patch 0005 parses `mm` (`LottieMergePath`), and `LottieBuilder` collects the shapes made after the item in a context (`mergeMode`, `mergeShapes`) and hands each shape's sub paths (one per path of the group, the one nearest the merge path first) to `tvg::LottieAnimation::mergePaths()`'s function when the context ends. `modules/svg/lottie_renderer.cpp` installs `lottie_merge_paths()` (Clipper2, curves flattened, paths made to run one way): mode 2 union, 3 the others' union minus the nearest path, 4 the nearest meets that union, 5 exclusive or (lottie-android's rule); mode 1 and a group with one path are left alone. No browser player draws `mm` (lottie-web has none, ThorVG says "not supported yet"), so the test checks the shapes by definition.
+
+**State machine.** `PlaybackState.backgroundColor` (0xRRGGBBAA) sets `LottiePlayer::set_background()` on entry (a state without one clears it); `LottieRenderer` draws it as a rectangle under the picture. `SetTheme` goes through `DotLottieStateMachine::set_theme_setter()`; hosts lay the theme over the values the last one left (`DotLottie::merge_slots()`, as dotlottie's `setTheme()`; only "none" or "" resets) and the choice stands until the `theme` attribute (or the manifest's initial theme) changes (`MediaHost::Lottie::machine_theme`), `LottieTexture::theme` follows it. `OpenUrl`: an allowed URL (policy and press as before) is opened by `DotLottieStateMachine::open_url_message()` through `OS::shell_open` and not reported (dotlottie-web calls `window.open`); only http, https and mailto are opened, others stay a `statemachineinternal` event / `internal_message` signal; `set_url_opener()` replaces the OS in tests. `BezierPath` theme rules (`{vertices, inTangents, outTangents, closed}`, value or keyframes) become Lottie path slots. SetRandom's numbers differ from dotlottie-rs for a seed (PCG against oorandom): recorded only.
+
+**Pointer through transforms.** `HtmlView::_visual_quad_of()` is `_visual_rect_of()`'s four corners with every transform and scroll applied; `_view_point_to_box()` inverts the square-to-quad homography, so `MediaHost::_view_to_picture()` maps a pointer on a rotated, scaled, skewed or perspective-transformed `<lottie>` to picture pixels.
+
+Held to dotlottie-web in Chrome by `tests/lottie/state_machine_extras_*` (`SET=state_machine_extras node state_machine_reference.mjs`: events, states, pixels at probe points, recorded `window.open`) and `tests/lottie/dotlottie_reference.mjs` (text pictures, `references/dl_*.png`).
+
+## The visual page designer (task 294)
+
+The UI main screen can design by hand, as in Figma, on the live preview. The **Design** switch in the toolbar (`HtmlUIDesigner`,
+`editor/html_ui_designer.*`) puts `HtmlUIDesignOverlay` over the preview (mouse filter PASS while on, IGNORE off, so the page behaves as before
+with the switch off; wheel events pass on to the scroll container) and shows the **Design** tab (`HtmlUIDesignPane`). Three files, in this order of dependence:
+
+- `editor/designer_patch.*` (pure): `DesignerPatch::plan(page, edits, text)` turns `DesignerEdit`s (an element's ordinal in the page's
+  `get_elements()` order, its tag, id and classes, `HtmlView.get_matched_declarations()`, and the properties it gets, a value `""` removing the
+  declaration) into a `DesignerPlan`: the files that change (`DesignerWrite` old and new text, the page first), the `DesignerPlacement`s (where each
+  property went: `WHERE_RULE`, `WHERE_NEW_RULE`, `WHERE_INLINE`, with a label such as `#hero in style.css`) and `describe()` ("Writes to ..."). It is built
+  on `StyleModel::build_sections()`, `make_request()` and `StylePatch::compute()`, so it writes exactly what the Styles pane would. Where a property
+  goes, per element and property: (1) the strongest editable rule (style attribute included) that declares it, not overridden or disabled, changes in
+  place (`!important` kept); a rule that declares only a shorthand of it (`padding` for `padding-left`, `gap` for `column-gap`, `inset`, `place-*`,
+  `flex-flow`, `flex`, `overflow`, `border-width`) gets the longhand added after it; (2) else a rule by `StylePatch::selector_for_element()` (id, else
+  classes) in the page's sheet: the strongest rule's sheet when it is a linked file, else the first linked file beside the page, else the last linked
+  one, else the page's `<style>`; a rule of that selector already in the sheet gets the declaration, else it is made; an element with no id and no class
+  skips to (3); (3) the element's style attribute. Elements of one plan that would write different values of a property into one shared rule get it in their
+  style attributes instead. Each element is found again by ordinal in the text the plan has so far, so several inline edits in one plan are safe. Also
+  `preview_placement()` (where a property would go, for the UI), `shorthands_of()`, and the structure patches `insert()`, `move()`, `copy()`, `remove()`
+  (several nodes as one patch, descendants of selected nodes left out, a move into itself refused), `inserted_offsets()` (where the start tags a patch makes
+  begin in the result, so a move or paste can reselect what it made) and `can_contain(tag)`.
+- `editor/designer_geometry.*` (pure): `drag()` (VisualEdit::drag plus Shift keeps the ratio on a corner, Alt grows from the centre for an element placed by offsets),
+  `snap_lines()`, `snap_move()`, `guides_for()` (a guide runs over the moved box and every box on the line), `band_drag()` (padding grows toward the inside,
+  margin toward the outside; Alt mirrors the opposite side, Shift writes all four as the shorthand and removes the longhands; snaps to 0 and the opposite side),
+  `gap_drag()`, `gap_bars()` (the spaces between children where the boxes are as far apart as the gap says), `marquee()` (entirely inside, outermost only, never
+  html or body), `drop_target()` (the deepest container under the point, between its in-flow children by flex direction, grid or inline reading order, with the indicator
+  rectangle), `align()`, `distribute()`, `container_alignment()` and `container_cell()`.
+- `editor/html_ui_designer.*`: the state machine. Gestures (`G_PENDING` then `G_MARQUEE`, `G_RESIZE`, `G_BAND`, `G_GAP`, `G_MOVE`, `G_REORDER`), zones (resize handles, grips,
+  gap bars), the live preview (inline styles set on the live elements, cleared before the commit), drawing, keys (Delete, arrows nudge positioned elements by 1 or 10 px,
+  Ctrl+D, Esc) and the Design tab's commands. A press on an element selects it (Shift toggles); a drag moves it: elements all `position: absolute` or `fixed` move by
+  offsets with snapping, anything else is dragged to another place in the page (Alt copies). Palette items and DOM-tree nodes dropped on the canvas use the same drop target.
+
+`HtmlUIEditor` changes: `selection` (every selected node, `selected_node` is the primary one the panels show; remapped by ordinal after every text change),
+`pending_select_offsets`, `_set_selection()`, `set_files_text(Dictionary)` (bound, one undo step across files, the page rescanned once; `set_file_text` calls it),
+`_commit_files_text()`, the DOM tree and the element palette (`ItemList`) accept and offer `{type: "html_ui_insert", html, label}`, `get_designer_state()` (bound; the windowed test).
+Each gesture is one `EditorUndoRedoManager` action; the status line and the tab name where it wrote. Tests: `[Designer]` unit tests in `tests/test_html_ui_designer.h`; the windowed
+`tests/html_ui_designer/run.sh` drives real drags (select, marquee, resize, Shift and Alt, move, snap guide, padding and margin grips, gap bar, align, container grid, reorder, copy,
+palette insert) and checks the bytes on disk after each and after undo.
+
+## Designer leftovers: group resize, arrow keys in the flow, Alt-copy of offset elements (task 384)
+
+Three gestures of the visual page designer (`editor/html_ui_designer.*`) that task 294 left out. Each is one text patch and one undo step.
+
+**Group resize.** A selection of two or more elements (none of them `html` or `body`, none inside another) shows eight size handles on its bounds
+(`HtmlUIDesigner::has_group`, `group_target`; `_zone_at()` gives them `Z_RESIZE` like a single element's). `DesignerGeometry::group_resize(items, handle,
+delta, snap, threshold, keep_ratio, from_centre)` (pure, `editor/designer_geometry.*`) drags the bounds as one pseudo target (`group_target()`: the union
+of the border boxes, `position: absolute` when any element is placed by offsets, so all handles work, else `static`, so only E, S and SE do, as for one
+element in the flow), through `DesignerGeometry::drag()`, so Shift (keep the group's shape), Alt (from the centre) and snapping behave as for one box. Then every element
+is scaled about the bounds' origin by the same factors (`sx = new.w / old.w`, `sy` likewise): new origin `B'.pos + (pos - B.pos) * s`, new size
+`size * s`, whole pixels, at least 1. An element placed by offsets (absolute, fixed, relative) gets its offsets (`VisualEdit::drag(VH_MOVE)`) and then its size
+(`VH_SE`), merged as `drag()`'s Alt path does; an element in the flow gets only its size. Elements that do not change get nothing. The result
+(`DesignerGroupResult`: the new bounds, guides, the properties per node) goes through `DesignerPatch::plan()` like any gesture, so elements that share a rule
+and get one value write it there, else each its own style attribute. The chip reads `N elements  W x H`.
+
+**Arrow keys.** On a selection placed by offsets they nudge as before (1 px, Shift 10 px). On elements in the flow (Figma's auto layout: the key reorders) they move
+one place along the way the container lays its children out (`HtmlUIDesigner::_reorder_by_key()`): left and right in a flex row, a grid or among inline boxes,
+up and down in a flex column or among blocks; the other keys do nothing but say which to use. `row-reverse` and `column-reverse` swap what is earlier in the page.
+The element goes before the previous in-flow neighbour or after the next (neighbours that are `position: absolute` or fixed, or not shown, are skipped);
+Shift sends it to the first or last place. A selection moves as a block past the neighbour. At either end the status says "Already first/last". It is one
+`DesignerPatch::move()` patch of the page; the moved elements stay selected, and the source's caret follows (`_show_selection_in_source()`), because the caret
+re-selects whatever is at its place when it settles. A selection that mixes offset and flow elements is refused with a status line.
+
+**Alt-drag of offset elements.** Alt held while dragging absolute or fixed elements (`G_MOVE`) leaves the originals where they are (they are not previewed moving;
+`copy_move`, `ghost_rects` draw the copies) and, at release, `DesignerPatch::copy_with_style(html, tree, nodes, properties, offsets, error)` copies each (verbatim
+markup, as `DesignerPatch::copy()`) right after the last of them and writes the new `left`/`top` (or `right`/`bottom`) of each copy into **its own style attribute**,
+never a rule the original uses. The nodes must share a parent (the offsets are relative to one containing block). It returns the page text and where the copies'
+start tags are, so the copies are selected afterwards; `_commit_move_copy()` commits it as one undo step ("Copy element"). The ids of a copy are the original's
+(as `Duplicate` and the Alt-drag in the flow already do); the user renames them.
+
+Plugin changes: none beyond what 294 added. Tests: `tests/test_html_ui_designer.h` (`group resize scales every box about the group's bounds`, `a copy lands after
+the original with its own offsets`), `tests/html_ui_designer/run.sh` (`_group_resize`, `_arrow_keys`, `_alt_copy`: bytes on disk and one undo each).
+
+## Crossing planes, blend on planes, static plane viewports, snapping (tasks 236, 272)
+
+`transform_collect_planes(tree, root, planes, p_for_paint)` returns planes back to front. It uses a BSP over the planes as convex polygons in the projected space (x/w, y/w, z/w). A plane another crosses becomes several `TransformPlane` entries with the same box, each with `PlaneCut` half-planes in the box's own coordinates (`is_piece()`, `contains()`). Planes that are turned away, edge on, behind the eye, or (with `p_for_paint`) draw nothing (`transform_plane_may_paint`) take no part and come first. At most 64 planes (then depth sort); budget 3 splits per plane plus 8. Each piece is a projected `ViewportSpec` with `piece` (a polygon of the plane's coordinates, vertex z = 1 for the plane's own edge and 0 for a cut); its rect is the piece's bounding box grown by 1 px, clipped to the plane's ink rect, and `html_ui_project_quad` grows only the plane's own edges. A projected `ViewportSpec` carries `blend`: the painter makes a second projection shader (`html_ui_projection_shader_code(true)`, blend functions from `html_ui_blend_functions_code()`, `screen_texture`) and copies to the back buffer. `ViewportSpec::is_static` is set by the builder (`dynamic_marks`: a canvas, video, Lottie, or a TIME or pointer shader inside makes a plane dynamic); `CanvasPainter::Node::kids` and `vp_static` mark a static plane's viewport UPDATE_ONCE when it is new, resized, or its content hash changes. Hit testing skips a piece the point is outside. The projection shader takes one bilinear tap up to a footprint of 4 and 3x3 above. `get_transformed_bounding_rect` delegates to `_visual_rect_of` (flattening at non-preserve-3d parents, scroll, mirroring past the eye); `HtmlUITester` `get_rect`, `click` and `hover` use it; `get_node_rect` and `get_bounding_rect` stay untransformed.
+
+`snap_box_rect` (`paint/display_list.h`) snaps gradient clip shapes, box-shadow casters and replaced pictures to whole pixels as boxes and borders already were; a shadow with no blur has a one-pixel edge with the box's coverage.
+
+## Translucent text strokes, shader pictures, shared plane pieces, outline order (tasks 363, 366, 359)
+
+A translucent `-webkit-text-stroke` is two PAINT_TEXT ops: the stroke-only op (`PaintOp::text_part == 1`, colour made opaque) sits inside a `group_opacity` layer at the stroke's alpha, and the other (`text_part == 2`) carries the fill, shadows, emphasis and decorations. The split is only made when `real_depth == 0` (inside another canvas group the stroke keeps round joins, since groups cannot nest). `HtmlShaderPicture` (`paint/shader_picture.{h,cpp}`) is a Texture2D over a viewport that draws a `MaterialSpec`, used for `shader()` as `mask-image` (the layer's tile), `border-image-source` (the border image area, sliced like an image) and `list-style-image` (drawn directly as a `PAINT_SHADER_IMAGE` marker). The builder asks for pictures with `shader_picture(layer, style, size, area)`, numbered in request order per build, which is how the next build finds them; `html_ui_shader_pictures_begin()` and `html_ui_shader_pictures_end(owner)` bracket a build and release the pictures it did not ask for, and the registry (strong references) is cleared at module exit by `html_ui_shader_pictures_clear()`. `DisplayListContext` has `parent_viewport` and `picture_slot`. `proj_stack` is a stack of `{outer, base, matrix}` levels; `pointer_for` unprojects through each level outermost first, so `html_pointer` follows nested 3D planes.
+
+`ViewportSpec::share_id` and `share_user`: a plane cut into several pieces paints the first piece as the owner, whose picture is the whole plane's rect; later pieces are `paint_shared_piece()` layers with no content that the painter links to the owner's viewport texture by `share_id` (`share_owners`, re-linked after each replay; not with a filter or inside a reflection). Outlines are collected per paint layer (`own_outlines`: a stacking context or a positioned box) and flushed after `walk_inline`, before the z-order lists, inside the box's clip; a box's own outline is emitted after its clip pops, and outlines of scrolled descendants scroll with their content. `getBoundingClientRect()` through projections divides each corner by its own w whatever its sign: Chrome 159 does not clip (measured on five pages, now a regression test).
+
+Editor singletons that tests create and delete (`EditorFileSystem`, `EditorResourcePreview`) reset their `singleton` pointer in the destructor; a dangling one crashed `HtmlCodeCompletion::attach` after the `[Editor]` GLTF tests.
+
+## Paint leftovers: translucent stroke overlaps, packed masks with shader layers, shader border-image pieces (task 374)
+
+`PaintOp::glyph_from` and `glyph_to` (text_part 1) give the glyph range of a stroke group. The builder (`text_stroke_glyph_runs`) starts a new group for a glyph whose grown outline box meets a glyph already in the run, so a translucent `-webkit-text-stroke` blends twice where neighbouring glyphs overlap, as Chrome. Boxes only over-split, which draws identically. The pen includes the painter's rounded letter and word spacing. Mask packing (`pack_mask_images`) treats `HtmlShaderPicture` sources as unpackable, since their pixels exist only on the GPU: they take a sampler each (budget `MAX_TEXTURES` minus reserve), and the readable images share one atlas sampler; past that, later layers are dropped with one warning. A scaled border-image piece of a shader picture is sampled half a texel inside its source rect (clamped to a quarter of the piece). `tests/shader_css/run.sh --update <names>` updates only the named goldens (bare `--update` needs `--all`).
+
+## Incremental layout inside multicol (task 330)
+
+A multicol container no longer turns the layout cache off. `MulticolState::place()` writes every move it makes into
+`LayoutTree::mc_undo[container]` (`McUndo`: `SHIFT`, `FRAG`, `LINES`, `TEXT`, `INLINE`, `FIRST_LINE`; all relative, so a container moved
+whole after it was laid out still undoes exactly). `layout_multicol()` first takes the last journal back (`mc_undo_placement()`, only when
+`LayoutEngine::cache_enabled`), which leaves the content as the one tall flow at the column width that `Box::cache_cur` describes, then
+lays the runs out with the cache on, so only the boxes whose inputs changed are laid out, then places again. A container with inline
+content directly in it still lays out whole with the cache off (one paragraph). `FlowCtx::plan_child_rebuild()` no longer refuses an owner
+inside or being a multicol container. `LayoutTree::clear()` clears the journals. Edit of one paragraph among 300 in 3 columns: 14.5 ms to
+0.35 ms (one column: 0.18 ms). Tests: `[HtmlUI][Multicol] incremental layout inside columns` (scripted and random edits against a layout from
+scratch, `HTML_UI_INC_SOAK=<n>` for longer runs). Not done: nested multicol continuing over outer columns, `column-span: all` on a non-child,
+`grid-lanes-direction: row`, `column-rule-break` painting, `flow-tolerance: infinite` and percentages, the short table row split threshold,
+forced breaks inside a band.
+
+## Layout performance prerequisites (task 303)
+
+- **A child added to or taken from an owner.** `Dom::append_child/insert_before/remove_child` mark the parent `DIRTY_CHILD_LIST` (bit 7,
+  cleared wherever `DIRTY_LAYOUT_SELF` is) instead of `DIRTY_LAYOUT_SELF`. `layout_incremental()` takes such a node as the owner of what came
+  and went (`OwnerPlan::structural`): the box of a new child is built (`CHILD_REBUILD_INSERT`), the boxes of children whose element is gone
+  (`FlowCtx::find_gone_children()`, `plan_children_gone()`, `OwnerPlan::gone`) are doomed, and the siblings keep their boxes and cache. A plan
+  that cannot be taken child by child (table parts, inline content, positioned, floated or list item boxes, boxes the DOM cannot account for)
+  demotes the node: it is owned by its parent as before. 2,000 row `<ul>`: append 237 ms to 34 ms, remove 296 ms to 37 ms (the style pass, 10 ms,
+  restyles every child when the sheet has a structural selector).
+- **A resize.** `StyleEngine::set_environment()` returns whether the styles may differ. A change of only the viewport's size (and what `env()`
+  reads from the view's place) restyles nothing until something styled has read them: `css_note_viewport_read()` counts vw/vh/vmin/vmax/cq-fallback
+  units, media features on width, height, aspect-ratio and orientation, `env()` and `<img sizes>`; the engine sets `Impl::viewport_dependent`
+  (sticky) when the count moves during `update()` or `rebuild_index()`. `HtmlView` lays out in full on a resize only when a layout chose an image
+  with the size (`images_read_viewport`, `_layout_main()`). Game UI: style 10.5 ms to 0; list of 2,000 rows 278 ms to 137 ms.
+- Not done: the layout of a resize is still full (9.5 ms game UI, 120 ms list); `compute_overflow`'s whole-tree `hit_ink` pass and the
+  collapsed-table scan at the start of `layout_incremental()` are still O(boxes); border-collapse tables lay out in full; wasm cold layout.
+  Perf rows: `[HtmlUI][Perf][LayoutPrereq]` with `HTML_UI_PERF=1`.
+
+## HTML Reformat Code as Rider's HTML formatter does it (task 373)
+
+`language/lang_format_html.cpp` lays HTML out the way the IntelliJ platform's HTML formatter (the one JetBrains Rider and WebStorm
+share) does, byte for byte on the recorded fixtures (`webgpu_tests/html_rider_format`, which holds it to Rider's own output).
+Rider's layout is not a set of rules about elements; it is a small formatting engine run over a tree of blocks, and the file is a
+port of both halves, in the parts HTML uses.
+
+- **Leaves.** Every piece of text is a leaf: a tag's `<`, its name, an attribute's name, `=` and value, `>` or `/>`, a word, an
+  entity, a comment, an end tag's `</`, name and `>`, the body of a `<script>` or `<style>`. A leaf has the white space before it
+  (what the source holds, and a `HfSpacing`), at most one wrap and, for an attribute name, an alignment.
+- **Spacing** (`_content_spacing()` for neighbours inside an element, `_block_spacing()` between the start tag, the content and the
+  end tag) is the platform's `SyntheticBlock.getSpacing()` and `XmlTagBlock.getSpacing()`, rule for rule: minimum and maximum spaces,
+  minimum line feeds, whether the line breaks that are there are kept, how many blank lines are kept, whether the white space is
+  read only (what a `span`, `pre` or `textarea` holds), "safe" (none is added where there was none, and it never vanishes), or
+  dependent (a line break only when what the element holds already has one: an end tag after text in a block).
+- **Policy** (`HtmlPolicy`): a tag is breaking (wrap type ALWAYS: a line break before it) unless it is on the inline list or on the
+  "don't break if inline content" list and holds only inline tags; text and inline tags share a line; `html`, `body`, `thead`,
+  `tbody` and `tfoot` do not indent their children; `body div p form h1 h2 h3` break after a tag, `br` does not.
+- **The engine** (`_arrange()`, `_process_token()`) is `FormatProcessor`: for each leaf `WhiteSpace.arrangeLineFeeds()` and
+  `arrangeSpaces()` are applied literally, then `WrapProcessor.processWrap()`: an ALWAYS wrap puts a line break there unless the
+  white space is read only; a NORMAL wrap is a candidate, and when a later leaf runs past the right margin the walk goes back to the
+  last candidate. An end tag's `</` is a candidate whose own overflow does not break (observed against Rider; the platform's source
+  says otherwise for elements with no elements in them).
+- **Indentation.** A leaf that starts a line is its own indent (one level for the content of an element that indents, 0 for an end
+  tag, the continuation indent for an attribute) from `_tag_line_indent()`: the nearest element that starts a line, plus one more
+  indent for a tag in the middle of a line after something in its parent that went to a new line (`indentAlreadyUsedBefore()`).
+  Attributes that wrap line up with the first (`Alignment`), unless it is on a line of its own.
+- **Not the platform's.** `<script>` text is one block moved under its tag (JavaScript and JSON are not formatted: a listed
+  difference); `<style>` goes through `CssFormatter` with `inline_start` and `verbatim_comments`; `{{ }}` is one word.
+- **Render guard** (`html_render_safe`, on by default): a leaf whose white space would show on the page (`HfLeaf::guard`, from
+  `_sensitive()`: inline things, text next to an element in a page where something may leave the flow, a page with `display:
+  inline*`, `white-space: pre*`) is made safe, so none is added and none is removed. `html_render_safe = false` is Rider exactly.
+- **Options** (`LangFormatOptions`, `.editorconfig` and `--setting`): the tag lists of Rider's HTML page
+  (`html_inline_elements`, `html_dont_break_if_inline_content`, `html_keep_whitespaces_inside`, `html_insert_new_line_before`,
+  `html_remove_new_line_before`, `html_do_not_indent_children_of`), `html_keep_line_breaks`, `html_keep_line_breaks_in_text`,
+  `html_align_attributes`, `html_blank_lines_max`, `continuation_indent_size`, `html_render_safe`.
+- **Files.** `lang_format.cpp` keeps the entry point, line ranges, `.editorconfig` and the result map; `lang_format_internal.h` holds
+  the writer and the CSS formatter both sides use. Ranges are still the whole file's layout cut to the lines asked for.
+- **Test.** `webgpu_tests/html_rider_format/run.sh` formats every `inputs/<group>/<file>` with the group's options
+  (`inputs/<group>.args`, recorded with `inputs/<group>.settings`) and requires Rider's recorded output (`record.sh`); the files of
+  `inputs/known/` must differ, each with its reason in `known.txt`; every output must format to itself. Unit tests are
+  `[HtmlUI][Format][Rider]`.

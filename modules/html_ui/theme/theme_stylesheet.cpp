@@ -36,6 +36,7 @@
 #include "../style/css_values.h"
 #include "../style/style_engine.h"
 #include "../view/css_style_sheet.h"
+#include "style_box_css.h"
 
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
@@ -823,7 +824,60 @@ struct Target {
 	String klass; // The class of a variation, "" for the type itself.
 	String theme_type; // What the items are stored under: the type, or the variation's name.
 	Vector<Probe> probes;
+	bool reused = false; // Not evaluated this time: the result of the last resolve stands (ResolveReuse).
 };
+
+// What one target (a theme type or a variation) made of the sheet: its items, its variation, and the warnings that were its own.
+struct TargetResult {
+	Vector<Theme::StylesheetItem> items;
+	bool has_variation = false;
+	Theme::StylesheetVariation variation;
+	Vector<String> warnings;
+};
+
+// A resolve of a sheet, kept for the next (task 326). A runtime variable that moves (ThemeDB::set_style_variable, once a frame for an
+// animated one) changes only the items of the types whose rules use it, so the others keep what they made, and only the types that
+// changed are evaluated again: the stand-ins of the others are not even made.
+struct SheetResolve {
+	uint64_t fingerprint = 0; // the sheet's text and everything but the variable overrides that shapes the result
+	HashMap<String, String> overrides; // the overrides that resolve was run with
+	HashMap<String, TargetResult> targets; // by the target's theme type
+	int evaluated = 0;
+	int reused = 0;
+};
+
+struct ResolveReuse {
+	const SheetResolve *previous = nullptr; // set when this resolve builds on the last one
+	HashSet<String> changed; // the custom properties whose override differs from it
+	SheetResolve previous_copy; // `previous` points here
+	SheetResolve captured; // what this resolve made
+};
+
+// A custom property the resolver reads by its name rather than through a var(): `--godot-*` extras of a box, and `--Type-item`, the
+// item of a type.
+static bool _custom_read_by_name(const String &p_name) {
+	if (p_name.begins_with("--godot-")) {
+		return true;
+	}
+	const String rest = p_name.substr(2);
+	const int dash = rest.find_char('-');
+	return dash > 0 && !ThemeStylesheet::canonical_type(rest.substr(0, dash)).is_empty();
+}
+
+static void _collect_var_refs(const CssTokenList &p_tokens, HashSet<String> &r_names) {
+	for (int i = 0; i + 1 < p_tokens.size(); i++) {
+		if (p_tokens[i].type != CSS_TOKEN_FUNCTION || String(p_tokens[i].value).to_lower() != "var") {
+			continue;
+		}
+		int j = i + 1;
+		while (j < p_tokens.size() && p_tokens[j].type == CSS_TOKEN_WHITESPACE) {
+			j++;
+		}
+		if (j < p_tokens.size() && p_tokens[j].type == CSS_TOKEN_IDENT) {
+			r_names.insert(String(p_tokens[j].value));
+		}
+	}
+}
 
 struct Match {
 	bool found = false;
@@ -1001,31 +1055,36 @@ public:
 		return found;
 	}
 
-	void collect_variants_of(int p_rule, bool p_conditional) {
-		const CssRule &rule = data.rules[p_rule];
+	// The variant names the rules under p_rule answer to; r_vars (when given) gets the custom properties those rules declare.
+	static void collect_variants_in(const CssStyleSheetData &p_data, int p_rule, bool p_conditional, HashSet<String> &r_names, HashSet<String> *r_vars) {
+		const CssRule &rule = p_data.rules[p_rule];
 		bool conditional = p_conditional;
 		if (rule.type == CSS_RULE_MEDIA) {
-			conditional = media_variants(rule.prelude, variant_names) || conditional;
+			conditional = media_variants(rule.prelude, r_names) || conditional;
 		} else if (rule.type == CSS_RULE_STYLE) {
-			conditional = selector_variants(rule.selectors, variant_names) || conditional;
-			if (conditional) {
+			conditional = selector_variants(rule.selectors, r_names) || conditional;
+			if (conditional && r_vars) {
 				for (const CssDeclaration &d : rule.declarations) {
 					if (String(d.name).begins_with("--")) {
-						conditional_vars.insert(String(d.name));
+						r_vars->insert(String(d.name));
 					}
 				}
 			}
 		}
 		for (int child : rule.child_rules) {
-			if (child >= 0 && child < data.rules.size() && child != p_rule) {
-				collect_variants_of(child, conditional);
+			if (child >= 0 && child < p_data.rules.size() && child != p_rule) {
+				collect_variants_in(p_data, child, conditional, r_names, r_vars);
 			}
 		}
 		for (int child : rule.nested_rules) {
-			if (child >= 0 && child < data.rules.size() && child != p_rule) {
-				collect_variants_of(child, conditional);
+			if (child >= 0 && child < p_data.rules.size() && child != p_rule) {
+				collect_variants_in(p_data, child, conditional, r_names, r_vars);
 			}
 		}
+	}
+
+	void collect_variants_of(int p_rule, bool p_conditional) {
+		collect_variants_in(data, p_rule, p_conditional, variant_names, &conditional_vars);
 	}
 
 	void collect_variants() {
@@ -1150,8 +1209,127 @@ public:
 		return node;
 	}
 
+	ResolveReuse *reuse = nullptr;
+	HashMap<String, int> item_index; // key of an item (kind, type, name) -> its place in out.items
+
+	// Which targets can come out different when the custom properties in p_changed do: those a rule that uses one of them (or a custom
+	// property made from one) can reach, by the type or the class its selector names. A rule that can reach any element (`:root`, `*`,
+	// html, body, a nested rule, a :is() or :not() in the subject) makes every target affected.
+	void affected_targets(const HashSet<String> &p_changed, HashSet<String> &r_types, HashSet<String> &r_classes, bool &r_all) const {
+		HashMap<String, HashSet<String>> property_refs; // a custom property -> the variables its declarations use
+		HashSet<int> nested;
+		for (int i = 0; i < data.rules.size(); i++) {
+			const CssRule &rule = data.rules[i];
+			if (rule.type != CSS_RULE_STYLE) {
+				continue;
+			}
+			for (const int n : rule.nested_rules) {
+				nested.insert(n);
+			}
+			for (const CssDeclaration &d : rule.declarations) {
+				if (String(d.name).begins_with("--")) {
+					_collect_var_refs(d.value, property_refs[String(d.name)]);
+				}
+			}
+		}
+		HashSet<String> affected;
+		for (const String &n : p_changed) {
+			affected.insert(n);
+		}
+		for (bool grew = true; grew;) {
+			grew = false;
+			for (const KeyValue<String, HashSet<String>> &E : property_refs) {
+				if (affected.has(E.key)) {
+					continue;
+				}
+				for (const String &n : E.value) {
+					if (affected.has(n)) {
+						affected.insert(E.key);
+						grew = true;
+						break;
+					}
+				}
+			}
+		}
+		for (int i = 0; i < data.rules.size(); i++) {
+			const CssRule &rule = data.rules[i];
+			if (rule.type != CSS_RULE_STYLE) {
+				continue;
+			}
+			// A declaration that uses an affected variable reaches what the rule's selectors reach. A custom property that only other
+			// rules read through var() is not a use by itself (its readers are: the closure above), except in a rule for a type, where
+			// it can be an item (`--h_separation`).
+			bool uses = false;
+			bool uses_plain = false;
+			for (const CssDeclaration &d : rule.declarations) {
+				HashSet<String> names;
+				_collect_var_refs(d.value, names);
+				bool hit = false;
+				for (const String &n : names) {
+					if (affected.has(n)) {
+						hit = true;
+						break;
+					}
+				}
+				if (!hit) {
+					continue;
+				}
+				uses = true;
+				if (!String(d.name).begins_with("--") || _custom_read_by_name(String(d.name))) {
+					uses_plain = true;
+				}
+			}
+			if (!uses) {
+				continue;
+			}
+			if (!rule.nested_rules.is_empty() || nested.has(i)) {
+				r_all = true;
+				return;
+			}
+			for (const Selector &sel : rule.selectors.selectors) {
+				if (sel.compounds.is_empty()) {
+					continue;
+				}
+				String type;
+				Vector<String> classes;
+				bool unbounded = false;
+				for (const SimpleSelector &s : sel.compounds[sel.compounds.size() - 1].simple) {
+					if (s.argument) {
+						unbounded = true;
+					}
+					if (s.type == SEL_TYPE) {
+						type = String(s.name).to_lower();
+					} else if (s.type == SEL_CLASS) {
+						classes.push_back(String(s.name));
+					}
+				}
+				if (unbounded || type == "html" || type == "body" || (type.is_empty() && classes.is_empty())) {
+					if (uses_plain) {
+						r_all = true;
+						return;
+					}
+					continue;
+				}
+				if (!type.is_empty()) {
+					// A type that is not a theme type (div, h1) is never a stand-in: the selector reaches nothing here.
+					const String canonical = ThemeStylesheet::canonical_type(type);
+					if (!canonical.is_empty()) {
+						r_types.insert(canonical);
+					}
+					continue;
+				}
+				for (const String &c : classes) {
+					r_classes.insert(c);
+				}
+			}
+		}
+	}
+
 	void build_probes() {
 		for (Target &t : targets) {
+			if (t.reused) {
+				continue;
+			}
 			const Vector<ThemeItemInfo> items = ThemeStylesheet::get_items(t.type);
 			HashSet<uint32_t> state_sets;
 			state_sets.insert(0);
@@ -1555,19 +1733,26 @@ public:
 			}
 		}
 
-		bool has_shadow = false;
-		Shadow shadow;
+		// One outer shadow is a StyleBoxFlat's own; an inner one, or a second, is what a StyleBoxCss is for.
+		const bool has_shadow = !p_style.box_shadow.is_empty();
+		bool css_box = false;
 		for (const Shadow &sh : p_style.box_shadow) {
-			if (sh.inset) {
-				warn(line, "an inset box-shadow has no StyleBoxFlat equivalent and is skipped");
-				continue;
-			}
-			if (has_shadow) {
-				warn(line, "more than one box-shadow: a StyleBoxFlat has one shadow, only the first is used");
-				break;
-			}
-			shadow = sh;
-			has_shadow = true;
+			css_box = css_box || sh.inset;
+		}
+		css_box = css_box || p_style.box_shadow.size() > 1;
+		Shadow shadow;
+		if (has_shadow) {
+			shadow = p_style.box_shadow[0];
+		}
+		Vector<StyleBoxCss::ShadowSpec> shadow_specs;
+		for (const Shadow &sh : p_style.box_shadow) {
+			StyleBoxCss::ShadowSpec spec;
+			spec.color = sh.color;
+			spec.offset = Vector2(sh.offset_x, sh.offset_y);
+			spec.blur = MAX(0.0f, sh.blur);
+			spec.spread = sh.spread;
+			spec.inset = sh.inset;
+			shadow_specs.push_back(spec);
 		}
 
 		int radius[4]; // top left, top right, bottom right, bottom left
@@ -1600,25 +1785,54 @@ public:
 				image_layers++;
 			}
 		}
-		if (image_layers > 1) {
-			warn(line, "more than one background image or gradient: a StyleBox shows one, only the top one is used");
-		}
-		if (image_layer) {
-			Ref<Texture2D> texture;
-			Color middle;
-			bool translucent = false;
-			if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-				texture = make_gradient_texture(image_layer->gradient, line, middle, translucent);
-			} else if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
-				texture = load_texture(image_layer->url);
-				if (texture.is_null()) {
-					warn(line, vformat("background image: '%s' is not a texture that loads: skipped", image_layer->url));
+		// A box with a border, rounded corners or a shadow cannot be a StyleBoxTexture: its gradients and images are drawn by a
+		// StyleBoxCss over the colour, every layer of them, bottom first.
+		Vector<Ref<Texture2D>> layer_textures;
+		const bool shaped = any_border || any_radius || has_shadow;
+		if (image_layers > 0 && (css_box || shaped)) {
+			for (const BackgroundLayer &layer : p_style.background_layers) {
+				Ref<Texture2D> texture;
+				Color middle;
+				bool translucent = false;
+				if (layer.image_kind == BackgroundLayer::IMAGE_NONE) {
+					continue;
+				} else if (layer.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+					texture = make_gradient_texture(layer.gradient, line, middle, translucent);
+				} else if (layer.image_kind == BackgroundLayer::IMAGE_URL) {
+					texture = load_texture(layer.url);
+					if (texture.is_null()) {
+						warn(line, vformat("background image: '%s' is not a texture that loads: skipped", layer.url));
+					} else if (!(layer.size_keyword == 0 && layer.size[0].kind == Length::FIXED && layer.size[1].kind == Length::FIXED && layer.size[0].px == 0.0f && layer.size[1].px == 0.0f && layer.size[0].percent == 100.0f && layer.size[1].percent == 100.0f)) {
+						warn(line, "a StyleBox cannot place, size or tile a background image (only background-size: 100% 100%): it is stretched over the whole padding box");
+					}
+				} else {
+					warn(line, "a shader() background has no StyleBox equivalent and is skipped");
 				}
-			} else {
-				warn(line, "a shader() background has no StyleBox equivalent and is skipped");
+				if (texture.is_valid()) {
+					layer_textures.push_back(texture);
+				}
 			}
-			if (texture.is_valid()) {
-				if (!any_border && !any_radius && !has_shadow) {
+			css_box = css_box || !layer_textures.is_empty();
+		} else {
+			if (image_layers > 1) {
+				warn(line, "more than one background image or gradient: a StyleBox shows one, only the top one is used");
+			}
+			if (image_layer) {
+				Ref<Texture2D> texture;
+				Color middle;
+				bool translucent = false;
+				if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+					texture = make_gradient_texture(image_layer->gradient, line, middle, translucent);
+				} else if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
+					texture = load_texture(image_layer->url);
+					if (texture.is_null()) {
+						warn(line, vformat("background image: '%s' is not a texture that loads: skipped", image_layer->url));
+					}
+				} else {
+					warn(line, "a shader() background has no StyleBox equivalent and is skipped");
+				}
+				if (texture.is_valid()) {
+					// A box with no border, corners or shadow: the texture is the box.
 					const bool full = image_layer->size_keyword == 0 && image_layer->size[0].kind == Length::FIXED && image_layer->size[1].kind == Length::FIXED && image_layer->size[0].px == 0.0f && image_layer->size[1].px == 0.0f && image_layer->size[0].percent == 100.0f && image_layer->size[1].percent == 100.0f;
 					if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
 						if (!full) {
@@ -1632,18 +1846,10 @@ public:
 					}
 					return make_texture_box(texture, content);
 				}
-				if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-					warn(line, "a gradient on a box with a border, rounded corners or a shadow cannot be drawn by a StyleBoxFlat: the box is drawn in the gradient's middle colour (a gradient on a box with none of those is a StyleBoxTexture)");
-					if (background.a <= 0.0f) {
-						background = middle;
-					}
-				} else {
-					warn(line, "a background image on a box with a border, rounded corners or a shadow cannot be drawn by a StyleBoxFlat and is skipped (use border-image for a nine-patch, or -godot-stylebox: url(...) for a StyleBox resource)");
-				}
 			}
 		}
 
-		if (background.a <= 0.0f && !any_border && !has_shadow) {
+		if (background.a <= 0.0f && !any_border && !has_shadow && !css_box) {
 			Ref<StyleBoxEmpty> empty;
 			empty.instantiate();
 			empty->set_content_margin(SIDE_TOP, content[0]);
@@ -1669,12 +1875,20 @@ public:
 		flat->set_content_margin(SIDE_RIGHT, content[1]);
 		flat->set_content_margin(SIDE_BOTTOM, content[2]);
 		flat->set_content_margin(SIDE_LEFT, content[3]);
-		if (has_shadow) {
+		if (has_shadow && !css_box) {
 			flat->set_shadow_color(shadow.color);
 			flat->set_shadow_size((int)Math::round(MAX(0.0f, shadow.blur + MAX(0.0f, shadow.spread))));
 			flat->set_shadow_offset(Vector2(shadow.offset_x, shadow.offset_y));
 		}
 		apply_flat_extras(flat, p_style);
+		if (css_box) {
+			Ref<StyleBoxCss> box;
+			box.instantiate();
+			box->set_base(flat);
+			box->set_shadows(shadow_specs);
+			box->set_layers(layer_textures);
+			return box;
+		}
 		return flat;
 	}
 
@@ -1754,12 +1968,13 @@ public:
 
 	void add_item(Theme::DataType p_kind, const String &p_type, const String &p_name, const Variant &p_value, const Theme::ItemLink &p_link) {
 		// The cascade has already decided: a later write for the same item is the same answer or a more specific one.
-		for (Theme::StylesheetItem &item : out.items) {
-			if (item.data_type == p_kind && item.theme_type == StringName(p_type) && item.name == StringName(p_name)) {
-				item.value = p_value;
-				item.link = p_link;
-				return;
-			}
+		// A later writer of the same item replaces the earlier one (the cascade's order of strength).
+		const String key = itos((int)p_kind) + "|" + p_type + "|" + p_name;
+		if (const int *at = item_index.getptr(key)) {
+			Theme::StylesheetItem &item = out.items.write[*at];
+			item.value = p_value;
+			item.link = p_link;
+			return;
 		}
 		Theme::StylesheetItem item;
 		item.data_type = p_kind;
@@ -1767,6 +1982,7 @@ public:
 		item.name = p_name;
 		item.value = p_value;
 		item.link = p_link;
+		item_index[key] = out.items.size();
 		out.items.push_back(item);
 	}
 
@@ -2233,6 +2449,18 @@ public:
 
 		collect_targets();
 		collect_variants();
+		// A runtime variable moved and the sheet is the one the last resolve was made of: only the targets it can reach are made again.
+		if (reuse && reuse->previous && !reuse->changed.is_empty()) {
+			HashSet<String> types;
+			HashSet<String> classes;
+			bool all = false;
+			affected_targets(reuse->changed, types, classes, all);
+			if (!all) {
+				for (Target &t : targets) {
+					t.reused = reuse->previous->targets.has(t.theme_type) && !types.has(t.type) && !(!t.klass.is_empty() && classes.has(t.klass));
+				}
+			}
+		}
 
 		// The stand-in document.
 		html_parse_document("<!DOCTYPE html><html><head></head><body></body></html>", dom);
@@ -2255,12 +2483,59 @@ public:
 			env.prefers_contrast = out.contrast;
 		}
 		env.text_scale = CLAMP(out.root_font_scale, 0.25f, 4.0f);
+		env.allow_hdr_colors = true;
 		engine.set_environment(env);
 		engine.update(dom, style, true);
-
 		apply_variables(index, scan, index_path);
+		HashMap<String, Vector<String>> own_warnings;
 		for (const Target &t : targets) {
+			if (t.reused) {
+				const TargetResult &kept = reuse->previous->targets[t.theme_type];
+				for (const Theme::StylesheetItem &item : kept.items) {
+					add_item(item.data_type, String(item.theme_type), String(item.name), item.value, item.link);
+				}
+				if (kept.has_variation) {
+					out.variations.push_back(kept.variation);
+				}
+				for (const String &w : kept.warnings) {
+					if (!warned.has(w)) {
+						warned.insert(w);
+						out.warnings.push_back(w);
+					}
+				}
+				own_warnings[t.theme_type] = kept.warnings;
+				continue;
+			}
+			const int before = out.warnings.size();
 			evaluate_target(t);
+			Vector<String> mine;
+			for (int i = before; i < out.warnings.size(); i++) {
+				mine.push_back(out.warnings[i]);
+			}
+			own_warnings[t.theme_type] = mine;
+		}
+		if (reuse) {
+			// What every target made, for the next resolve.
+			HashMap<String, TargetResult> &kept = reuse->captured.targets;
+			for (const Target &t : targets) {
+				TargetResult &r = kept[t.theme_type];
+				r.warnings = own_warnings[t.theme_type];
+				reuse->captured.evaluated += t.reused ? 0 : 1;
+				reuse->captured.reused += t.reused ? 1 : 0;
+			}
+			for (const Theme::StylesheetItem &item : out.items) {
+				TargetResult *r = kept.getptr(String(item.theme_type));
+				if (r) {
+					r->items.push_back(item);
+				}
+			}
+			for (const Theme::StylesheetVariation &v : out.variations) {
+				TargetResult *r = kept.getptr(String(v.name));
+				if (r) {
+					r->has_variation = true;
+					r->variation = v;
+				}
+			}
 		}
 
 		apply_root_font();
@@ -2335,7 +2610,79 @@ String resolve_import_path(const String &p_href, const String &p_base_path) {
 
 // The text of a sheet with the sheets it @imports in front of it, each one's own imports first (the order the cascade gives them),
 // and where every piece came from. Every piece ends with a line break, so a piece always starts a line.
-void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<String> &r_stack, String &r_text, Vector<Resolver::Segment> &r_segments, Vector<Ref<Resource>> &r_dependencies, Vector<String> &r_warnings, bool p_root) {
+// The conditions after the url of an @import (`layer(a) supports(display: grid) screen and (min-width: 600px)`) as the opening of the
+// blocks that hold the imported text, `@layer a {@supports (display: grid) {@media screen and (min-width: 600px) {`, and as many
+// closing braces. A Theme reads its sheets as one text, so an import that names a condition is made one by wrapping what it brings in
+// the rule that says the same thing; the one cascade then treats it as it treats a page's @import, and the media queries are asked
+// of the variant in force each time the sheet resolves. Nothing is wrapped for an import with no condition.
+void import_wrapper(const CssRule &p_import, const String &p_source, String &r_open, int &r_closes) {
+	const CssTokenList &t = p_import.prelude;
+	const int n = t.size();
+	auto skip_args = [&](int p_open) {
+		int depth = 0;
+		for (int k = p_open; k < n; k++) {
+			if (t[k].type == CSS_TOKEN_FUNCTION || t[k].type == CSS_TOKEN_OPEN_PAREN) {
+				depth++;
+			} else if (t[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+				return k + 1;
+			}
+		}
+		return n;
+	};
+	auto skip_space = [&](int k) {
+		while (k < n && t[k].type == CSS_TOKEN_WHITESPACE) {
+			k++;
+		}
+		return k;
+	};
+	// The source text of tokens [p_begin, p_end), trimmed of white space.
+	auto text_of_tokens = [&](int p_begin, int p_end) {
+		p_begin = skip_space(p_begin);
+		while (p_end > p_begin && t[p_end - 1].type == CSS_TOKEN_WHITESPACE) {
+			p_end--;
+		}
+		if (p_begin >= p_end) {
+			return String();
+		}
+		const int from = t[p_begin].span.begin;
+		const int to = t[p_end - 1].span.end;
+		if (from < 0 || to > p_source.length() || to <= from) {
+			return String();
+		}
+		return p_source.substr(from, to - from);
+	};
+	int k = skip_space(n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1);
+	if (p_import.import_has_layer) {
+		r_open += p_import.import_layer.is_empty() ? String("@layer {") : "@layer " + p_import.import_layer + " {";
+		r_closes++;
+		if (k < n && t[k].type == CSS_TOKEN_IDENT && t[k].value.to_lower() == "layer") {
+			k = skip_space(k + 1);
+		} else if (k < n && t[k].type == CSS_TOKEN_FUNCTION && t[k].value.to_lower() == "layer") {
+			k = skip_space(skip_args(k));
+		}
+	}
+	if (k < n && t[k].type == CSS_TOKEN_FUNCTION && t[k].value.to_lower() == "supports") {
+		const int end = skip_args(k);
+		String condition = text_of_tokens(k + 1, MAX(k + 1, end - 1));
+		int first = skip_space(k + 1);
+		// A condition starts with `not`, a parenthesis or a function (selector()); anything else is one declaration: `supports(display: grid)`.
+		const bool is_condition = first < n && (t[first].type == CSS_TOKEN_OPEN_PAREN || t[first].type == CSS_TOKEN_FUNCTION || (t[first].type == CSS_TOKEN_IDENT && t[first].value.to_lower() == "not"));
+		if (!condition.is_empty()) {
+			r_open += "@supports " + (is_condition ? condition : "(" + condition + ")") + " {";
+			r_closes++;
+		}
+		k = skip_space(end);
+	}
+	const String media = text_of_tokens(k, n);
+	if (!media.is_empty()) {
+		r_open += "@media " + media + " {";
+		r_closes++;
+	}
+}
+
+// `p_open` and `p_closes` are the wrapper the sheet is being taken in with (its own @import's conditions, and those of every sheet
+// above it); they go round every piece of text the sheet brings, on the piece's own first and last lines, so no line moves.
+void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<String> &r_stack, String &r_text, Vector<Resolver::Segment> &r_segments, Vector<Ref<Resource>> &r_dependencies, Vector<String> &r_warnings, bool p_root, const String &p_open = String(), int p_closes = 0) {
 	const CssStyleSheetData &data = p_sheet->get_data();
 	for (const int top : data.top_level) {
 		const CssRule &rule = data.rules[top];
@@ -2358,7 +2705,10 @@ void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<Strin
 		}
 		r_dependencies.push_back(imported);
 		r_stack.push_back(path);
-		expand_imports(imported, p_depth + 1, r_stack, r_text, r_segments, r_dependencies, r_warnings, false);
+		String open = p_open;
+		int closes = p_closes;
+		import_wrapper(rule, data.source, open, closes);
+		expand_imports(imported, p_depth + 1, r_stack, r_text, r_segments, r_dependencies, r_warnings, false, open, closes);
 		r_stack.resize(r_stack.size() - 1);
 	}
 	Resolver::Segment seg;
@@ -2392,9 +2742,12 @@ void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<Strin
 			blank(dropped.span);
 		}
 	}
-	r_text += own;
+	r_text += p_open + own;
 	if (!own.ends_with("\n")) {
 		r_text += "\n";
+	}
+	if (p_closes > 0) {
+		r_text += String("}").repeat(p_closes) + "\n";
 	}
 	(void)p_root;
 }
@@ -2409,7 +2762,115 @@ void ThemeStylesheet::resolve_text(const String &p_css, const String &p_path, Th
 	resolve_data(data, p_path, r_result);
 }
 
+// What each sheet's last resolve said was wrong with it, for the editor's problem list. Keyed by the sheet's object, and read only for
+// sheets that are still there: a Theme that is freed leaves its warnings with the sheet until the sheet goes too.
+struct SheetWarnings {
+	Mutex mutex;
+	HashMap<ObjectID, Vector<String>> by_sheet;
+};
+
+static SheetWarnings &sheet_warnings() {
+	static SheetWarnings warnings;
+	return warnings;
+}
+
 void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result) {
+	_resolve(p_sheet, r_result);
+	if (p_sheet.is_valid()) {
+		SheetWarnings &warnings = sheet_warnings();
+		MutexLock lock(warnings.mutex);
+		if (r_result.warnings.is_empty()) {
+			warnings.by_sheet.erase(p_sheet->get_instance_id());
+		} else {
+			warnings.by_sheet[p_sheet->get_instance_id()] = r_result.warnings;
+		}
+	}
+}
+
+void ThemeStylesheet::collect_warnings(HashSet<String> &r_warnings) {
+	SheetWarnings &warnings = sheet_warnings();
+	MutexLock lock(warnings.mutex);
+	Vector<ObjectID> gone;
+	for (const KeyValue<ObjectID, Vector<String>> &E : warnings.by_sheet) {
+		if (!ObjectDB::get_instance(E.key)) {
+			gone.push_back(E.key);
+			continue;
+		}
+		for (const String &warning : E.value) {
+			r_warnings.insert(warning);
+		}
+	}
+	for (const ObjectID &id : gone) {
+		warnings.by_sheet.erase(id);
+	}
+}
+
+// The last resolve of a sheet, kept on the sheet itself so it goes when the sheet does (a Theme's items hold resources, which must not
+// outlive the engine in a static).
+class ResolveHolder : public RefCounted {
+public:
+	SheetResolve resolve;
+};
+
+static const SheetResolve *_kept_resolve(const Ref<CssStyleSheet> &p_sheet) {
+	const Ref<RefCounted> holder = p_sheet->get_theme_cache();
+	return holder.is_valid() ? &static_cast<const ResolveHolder *>(holder.ptr())->resolve : nullptr;
+}
+
+static uint64_t _resolve_fingerprint(const String &p_text, const String &p_path, const Theme::StylesheetResult &p_result) {
+	const String key = itos((int64_t)p_text.hash64()) + "|" + itos(p_text.length()) + "|" + p_path + "|" + p_result.variant + "|" + itos(p_result.color_scheme) + "|" + itos(p_result.contrast) + "|" + rtos(p_result.root_font_scale);
+	return key.hash64();
+}
+
+// Before a resolve: when the sheet is the one the last resolve was made of and only runtime variables differ, the resolve builds on it.
+static void _prepare_reuse(const Ref<CssStyleSheet> &p_sheet, const String &p_text, const Theme::StylesheetResult &p_result, ResolveReuse &r_reuse) {
+	r_reuse.captured.fingerprint = _resolve_fingerprint(p_text, p_sheet->get_path(), p_result);
+	r_reuse.captured.overrides = p_result.variable_overrides;
+	const SheetResolve *previous = _kept_resolve(p_sheet);
+	if (!previous || previous->fingerprint != r_reuse.captured.fingerprint) {
+		return;
+	}
+	for (const KeyValue<String, String> &E : p_result.variable_overrides) {
+		const String *before = previous->overrides.getptr(E.key);
+		if (!before || *before != E.value) {
+			r_reuse.changed.insert(E.key);
+		}
+	}
+	for (const KeyValue<String, String> &E : previous->overrides) {
+		if (!p_result.variable_overrides.has(E.key)) {
+			r_reuse.changed.insert(E.key);
+		}
+	}
+	// Nothing moved: this is a reload of the same sheet (its resources may have changed), which reads everything again.
+	if (!r_reuse.changed.is_empty()) {
+		r_reuse.previous_copy = *previous;
+		r_reuse.previous = &r_reuse.previous_copy;
+	}
+}
+
+static void _keep_reuse(const Ref<CssStyleSheet> &p_sheet, const Theme::StylesheetResult &p_result, ResolveReuse &r_reuse) {
+	(void)p_result;
+	Ref<ResolveHolder> holder;
+	holder.instantiate();
+	holder->resolve = r_reuse.captured;
+	p_sheet->set_theme_cache(holder);
+}
+
+ThemeStylesheet::ResolveStats ThemeStylesheet::get_last_resolve_stats(const Ref<Resource> &p_sheet) {
+	ResolveStats stats;
+	Ref<CssStyleSheet> sheet = p_sheet;
+	if (sheet.is_null()) {
+		return stats;
+	}
+	if (const SheetResolve *r = _kept_resolve(sheet)) {
+		stats.known = true;
+		stats.evaluated = r->evaluated;
+		stats.reused = r->reused;
+	}
+	return stats;
+}
+
+void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result) {
 	Ref<CssStyleSheet> sheet = p_sheet;
 	if (sheet.is_null()) {
 		r_result.warnings.push_back(vformat("%s: Theme.stylesheet must be a CssStyleSheet", p_sheet.is_valid() ? p_sheet->get_path() : String()));
@@ -2438,16 +2899,24 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 		}
 		overrides += " }\n";
 	}
+	ResolveReuse reuse;
 	if (!has_imports) {
+		_prepare_reuse(sheet, sheet->get_data().source, r_result, reuse);
 		if (overrides.is_empty()) {
-			resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+			Resolver resolver(sheet->get_data(), sheet->get_path(), r_result);
+			resolver.reuse = &reuse;
+			resolver.run();
+			_keep_reuse(sheet, r_result, reuse);
 			return;
 		}
 		CssStyleSheetData merged;
 		merged.source = sheet->get_data().source + overrides;
 		merged.source_path = sheet->get_path();
 		css_parse_stylesheet(merged.source, merged);
-		resolve_data(merged, sheet->get_path(), r_result);
+		Resolver resolver(merged, sheet->get_path(), r_result);
+		resolver.reuse = &reuse;
+		resolver.run();
+		_keep_reuse(sheet, r_result, reuse);
 		return;
 	}
 	// A sheet that @imports others is read as one: the imported rules in front, so the sheet's own win on a tie, as in a page.
@@ -2471,13 +2940,24 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 			dependency->connect(SNAME("changed"), touch);
 		}
 	}
+	_prepare_reuse(sheet, text, r_result, reuse);
 	CssStyleSheetData merged;
 	merged.source = text + overrides;
 	text = merged.source;
 	merged.source_path = sheet->get_path();
 	css_parse_stylesheet(text, merged);
 	Resolver resolver(merged, sheet->get_path(), r_result, segments);
+	resolver.reuse = &reuse;
 	resolver.run();
+	_keep_reuse(sheet, r_result, reuse);
+}
+
+void ThemeStylesheet::collect_variants(const CssStyleSheetData &p_data, HashSet<String> &r_names) {
+	for (const int top : p_data.top_level) {
+		if (top >= 0 && top < p_data.rules.size()) {
+			Resolver::collect_variants_in(p_data, top, false, r_names, nullptr);
+		}
+	}
 }
 
 void ThemeStylesheet::install() {

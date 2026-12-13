@@ -40,6 +40,12 @@ namespace HtmlUI {
 
 // ---- Small helpers ----
 
+// How many times a value was computed from the size of the viewport (a vw, vh, vmin or cq unit with no container, a media feature on
+// the width, the height, the aspect ratio or the orientation). A style engine that sees this count move while it styles knows its
+// styles depend on the viewport's size; one that never does can take a resize without restyling anything.
+uint32_t css_viewport_read_count();
+void css_note_viewport_read();
+
 // ASCII case-insensitive comparison of a token's text with a lower-case C string.
 bool css_ascii_eq(const String &p_text, const char *p_lower);
 
@@ -244,6 +250,7 @@ struct StyleContext {
 	float text_scale = 1.0f; // MediaEnvironment::text_scale
 	float device_pixel_ratio = 1.0f; // MediaEnvironment::device_pixel_ratio (image-set() picks by it)
 	bool prefers_dark = false; // MediaEnvironment::prefers_dark (color-scheme: light dark follows it)
+	bool allow_hdr_colors = false; // MediaEnvironment::allow_hdr_colors
 	float absolute_scale = 1.0f; // Multiplies absolute and viewport lengths; set to text_scale only while font-size is parsed
 	float viewport_w = 1280.0f;
 	float viewport_h = 720.0f;

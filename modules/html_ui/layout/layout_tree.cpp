@@ -80,6 +80,7 @@ void LayoutTree::clear() {
 	has_flows = false;
 	frame_views.clear();
 	split_groups.clear();
+	mc_undo.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
 	document_scroll_size = Vector2();
@@ -156,6 +157,13 @@ BoxId hit_context(const HitCtx &p_ctx_in, BoxId p_root, bool p_has_clip, const R
 	for (int i = (int)planes.size() - 1; i >= 0; i--) {
 		if (!planes[i].in_front) {
 			continue;
+		}
+		if (planes[i].is_piece()) {
+			// A plane another one crosses was cut along the line: only its piece answers where the pointer is on it.
+			Vector2 local;
+			if (!planes[i].matrix.unproject_to_plane(p_ctx_in.point + p_shift, local) || !planes[i].contains(local)) {
+				continue;
+			}
 		}
 		const BoxId h = hit_box(p_ctx_in, planes[i].box, p_has_clip, p_clip, p_shift, &planes[i].matrix);
 		if (h != INVALID_BOX) {
@@ -433,7 +441,14 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			continue; // Blink reports no client rects for the text of an option.
 		}
 		Array &arr = text_rects[parent];
-		for (int f = 0; f < bx.text_fragments.size(); f++) {
+		int hidden_at = 0; // the next of bx.hidden_text to report: those cut away by an ellipsis come in line order with the rest
+		for (int f = 0; f <= bx.text_fragments.size(); f++) {
+			while (hidden_at < bx.hidden_text.size() && bx.hidden_text[hidden_at].after <= f) {
+				arr.push_back(rect_array(bx.hidden_text[hidden_at++].rect));
+			}
+			if (f == bx.text_fragments.size()) {
+				break;
+			}
 			const TextFragment &tf = bx.text_fragments[f];
 			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
 				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width : tf.rect.position.x; // the cut text ends where the kept text does

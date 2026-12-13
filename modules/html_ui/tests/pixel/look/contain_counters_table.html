@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>contain_counters_table</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Latin;font-size:16px;line-height:24px}
+body{margin:0;width:800px;height:600px;background:#fff;color:#000;overflow:hidden}
+h2{margin:0 0 4px 0;font-size:12px;font-weight:400;color:#555;line-height:14px}
+.col{position:absolute;top:16px}
+.row{margin:0 0 18px 0}
+.i{counter-increment:c}.i::before{content:counter(c) " "}
+.box{padding:2px 8px;border:1px solid #8aa;background:#e8eef7;margin:2px 0}
+table{display:inline-table;border-spacing:2px}td{border:1px solid #333;padding:3px 5px;background:#ffe9a8}
+mark{background:#9fd}
+</style>
+</head>
+<body>
+<div class="col" style="left:20px;width:360px">
+<h2>counters: the box with contain: style counts on its own, and leaves the outer count alone</h2>
+<div class="row" style="counter-reset:c"><span class="i">first</span><br>
+<div class="box" style="contain:style"><span class="i">inside</span><br><span class="i">inside again</span></div>
+<span class="i">next outside</span><br><span class="i">and one more</span></div>
+<h2>without contain it is one count</h2>
+<div class="row" style="counter-reset:c"><span class="i">first</span><br>
+<div class="box"><span class="i">inside</span><br><span class="i">inside again</span></div>
+<span class="i">next outside</span></div>
+</div>
+<div class="col" style="left:420px;width:360px">
+<h2>an inline-table sits on the bottom of its first cell's content</h2>
+<div class="row"><mark>word</mark><table><tr><td>one<br>two</td><td>b</td></tr></table><mark>word</mark></div>
+<div class="row"><mark>word</mark><table><tr><td>one</td></tr><tr><td>two</td></tr></table><mark>word</mark></div>
+<div class="row"><mark>word</mark><table style="contain:size"><tr><td>one<br>two<br>three</td></tr></table><mark>word</mark></div>
+</div>
+</body>
+</html>

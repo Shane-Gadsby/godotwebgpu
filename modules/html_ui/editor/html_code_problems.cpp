@@ -30,6 +30,7 @@
 
 #include "html_code_problems.h"
 
+#include "../theme/theme_stylesheet.h"
 #include "editor_html_language.h"
 #include "html_code_colors.h"
 #include "html_code_editor.h"
@@ -37,8 +38,10 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
+#include "core/io/resource.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/string/char_utils.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/code_editor.h"
 #include "editor/settings/editor_settings.h"
@@ -233,6 +236,7 @@ void HtmlCodeProblems::_job_done() {
 
 void HtmlCodeProblems::_adopt(const Ref<LangDocument> &p_doc, const Vector<LangDiagnostic> &p_found) {
 	problems_doc = p_doc;
+	_watch_sheet();
 	found = p_found;
 	_rebuild_entries();
 }
@@ -253,6 +257,9 @@ void HtmlCodeProblems::_rebuild_entries() {
 	// The extra ones were made for the editor's document: they are only placed when it is the one the problems are for.
 	if (owner && owner->get_document() == problems_doc) {
 		for (const LangDiagnostic &d : extra) {
+			all.push_back(d);
+		}
+		for (const LangDiagnostic &d : _theme_sheet_problems(problems_doc)) {
 			all.push_back(d);
 		}
 	}
@@ -286,6 +293,90 @@ void HtmlCodeProblems::_rebuild_entries() {
 		edit->queue_redraw();
 	}
 	emit_signal(SNAME("problems_changed"));
+}
+
+// A .css file that a Theme reads (Theme.stylesheet, the project theme, or an @import of one) is told what that Theme could not make of
+// it: a rule it has no theme item for, a gradient no StyleBox draws. The warnings are the Themes' own, as of their last resolve.
+Vector<LangDiagnostic> HtmlCodeProblems::_theme_sheet_problems(const Ref<LangDocument> &p_doc) const {
+	Vector<LangDiagnostic> result;
+	if (p_doc.is_null() || p_doc->get_file_kind() != FILE_CSS || p_doc->get_path().is_empty()) {
+		return result;
+	}
+	HashSet<String> warnings;
+	ThemeStylesheet::collect_warnings(warnings);
+	const String &text = p_doc->get_text();
+	const LineIndex &lines = p_doc->get_lines();
+	for (const String &warning : warnings) {
+		// "path:line: message", where the path has colons of its own (res://).
+		int at = -1;
+		int line = 0;
+		for (int i = 0; i + 1 < warning.length(); i++) {
+			if (warning[i] != ':' || !is_digit(warning[i + 1])) {
+				continue;
+			}
+			int j = i + 1;
+			int value = 0;
+			while (j < warning.length() && is_digit(warning[j])) {
+				value = value * 10 + (warning[j] - '0');
+				j++;
+			}
+			if (j + 1 < warning.length() && warning[j] == ':' && warning[j + 1] == ' ') {
+				at = i;
+				line = value;
+				break;
+			}
+		}
+		if (at <= 0 || line < 1 || warning.substr(0, at) != p_doc->get_path()) {
+			continue;
+		}
+		const int start = lines.get_line_start(line - 1);
+		const int end = lines.get_line_end(line - 1, text);
+		int begin = start;
+		while (begin < end && (text[begin] == ' ' || text[begin] == '\t')) {
+			begin++;
+		}
+		if (end <= begin) {
+			continue;
+		}
+		LangDiagnostic d;
+		d.severity = SEVERITY_WARNING;
+		d.range = LangRange{ begin, end };
+		d.code = "css.theme-sheet";
+		d.message = warning.substr(warning.find(": ", at) + 2);
+		result.push_back(d);
+	}
+	return result;
+}
+
+// The sheet's own file is a resource when a Theme (or a page) loaded it: its `changed` is the moment the Themes read it again.
+void HtmlCodeProblems::_watch_sheet() {
+	ObjectID id;
+	if (owner && owner->get_document().is_valid() && owner->get_document()->get_file_kind() == FILE_CSS) {
+		const String path = owner->get_document()->get_path();
+		if (!path.is_empty() && ResourceCache::has(path)) {
+			const Ref<Resource> sheet = ResourceCache::get_ref(path);
+			if (sheet.is_valid()) {
+				id = sheet->get_instance_id();
+			}
+		}
+	}
+	if (id == watched_sheet) {
+		return;
+	}
+	const Callable changed = callable_mp(this, &HtmlCodeProblems::_sheet_changed);
+	if (Resource *old = Object::cast_to<Resource>(ObjectDB::get_instance(watched_sheet))) {
+		old->disconnect_changed(changed);
+	}
+	watched_sheet = id;
+	if (Resource *now = Object::cast_to<Resource>(ObjectDB::get_instance(id))) {
+		now->connect_changed(changed, CONNECT_DEFERRED);
+	}
+}
+
+void HtmlCodeProblems::_sheet_changed() {
+	if (problems_doc.is_valid()) {
+		_rebuild_entries();
+	}
 }
 
 void HtmlCodeProblems::_document_changed() {
@@ -391,7 +482,7 @@ Vector<int> HtmlCodeProblems::_entries_at(int p_text_line, int p_text_column, bo
 }
 
 static bool code_has_fixes(const String &p_code) {
-	return p_code != "css.low-contrast" && p_code != "css.syntax" && p_code != "css.invalid-selector" && !p_code.begins_with("html.interpolation") && p_code != "html.unterminated-tag" && p_code != "html.unterminated-attribute";
+	return p_code != "css.low-contrast" && p_code != "css.theme-sheet" && p_code != "css.syntax" && p_code != "css.invalid-selector" && !p_code.begins_with("html.interpolation") && p_code != "html.unterminated-tag" && p_code != "html.unterminated-attribute";
 }
 
 String HtmlCodeProblems::_tooltip_text_for(const Vector<int> &p_entries) const {

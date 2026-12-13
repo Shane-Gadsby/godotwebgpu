@@ -56,6 +56,14 @@ class HtmlView;
 
 namespace HtmlUI {
 
+// What a typewriter or effect root is keyed by: the element's node, or for the ::before or ::after of an element (task 351) its node
+// with a flag set (a pseudo-element has no node of its own). Events, sounds and liveness go to the element, key_node().
+static constexpr NodeId ROOT_KEY_BEFORE = 1u << 30;
+static constexpr NodeId ROOT_KEY_AFTER = 1u << 29;
+static inline NodeId root_key_node(NodeId p_key) {
+	return p_key == INVALID_NODE ? p_key : (p_key & ~(ROOT_KEY_BEFORE | ROOT_KEY_AFTER));
+}
+
 class TextFx : public TextFxScriptHost {
 	friend class ::HtmlView;
 
@@ -108,6 +116,10 @@ class TextFx : public TextFxScriptHost {
 		int next_delegate = 0; // the first run the root has not been through
 		NodeId parent = INVALID_NODE; // the typewriter this one is nested in
 		bool held = false; // nested, and the outer typewriter has not reached it yet: it has not begun
+		// Effects (no typewriter) in the text of a typewriter: their clock starts when the typewriter reveals their first glyph.
+		Vector<Delegate> effect_runs;
+		NodeId clock_parent = INVALID_NODE; // the typewriter whose reveal starts this effect's clock
+		int clock_start = 0; // its grapheme the effect's text starts at
 	};
 	struct PendingEvent {
 		NodeId node = INVALID_NODE;
@@ -131,7 +143,10 @@ class TextFx : public TextFxScriptHost {
 	HashMap<NodeId, int> frame_of;
 	HashMap<NodeId, LocalVector<BoxId>> before_boxes; // the ::before and ::after boxes of the elements, for the walk of a root's text
 	HashMap<NodeId, LocalVector<BoxId>> after_boxes;
+	HashMap<NodeId, BoxId> pseudo_box; // the box of each pseudo-element root (by its key), found by sync()
 
+	const ComputedStyle *_style_of_root(HtmlView &p_view, NodeId p_key) const;
+	bool _alive(const HtmlView &p_view, NodeId p_key, uint32_t p_generation) const;
 	void _read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_changed);
 	void _build(HtmlView &p_view, const Vector<NodeId> &p_found);
 	void _build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_root_index);

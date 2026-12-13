@@ -159,7 +159,7 @@ struct IncPage {
 		t_layout = double(t2 - t1);
 		for (uint32_t i = 0; i < dom.size(); i++) {
 			if (dom.is_alive(i)) {
-				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 			}
 		}
 	}
@@ -586,7 +586,7 @@ static void dump_both(IncPage &p_page) {
 	print_line("INCREMENTAL\n" + a + "\nFRESH\n" + b);
 }
 
-static void dump_both_forward(IncPage &p_page) {
+[[maybe_unused]] static void dump_both_forward(IncPage &p_page) {
 	dump_both(p_page);
 }
 

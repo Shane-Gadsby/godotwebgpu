@@ -154,17 +154,22 @@ TEST_CASE("[HtmlUI][ShaderCss] shader() parses as a background image, a shorthan
 	CHECK(p.computed("c", "filter") == "shader(url(\"res://fx/wave.gdshader\"), amplitude 6)");
 }
 
-TEST_CASE("[HtmlUI][ShaderCss] bad shader() values are dropped, and only background-image takes one") {
+TEST_CASE("[HtmlUI][ShaderCss] bad shader() values are dropped, and only an image property takes one") {
 	TestHtmlUIStyle::Page p("<div id=a></div><div id=b></div><div id=c></div><div id=d></div>",
 			"#a { background-image: shader() }"
 			"#b { background-image: shader(12) }"
 			"#c { background-image: shader(url(res://x.gdshader), 3) }"
-			"#d { border-image-source: shader(url(res://x.gdshader)); list-style-image: shader(url(res://x.gdshader)) }");
+			"#d { border-image-source: shader(url(res://x.gdshader)); list-style-image: shader(url(res://x.gdshader)); mask-image: shader(url(res://x.gdshader)), none}");
 	CHECK(p.style("a").background_layers.is_empty());
 	CHECK(p.style("b").background_layers.is_empty());
 	CHECK(p.style("c").background_layers.is_empty());
-	CHECK(p.style("d").border_image_source.image_kind == BackgroundLayer::IMAGE_NONE);
-	CHECK(p.style("d").list_style_image.image_kind == BackgroundLayer::IMAGE_NONE);
+	// A picture-only place takes one as well: its pixels are drawn by the shader into a picture (paint/shader_picture.h, task 363).
+	CHECK(p.style("d").border_image_source.image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER);
+	REQUIRE(p.style("d").mask_image.size() == 2);
+	CHECK(p.style("d").mask_image[0].image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").mask_image[1].image_kind == BackgroundLayer::IMAGE_NONE);
+	CHECK(p.computed("d", "list-style-image") == "shader(url(\"res://x.gdshader\"))");
 	TestHtmlUIStyle::Page q("<div id=a></div>", "#a { backdrop-filter: shader(url(res://x.gdshader)) }");
 	CHECK(q.style("a").backdrop_filter.is_empty()); // a backdrop has no picture of the element to give a shader
 }
@@ -254,9 +259,15 @@ TEST_CASE("[HtmlUI][ShaderCss] the tile, repeat and the area the shader image is
 	HtmlView *rep = make_view("<div id=a style='width:100px;height:40px;background-image:shader(url(" + shader + "));background-size:30px 20px'></div>");
 	CHECK(count_ops(rep->get_display_list(), PAINT_SHADER_IMAGE) == 8);
 	CHECK(count_ops(rep->get_display_list(), PAINT_PUSH_CLIP) == 1);
-	REQUIRE(rep->get_display_list().materials.size() == 1);
+	// (ALL_KINDS reads the pointer, so each tile has a material of its own to say where the pointer is in it.)
+	REQUIRE(rep->get_display_list().materials.size() == 8);
 	CHECK(find_param(rep->get_display_list().materials[0], "html_size")->value == Variant(Vector2(30, 20)));
 	memdelete(rep);
+	const String quiet_shader = write_shader("tiles_quiet.gdshader", "shader_type canvas_item;\nuniform vec2 html_size;\nvoid fragment() { COLOR = vec4(1.0); }\n");
+	HtmlView *quiet = make_view("<div id=a style='width:100px;height:40px;background-image:shader(url(" + quiet_shader + "));background-size:30px 20px'></div>");
+	CHECK(count_ops(quiet->get_display_list(), PAINT_SHADER_IMAGE) == 8);
+	CHECK(quiet->get_display_list().materials.size() == 1); // a shader that does not read the pointer: the tiles share one material
+	memdelete(quiet);
 	// no-repeat: one tile.
 	HtmlView *norep = make_view("<div id=a style='width:100px;height:40px;background:shader(url(" + shader + ")) no-repeat 10px 5px / 30px 20px'></div>");
 	CHECK(count_ops(norep->get_display_list(), PAINT_SHADER_IMAGE) == 1);

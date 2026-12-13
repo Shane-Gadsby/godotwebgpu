@@ -156,11 +156,23 @@
 		<member name="progress" type="float" setter="" getter="get_progress" experimental="">
 			For [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code]: how much of the hold-to-confirm time has passed, 0 to 1.
 		</member>
+		<member name="input_name" type="String" setter="" getter="get_input_name">
+			For the [code]statemachineinput[/code] and [code]statemachinefired[/code] events of a [code]&lt;lottie&gt;[/code] playing a dotLottie state machine: the input that changed or was fired.
+		</member>
+		<member name="message" type="String" setter="" getter="get_message">
+			For the [code]statemachinecustom[/code] (a [code]FireCustomEvent[/code] action), [code]statemachineerror[/code] and [code]statemachineinternal[/code] events of a [code]&lt;lottie&gt;[/code]: the text. An [code]OpenUrl[/code] action the machine's policy allows is opened ([method HtmlElement.state_machine_set_open_url_policy]); one whose address is not [code]http[/code], [code]https[/code] or [code]mailto[/code] is reported as [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code], and the page decides what to do with it.
+		</member>
 		<member name="new_state" type="String" setter="" getter="get_new_state">
-			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become).
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become). For the [code]statemachinetransition[/code] and [code]statemachinestateenter[/code] events of a [code]&lt;lottie&gt;[/code]: the state entered.
+		</member>
+		<member name="new_value" type="Variant" setter="" getter="get_new_value">
+			For [code]statemachineinput[/code] events: the input's value after the change (a [float], [bool] or [String]).
 		</member>
 		<member name="old_state" type="String" setter="" getter="get_old_state">
-			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover was.
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover was. For the [code]statemachinetransition[/code] and [code]statemachinestateexit[/code] events of a [code]&lt;lottie&gt;[/code]: the state left (empty for the first one).
+		</member>
+		<member name="old_value" type="Variant" setter="" getter="get_old_value">
+			For [code]statemachineinput[/code] events: the input's value before the change.
 		</member>
 		<member name="return_value" type="String" setter="" getter="get_return_value">
 			For [code]close[/code] events of a [code]&lt;dialog&gt;[/code]: its return value.

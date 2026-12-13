@@ -34,6 +34,8 @@
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
+#include "paint/shader_picture.h"
+#include "theme/style_box_css.h"
 #include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
@@ -52,10 +54,12 @@
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
 #include "view/html_view_3d.h"
+#include "view/lottie_texture.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/theme/theme_db.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/editor_html_language.h"
@@ -83,6 +87,8 @@
 // Editor note: the FileSystem dock lists the files with their class (HtmlDocument, CssStyleSheet) because a loader claims
 // the extension. Opening them as text in the script editor needs ScriptEditorPlugin::handles() and the script container's
 // handled resource types to know the two classes, as they do for JSON: that is the editor package's change.
+
+using HtmlUI::HtmlShaderPicture;
 
 static Ref<ResourceFormatLoaderHtmlUI> resource_loader_html_ui;
 static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
@@ -124,12 +130,14 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	}
 	GDREGISTER_CLASS(HtmlDocument);
 	GDREGISTER_CLASS(CssStyleSheet);
+	GDREGISTER_CLASS(StyleBoxCss);
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
 	GDREGISTER_ABSTRACT_CLASS(HtmlAnimation);
 	GDREGISTER_ABSTRACT_CLASS(HtmlCss);
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlDataTransfer);
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
+	GDREGISTER_INTERNAL_CLASS(HtmlShaderPicture); // A shader() drawn as an image (paint/shader_picture.h).
 	GDREGISTER_CLASS(HtmlView);
 	GDREGISTER_CLASS(HtmlView3D);
 	GDREGISTER_CLASS(HtmlPointer3D);
@@ -138,10 +146,12 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlSoundTheme);
 	GDREGISTER_CLASS(HtmlGlyphFx);
 	GDREGISTER_CLASS(HtmlTextEffect);
+	GDREGISTER_CLASS(LottieTexture);
 	GDREGISTER_CLASS(HtmlScreenStack);
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
 	HtmlUI::ThemeStylesheet::install();
+	ThemeDB::page_variants_collector = &HtmlView::collect_page_theme_variants;
 	HtmlUI::StylesheetLinks::install();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	// What <godot-input> draws when the glyph set has nothing of its own: the built-in vector glyphs (Icons) or key caps made of text.
@@ -245,6 +255,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	}
 	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
+	ThemeDB::page_variants_collector = nullptr;
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::paragraph_cache_clear();
@@ -252,5 +263,6 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlView3D::free_shared_shaders();
 	HtmlUI::html_ui_clear_image_cache();
 	HtmlUI::html_ui_clear_shader_cache();
+	HtmlUI::html_ui_shader_pictures_clear();
 	HtmlInputGlyphs::free_default();
 }

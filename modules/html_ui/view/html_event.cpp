@@ -259,6 +259,10 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlEvent::get_return_value);
 	ClassDB::bind_method(D_METHOD("get_old_state"), &HtmlEvent::get_old_state);
 	ClassDB::bind_method(D_METHOD("get_new_state"), &HtmlEvent::get_new_state);
+	ClassDB::bind_method(D_METHOD("get_message"), &HtmlEvent::get_message);
+	ClassDB::bind_method(D_METHOD("get_input_name"), &HtmlEvent::get_input_name);
+	ClassDB::bind_method(D_METHOD("get_old_value"), &HtmlEvent::get_old_value);
+	ClassDB::bind_method(D_METHOD("get_new_value"), &HtmlEvent::get_new_value);
 	ClassDB::bind_method(D_METHOD("get_source"), &HtmlEvent::get_source);
 	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlEvent::get_view_transition);
 
@@ -304,6 +308,10 @@ void HtmlEvent::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "", "get_return_value");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "old_state"), "", "get_old_state");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "new_state"), "", "get_new_state");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "message"), "", "get_message");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "input_name"), "", "get_input_name");
+	ADD_PROPERTY(PropertyInfo(Variant::NIL, "old_value", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT), "", "get_old_value");
+	ADD_PROPERTY(PropertyInfo(Variant::NIL, "new_value", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT), "", "get_new_value");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "source", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_source");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "view_transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition"), "", "get_view_transition");
 

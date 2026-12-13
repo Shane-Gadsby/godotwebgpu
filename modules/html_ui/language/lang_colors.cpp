@@ -30,7 +30,11 @@
 
 #include "lang_colors.h"
 
+#include "../dom/html_dom.h"
+#include "../dom/html_parser.h"
 #include "../style/css_values.h"
+#include "../style/style_engine.h"
+#include "lang_navigation.h"
 
 #include "core/math/math_funcs.h"
 
@@ -156,7 +160,7 @@ struct FindContext {
 	int sheet = -1;
 	int rule = -1; // As the variable scan numbers it, for var().
 	int rule_slot = -1;
-	String property;
+	String property = String();
 	bool holds_colors = false;
 };
 
@@ -727,6 +731,451 @@ Vector<LangDiagnostic> lang_find_contrast_problems(const LangDocument &p_doc, co
 		d.value = p.text->text;
 		d.selector = rule.prelude_span.is_valid() && rule.prelude_span.end <= sheets[p.sheet].data.source.length() ? sheets[p.sheet].data.source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges() : String();
 		out.push_back(d);
+	}
+	return out;
+}
+
+Vector<LangSheetLink> lang_find_sheet_links(const LangDocument &p_doc) {
+	Vector<LangSheetLink> out;
+	const String ext = p_doc.get_path().get_extension().to_lower();
+	if (ext != "html" && ext != "htm") {
+		return out;
+	}
+	const HtmlSourceTree &tree = p_doc.get_tree();
+	Vector<int> elements;
+	tree.get_elements(elements);
+	for (const int e : elements) {
+		const HtmlSourceNode &n = tree.get(e);
+		if (n.tag != "link") {
+			continue;
+		}
+		const HtmlSourceNode::Attr *rel = n.find_attribute("rel");
+		const HtmlSourceNode::Attr *href = n.find_attribute("href");
+		if (!rel || !href || !href->has_value) {
+			continue;
+		}
+		Vector<String> words = rel->value.to_lower().split(" ", false);
+		if (!words.has("stylesheet") || words.has("alternate")) {
+			continue;
+		}
+		if (const HtmlSourceNode::Attr *media = n.find_attribute("media")) {
+			const String m = media->value.strip_edges().to_lower();
+			if (!m.is_empty() && m != "all" && m != "screen") {
+				continue;
+			}
+		}
+		const String path = lang_resolve_path(p_doc.get_path(), href->value);
+		if (path.is_empty() || path.get_extension().to_lower() != "css") {
+			continue;
+		}
+		LangSheetLink link;
+		link.path = path;
+		link.href = href->value;
+		link.range = LangRange::from_span(href->value_span.is_valid() ? href->value_span : href->span);
+		link.position = n.span.begin;
+		out.push_back(link);
+	}
+	for (const LangSheet &sheet : p_doc.get_sheets()) {
+		if (sheet.declarations_only) {
+			continue;
+		}
+		int tie = 0;
+		for (const int ri : sheet.data.top_level) {
+			const CssRule &rule = sheet.data.rules[ri];
+			if (rule.type != CSS_RULE_IMPORT || rule.import_has_layer) {
+				continue;
+			}
+			// `url(x.css)`, "x.css" or url("x.css") and nothing else: a condition after it (media, supports()) is not asked about here.
+			const CssTokenList &t = rule.prelude;
+			int i = 0;
+			while (i < t.size() && t[i].type == CSS_TOKEN_WHITESPACE) {
+				i++;
+			}
+			String url;
+			SourceSpan span;
+			if (i < t.size() && (t[i].type == CSS_TOKEN_STRING || t[i].type == CSS_TOKEN_URL)) {
+				url = t[i].value;
+				span = t[i].span;
+				i++;
+			} else if (i + 2 < t.size() && t[i].type == CSS_TOKEN_FUNCTION && css_ascii_eq(t[i].value, "url") && t[i + 1].type == CSS_TOKEN_STRING && t[i + 2].type == CSS_TOKEN_CLOSE_PAREN) {
+				url = t[i + 1].value;
+				span = t[i + 1].span;
+				i += 3;
+			} else {
+				continue;
+			}
+			bool plain = true;
+			for (; i < t.size(); i++) {
+				plain = plain && (t[i].type == CSS_TOKEN_WHITESPACE || t[i].type == CSS_TOKEN_SEMICOLON || t[i].type == CSS_TOKEN_EOF);
+			}
+			const String path = lang_resolve_path(p_doc.get_path(), url);
+			if (!plain || !span.is_valid() || path.is_empty() || path.get_extension().to_lower() != "css") {
+				continue;
+			}
+			LangRange range(sheet.base + span.begin, sheet.base + span.end);
+			const int at = p_doc.get_text_in(range).find(url);
+			if (at >= 0 && !url.is_empty()) {
+				range = LangRange(range.begin + at, range.begin + at + url.length());
+			}
+			LangSheetLink link;
+			link.path = path;
+			link.href = url;
+			link.range = range;
+			link.position = sheet.base;
+			link.tie = tie++;
+			link.imported = true;
+			out.push_back(link);
+		}
+	}
+	return out;
+}
+
+namespace {
+
+// The style rules a cascade reaches in a sheet: the top level ones and those inside @media rules (to any depth), each with the @media
+// rules around it. Anything inside another at-rule is not reached.
+void collect_reachable_rules(const CssStyleSheetData &p_data, int p_rule, Vector<int> &r_chain, HashMap<int, Vector<int>> &r_out) {
+	const CssRule &rule = p_data.rules[p_rule];
+	if (rule.type == CSS_RULE_STYLE) {
+		r_out[p_rule] = r_chain;
+	} else if (rule.type == CSS_RULE_MEDIA) {
+		r_chain.push_back(p_rule);
+		for (const int child : rule.child_rules) {
+			if (child >= 0 && child < p_data.rules.size()) {
+				collect_reachable_rules(p_data, child, r_chain, r_out);
+			}
+		}
+		r_chain.resize(r_chain.size() - 1);
+	}
+}
+
+} // namespace
+
+Vector<LangDiagnostic> lang_find_cascade_contrast_problems(const LangDocument &p_doc, const Vector<LangColorSpan> &p_colors, const Vector<LangDiagnostic> &p_known, const Vector<LangLinkedSheet> &p_linked, int p_max_elements) {
+	Vector<LangDiagnostic> out;
+	const String ext = p_doc.get_path().get_extension().to_lower();
+	if (ext != "html" && ext != "htm") {
+		return out;
+	}
+
+	// The sheets of the cascade: the page's own and the linked ones, each with the colours found in it. `unit` is where it comes in the
+	// cascade (document order; an @import before the sheet that has it).
+	struct SheetRef {
+		const LangDocument *doc = nullptr; // The page or the linked file.
+		int linked = -1; // Index into p_linked, -1 for the page's own.
+		const LangSheet *sheet = nullptr;
+		const Vector<LangColorSpan> *colors = nullptr;
+		int sheet_index = 0; // In doc->get_sheets().
+		int64_t unit = 0;
+		HashMap<int, Vector<int>> reachable;
+	};
+	Vector<SheetRef> refs;
+	{
+		struct Unit {
+			int64_t position = 0;
+			int sub = 0; // 0 a link, an @import; 1 the page's own sheet.
+			int tie = 0;
+			int ref = 0;
+		};
+		Vector<Unit> units;
+		for (int i = 0; i < p_doc.get_sheets().size(); i++) {
+			const LangSheet &sheet = p_doc.get_sheets()[i];
+			if (sheet.declarations_only) {
+				continue;
+			}
+			SheetRef r;
+			r.doc = &p_doc;
+			r.sheet = &sheet;
+			r.colors = &p_colors;
+			r.sheet_index = i;
+			Unit u;
+			u.position = sheet.base;
+			u.sub = 1;
+			u.ref = refs.size();
+			units.push_back(u);
+			refs.push_back(r);
+		}
+		for (int l = 0; l < p_linked.size(); l++) {
+			const LangLinkedSheet &linked = p_linked[l];
+			if (linked.document.is_null()) {
+				continue;
+			}
+			for (int i = 0; i < linked.document->get_sheets().size(); i++) {
+				const LangSheet &sheet = linked.document->get_sheets()[i];
+				if (sheet.declarations_only) {
+					continue;
+				}
+				SheetRef r;
+				r.doc = linked.document.ptr();
+				r.linked = l;
+				r.sheet = &sheet;
+				r.colors = &linked.colors;
+				r.sheet_index = i;
+				Unit u;
+				u.position = linked.link.position;
+				u.sub = 0;
+				u.tie = linked.link.tie;
+				u.ref = refs.size();
+				units.push_back(u);
+				refs.push_back(r);
+			}
+		}
+		struct UnitLess {
+			bool operator()(const Unit &a, const Unit &b) const {
+				if (a.position != b.position) {
+					return a.position < b.position;
+				}
+				if (a.sub != b.sub) {
+					return a.sub < b.sub;
+				}
+				return a.tie < b.tie;
+			}
+		};
+		units.sort_custom<UnitLess>();
+		for (int rank = 0; rank < units.size(); rank++) {
+			refs.write[units[rank].ref].unit = rank;
+		}
+		for (int i = 0; i < refs.size(); i++) {
+			SheetRef &r = refs.write[i];
+			Vector<int> chain;
+			for (const int top : r.sheet->data.top_level) {
+				collect_reachable_rules(r.sheet->data, top, chain, r.reachable);
+			}
+		}
+	}
+	// The rules that set a colour or a background, with the declaration that wins in each.
+	struct Candidate {
+		int ref = -1;
+		int rule = -1;
+		int64_t order = 0;
+		const LangColorSpan *span = nullptr;
+		const Vector<int> *media = nullptr; // The @media rules around it.
+	};
+	Vector<Candidate> texts;
+	Vector<Candidate> backgrounds;
+	for (int ri = 0; ri < refs.size(); ri++) {
+		const SheetRef &ref = refs[ri];
+		for (const LangColorSpan &s : *ref.colors) {
+			// A span belongs to a sheet by index into its document's sheets.
+			if (s.sheet != ref.sheet_index || s.rule < 0 || !s.direct || s.rule >= ref.sheet->data.rules.size()) {
+				continue;
+			}
+			const Vector<int> *media = ref.reachable.getptr(s.rule);
+			if (!media || ref.sheet->data.rules[s.rule].selectors.selectors.is_empty()) {
+				continue;
+			}
+			const bool is_text = s.property == "color";
+			const bool is_background = s.property == "background-color" || s.property == "background";
+			if (!is_text && !is_background) {
+				continue;
+			}
+			Vector<Candidate> &list = is_text ? texts : backgrounds;
+			Candidate c;
+			c.ref = ri;
+			c.rule = s.rule;
+			c.order = (ref.unit << 32) | int64_t(MAX(0, s.range.begin));
+			c.span = &s;
+			c.media = media;
+			// Spans are in position order: the later declaration of the property in a rule replaces the earlier.
+			bool replaced = false;
+			for (int i = 0; i < list.size(); i++) {
+				if (list[i].ref == c.ref && list[i].rule == c.rule) {
+					list.write[i] = c;
+					replaced = true;
+					break;
+				}
+			}
+			if (!replaced) {
+				list.push_back(c);
+			}
+		}
+	}
+	if (texts.is_empty() || backgrounds.is_empty() || texts.size() + backgrounds.size() > 600) {
+		return out;
+	}
+	Dom dom;
+	if (html_parse_document(p_doc.get_text(), dom) != OK || dom.size() > (uint32_t)p_max_elements * 2) {
+		return out;
+	}
+
+	// The environments an @media condition is asked of. The first is the page as it opens; a later one is only looked at when a rule
+	// of an @media rule that matches in it does not in the first.
+	struct Environment {
+		MediaEnvironment env;
+		String note;
+	};
+	Vector<Environment> environments;
+	{
+		Environment base;
+		environments.push_back(base);
+		Environment dark;
+		dark.env.prefers_dark = true;
+		dark.note = " in dark mode";
+		environments.push_back(dark);
+		Environment narrow;
+		narrow.env.viewport_size = Vector2(390, 844);
+		narrow.note = " on a narrow screen";
+		environments.push_back(narrow);
+	}
+	const auto applies = [&](const Candidate &p_candidate, const MediaEnvironment &p_env) {
+		for (const int media : *p_candidate.media) {
+			if (!css_media_query_matches(refs[p_candidate.ref].sheet->data.rules[media].prelude, p_env)) {
+				return false;
+			}
+		}
+		return true;
+	};
+
+	// The text colours already warned about, by file and the start of their range.
+	const auto text_key = [&](const Candidate &p_candidate) {
+		return (int64_t(refs[p_candidate.ref].linked + 1) << 32) | int64_t(p_candidate.span->range.begin);
+	};
+	HashSet<int64_t> reported;
+	for (const LangDiagnostic &d : p_known) {
+		reported.insert(int64_t(d.range.begin));
+	}
+	const auto selector_of = [&](const SheetRef &p_ref, const CssRule &p_rule) {
+		return p_rule.prelude_span.is_valid() && p_rule.prelude_span.end <= p_ref.sheet->data.source.length() ? p_ref.sheet->data.source.substr(p_rule.prelude_span.begin, p_rule.prelude_span.end - p_rule.prelude_span.begin).strip_edges() : String();
+	};
+
+	Vector<bool> in_base_texts;
+	Vector<bool> in_base_backgrounds;
+	for (int e = 0; e < environments.size(); e++) {
+		const MediaEnvironment &env = environments[e].env;
+		Vector<Candidate> env_texts;
+		Vector<Candidate> env_backgrounds;
+		Vector<bool> text_in;
+		Vector<bool> background_in;
+		for (const Candidate &c : texts) {
+			const bool in = applies(c, env);
+			text_in.push_back(in);
+			if (in) {
+				env_texts.push_back(c);
+			}
+		}
+		for (const Candidate &c : backgrounds) {
+			const bool in = applies(c, env);
+			background_in.push_back(in);
+			if (in) {
+				env_backgrounds.push_back(c);
+			}
+		}
+		if (e == 0) {
+			in_base_texts = text_in;
+			in_base_backgrounds = background_in;
+		} else if (text_in == in_base_texts && background_in == in_base_backgrounds) {
+			continue; // The same rules apply: nothing new to see.
+		}
+		if (env_texts.is_empty() || env_backgrounds.is_empty()) {
+			continue;
+		}
+
+		// Which candidate wins for an element: the highest specificity of a matching selector, then the later in the cascade.
+		const auto winner = [&](const Vector<Candidate> &p_list, NodeId p_element) -> const Candidate * {
+			const Candidate *best = nullptr;
+			uint32_t best_specificity = 0;
+			for (const Candidate &c : p_list) {
+				uint32_t specificity = 0;
+				bool matched = false;
+				for (const Selector &selector : refs[c.ref].sheet->data.rules[c.rule].selectors.selectors) {
+					if (selector.pseudo_element == PSEUDO_ELEMENT_NONE && (!matched || selector.specificity > specificity) && css_selector_matches(selector, dom, p_element)) {
+						matched = true;
+						specificity = selector.specificity;
+					}
+				}
+				if (matched && (!best || specificity > best_specificity || (specificity == best_specificity && c.order > best->order))) {
+					best = &c;
+					best_specificity = specificity;
+				}
+			}
+			return best;
+		};
+
+		struct Resolved {
+			const Candidate *text = nullptr;
+			const Candidate *background = nullptr;
+			bool background_unknown = false; // The nearest background is not opaque: nothing can be said below it.
+		};
+		HashMap<NodeId, Resolved> resolved;
+		int elements = 0;
+		// Documents order puts a parent before its children, so the parent's answer is there when the child asks.
+		for (uint32_t i = 0; i < dom.size(); i++) {
+			if (!dom.is_alive(i)) {
+				continue;
+			}
+			const Node &n = dom.get(i);
+			if (n.type != NODE_ELEMENT) {
+				continue;
+			}
+			if (++elements > p_max_elements) {
+				return Vector<LangDiagnostic>();
+			}
+			Resolved r;
+			if (n.parent != INVALID_NODE && resolved.has(n.parent)) {
+				r = resolved[n.parent];
+			}
+			if (const Candidate *t = winner(env_texts, i)) {
+				r.text = t;
+			}
+			if (const Candidate *b = winner(env_backgrounds, i)) {
+				r.background = b;
+				r.background_unknown = b->span->color.a < 0.9995f;
+			}
+			resolved[i] = r;
+			if (!r.text || !r.background || r.background_unknown || (r.text->ref == r.background->ref && r.text->rule == r.background->rule)) {
+				continue;
+			}
+			if (reported.has(text_key(*r.text))) {
+				continue;
+			}
+			// Only an element with text of its own shows its colour.
+			bool has_text = false;
+			for (NodeId c = n.first_child; c != INVALID_NODE && !has_text; c = dom.get(c).next_sibling) {
+				const Node &child = dom.get(c);
+				has_text = child.type == NODE_TEXT && !child.text.strip_edges().is_empty();
+			}
+			if (!has_text) {
+				continue;
+			}
+			const LangColorSpan &text = *r.text->span;
+			const LangColorSpan &background = *r.background->span;
+			Color foreground = text.color;
+			if (foreground.a < 0.9995f) {
+				foreground = background.color.lerp(Color(foreground.r, foreground.g, foreground.b, 1.0f), foreground.a);
+			}
+			const SheetRef &text_ref = refs[r.text->ref];
+			const SheetRef &background_ref = refs[r.background->ref];
+			const CssRule &text_rule = text_ref.sheet->data.rules[r.text->rule];
+			const bool large = large_text(text_rule);
+			const double needed = lang_contrast_threshold(large);
+			const double ratio = lang_contrast_ratio(foreground, background.color);
+			if (ratio + 1e-9 >= needed) {
+				continue;
+			}
+			const CssRule &background_rule = background_ref.sheet->data.rules[r.background->rule];
+			String background_where = selector_of(background_ref, background_rule);
+			if (background_ref.linked >= 0) {
+				background_where += " in " + p_linked[background_ref.linked].link.path.get_file();
+			}
+			LangDiagnostic d;
+			d.severity = SEVERITY_WARNING;
+			d.code = "css.low-contrast";
+			d.message = vformat("Low contrast: %s text on the %s background of %s (on <%s>) is %s:1 (WCAG AA needs %s:1%s)%s.", text.text, background.text, background_where, String(n.tag), trim_number(Math::floor(ratio * 100.0) / 100.0, 2), trim_number(needed, 1), large ? " for large text" : "", environments[e].note);
+			d.property = "color";
+			d.selector = selector_of(text_ref, text_rule);
+			if (text_ref.linked < 0) {
+				d.range = text.range;
+				d.value = text.text;
+			} else {
+				// A colour in another file has no place in this text: the warning is on the link, which says where the colour is.
+				const LangSheetLink &link = p_linked[text_ref.linked].link;
+				d.range = link.range;
+				d.value = p_doc.get_text_in(link.range);
+				d.message += vformat(" The text colour is %s in %s, line %d.", text.text, link.path.get_file(), text_ref.doc->get_lines().position_at(text.range.begin).line + 1);
+			}
+			out.push_back(d);
+			reported.insert(text_key(*r.text)); // One warning for a text colour, however many elements it fails on.
+		}
 	}
 	return out;
 }

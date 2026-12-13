@@ -274,7 +274,7 @@ public:
 		Color track, thumb, hover;
 	};
 	ScrollbarPalette palette(const ComputedStyle &p_style) const;
-	static Rect2 _arrow_rect(const BarGeometry &p_bar, bool p_start, int *r_tip = nullptr);
+	static Rect2 _arrow_rect(const BarGeometry &p_bar, bool p_start, int *r_tip = nullptr, int *r_sizes = nullptr, int *r_size_count = nullptr);
 	uint32_t part_state(BoxId p_box, bool p_vertical, int p_part) const;
 	void clear_cache() { cache.clear(); }
 };

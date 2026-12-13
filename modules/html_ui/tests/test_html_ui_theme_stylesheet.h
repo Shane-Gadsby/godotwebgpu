@@ -48,6 +48,7 @@
 #include "scene/theme/theme_db.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/theme/style_box_css.h"
 #include "modules/html_ui/theme/theme_stylesheet.h"
 #include "modules/html_ui/view/css_style_sheet.h"
 #include "modules/html_ui/view/html_element.h"
@@ -340,7 +341,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] what has no item is a warning wi
 			"  display: flex;\n"
 			"  transition: all 1s;\n"
 			"  --h-separation: banana;\n"
-			"  background: linear-gradient(red, blue); border-radius: 3px;\n"
+			"  background: conic-gradient(red, blue); border-radius: 3px;\n"
 			"}\n"
 			"Button:hover { box-shadow: inset 0 0 4px red; }\n"
 			".x { display: none; }\n"
@@ -349,8 +350,10 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] what has no item is a warning wi
 	CHECK(has_warning(theme, ":3: 'display'"));
 	CHECK(has_warning(theme, ":4: 'transition'"));
 	CHECK(has_warning(theme, ":5:"));
-	CHECK(has_warning(theme, "a gradient on a box with a border, rounded corners or a shadow"));
-	CHECK(has_warning(theme, "inset box-shadow"));
+	CHECK(has_warning(theme, ":6: a conic-gradient() has no StyleBox equivalent"));
+	// An inner shadow and a gradient on a rounded box are drawn now (a StyleBoxCss), not warned about.
+	CHECK_FALSE(has_warning(theme, "inset box-shadow"));
+	CHECK_FALSE(has_warning(theme, "a gradient on a box with a border, rounded corners or a shadow"));
 	CHECK(has_warning(theme, "more than one class"));
 	CHECK(has_warning(theme, "is not a StyleBox resource"));
 	// Not for a rule that names no theme type.
@@ -864,11 +867,13 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a gradient on a plain box is a S
 	CHECK(Math::is_equal_approx(stops->get_offset(1), 0.3f));
 	CHECK(Math::is_equal_approx(stops->get_offset(2), 1.0f));
 
-	// With a radius the box keeps its shape and is the colour halfway; the warning says so.
-	Ref<StyleBoxFlat> shaped = flat(theme, "normal", "Button");
-	CHECK(shaped->get_corner_radius(CORNER_TOP_LEFT) == 4);
-	CHECK(colors_near(shaped->get_bg_color(), Color(0.5f, 0, 0.5f)));
-	CHECK(has_warning(theme, ":3: a gradient on a box with a border, rounded corners or a shadow"));
+	// With a radius the gradient is drawn over the box's shape by a StyleBoxCss (task 353), with no warning.
+	Ref<StyleBoxCss> shaped = theme->get_stylebox("normal", "Button");
+	REQUIRE(shaped.is_valid());
+	CHECK(shaped->get_layer_count() == 1);
+	REQUIRE(shaped->get_base().is_valid());
+	CHECK(shaped->get_base()->get_corner_radius(CORNER_TOP_LEFT) == 4);
+	CHECK_FALSE(has_warning(theme, ":3:"));
 	// Conic has no texture of its own.
 	CHECK(has_warning(theme, ":4: a conic-gradient() has no StyleBox equivalent"));
 	CHECK(Object::cast_to<StyleBoxEmpty>(theme->get_stylebox("panel", "Tree").ptr()));
@@ -898,10 +903,13 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a background image is a stretche
 	CHECK(Object::cast_to<StyleBoxTexture>(theme->get_stylebox("panel", "Panel").ptr()));
 	CHECK(has_warning(theme, ":2: a StyleBox cannot place, size or tile a background image"));
 	CHECK(has_warning(theme, ":2: the background colour behind a background image is not drawn"));
-	// A border means a StyleBoxFlat: the colour and border stay, the image does not.
-	Ref<StyleBoxFlat> bordered = flat(theme, "normal", "Button");
-	CHECK(colors_near(bordered->get_bg_color(), Color::html("#202020")));
-	CHECK(has_warning(theme, ":3: a background image on a box with a border"));
+	// A border means a StyleBoxCss (task 353): the colour and border stay, and the image is drawn over the colour.
+	Ref<StyleBoxCss> bordered = theme->get_stylebox("normal", "Button");
+	REQUIRE(bordered.is_valid());
+	CHECK(colors_near(bordered->get_base()->get_bg_color(), Color::html("#202020")));
+	CHECK(bordered->get_layer_count() == 1);
+	CHECK(has_warning(theme, ":3: a StyleBox cannot place, size or tile a background image"));
+	CHECK_FALSE(has_warning(theme, ":3: a background image on a box with a border"));
 	CHECK(has_warning(theme, ":4: background image: 'user://html_ui_theme_stylesheet/none.png' is not a texture that loads"));
 }
 

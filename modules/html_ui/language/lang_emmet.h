@@ -56,7 +56,10 @@ struct LangEmmetResult {
 // p_wrap_content: the text to wrap (Wrap with Abbreviation): it goes where `$#` is, else into the innermost last element; with a
 // `*` that has no number the element is repeated for each line.
 LangEmmetResult lang_emmet_expand_html(const String &p_abbreviation, const LangEmmetOptions &p_options, const String *p_wrap_content = nullptr);
-LangEmmetResult lang_emmet_expand_css(const String &p_abbreviation, const LangEmmetOptions &p_options);
+// An abbreviation starting with `@` is an at-rule (`@m` is `@media screen { }`, also @i, @f, @kf, @s, @c, @l). p_wrap_content (Wrap with
+// Abbreviation in a style sheet): the text goes inside a rule: the abbreviation is its selector, or an at-rule with a prelude of the
+// author's (`@media (min-width: 600px)`), and the text is indented one level under it.
+LangEmmetResult lang_emmet_expand_css(const String &p_abbreviation, const LangEmmetOptions &p_options, const String *p_wrap_content = nullptr);
 
 // An abbreviation at a caret: the characters before it that make one, in the language the position is in.
 struct LangEmmetMatch {

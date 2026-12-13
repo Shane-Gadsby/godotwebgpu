@@ -34,8 +34,10 @@
 #include "../layout/layout_used_values.h"
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/shader_picture.h"
 #include "../style/css_lint.h"
 #include "../style/css_values.h"
+#include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
 
@@ -106,6 +108,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	HtmlUI::html_ui_shader_pictures_release((uint64_t)get_instance_id()); // the pictures of its shader() masks and border images
 	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
@@ -396,6 +399,13 @@ void HtmlView::_rebuild_sheet_entries() {
 		e.order = order++;
 		sheet_entries.push_back(e);
 	}
+	// A link to a face this page declares (StylesheetLinks) can be followed now.
+	for (const StyleSheetEntry &e : sheet_entries) {
+		if (e.sheet && e.sheet->source.contains("@font-face")) {
+			StylesheetLinks::notify_variables_changed();
+			break;
+		}
+	}
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
@@ -655,10 +665,18 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		HtmlUI::Node &n = dom.get_mut(i);
 		flags |= n.dirty;
 		if (p_clear) {
-			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 		}
 	}
 	r_flags = flags;
+}
+
+void HtmlView::_layout_main(const Size2 &p_size) {
+	const uint32_t viewport_reads = css_viewport_read_count();
+	layout_engine.layout(dom, style_result, p_size, layout_tree);
+	if (css_viewport_read_count() != viewport_reads) {
+		images_read_viewport = true;
+	}
 }
 
 void HtmlView::_update(bool p_force) {
@@ -699,14 +717,18 @@ void HtmlView::_update(bool p_force) {
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
-		const bool size_changed = !env_valid || env.viewport_size != last_env.viewport_size;
+		const bool first = !env_valid;
+		const bool size_changed = env.viewport_size != last_env.viewport_size;
 		const float old_dpr = last_env.device_pixel_ratio;
 		last_env = env;
 		env_valid = true;
-		style_engine.set_environment(env);
-		style_full = true;
-		if (size_changed || env.device_pixel_ratio != old_dpr) {
-			layout_forced = true; // an <img>'s srcset is chosen for the viewport and the device pixel ratio
+		// A resize restyles nothing when nothing styled has read the viewport's size (StyleEngine::set_environment()).
+		if (style_engine.set_environment(env) || first) {
+			style_full = true;
+		}
+		// An <img>'s srcset is chosen for the viewport and the device pixel ratio: a resize lays out in full only for a page that chose.
+		if (first || env.device_pixel_ratio != old_dpr || (size_changed && images_read_viewport)) {
+			layout_forced = true;
 		}
 	}
 
@@ -767,7 +789,7 @@ void HtmlView::_update(bool p_force) {
 		}
 		layout_tree.incremental_enabled = true;
 		layout_engine.base_path = _document_path();
-		layout_engine.layout(dom, style_result, size, layout_tree);
+		_layout_main(size);
 		laid_out_size = size;
 		layout_forced = false;
 		laid_out = true;
@@ -784,7 +806,7 @@ void HtmlView::_update(bool p_force) {
 				if (style_engine.update(dom, style_result, false)) {
 					animating = true;
 				}
-				layout_engine.layout(dom, style_result, size, layout_tree);
+				_layout_main(size);
 			}
 		}
 		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
@@ -797,7 +819,7 @@ void HtmlView::_update(bool p_force) {
 			if (style_engine.update(dom, style_result, false)) {
 				animating = true;
 			}
-			layout_engine.layout(dom, style_result, size, layout_tree);
+			_layout_main(size);
 		}
 		_apply_scroll_offsets();
 		_content_visibility_pass(size, true); // content-visibility: auto elements that became relevant (or stopped being) are laid out again
@@ -812,7 +834,7 @@ void HtmlView::_update(bool p_force) {
 				if (style_engine.update(dom, style_result, false)) {
 					animating = true;
 				}
-				layout_engine.layout(dom, style_result, size, layout_tree);
+				_layout_main(size);
 				_apply_scroll_offsets();
 			}
 		}
@@ -877,6 +899,8 @@ void HtmlView::_update(bool p_force) {
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
+		ctx.parent_viewport = get_viewport() ? get_viewport()->get_viewport_rid() : RID();
+		ctx.picture_slot = (uint64_t)get_instance_id();
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
@@ -1456,6 +1480,12 @@ void HtmlView::_notification(int p_what) {
 				sheets_dirty = true;
 				queue_update();
 			}
+			// A Theme above the page moved it to another variant (Theme.stylesheet_variant).
+			const String variant = _get_effective_theme_variant();
+			if (variant != seen_theme_variant) {
+				seen_theme_variant = variant;
+				queue_update();
+			}
 		} break;
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			if (is_visible_in_tree()) {
@@ -1910,32 +1940,10 @@ Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
 	if (!it) {
 		return Rect2();
 	}
-	LocalVector<BoxId> chain;
-	for (BoxId b = it->value; b != INVALID_BOX; b = layout_tree.boxes[b].parent) {
-		chain.push_back(b);
-	}
-	Matrix4 m;
-	for (int i = (int)chain.size() - 1; i >= 0; i--) {
-		if (layout_tree.boxes[chain[i]].style && !layout_tree.boxes[chain[i]].anonymous) {
-			bool any = false;
-			m = m * transform_box_matrix(layout_tree, chain[i], &any);
-		}
-	}
-	const Rect2 r = layout_tree.boxes[it->value].border_rect;
-	Rect2 out;
-	bool first = true;
-	for (int c = 0; c < 4; c++) {
-		Vector2 q;
-		m.project_plane_point(r.position + Vector2((c & 1) ? r.size.x : 0.0f, (c & 2) ? r.size.y : 0.0f), q);
-		if (first) {
-			out = Rect2(q, Vector2());
-			first = false;
-		} else {
-			out.expand_to(q);
-		}
-	}
-	out.position -= _scroll_of_ancestors(it->value);
-	return out;
+	// _visual_rect_of() takes the four corners up through every ancestor's matrix, projecting to the screen at each (which is the flattening
+	// Chrome does at an element that is not preserve-3d), through the planes' own matrices inside a 3D rendering context, and moves them by the
+	// scroll of the containers on the way.
+	return _visual_rect_of(p_node, true);
 }
 
 bool HtmlView::has_point(const Point2 &p_point) const {

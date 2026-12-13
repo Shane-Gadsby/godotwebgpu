@@ -182,6 +182,7 @@ void parse_srcset(const String &p_srcset, Vector<SrcsetCandidate> &r_out) {
 }
 
 float evaluate_sizes(const String &p_sizes, const MediaEnvironment &p_env) {
+	css_note_viewport_read();
 	const float fallback = p_env.viewport_size.x; // 100vw
 	if (p_sizes.strip_edges().is_empty()) {
 		return fallback;

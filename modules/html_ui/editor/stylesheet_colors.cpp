@@ -73,6 +73,9 @@ void EditorStylesheetColors::destroy() {
 }
 
 void EditorStylesheetColors::_bind_methods() {
+	// Any variable or @font-face of the project's style sheets changed (a length, a font, a number too: `changed` is the colours').
+	// What the inspector's style sheet links follow.
+	ADD_SIGNAL(MethodInfo("variables_changed"));
 }
 
 EditorHtmlLanguage *EditorStylesheetColors::_get_language() const {
@@ -129,11 +132,29 @@ void EditorStylesheetColors::_index_changed() {
 		return;
 	}
 	snapshot = now;
+	// The links of properties to variables of other kinds than colours follow these.
+	uint32_t signature = 0;
+	for (const StylesheetFileScan &file : get_index().get_files()) {
+		for (const StylesheetVariable &v : file.variables) {
+			signature = hash_murmur3_one_32(v.name.hash(), signature);
+			signature = hash_murmur3_one_32(v.value_text.hash(), signature);
+			signature = hash_murmur3_one_32(file.path.hash(), signature);
+		}
+		for (const StylesheetFontFace &f : file.font_faces) {
+			signature = hash_murmur3_one_32(f.family.hash(), signature);
+			signature = hash_murmur3_one_32(f.url.hash(), signature);
+		}
+	}
+	const bool variables_moved = signature != variables_signature;
+	variables_signature = signature;
 	// The snapshot changes with every .gd and .html edit: the pickers are told only when the variables they list did.
 	const TypedArray<Dictionary> before = groups;
 	_rebuild_groups();
 	if (!groups.recursive_equal(before, 0)) {
 		notify_changed();
+	}
+	if (variables_moved) {
+		emit_signal(SNAME("variables_changed"));
 	}
 }
 
@@ -262,6 +283,29 @@ bool EditorStylesheetColors::find_color_in_value(const String &p_property, const
 	r_begin = spans[pick].range.begin;
 	r_end = spans[pick].range.end;
 	return true;
+}
+
+Vector<EditorStylesheetColors::ValueColor> EditorStylesheetColors::find_colors_in_value(const String &p_property, const String &p_value, const String &p_file, int p_max) {
+	Vector<ValueColor> out;
+	Color whole;
+	int begin = 0;
+	int end = 0;
+	if (find_color_in_value(p_property, p_value, p_file, whole, begin, end)) {
+		// The whole value is one colour: that is the swatch (find_color_in_value says so before it looks inside).
+		Color all;
+		if (value_to_color(p_value, p_file, all)) {
+			out.push_back({ all, begin, end });
+			return out;
+		}
+	}
+	const StylesheetVariableIndex *index = singleton ? &singleton->get_index() : nullptr;
+	for (const LangColorSpan &span : lang_find_value_colors(p_property, p_value, p_file, index)) {
+		if (out.size() >= p_max) {
+			break;
+		}
+		out.push_back({ span.color, span.range.begin, span.range.end });
+	}
+	return out;
 }
 
 String EditorStylesheetColors::write_color_in_value(const String &p_value, int p_begin, int p_end, const Color &p_color, const String &p_variable) {

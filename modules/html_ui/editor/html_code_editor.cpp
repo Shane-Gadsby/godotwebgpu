@@ -50,6 +50,7 @@
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/gui/code_edit.h"
+#include "servers/display/display_server.h"
 
 using namespace HtmlUI;
 
@@ -200,7 +201,7 @@ HtmlCodeEditor::HtmlCodeEditor() {
 HtmlCodeEditor::~HtmlCodeEditor() {
 	_wait_for_job();
 	if (!pushed_path.is_empty() && EditorHtmlLanguage::get_singleton()) {
-		EditorHtmlLanguage::get_singleton()->forget_buffer(pushed_path);
+		EditorHtmlLanguage::get_singleton()->forget_buffer(pushed_path, get_instance_id());
 	}
 }
 
@@ -219,7 +220,7 @@ void HtmlCodeEditor::register_with_editor() {
 	EDITOR_DEF("text_editor/behavior/formatting/html_blank_lines_max", 2);
 	EDITOR_DEF("text_editor/behavior/formatting/html_do_not_indent_children_of", "html, body, thead, tbody, tfoot");
 	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_max", 2);
-	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_between_rules_min", 0);
+	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_between_rules_min", 1);
 	EDITOR_DEF("text_editor/behavior/formatting/css_hex_color_case", 0);
 	if (EditorSettings::get_singleton()) {
 		EditorSettings *settings = EditorSettings::get_singleton();
@@ -232,6 +233,7 @@ void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
 	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
 	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
+	ED_SHORTCUT("html_ui/surround_with_live_template", TTRC("Surround with Live Template"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::T);
 	HtmlCodeSnippets::register_with_editor();
 	HtmlCodeNavigation::register_shortcuts();
 	HtmlCodeNavigation::watch_script_editors(); // The names in scripts and scenes (task 315).
@@ -467,12 +469,12 @@ void HtmlCodeEditor::_share_unsaved_text() {
 	if (!unsaved && pushed_path != document->get_path()) {
 		return;
 	}
-	language->update_buffer_document(document, unsaved);
+	language->update_buffer_document(document, unsaved, get_instance_id());
 	pushed_path = document->get_path();
 }
 
 void HtmlCodeEditor::_note_analysis(uint64_t p_usec) {
-	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, 1);
+	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, uint64_t(1));
 	analysis_next = (analysis_next + 1) % 8;
 }
 
@@ -798,15 +800,21 @@ void HtmlCodeEditor::reformat_code(bool p_report_errors) {
 	const String text = edit->get_text();
 	const Ref<LangDocument> doc = LangDocument::analyse(get_path(), text);
 
-	// The selected lines (a selection that ends at the start of a line does not include it), else the whole file.
+	// The selected lines of every caret that has a selection, each by itself (a selection that ends at the start of a line does not
+	// include it), else the whole file.
 	Vector<Vector2i> ranges;
 	if (p_report_errors && edit->has_selection()) {
-		const int from = edit->get_selection_from_line();
-		int to = edit->get_selection_to_line();
-		if (to > from && edit->get_selection_to_column() == 0) {
-			to--;
+		for (int caret = 0; caret < edit->get_caret_count(); caret++) {
+			if (!edit->has_selection(caret)) {
+				continue;
+			}
+			const int from = edit->get_selection_from_line(caret);
+			int to = edit->get_selection_to_line(caret);
+			if (to > from && edit->get_selection_to_column(caret) == 0) {
+				to--;
+			}
+			ranges.push_back(Vector2i(from + 1, to + 1));
 		}
-		ranges.push_back(Vector2i(from + 1, to + 1));
 	}
 	const LangFormatResult result = lang_format(**doc, get_format_options(), ranges);
 	if (result.error != OK) {
@@ -1096,6 +1104,20 @@ bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
 	}
 	if (p_key->is_action("ui_text_delete", true) && _rename_tag_pair(String(), 1)) {
 		return true;
+	}
+	// Paste and Cut inside a tag name rename the partner tag as typing and Backspace do (one name; a paste with a space or a line break is text).
+	if (p_key->is_action("ui_paste", true)) {
+		const String clip = DisplayServer::get_singleton()->clipboard_get();
+		if (!clip.is_empty() && _rename_tag_pair(clip, 0)) {
+			return true;
+		}
+	}
+	if (p_key->is_action("ui_cut", true) && edit->has_selection() && _caret_may_be_in_tag_name()) {
+		const String selected = edit->get_selected_text();
+		if (_rename_tag_pair(String(), 0)) {
+			DisplayServer::get_singleton()->clipboard_set(selected);
+			return true;
+		}
 	}
 	const char32_t c = p_key->get_unicode();
 	if (c < 32 || p_key->is_command_or_control_pressed() || p_key->is_alt_pressed() || p_key->is_meta_pressed()) {

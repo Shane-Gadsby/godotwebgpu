@@ -350,7 +350,10 @@ def test_main_session(binary, scratch, scale):
     h = s.request("textDocument/hover", "ui/main.html", position_of(html, "card hero", 0, 1))
     check(
         "hover/class-counts",
-        h and "(Class)" in h["contents"]["value"] and "Declared:" in h["contents"]["value"] and "Used: 2 places in 2 files" in h["contents"]["value"],
+        h
+        and "(Class)" in h["contents"]["value"]
+        and "Declared:" in h["contents"]["value"]
+        and "Used: 2 places in 2 files" in h["contents"]["value"],
         h,
     )
     h = s.request("textDocument/hover", "ui/main.html", position_of(html, "bind:text", 0, 3))
@@ -429,7 +432,11 @@ def test_main_session(binary, scratch, scale):
         labels[:10],
     )
     fmt = s.request("textDocument/formatting", "ui/style.css", options={"tabSize": 4, "insertSpaces": True})
-    check("formatting/answers-a-list-of-edits", isinstance(fmt, list) and all("newText" in e and "range" in e for e in fmt), fmt)
+    check(
+        "formatting/answers-a-list-of-edits",
+        isinstance(fmt, list) and all("newText" in e and "range" in e for e in fmt),
+        fmt,
+    )
     rng = s.request(
         "textDocument/rangeFormatting",
         "ui/style.css",
@@ -443,7 +450,11 @@ def test_main_session(binary, scratch, scale):
         range={"start": {"line": 0, "character": 0}, "end": {"line": 3, "character": 0}},
         context={"diagnostics": []},
     )
-    check("codeAction/answers-a-list", isinstance(actions, list) and all(a["kind"] == "quickfix" for a in actions), actions)
+    check(
+        "codeAction/answers-a-list",
+        isinstance(actions, list) and all(a["kind"] == "quickfix" for a in actions),
+        actions,
+    )
     syms = c.request("workspace/symbol", {"query": "card"})
     check("workspace/symbol-finds-the-class", any(x["name"] == ".card" for x in syms), syms[:5])
 

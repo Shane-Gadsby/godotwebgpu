@@ -336,6 +336,12 @@
 				Every animation that is running or filling in the document, CSS animations and transitions included (Web Animations [code]document.getAnimations()[/code]), in document order.
 			</description>
 		</method>
+		<method name="get_theme_variants" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the variants the page's own style sheets have rules for, sorted: the values of [code][data-theme="name"][/code] selectors, and [code]dark[/code], [code]light[/code], [code]high-contrast[/code] and [code]low-contrast[/code] for [code]@media (prefers-color-scheme)[/code] and [code]@media (prefers-contrast)[/code]. [method ThemeDB.get_theme_variants] lists them for every page on screen and every theme.
+			</description>
+		</method>
 		<method name="get_timeline_time" qualifiers="const">
 			<return type="float" />
 			<description>
@@ -887,6 +893,9 @@
 		</member>
 		<member name="text_scale" type="float" setter="set_text_scale" getter="get_text_scale" default="1.0" experimental="">
 			Scales text page-wide, and the page reflows. Every font size the page sets in [code]px[/code] (or any absolute unit), the keyword sizes such as [code]large[/code] and the initial [code]medium[/code] of the root are multiplied by it; sizes in [code]em[/code], [code]rem[/code] and [code]%[/code] follow their parents, and lengths in [code]em[/code] elsewhere (padding, widths) grow with the text. It is multiplied with the project setting [code]html_ui/accessibility/text_scale[/code]. Clamped to 0.25 to 4.
+		</member>
+		<member name="theme_variant" type="String" setter="set_theme_variant" getter="get_theme_variant" default="&quot;&quot;">
+			The theme variant this page is in. Empty takes the variant of the nearest [Theme] up the tree that names one ([member Theme.stylesheet_variant], so a subtree of Controls and pages can be in another variant), and then the project's ([member ThemeDB.theme_variant]). A name is the [code]data-theme[/code] of the page's root element, so its [code][data-theme="name"][/code] rules apply, and the words [code]dark[/code], [code]light[/code], [code]high-contrast[/code] and [code]low-contrast[/code] in it answer [code]prefers-color-scheme[/code] and [code]prefers-contrast[/code] unless [member color_scheme] or [member contrast] say otherwise.
 		</member>
 		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
 			Whether the browser-like default style sheet is used.

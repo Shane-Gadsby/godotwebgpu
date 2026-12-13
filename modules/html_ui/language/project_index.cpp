@@ -94,7 +94,7 @@ void ProjectIndexSnapshot::_add(const Ref<LangDocument> &p_doc) {
 	const String &path = p_doc->get_path();
 	documents[path] = p_doc;
 	for (const LangSymbol &s : p_doc->get_symbols()) {
-		by_name[s.kind][_key(s.kind, s.name)].push_back(_locate(p_doc, s));
+		by_name[s.kind].get_or_add(_key(s.kind, s.name)).push_back(_locate(p_doc, s));
 	}
 	String tag;
 	if (_component_tag_for(path, tag)) {
@@ -110,7 +110,7 @@ void ProjectIndexSnapshot::_add(const Ref<LangDocument> &p_doc) {
 		LangSymbolLocation loc;
 		loc.file = path;
 		loc.symbol = s;
-		by_name[SYMBOL_COMPONENT][tag].push_back(loc);
+		by_name[SYMBOL_COMPONENT].get_or_add(tag).push_back(loc);
 	}
 	if (p_doc->get_file_kind() == FILE_HTML || p_doc->get_file_kind() == FILE_CSS) {
 		variables.set_file(p_doc->get_variables());
@@ -127,26 +127,26 @@ void ProjectIndexSnapshot::_remove_from_buckets(const String &p_path, const Vect
 	}
 	for (int k = 0; k < SYMBOL_KIND_COUNT; k++) {
 		for (const String &key : touched[k]) {
-			HashMap<String, Vector<LangSymbolLocation>>::Iterator it = by_name[k].find(key);
-			if (!it) {
+			Vector<LangSymbolLocation> *locations = by_name[k].getptr_for_write(key);
+			if (!locations) {
 				continue;
 			}
 			Vector<LangSymbolLocation> kept;
-			for (const LangSymbolLocation &loc : it->value) {
+			for (const LangSymbolLocation &loc : *locations) {
 				if (loc.file != p_path) {
 					kept.push_back(loc);
 				}
 			}
 			if (kept.is_empty()) {
-				by_name[k].remove(it);
+				by_name[k].erase(key);
 			} else {
-				it->value = kept;
+				*locations = kept;
 			}
 		}
 	}
 }
 
-void ProjectIndexSnapshot::_remove(const String &p_path) {
+void ProjectIndexSnapshot::_remove(const String &p_path, bool p_keep_variables) {
 	HashMap<String, Ref<LangDocument>>::Iterator it = documents.find(p_path);
 	if (!it) {
 		return;
@@ -157,7 +157,7 @@ void ProjectIndexSnapshot::_remove(const String &p_path) {
 		tag = String();
 	}
 	_remove_from_buckets(p_path, doc->get_symbols(), tag);
-	if (doc->get_file_kind() == FILE_HTML || doc->get_file_kind() == FILE_CSS) {
+	if (!p_keep_variables && (doc->get_file_kind() == FILE_HTML || doc->get_file_kind() == FILE_CSS)) {
 		variables.remove_file(p_path);
 	}
 	documents.remove(it);
@@ -248,8 +248,8 @@ Ref<LangDocument> ProjectIndexSnapshot::get_document(const String &p_path) const
 }
 
 Vector<LangSymbolLocation> ProjectIndexSnapshot::find_all(LangSymbolKind p_kind, const String &p_name) const {
-	HashMap<String, Vector<LangSymbolLocation>>::ConstIterator it = by_name[p_kind].find(_key(p_kind, p_name));
-	return it ? it->value : Vector<LangSymbolLocation>();
+	const Vector<LangSymbolLocation> *locations = by_name[p_kind].getptr(_key(p_kind, p_name));
+	return locations ? *locations : Vector<LangSymbolLocation>();
 }
 
 Vector<LangSymbolLocation> ProjectIndexSnapshot::find_declarations(LangSymbolKind p_kind, const String &p_name) const {
@@ -273,11 +273,11 @@ Vector<LangSymbolLocation> ProjectIndexSnapshot::find_usages(LangSymbolKind p_ki
 }
 
 bool ProjectIndexSnapshot::is_declared(LangSymbolKind p_kind, const String &p_name) const {
-	HashMap<String, Vector<LangSymbolLocation>>::ConstIterator it = by_name[p_kind].find(_key(p_kind, p_name));
-	if (!it) {
+	const Vector<LangSymbolLocation> *locations = by_name[p_kind].getptr(_key(p_kind, p_name));
+	if (!locations) {
 		return false;
 	}
-	for (const LangSymbolLocation &loc : it->value) {
+	for (const LangSymbolLocation &loc : *locations) {
 		if (loc.symbol.role == ROLE_DECLARATION) {
 			return true;
 		}
@@ -288,14 +288,14 @@ bool ProjectIndexSnapshot::is_declared(LangSymbolKind p_kind, const String &p_na
 Vector<LangNameInfo> ProjectIndexSnapshot::get_names(LangSymbolKind p_kind, const String &p_prefix) const {
 	Vector<LangNameInfo> out;
 	const String prefix = p_prefix.to_lower();
-	for (const KeyValue<String, Vector<LangSymbolLocation>> &kv : by_name[p_kind]) {
-		if (!prefix.is_empty() && !kv.key.to_lower().begins_with(prefix)) {
-			continue;
+	by_name[p_kind].for_each([&](const String &p_key, const Vector<LangSymbolLocation> &p_locations) {
+		if (!prefix.is_empty() && !p_key.to_lower().begins_with(prefix)) {
+			return;
 		}
 		LangNameInfo info;
-		info.name = kv.key;
+		info.name = p_key;
 		bool have_detail = false;
-		for (const LangSymbolLocation &loc : kv.value) {
+		for (const LangSymbolLocation &loc : p_locations) {
 			if (loc.symbol.role == ROLE_DECLARATION) {
 				info.declarations++;
 				if (!have_detail) {
@@ -309,11 +309,11 @@ Vector<LangNameInfo> ProjectIndexSnapshot::get_names(LangSymbolKind p_kind, cons
 				info.usages++;
 			}
 		}
-		if (!have_detail && !kv.value.is_empty()) {
-			info.name = kv.value[0].symbol.name;
+		if (!have_detail && !p_locations.is_empty()) {
+			info.name = p_locations[0].symbol.name;
 		}
 		out.push_back(info);
-	}
+	});
 	struct NameLess {
 		bool operator()(const LangNameInfo &a, const LangNameInfo &b) const { return a.name < b.name; }
 	};
@@ -351,12 +351,12 @@ Vector<LangSymbol> ProjectIndexSnapshot::get_unresolved_usages(const String &p_p
 	return out;
 }
 
-static bool has_symbol_outside(const HashMap<String, Vector<LangSymbolLocation>> &p_map, const String &p_key, LangSymbolRole p_role, const String &p_exclude_path) {
-	HashMap<String, Vector<LangSymbolLocation>>::ConstIterator it = p_map.find(p_key);
-	if (!it) {
+static bool has_symbol_outside(const CowShardedMap<String, Vector<LangSymbolLocation>> &p_map, const String &p_key, LangSymbolRole p_role, const String &p_exclude_path) {
+	const Vector<LangSymbolLocation> *locations = p_map.getptr(p_key);
+	if (!locations) {
 		return false;
 	}
-	for (const LangSymbolLocation &loc : it->value) {
+	for (const LangSymbolLocation &loc : *locations) {
 		if (loc.symbol.role == p_role && loc.file != p_exclude_path) {
 			return true;
 		}
@@ -373,14 +373,19 @@ bool ProjectIndexSnapshot::is_used_outside(LangSymbolKind p_kind, const String &
 }
 
 bool ProjectIndexSnapshot::has_any_declaration(LangSymbolKind p_kind) const {
-	for (const KeyValue<String, Vector<LangSymbolLocation>> &kv : by_name[p_kind]) {
-		for (const LangSymbolLocation &loc : kv.value) {
+	bool found = false;
+	by_name[p_kind].for_each([&](const String &, const Vector<LangSymbolLocation> &p_locations) {
+		if (found) {
+			return;
+		}
+		for (const LangSymbolLocation &loc : p_locations) {
 			if (loc.symbol.role == ROLE_DECLARATION) {
-				return true;
+				found = true;
+				return;
 			}
 		}
-	}
-	return false;
+	});
+	return found;
 }
 
 bool ProjectIndexSnapshot::is_named_by_script(const String &p_word) const {
@@ -722,7 +727,9 @@ void ProjectIndex::_apply(const Vector<Ref<LangDocument>> &p_add, const Vector<S
 		next->_remove(path);
 	}
 	for (const Ref<LangDocument> &d : p_add) {
-		next->_remove(d->get_path());
+		// The same file again (an edit): its style sheets are replaced in place, not removed and added.
+		const bool has_sheets = d->get_file_kind() == FILE_HTML || d->get_file_kind() == FILE_CSS;
+		next->_remove(d->get_path(), has_sheets);
 		next->_add(d);
 	}
 	next->_finish();

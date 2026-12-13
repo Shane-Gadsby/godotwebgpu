@@ -522,7 +522,8 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		float avg_em = 0.0f;
 		float max_em = 0.0f;
 		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
-		size = Vector2(cols_w + 15.0f, rows * (fm.ascent + fm.descent + fm.line_gap));
+		// A row is the line height the textarea has: its own when set, else the font's normal one (LayoutTextControlMultiLine).
+		size = Vector2(cols_w + 15.0f, rows * (s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height()));
 	} else if (tag == StringName("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
@@ -583,6 +584,15 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		}
 	}
 	Box &bx = p_ctx.b(p_box);
+	// The sizes above are logical: the inline size is along the control's text. The layout turns an intrinsic size in the page's axes
+	// into the frame's (transpose_intrinsics()), so a control that runs down the page gives it as its physical one.
+	const bool own_axes_logical = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
+	if (own_axes_logical && frame_vertical(frame_of_writing_mode(s.writing_mode))) {
+		SWAP(size.x, size.y);
+		if (ratio > 0.0f) {
+			ratio = 1.0f / ratio;
+		}
+	}
 	bx.intrinsic_size = size;
 	bx.intrinsic_baseline = intrinsic_baseline;
 	bx.intrinsic_ratio = ratio;
@@ -797,18 +807,28 @@ int reversed_initial_value(FlowCtx &p_ctx, NodeId p_origin, const ComputedStyle 
 }
 
 // Applies the counter properties of an element, or of a pseudo-element p_creator_parent is the parent of.
-void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element) {
+// Whether an element has style containment, which applies to every element, an inline one too.
+bool counters_contained(const ComputedStyle &p_style) {
+	return ((p_style.contain | p_style.used_contain()) & CONTAIN_STYLE) != 0;
+}
+
+// p_contained: the element has style containment, so its own counter-reset (and a list's implicit one) is not applied at all, while its
+// counter-increment and counter-set change the counters outside it (Chrome 159, probed: the subtree has a scope of its own).
+void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element, bool p_contained = false) {
 	const Dom &dom = p_ctx.dom;
 	const StringName list_item("list-item");
 	if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
 		p_ctx.tree.counters_author = true;
 	}
 	for (const CounterOp &op : p_style.counter_reset) {
+		if (p_contained) {
+			break;
+		}
 		// A reversed counter without a value counts the items in its scope. (A pseudo-element's own scope is not looked ahead in.)
 		const int value = op.has_value ? op.value : (p_is_element ? reversed_initial_value(p_ctx, p_node, p_style, op.name) : 0);
 		p_ctx.counters.reset(op.name, value, p_creator_parent, op.reversed);
 	}
-	if (p_is_element && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
+	if (p_is_element && !p_contained && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
 		p_ctx.counters.reset(list_item, list_reset_value(p_ctx, p_node), p_creator_parent);
 	}
 	for (const CounterOp &op : p_style.counter_increment) {
@@ -837,7 +857,11 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 
 // An element enters the scope its children and ::before/::after are built in; counters_leave() ends it.
 void counters_enter(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display) {
-	counters_apply(p_ctx, p_node, p_style, p_display, p_ctx.dom.get(p_node).parent, true);
+	const bool contained = counters_contained(p_style);
+	counters_apply(p_ctx, p_node, p_style, p_display, p_ctx.dom.get(p_node).parent, true, contained);
+	if (contained && (is_list_container(p_ctx.dom.get(p_node).tag) || p_display == DISPLAY_LIST_ITEM)) {
+		p_ctx.tree.counters_author = true; // (a list's number is not one an incremental layout can rebuild from its owner)
+	}
 	p_ctx.counters.push_frame();
 }
 
@@ -869,6 +893,62 @@ void counters_seed_list_item(FlowCtx &p_ctx, NodeId p_li) {
 	p_ctx.counters.reset(StringName("list-item"), value, dom.get(parent).parent);
 }
 
+// The quotation marks `quotes: auto` gives a language: open and close at depth 0, then at depth 1 and deeper (what Chrome 159 draws, measured;
+// a language that is not listed has English's).
+static void auto_quotes(const StringName &p_lang, Vector<String> &r_marks) {
+	const String lang = String(p_lang).to_lower().replace("_", "-").get_slicec('-', 0);
+	const char32_t lq = 0x201C, rq = 0x201D, ls = 0x2018, rs = 0x2019;
+	auto set = [&](char32_t a, char32_t b, char32_t c, char32_t d) {
+		r_marks.push_back(String::chr(a));
+		r_marks.push_back(String::chr(b));
+		r_marks.push_back(String::chr(c));
+		r_marks.push_back(String::chr(d));
+	};
+	if (lang == "fr") {
+		set(0xAB, 0xBB, 0xAB, 0xBB);
+	} else if (lang == "it" || lang == "ru" || lang == "uk" || lang == "be") {
+		set(0xAB, 0xBB, lq, rq);
+	} else if (lang == "de" || lang == "cs" || lang == "sk" || lang == "sl" || lang == "hr") {
+		set(0x201E, lq, 0x201A, ls);
+	} else if (lang == "pl") {
+		set(0x201E, rq, 0xAB, 0xBB);
+	} else if (lang == "nl") {
+		set(ls, rs, ls, rs);
+	} else if (lang == "ja" || lang == "zh-tw") {
+		set(0x300C, 0x300D, 0x300E, 0x300F);
+	} else {
+		set(lq, rq, ls, rs);
+	}
+}
+
+// The text of an open-quote or close-quote at the depth the build has reached, and the depth it leaves (CSS Content 3 section 3.1.1: an
+// open-quote takes the pair of its depth, the last one for any deeper, and deepens; a close-quote lessens first, and at depth 0 shows nothing).
+String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, const StringName &p_lang, ContentItem::Kind p_kind) {
+	const bool opens = p_kind == ContentItem::OPEN_QUOTE || p_kind == ContentItem::NO_OPEN_QUOTE;
+	int level;
+	if (opens) {
+		level = p_ctx.quote_depth++;
+	} else {
+		if (p_ctx.quote_depth == 0) {
+			return String();
+		}
+		level = --p_ctx.quote_depth;
+	}
+	if (p_kind == ContentItem::NO_OPEN_QUOTE || p_kind == ContentItem::NO_CLOSE_QUOTE || p_style.quotes_mode == 1) {
+		return String();
+	}
+	Vector<String> marks = p_style.quotes;
+	if (p_style.quotes_mode == 0) {
+		marks.clear();
+		auto_quotes(p_lang, marks);
+	}
+	const int pairs = marks.size() / 2;
+	if (pairs == 0) {
+		return String();
+	}
+	return marks[MIN(level, pairs - 1) * 2 + (opens ? 0 : 1)];
+}
+
 // The text of a `content` value: its strings, and the counters against the ones in scope.
 String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_creator_parent) {
 	if (p_style.content_items.is_empty()) {
@@ -876,6 +956,17 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 	}
 	p_ctx.tree.counters_author = true;
 	String text;
+	// The language `quotes: auto` follows is the one in force where the quote stands: for a <q>, that of its parent (Chrome 159 ignores a
+	// <q>'s own lang for its marks: <q lang="fr"> in an English paragraph keeps the English ones), for anything else its own.
+	StringName quote_lang = p_style.lang;
+	if (p_creator_parent != INVALID_NODE && p_ctx.dom.is_alive(p_creator_parent) && p_ctx.dom.get(p_creator_parent).tag == StringName("q")) {
+		const NodeId up = p_ctx.dom.get(p_creator_parent).parent;
+		if (up != INVALID_NODE) {
+			if (const ComputedStyle *ps = p_ctx.styles.get(p_ctx.dom, up)) {
+				quote_lang = ps->lang;
+			}
+		}
+	}
 	for (const ContentItem &it : p_style.content_items) {
 		switch (it.kind) {
 			case ContentItem::TEXT:
@@ -889,6 +980,14 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 			}
 			case ContentItem::COUNTERS:
 				text += p_ctx.counters.counters_text(it.name, it.text, counter_styles_of(p_ctx), counter_style_lookup_name(it.style, it.style_ref), p_creator_parent);
+				break;
+			case ContentItem::OPEN_QUOTE:
+			case ContentItem::CLOSE_QUOTE:
+			case ContentItem::NO_OPEN_QUOTE:
+			case ContentItem::NO_CLOSE_QUOTE:
+				text += quote_text(p_ctx, p_style, quote_lang, it.kind);
+				break;
+			case ContentItem::IMAGE:
 				break;
 		}
 	}
@@ -1089,8 +1188,8 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
-	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-		// A gradient has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
+	if (!has_marker_content && (p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+		// A gradient (or a shader()) has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
 		// 8 px for Inter at 16 px and 7 for a font whose ascent rounds to 14), sitting on the baseline with the 7 px after it that an
 		// image marker has. (Probed in Chrome 159 with Inter at 17 sizes from 10 to 64 px: the parity fixture list_style_gradient_sizes.)
 		const float side = p_ctx.font_metrics(*ms).ascent / 2.0f;
@@ -1351,6 +1450,50 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	return id;
 }
 
+// A date or time field's edit area is as wide as the widest values its fields can hold (Blink's DateTimeEditElement::CustomStyleForLayoutObject
+// sums each field's maximum width, its padding and the separators' text): the room the shown values leave goes after the last field. The
+// view lists what a field must have room for in `data-godot-widest` ('|' between the strings).
+float datetime_edit_slack(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_style) {
+	const Dom &dom = p_ctx.dom;
+	FontMetricsPx fm = p_ctx.font_metrics(p_style);
+	if (fm.font.is_null()) {
+		return 0.0f;
+	}
+	auto width_of = [&](const String &p_text) {
+		return fm.font->get_string_size(p_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 1000).x * (Math::floor(p_style.font_size * 64.0f) / 64.0f) / 1000.0f; // Skia sizes in 26.6 fixed point
+	};
+	float widest = 0.0f, shown = 0.0f;
+	for (NodeId c = dom.get(p_edit).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		if (dom.get(c).type != NODE_ELEMENT || !dom.get(c).internal) {
+			continue;
+		}
+		const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+		if (!cs || cs->display == DISPLAY_NONE) {
+			continue;
+		}
+		String text;
+		for (NodeId t = dom.get(c).first_child; t != INVALID_NODE; t = dom.get(t).next_sibling) {
+			if (dom.get(t).type == NODE_TEXT) {
+				text += dom.get(t).text;
+			}
+		}
+		const float pad = cs->padding[1].px + cs->padding[3].px;
+		float w = width_of(text);
+		shown += w + pad;
+		const String *candidates = dom.get_attribute(c, StringName("data-godot-widest"));
+		if (candidates) {
+			for (const String &cand : candidates->split("|")) {
+				w = MAX(w, width_of(cand));
+			}
+		}
+		widest += w + pad;
+	}
+
+	// Blink rounds the sum up to a whole pixel. This font's widths are a few hundredths of a pixel off Skia's per string, so a sum within
+	// 0.08 px above a whole pixel stays on it.
+	return MAX(0.0f, Math::ceil(widest - 0.08f) - shown);
+}
+
 BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
@@ -1485,6 +1628,16 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	if (d == DISPLAY_LIST_ITEM) {
 		build_list_marker(p_ctx, id, p_node, p_style);
 	}
+	if (tag == StringName("-godot-pe-datetime-edit") && dom.get(p_node).internal) {
+		const float slack = datetime_edit_slack(p_ctx, p_node, *p_style);
+		if (slack > 0.0f) {
+			ComputedStyle *padded = memnew(ComputedStyle);
+			*padded = *p_style;
+			padded->padding[1].px += slack;
+			p_ctx.tree.anonymous_styles.push_back(padded);
+			p_ctx.b(id).style = padded;
+		}
+	}
 	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);
 	build_children(p_ctx, id, p_node, flex_or_grid);
 	build_pseudo(p_ctx, split_tail_of(p_ctx, id), p_node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
@@ -1497,7 +1650,25 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	return id;
 }
 
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid);
+
+// The children of an element with style containment see none of the counters outside it and leave none behind (its own ::before and
+// ::after, built by the caller, are outside that scope: Chrome 159 shows the element's own counter-increment in its ::before).
 void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
+	const ComputedStyle *own = p_ctx.dom.get(p_element).type == NODE_ELEMENT && !p_ctx.dom.get(p_element).internal ? p_ctx.styles.get(p_ctx.dom, p_element) : nullptr;
+	const bool isolate = own && counters_contained(*own) && own->display != DISPLAY_CONTENTS;
+	const int quote_depth = p_ctx.quote_depth; // style containment keeps the depth inside it from reaching what follows (it starts from the outer one)
+	if (isolate) {
+		p_ctx.counters.push_isolated_frame();
+	}
+	build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid);
+	if (isolate) {
+		p_ctx.counters.pop_frame();
+		p_ctx.quote_depth = quote_depth;
+	}
+}
+
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
 	const Dom &dom = p_ctx.dom;
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text
@@ -1532,6 +1703,30 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 				only_child = c;
 				break;
 			}
+		}
+	}
+	// A <details> with no <summary> shows the one its shadow tree supplies: a disclosure marker and "Details" (Chrome 159, one line high).
+	if (dom.get(p_element).tag == StringName("details") && !dom.get(p_element).internal) {
+		bool has_summary = false;
+		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE && !has_summary; c = dom.get(c).next_sibling) {
+			has_summary = dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("summary");
+		}
+		const ComputedStyle *details_style = p_ctx.styles.get(dom, p_element);
+		if (!has_summary && details_style) {
+			BoxId parent = split_tail_of(p_ctx, p_parent_in);
+			ComputedStyle *item_style = p_ctx.make_anonymous_style(details_style, DISPLAY_LIST_ITEM);
+			item_style->list_style_type = dom.has_attribute(p_element, StringName("open")) ? 14 : 13;
+			item_style->list_style_position = 1;
+			BoxId item = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, p_ctx.make_anonymous_style(details_style, DISPLAY_BLOCK), PSEUDO_ELEMENT_NONE, true);
+			p_ctx.b(item).establishes_bfc = false;
+			p_ctx.b(item).has_inline_children = true;
+			append_child_box(p_ctx, parent, item);
+			build_list_marker(p_ctx, item, p_element, item_style);
+			ComputedStyle *text_style = p_ctx.make_anonymous_style(details_style, DISPLAY_INLINE);
+			BoxId text = add_box(p_ctx, BOX_TEXT, INVALID_NODE, text_style, PSEUDO_ELEMENT_NONE, true);
+			p_ctx.b(text).inline_level = true;
+			p_ctx.b(text).text = "Details";
+			append_child_box(p_ctx, item, text);
 		}
 	}
 	// The children in the order they are shown in: the DOM's, except that a translated paragraph may order its elements otherwise.
@@ -2355,18 +2550,42 @@ bool is_plain_block_child(const Box &p_box, const Dom &p_dom) {
 	return !p_box.anonymous && p_box.pseudo == PSEUDO_ELEMENT_NONE && p_box.node != INVALID_NODE && p_dom.is_alive(p_box.node) && p_dom.get(p_box.node).type == NODE_ELEMENT && !p_box.inline_level && (p_box.type == BOX_BLOCK_CONTAINER || p_box.type == BOX_FLEX || p_box.type == BOX_GRID);
 }
 
+// The box of a child element the DOM has taken away (so its element is gone, or is somewhere else): what plan_child_rebuild() accepts
+// as a plain block child, when the element cannot be asked.
+bool is_plain_gone_block(const Box &p_box) {
+	if (p_box.anonymous || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.node == INVALID_NODE || p_box.inline_level || (p_box.type != BOX_BLOCK_CONTAINER && p_box.type != BOX_FLEX && p_box.type != BOX_GRID) || p_box.containing_block != INVALID_BOX || p_box.top_layer || !p_box.style) {
+		return false;
+	}
+	const ComputedStyle &s = *p_box.style;
+	// (What plan_child_rebuild() takes for a box that comes, less what only the element could say.)
+	return (s.display == DISPLAY_BLOCK || s.display == DISPLAY_FLEX || s.display == DISPLAY_GRID || s.display == DISPLAY_FLOW_ROOT || s.display == DISPLAY_LIST_ITEM) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED && s.position != POSITION_STICKY && s.float_side == 0 && !s.uses_anchor_positioning() && s.writing_mode == WRITING_MODE_HORIZONTAL_TB;
+}
+
 } // namespace
 
-FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index) {
+// The boxes of the owner's children whose element the DOM has taken from it (removed, or put somewhere else): only a plain block child
+// is looked at, anything else among the boxes (white space, inline content, a part) is left for plan_child_rebuild() to refuse.
+void FlowCtx::find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone) {
+	r_gone.clear();
+	const Box &ob = b(p_owner);
+	LocalVector<BoxId> kids;
+	get_child_boxes(p_owner, kids);
+	for (BoxId k : kids) {
+		const Box &kb = b(k);
+		if (kb.node != INVALID_NODE && !kb.anonymous && kb.pseudo == PSEUDO_ELEMENT_NONE && (!dom.is_alive(kb.node) || dom.get(kb.node).parent != ob.node)) {
+			r_gone.push_back(k);
+		}
+	}
+}
+
+FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone) {
 	r_index = -1;
 	const Box &ob = b(p_owner);
-	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style || ob.style->is_multicol()) {
+	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style) {
 		return CHILD_REBUILD_NO;
 	}
-	for (BoxId a = ob.parent; a != INVALID_BOX; a = b(a).parent) {
-		if (b(a).style && b(a).type == BOX_BLOCK_CONTAINER && b(a).style->is_multicol()) {
-			return CHILD_REBUILD_NO; // a box in a column is moved after it is laid out
-		}
+	if (p_child == INVALID_NODE) {
+		return p_gone && !p_gone->is_empty() ? plan_children_gone(p_owner, *p_gone, r_index) : CHILD_REBUILD_NO;
 	}
 	if (!dom.is_alive(p_child) || dom.get(p_child).type != NODE_ELEMENT || dom.get(p_child).parent != ob.node) {
 		return CHILD_REBUILD_NO;
@@ -2420,11 +2639,12 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		}
 		old_box = true;
 	}
+	const bool has_gone = p_gone && !p_gone->is_empty();
 	if (old_box && new_box) {
-		return CHILD_REBUILD_REPLACE;
+		return has_gone ? CHILD_REBUILD_NO : CHILD_REBUILD_REPLACE;
 	}
 	if (!old_box && !new_box) {
-		return CHILD_REBUILD_NOTHING;
+		return has_gone ? CHILD_REBUILD_NO : CHILD_REBUILD_NOTHING;
 	}
 	// A box that appears or goes away: the children of the owner stay what a full build makes of them only when each of them is
 	// a plain box of an element (so there is no inline content around that the box would split or join, no pseudo-element box
@@ -2434,6 +2654,14 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	}
 	LocalVector<BoxId> kids;
 	get_child_boxes(p_owner, kids);
+	if (has_gone) {
+		for (BoxId g : *p_gone) {
+			if (!is_plain_gone_block(b(g)) || (b(g).style && b(g).style->display == DISPLAY_LIST_ITEM && is_list_container(dom.get(ob.node).tag))) {
+				return CHILD_REBUILD_NO;
+			}
+			kids.erase(g);
+		}
+	}
 	for (BoxId k : kids) {
 		if (!is_plain_block_child(b(k), dom)) {
 			return CHILD_REBUILD_NO;
@@ -2482,6 +2710,61 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	}
 	r_index = index;
 	return old_box ? CHILD_REBUILD_REMOVE : CHILD_REBUILD_INSERT;
+}
+
+// Children went from an owner and none came: the owner's boxes are what a full build makes of what is left when each box that
+// stays is a plain element box, in the DOM's order, and one of them is in flow.
+FlowCtx::ChildRebuild FlowCtx::plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index) {
+	r_index = -1;
+	const Box &ob = b(p_owner);
+	if (is_table_display(ob.style->display)) {
+		return CHILD_REBUILD_NO;
+	}
+	const bool list = is_list_container(dom.get(ob.node).tag);
+	LocalVector<BoxId> kids;
+	get_child_boxes(p_owner, kids);
+	for (BoxId g : p_gone) {
+		if (!is_plain_gone_block(b(g)) || (list && b(g).style && b(g).style->display == DISPLAY_LIST_ITEM)) {
+			return CHILD_REBUILD_NO; // (the items of a list number each other)
+		}
+		kids.erase(g);
+	}
+	for (BoxId k : kids) {
+		if (!is_plain_block_child(b(k), dom)) {
+			return CHILD_REBUILD_NO;
+		}
+	}
+	uint32_t at = 0;
+	bool in_flow = false;
+	for (NodeId c = dom.get(ob.node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		const Node &cn = dom.get(c);
+		if (cn.type != NODE_ELEMENT) {
+			continue;
+		}
+		if (at < kids.size() && b(kids[at]).node == c) {
+			in_flow = in_flow || !is_out_of_flow(kids[at]);
+			at++;
+			continue;
+		}
+		const ComputedStyle *ss = styles.get(dom, c);
+		if (!ss || ss->display != DISPLAY_NONE || cn.internal) {
+			return CHILD_REBUILD_NO;
+		}
+		if (list && ss->display == DISPLAY_LIST_ITEM) {
+			return CHILD_REBUILD_NO;
+		}
+	}
+	if (at != kids.size() || !in_flow) {
+		return CHILD_REBUILD_NO;
+	}
+	if (list) {
+		for (BoxId k : kids) {
+			if (b(k).style && b(k).style->display == DISPLAY_LIST_ITEM) {
+				return CHILD_REBUILD_NO;
+			}
+		}
+	}
+	return CHILD_REBUILD_REMOVE;
 }
 
 void FlowCtx::get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out) {

@@ -62,11 +62,18 @@ class TreeItem;
 class Label;
 class SplitContainer;
 class HtmlUIEditorTools;
+class HtmlUIDesigner;
+class HtmlUIDesignOverlay;
+class HtmlUIDesignPane;
 class HtmlUIStylesPane;
 class HtmlUIComputedPane;
 class HtmlUILayoutPane;
 class HtmlUIChangesPane;
 class HtmlUILayoutOverlay;
+
+namespace HtmlUI {
+struct DesignerWrite;
+}
 
 // Draws the devtools-style highlight of the selected element in the preview's coordinate space.
 class HtmlUIOverlay : public Control {
@@ -195,7 +202,11 @@ public:
 private:
 	friend class HtmlUIEditorTools; // tooling: visual editing, the lint panel and the keyframes editor (html_ui_tools.cpp)
 	friend class HtmlUIKeyframesPanel;
+	friend class HtmlUIDesigner; // the visual page designer (html_ui_designer.cpp)
+	friend class HtmlUIDesignOverlay;
+	friend class HtmlUIDesignPane;
 	HtmlUIEditorTools *tools = nullptr;
+	HtmlUIDesigner *designer = nullptr;
 
 	enum PanelTab {
 		TAB_STYLES,
@@ -207,9 +218,11 @@ private:
 	String source;
 	HtmlUI::HtmlSourceTree tree;
 	Ref<Resource> document;
-	int selected_node = -1;
+	int selected_node = -1; // The primary selection: what the panels show.
+	Vector<int> selection; // Every selected element, the primary one included (the designer's multi-select); the nodes of `tree`.
 	bool updating_ui = false;
 	int pending_select_offset = -1; // After the next rescan, select the element whose start tag begins here.
+	Vector<int> pending_select_offsets; // The same for several: the elements of a move or a paste.
 
 	// Preview.
 	Control *view = nullptr;
@@ -374,6 +387,7 @@ private:
 	void _dom_item_selected();
 	Variant _dom_get_drag_data(const Point2 &p_point, Control *p_from);
 	bool _dom_can_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from) const;
+	Variant _palette_get_drag_data(const Point2 &p_point, Control *p_from);
 	void _dom_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from);
 	void _delete_selected();
 	void _duplicate_selected();
@@ -385,6 +399,8 @@ private:
 	int _node_for_element(const Variant &p_element) const;
 	Variant _element_for_node(int p_node) const;
 	void _select_node(int p_node, bool p_update_tree = true, bool p_reveal = true);
+	// Several elements at once: p_primary is the one the panels show. Nodes that are not elements are left out.
+	void _set_selection(const Vector<int> &p_nodes, int p_primary, bool p_reveal = true);
 
 	void _style_op(const Dictionary &p_edit);
 	void _forced_state_changed(bool p_hover, bool p_active, bool p_focus);
@@ -410,6 +426,9 @@ private:
 	void _commit_source(const String &p_action, const String &p_new_source);
 	void _apply_html_edits(const String &p_action, const Vector<HtmlUI::SourceEdit> &p_edits, const String &p_error);
 	void _commit_file_text(const String &p_action, const String &p_file, const String &p_old_text, const String &p_new_text);
+	// Several files at once as one undo step (the designer's gestures touch the page and its sheets together).
+	void _commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes);
+	void _write_other_file(const String &p_path, const String &p_text);
 	void _write_file(const String &p_file, const String &p_text);
 
 	String _computed(const Variant &p_element, const String &p_property) const;
@@ -426,8 +445,16 @@ public:
 
 	// Bound for undo/redo: set the text of a file (this document, or a linked stylesheet).
 	void set_file_text(const String &p_path, const String &p_text);
+	// The same for several files (path -> text), written together and the page reloaded once.
+	void set_files_text(const Dictionary &p_texts);
+	// The elements the element palette offers: their names and markup, for the designer's palette.
+	static int get_palette_size();
+	static String get_palette_label(int p_index);
+	static String get_palette_html(int p_index);
 
 	HtmlUIEditorTools *get_tools() const { return tools; }
+	HtmlUIDesigner *get_designer() const { return designer; }
+	const Vector<int> &get_selection() const { return selection; }
 	HtmlUIStylesPane *get_styles_pane() const { return styles_pane; }
 	HtmlUIComputedPane *get_computed_pane() const { return computed_pane; }
 	HtmlUILayoutPane *get_layout_pane() const { return layout_pane; }
@@ -452,6 +479,8 @@ public:
 	void test_set_page_candidates(const Vector<String> &p_paths);
 	const PreviewStats &get_preview_stats() const { return stats; }
 	Dictionary get_preview_state() const;
+	// The visual page designer's state as one Dictionary (bound, for the windowed test of tests/html_ui_designer).
+	Dictionary get_designer_state() const;
 	// The Layout pane and its overlays as one Dictionary (bound, for the windowed test of tests/layout_harness).
 	Dictionary get_layout_state() const;
 	bool is_code_page() const { return code_role == CODE_PAGE; }

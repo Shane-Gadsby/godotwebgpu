@@ -1,0 +1,16 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#20242c}
+.stage{position:absolute;top:20px;width:200px;height:260px;perspective:520px}
+.s1{left:0}.s2{left:200px}
+.rig{position:absolute;left:40px;top:60px;width:120px;height:120px;transform-style:preserve-3d}
+.s1 .rig{transform:rotateX(-18deg) rotateY(20deg)}
+.s2 .rig{transform:rotateX(25deg) rotateY(-30deg)}
+.p{position:absolute;left:-30px;top:0;width:180px;height:120px;box-sizing:border-box;border:3px solid rgba(0,0,0,.4)}
+.a{background:#e5483d;transform:rotateY(55deg)}
+.b{background:#3fae5b;transform:rotateY(-55deg)}
+.c{background:rgba(53,168,192,.85);transform:rotateX(70deg)}
+.p i{position:absolute;left:10px;top:10px;width:30px;height:30px;background:#fff;opacity:.85}
+</style></head><body>
+<div class="stage s1"><div class=rig><div class="p a"><i></i></div><div class="p b"><i></i></div><div class="p c"><i></i></div></div></div>
+<div class="stage s2"><div class=rig><div class="p c"><i></i></div><div class="p a"><i></i></div><div class="p b"><i></i></div></div></div>
+</body></html>

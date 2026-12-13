@@ -32,6 +32,7 @@
 
 #include "form_controls.h"
 
+#include "../paint/display_list_builder.h"
 #include "html_view.h"
 
 #include "core/input/input.h"
@@ -708,6 +709,11 @@ float FormControls::_x_of(const State &p_state, int p_index) const {
 
 // The index in the displayed string nearest to a point in layout space.
 int FormControls::_index_at(const State &p_state, const Vector2 &p_pos) const {
+	return _index_at_frame(p_state, p_state.to_logical.point(p_pos));
+}
+
+// The same for a point in the control's own frame (what the lines are measured in).
+int FormControls::_index_at_frame(const State &p_state, const Vector2 &p_pos) const {
 	if (p_state.lines.is_empty()) {
 		return 0;
 	}
@@ -916,7 +922,21 @@ bool FormControls::_text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEve
 	const bool shift = p_event->is_shift_pressed();
 	const bool ctrl = p_event->is_command_or_control_pressed();
 	const bool alt = p_event->is_alt_pressed();
-	const Key kc = p_event->get_keycode();
+	Key kc = p_event->get_keycode();
+	if (frame_vertical(st.flow) && (kc == Key::LEFT || kc == Key::RIGHT || kc == Key::UP || kc == Key::DOWN)) {
+		// The arrow keys follow the page, the editing the control's own frame: along the line is up and down in a vertical control, and
+		// across the lines left and right. (A number field's up and down keep stepping the value.)
+		const bool number = !multiline && (kc == Key::UP || kc == Key::DOWN) && attr_of(dom, p_node, names().type).strip_edges().to_lower() == "number";
+		if (!number) {
+			const Vector2 page = kc == Key::LEFT ? Vector2(-1, 0) : kc == Key::RIGHT ? Vector2(1, 0)
+					: kc == Key::UP													 ? Vector2(0, -1)
+																					 : Vector2(0, 1);
+			const Vector2 v = st.to_logical.vec(page);
+			kc = v.x > 0.5f ? Key::RIGHT : v.x < -0.5f ? Key::LEFT
+					: v.y > 0.5f					   ? Key::DOWN
+													   : Key::UP;
+		}
+	}
 
 	switch (kc) {
 		case Key::LEFT:
@@ -986,7 +1006,7 @@ bool FormControls::_text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEve
 			} else {
 				const float x = st.preferred_x >= 0.0f ? st.preferred_x : _x_of(st, st.caret);
 				const Line &l = st.lines[target];
-				const int idx = _index_at(st, Vector2(x, l.top + st.line_height * 0.5f));
+				const int idx = _index_at_frame(st, Vector2(x, l.top + st.line_height * 0.5f));
 				const float keep = x;
 				_set_caret(p_view, p_node, st, idx, shift);
 				st.preferred_x = keep;
@@ -1028,7 +1048,7 @@ bool FormControls::_text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEve
 			const int page = MAX(1, (int)(st.content.size.y / st.line_height) - 1);
 			const int li = CLAMP(_line_of(st, st.caret) + (kc == Key::PAGEDOWN ? page : -page), 0, st.lines.size() - 1);
 			const float x = st.preferred_x >= 0.0f ? st.preferred_x : _x_of(st, st.caret);
-			const int idx = _index_at(st, Vector2(x, st.lines[li].top + st.line_height * 0.5f));
+			const int idx = _index_at_frame(st, Vector2(x, st.lines[li].top + st.line_height * 0.5f));
 			_set_caret(p_view, p_node, st, idx, shift);
 			st.preferred_x = x;
 			return true;
@@ -1788,8 +1808,9 @@ void FormControls::_update_ime_position(HtmlView &p_view, NodeId p_node, State &
 	// The caret's rectangle is in layout space; the box above has the scrolling of the ancestors applied.
 	const Vector2 scrolled = box.position - p_view._rect_of(p_node, false).position;
 	const bool has_caret = p_state.caret_rect.size.y > 0.0f;
-	const float x = has_caret ? p_state.caret_rect.position.x + scrolled.x : box.position.x;
-	const float y = has_caret ? p_state.caret_rect.position.y + p_state.caret_rect.size.y + scrolled.y : box.position.y + box.size.y;
+	const Rect2 caret = p_state.to_page.rect(p_state.caret_rect);
+	const float x = has_caret ? caret.position.x + scrolled.x : box.position.x;
+	const float y = has_caret ? caret.position.y + caret.size.y + scrolled.y : box.position.y + box.size.y;
 	Point2 pos = Point2(x, y) + p_view.get_global_position();
 	Rect2i rect = Rect2i(Point2i(p_view.get_global_position() + box.position), Size2i(box.size));
 	if (w->get_embedder()) {
@@ -1984,7 +2005,13 @@ String FormControls::preedit_text(NodeId p_node) const {
 
 Vector<Rect2> FormControls::preedit_underlines(NodeId p_node) const {
 	const State *st = states.getptr(p_node);
-	return st ? st->ime_rects : Vector<Rect2>();
+	Vector<Rect2> rects;
+	if (st) {
+		for (const Rect2 &r : st->ime_rects) {
+			rects.push_back(st->to_page.rect(r));
+		}
+	}
+	return rects;
 }
 
 // LineEdit::apply_ime(): the pre-edit text of a field that loses focus becomes part of its value.
@@ -2201,7 +2228,7 @@ bool FormControls::get_text_access(const Dom &p_dom, NodeId p_node, TextAccess &
 		// The placeholder is not the field's text: one empty line, and the caret in it.
 		r_access.shown = String();
 		TextAccess::Line a;
-		a.origin = Point2(st->lines[0].x, st->lines[0].top);
+		a.origin = st->to_page.rect(Rect2(st->lines[0].x, st->lines[0].top, st->lines[0].width, st->line_height)).position;
 		r_access.lines.push_back(a);
 		r_access.caret = 0;
 		r_access.anchor = 0;
@@ -2213,7 +2240,7 @@ bool FormControls::get_text_access(const Dom &p_dom, NodeId p_node, TextAccess &
 			a.start = l.start;
 			// A line that ends in a hard break holds the break in its range; the assistive technology adds its own.
 			a.end = (l.end > l.start && l.end <= len && st->shown[l.end - 1] == '\n') ? l.end - 1 : l.end;
-			a.origin = Point2(l.x, l.top);
+			a.origin = st->to_page.rect(Rect2(l.x, l.top, l.width, st->line_height)).position;
 			a.width = l.width;
 			r_access.lines.push_back(a);
 		}
@@ -2458,8 +2485,19 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		shown = shown.replace("\r\n", "\n");
 	}
 
-	// Geometry.
-	Rect2 content = box.content_rect();
+	// Geometry. A control that runs down the page (vertical-rl, vertical-lr, sideways-*) is worked out in its own frame, as a horizontal one,
+	// and turned into the page's where it is drawn, hit and measured: `to_logical` maps the page to that frame (box-relative), `to_page` back.
+	st.flow = box.frame;
+	st.to_logical = FrameXf();
+	st.to_page = FrameXf();
+	if (frame_vertical(st.flow)) {
+		FrameXf shift;
+		shift.tx = -box.border_rect.position.x;
+		shift.ty = -box.border_rect.position.y;
+		st.to_logical = shift.then(physical_to_frame(st.flow, box.border_rect.size));
+		st.to_page = st.to_logical.inverse();
+	}
+	Rect2 content = st.to_logical.rect(box.content_rect());
 	if (p_kind == KIND_TEXT && box.field_parts) {
 		// The number spin button and the search cancel button take their room at the inline end of the text field's content box.
 		const bool rtl = style->direction == DIRECTION_RTL;
@@ -2477,10 +2515,12 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 				continue;
 			}
 			const Box &pb = p_tree.boxes[pit->value];
+			const Rect2 part = st.to_logical.rect(pb.border_rect);
+			const EdgeSizes part_margin = st.to_logical.edges(pb.margin);
 			if (rtl) {
-				reserved = MAX(reserved, pb.border_rect.position.x + pb.border_rect.size.x + pb.margin.right - content.position.x);
+				reserved = MAX(reserved, part.position.x + part.size.x + part_margin.right - content.position.x);
 			} else {
-				reserved = MAX(reserved, content.position.x + content.size.x - (pb.border_rect.position.x - pb.margin.left));
+				reserved = MAX(reserved, content.position.x + content.size.x - (part.position.x - part_margin.left));
 			}
 		}
 		reserved = CLAMP(reserved, 0.0f, content.size.x);
@@ -2497,6 +2537,8 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	st.caret_color = style->caret_auto ? style->color : style->caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
 	st.selection_bg = SELECTION_DEFAULT;
+	st.find_bg = find_match_background(&p_styles, p_node, false);
+	st.find_current_bg = find_match_background(&p_styles, p_node, true);
 	st.has_selection_fg = false;
 	if (const ComputedStyle *ph = p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_PLACEHOLDER)) {
 		st.placeholder_color = ph->color;
@@ -2572,7 +2614,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		if (multiline) {
 			// A textarea does not wrap with wrap=off, nor with white-space: pre or nowrap (Chrome), which then scroll sideways.
 			const bool nowrap = attr_of(p_dom, p_node, names().wrap).to_lower() == "off" || style->text_wrap_mode == TEXT_NOWRAP;
-			const PackedInt32Array br = ts->shaped_text_get_line_breaks(full, nowrap ? 1e9 : MAX(1.0f, content.size.x), 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_GRAPHEME_BOUND);
+			const PackedInt32Array br = ts->shaped_text_get_line_breaks(full, nowrap ? 1e9 : MAX(1.0f, content.size.x), 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_ADAPTIVE); // (BREAK_GRAPHEME_BOUND breaks anywhere: a word moves to the next line whole, and only one wider than the line is broken)
 			for (int i = 0; i + 1 < br.size(); i += 2) {
 				ranges.push_back(Vector2i(br[i], br[i + 1]));
 			}
@@ -2695,8 +2737,26 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		TextFragment &f = box.text_fragments.write[i];
 		f.rect = Rect2(l.x, l.top, l.width, st.line_height);
 		f.baseline = l.top + Math::floor((st.line_height - st.text_height) * 0.5f) + st.ascent;
+		if (st.flow == FRAME_LR) {
+			// vertical-lr: glyphs turn a quarter clockwise, so a line's over side is the frame's bottom (the page's right); the half-leading's floor goes there
+			// (layout/inline_layout.cpp does the same for the lines it makes) and the baseline is the descent up from it.
+			f.baseline = l.top + (st.line_height - st.text_height) - Math::floor((st.line_height - st.text_height) * 0.5f) + (st.text_height - st.ascent);
+		}
 	}
 	_apply_ellipsis(box, st, *style, ellipsize);
+	if (frame_vertical(st.flow)) {
+		// The lines were placed in the control's own frame; the fragments are the page's (layout/layout_frame.cpp's map_frame_subtree() does
+		// the same to the ones the layout makes): every glyph sideways, on the alphabetic baseline.
+		for (int i = 0; i < box.text_fragments.size(); i++) {
+			TextFragment &f = box.text_fragments.write[i];
+			f.rect = st.to_page.rect(f.rect);
+			st.to_page.baseline(f.baseline, false, f.baseline, f.baseline_x);
+			f.flow = st.flow;
+			f.alpha_baseline = f.baseline;
+			f.central = false;
+			f.orientation = TEXT_ORIENTATION_SIDEWAYS;
+		}
+	}
 
 	// Caret, selection and the IME underline.
 	st.selection_rects.clear();
@@ -2748,7 +2808,30 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 // ---------------------------------------------------------------------------------------------------------------------
 // Painting
 
-bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const {
+bool FormControls::find_text(const Dom &p_dom, NodeId p_node, String &r_text) const {
+	const Kind kind = kind_of(p_dom, p_node);
+	if (kind != KIND_TEXT && kind != KIND_TEXTAREA) {
+		return false;
+	}
+	const State *st = _find_state(p_dom, p_node);
+	const bool password = kind == KIND_TEXT && p_dom.get_attribute(p_node, names().type) && p_dom.get_attribute(p_node, names().type)->strip_edges().to_lower() == "password";
+	if (st && st->shaped_ok) {
+		if (password && !st->placeholder_shown) {
+			return false; // the bullets are not text
+		}
+		r_text = st->shown; // the string the lines were cut from, so a match's offsets are the ones paint reads (the placeholder, while it shows: Chrome finds it)
+		return true;
+	}
+	r_text = _get_text_value(p_dom, p_node);
+	if (r_text.is_empty()) {
+		r_text = attr_of(p_dom, p_node, names().placeholder);
+	} else if (password) {
+		return false;
+	}
+	return true;
+}
+
+bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops, const FindHighlights *p_find) const {
 	const Box &box = p_tree.boxes[p_box];
 	if (box.type != BOX_REPLACED || box.node == INVALID_NODE || !p_dom.is_alive(box.node)) {
 		return false;
@@ -2758,22 +2841,40 @@ bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, Box
 		case KIND_TEXT:
 		case KIND_TEXTAREA:
 		case KIND_BUTTON:
-			_paint_text(p_dom, p_tree, p_box, kind, r_ops);
+			_paint_text(p_dom, p_tree, p_box, kind, r_ops, p_find);
 			return true;
 		default:
 			return false;
 	}
 }
 
-void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const {
+void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops, const FindHighlights *p_find) const {
 	const Box &box = p_tree.boxes[p_box];
 	const State *st = _find_state(p_dom, box.node);
 	if (!st || !st->shaped_ok) {
 		return;
 	}
-	push_clip_op(r_ops, p_box, st->content);
+	// What the state measured in the control's frame goes to the page where it is drawn.
+	auto R = [&](const Rect2 &p_rect) { return st->to_page.rect(p_rect); };
+	push_clip_op(r_ops, p_box, R(st->content));
+	// Find in page: Chrome's yellow behind each match of the value, orange behind the current one, under the selection and the text.
+	if (p_find) {
+		if (const Vector<FindRange> *ranges = p_find->boxes.getptr(p_box)) {
+			TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+			for (const FindRange &fr : *ranges) {
+				for (const Line &l : st->lines) {
+					const int s = MAX(fr.start, l.start), e = MIN(fr.end, l.end);
+					if (ts && s < e && l.rid.is_valid()) {
+						for (const Vector2 &x : ts->shaped_text_get_selection(l.rid, s, e)) {
+							r_ops.push_back(make_box(p_box, R(Rect2(l.x + x.x, l.top, x.y - x.x, st->line_height)), 0.0f, fr.current ? st->find_current_bg : st->find_bg));
+						}
+					}
+				}
+			}
+		}
+	}
 	for (const Rect2 &r : st->selection_rects) {
-		r_ops.push_back(make_box(p_box, r, 0.0f, st->selection_bg));
+		r_ops.push_back(make_box(p_box, R(r), 0.0f, st->selection_bg));
 	}
 	const Color color = st->placeholder_shown ? st->placeholder_color : st->text_color;
 	const int line_count = MIN(st->lines.size(), box.text_fragments.size()); // after them, the ellipses of text-overflow
@@ -2785,7 +2886,7 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 			}
 		}
 		if (clip) {
-			push_clip_op(r_ops, p_box, *clip);
+			push_clip_op(r_ops, p_box, R(*clip));
 		}
 		PaintOp op;
 		op.type = PAINT_TEXT;
@@ -2807,7 +2908,7 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 	}
 	if (st->has_selection_fg) {
 		for (const Rect2 &r : st->selection_rects) {
-			push_clip_op(r_ops, p_box, r);
+			push_clip_op(r_ops, p_box, R(r));
 			for (int i = 0; i < line_count; i++) {
 				PaintOp op;
 				op.type = PAINT_TEXT;
@@ -2820,11 +2921,11 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 		}
 	}
 	for (const Rect2 &r : st->ime_rects) {
-		r_ops.push_back(make_box(p_box, r, 0.0f, st->text_color));
+		r_ops.push_back(make_box(p_box, R(r), 0.0f, st->text_color));
 	}
 	const bool readonly = has_attr(p_dom, box.node, names().readonly);
 	if ((p_kind == KIND_TEXT || p_kind == KIND_TEXTAREA) && st->focused && st->caret_on && st->caret == st->anchor && !readonly && st->caret_rect.size.y > 0.0f && !(st->has_ime && st->ime_selection.y > 0)) {
-		r_ops.push_back(make_box(p_box, st->caret_rect, 0.0f, st->caret_color));
+		r_ops.push_back(make_box(p_box, R(st->caret_rect), 0.0f, st->caret_color));
 	}
 	pop_clip_op(r_ops);
 }

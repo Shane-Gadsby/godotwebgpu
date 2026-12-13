@@ -38,8 +38,10 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
+#include "modules/html_ui/view/dotlottie.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
+#include "modules/html_ui/view/lottie_json.h"
 #include "modules/html_ui/view/lottie_player.h"
 
 // Task 245: Lottie animations (ThorVG's loader without expressions) as <lottie> and <img src="x.json">. The samples are in
@@ -374,7 +376,9 @@ static const PixelCase PIXEL_CASES[] = {
 	{ "tiles", 47, Vector2i(96, 96), 0.001, 0.7 },
 	{ "tiles_big", 24, Vector2i(256, 256), 0.001, 0.3 },
 	{ "dalek", 0, Vector2i(480, 270), 0.001, 0.05 },
+	{ "dalek", 100, Vector2i(480, 270), 0.002, 0.4 }, // a v3.1.6 file: its 0..255 colours (LottieJson::normalise_legacy_colours)
 	{ "dalek", 200, Vector2i(480, 270), 0.01, 1.2 },
+	{ "adrock", 0, Vector2i(345, 456), 0.01, 0.5 }, // a v4.0.0 file. Frame 100 is not here: its merge paths (38) are ThorVG's "not supported yet"
 };
 
 TEST_CASE("[HtmlUI][Lottie] fixed frames match lottie-web's in Chrome") {
@@ -401,7 +405,7 @@ TEST_CASE("[HtmlUI][Lottie] the pixel check fails for a frame off by one") {
 	// The same comparison with ThorVG's frame 16 against lottie-web's frame 15 must be over the limit, or the cases above could not
 	// tell a seek that lands a frame early or late.
 	for (const PixelCase &c : PIXEL_CASES) {
-		if (c.frame == 0 || c.frame == 47 || c.frame == 59 || String(c.name) == "tiles_big" || String(c.name) == "dalek") {
+		if (c.frame == 0 || c.frame == 47 || c.frame == 59 || String(c.name) == "tiles_big" || String(c.name) == "dalek" || String(c.name) == "adrock") {
 			continue;
 		}
 		Ref<Image> got = draw_frame(String(c.name), c.frame + 1, c.size);
@@ -583,6 +587,31 @@ TEST_CASE("[HtmlUI][Lottie] a frame changing does not repaint the page, a new sr
 	memdelete(view);
 }
 
+// Task 258: an animation whose box is scrolled out of view keeps its clock but is not rasterised.
+TEST_CASE("[HtmlUI][Lottie] an animation scrolled out of view is not drawn, and catches up when it is back") {
+	SKIP_WITHOUT_LOTTIE();
+	const String src = String(SAMPLES) + "circle.json";
+	HtmlView *view = make_view("<body style='margin:0'><div style='height:3000px'></div><lottie id=a src='" + src + "' autoplay loop></lottie><div style='height:1500px'></div></body>");
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0.0);
+	view->update_now();
+	REQUIRE(view->get_display_list().textures.size() > 0);
+	Ref<Texture2D> tex = view->get_display_list().textures[0];
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	CHECK(tex->get_image()->get_pixel(20, 50).a > 0.9f); // frame 0: the dot is on the left
+	view->process_frame_for_test(0.5); // frame 15
+	view->process_frame_for_test(0.5); // frame 30, where the dot is at x = 50
+	CHECK(a->get_current_frame() == 30.0); // the clock ran
+	CHECK(tex->get_image()->get_pixel(20, 50).a > 0.9f); // but nothing was drawn
+	CHECK(tex->get_image()->get_pixel(50, 50).a < 0.1f);
+	view->scroll_to(Vector2(0, 2900), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	CHECK(tex->get_image()->get_pixel(50, 50).a > 0.9f); // back on screen: the frame it should be on
+	CHECK(tex->get_image()->get_pixel(20, 50).a < 0.1f);
+	memdelete(view);
+}
+
 // ---- the sandbox and bad files ----
 
 TEST_CASE("[HtmlUI][Lottie] a file outside the allowed roots is refused, and an <img> of one stays broken") {
@@ -715,6 +744,173 @@ TEST_CASE("[HtmlUI][Lottie] a broken file in the page leaves an empty box and an
 	CHECK(errors.count == 1);
 	CHECK(border_rect_of(view, "a").size == Size2(300, 150));
 	CHECK(view->get_element_by_id("a")->get_frame_count() == 0.0);
+	memdelete(view);
+}
+
+// Task 258: files from before 4.1.9 keep fill and stroke colours as 0 to 255, which lottie-web divides by 255 and ThorVG did not.
+TEST_CASE("[HtmlUI][Lottie] the colours of an old file are put on a 0 to 1 scale, a newer file is left alone") {
+	const char *old_file = "{\"v\":\"4.0.0\",\"fr\":30,\"ip\":0,\"op\":30,\"w\":10,\"h\":10,\"layers\":[{\"ty\":4,\"shapes\":[{\"ty\":\"gr\",\"it\":[{\"ty\":\"fl\",\"c\":{\"k\":[255,0,51,255]}},{\"ty\":\"st\",\"c\":{\"k\":[{\"i\":{},\"t\":0,\"s\":[0,255,0,255],\"e\":[255,255,255,255]}]}}]}]}]}";
+	Vector<uint8_t> out;
+	const CharString text = String(old_file).utf8();
+	REQUIRE(LottieJson::normalise_legacy_colours((const uint8_t *)text.get_data(), text.length(), out));
+	const String fixed = String::utf8((const char *)out.ptr(), out.size());
+	CHECK(fixed.contains("\"k\":[1,0,0.2,1]"));
+	CHECK(fixed.contains("\"s\":[0,1,0,1]"));
+	CHECK(fixed.contains("\"e\":[1,1,1,1]"));
+	CHECK(fixed.contains("\"ty\":4")); // integers stay integers
+	CHECK_FALSE(fixed.contains("\"ty\":4.0"));
+	// 4.1.9 and later, and a file with no version, keep their colours (and 4.4.18 and later their paths as they are).
+	for (const char *keep : { "4.4.18", "5.7.0", "" }) {
+		const CharString newer = String(old_file).replace("4.0.0", keep).utf8();
+		CHECK_FALSE(LottieJson::normalise_legacy_colours((const uint8_t *)newer.get_data(), newer.length(), out));
+	}
+	{
+		// 4.1.9 up to 4.4.17 keep their colours but still get their paths closed.
+		const CharString mid = String(old_file).replace("4.0.0", "4.4.0").utf8();
+		REQUIRE(LottieJson::normalise_legacy_colours((const uint8_t *)mid.get_data(), mid.length(), out));
+		CHECK(String::utf8((const char *)out.ptr(), out.size()).contains("\"k\":[255,0,51,255]"));
+	}
+	for (const char *below : { "3.1.6", "4.1.8", "4.0.9" }) {
+		const CharString older = String(old_file).replace("4.0.0", below).utf8();
+		CHECK(LottieJson::normalise_legacy_colours((const uint8_t *)older.get_data(), older.length(), out));
+	}
+	// A path's vertices are "v" too, but arrays: the version is only the string one.
+	const Vector<uint8_t> circle = read_sample("circle");
+	CHECK_FALSE(LottieJson::normalise_legacy_colours(circle.ptr(), circle.size(), out));
+}
+
+// Task 258 (user look): the dalek's eye and plunger came out with a straight chord across them. An old file says a path is closed on the
+// shape (`"closed"`) or the mask (`"cl"`), and ThorVG reads the flag from the path; the closing curve of an ellipse was left out.
+static String old_ellipse_file(const String &p_version) {
+	// A 60 px ring: four vertices with the usual tangents, stroked white 8 px wide, no fill.
+	return "{\"v\":\"" + p_version + "\",\"fr\":30,\"ip\":0,\"op\":30,\"w\":100,\"h\":100,\"layers\":[{\"ty\":4,\"ind\":0,\"ip\":0,\"op\":30,\"st\":0,"
+									 "\"ks\":{\"o\":{\"k\":100},\"r\":{\"k\":0},\"p\":{\"k\":[50,50,0]},\"a\":{\"k\":[0,0,0]},\"s\":{\"k\":[100,100,100]}},"
+									 "\"shapes\":[{\"ty\":\"gr\",\"it\":[{\"ty\":\"sh\",\"closed\":true,\"ks\":{\"k\":{\"i\":[[0,-16.6],[16.6,0],[0,16.6],[-16.6,0]],\"o\":[[0,16.6],[-16.6,0],[0,-16.6],[16.6,0]],"
+									 "\"v\":[[30,0],[0,30],[-30,0],[0,-30]]}}},{\"ty\":\"st\",\"c\":{\"k\":[255,255,255,255]},\"o\":{\"k\":100},\"w\":{\"k\":8},\"lc\":1,\"lj\":1,\"ml\":10},"
+									 "{\"ty\":\"tr\",\"p\":{\"k\":[0,0]},\"a\":{\"k\":[0,0]},\"s\":{\"k\":[100,100]},\"r\":{\"k\":0},\"o\":{\"k\":100}}]}]}]}";
+}
+
+TEST_CASE("[HtmlUI][Lottie] a path an old file calls closed is closed, so an ellipse keeps its last curve") {
+	SKIP_WITHOUT_LOTTIE();
+	LottiePlayer p;
+	const CharString old_text = old_ellipse_file("3.1.6").utf8();
+	REQUIRE(p.load((const uint8_t *)old_text.get_data(), old_text.length()) == OK);
+	REQUIRE(p.get_texture(Vector2i(100, 100)).is_valid());
+	const Ref<Image> img = p.get_image();
+	// The last curve runs from the top vertex (50, 20) to the right one (80, 50): the quadrant at the upper right, 45 degrees through it.
+	CHECK(img->get_pixel(71, 29).a > 0.9f);
+	CHECK(img->get_pixel(50, 50).a < 0.1f); // a stroke, no fill: the middle is empty, not a chord's fill
+	CHECK(img->get_pixel(29, 71).a > 0.9f); // the opposite side, which was drawn before
+	// The same text from a version that already says it in the path is left alone, and draws the same.
+	Vector<uint8_t> out;
+	const CharString new_text = old_ellipse_file("5.7.0").utf8();
+	CHECK_FALSE(LottieJson::normalise_legacy_colours((const uint8_t *)new_text.get_data(), new_text.length(), out));
+}
+
+TEST_CASE("[HtmlUI][Lottie] the dalek's eye is a whole ring and disc, not cut by a chord") {
+	SKIP_WITHOUT_LOTTIE();
+	const Ref<Image> img = draw_frame("dalek", 100, Vector2i(960, 540));
+	// Upper right of the eye's disc and ring, white in lottie-web's picture; ThorVG drew the chord's black there.
+	CHECK(img->get_pixel(470, 99).r > 0.9f);
+	CHECK(img->get_pixel(471, 100).r > 0.9f);
+}
+
+// Task 258: a text layer set in glyph outlines kept in the file ("chars": the way exporters embed a font) draws; a font that is only
+// named is not drawn (a file is never read by path, and there is no system font to fall back on).
+TEST_CASE("[HtmlUI][Lottie] a text layer drawn from embedded glyph outlines shows its letters") {
+	SKIP_WITHOUT_LOTTIE();
+	LottiePlayer p;
+	REQUIRE(load_sample(p, "text"));
+	p.set_frame(0);
+	REQUIRE(p.get_texture(Vector2i(120, 60)).is_valid());
+	const Ref<Image> img = p.get_image();
+	REQUIRE(img.is_valid());
+	CHECK(img->get_pixel(16, 30).a > 0.9f); // the bar of the first letter (10..24, up from the baseline at 50)
+	CHECK(img->get_pixel(16, 5).a < 0.1f); // above it
+	CHECK(img->get_pixel(32, 30).a < 0.1f); // the gap between the letters
+	CHECK(img->get_pixel(90, 30).a < 0.1f); // the second letter is an upright (60..74) and a foot: right of the upright is empty above it
+	CHECK(img->get_pixel(66, 30).a > 0.9f); // its upright
+	CHECK(img->get_pixel(90, 46).a > 0.9f); // its foot
+}
+
+TEST_CASE("[HtmlUI][Lottie] a glyph that holds more than paths is drawn without a crash") {
+	SKIP_WITHOUT_LOTTIE();
+	LottiePlayer p;
+	REQUIRE(load_sample(p, "text_bad_glyph")); // ThorVG cast the fill to a path and crashed here
+	p.set_frame(0);
+	REQUIRE(p.get_texture(Vector2i(120, 60)).is_valid());
+	CHECK(p.get_image()->get_pixel(16, 30).a > 0.9f); // the paths are still drawn
+}
+
+// Task 258: dotLottie (.lottie) files, the zip the LottieFiles tools export.
+#define SKIP_WITHOUT_DOTLOTTIE() \
+	SKIP_WITHOUT_LOTTIE(); \
+	if (!DotLottie::is_supported()) { \
+		MESSAGE("built without the zip module: skipped"); \
+		return; \
+	}
+
+TEST_CASE("[HtmlUI][Lottie][DotLottie] a version 1 .lottie plays like the JSON it holds") {
+	SKIP_WITHOUT_DOTLOTTIE();
+	const String src = String(SAMPLES) + "circle.lottie";
+	HtmlView *view = make_view("<body style='margin:0'><lottie id=a src='" + src + "' autoplay></lottie><img id=b src='" + src + "'></body>");
+	view->set_manual_clock(true);
+	EventCounter loaded, errors;
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	a->add_event_listener("load", callable_mp(&loaded, &EventCounter::on));
+	a->add_event_listener("error", callable_mp(&errors, &EventCounter::on));
+	view->process_frame_for_test(0.0);
+	view->update_now();
+	CHECK(loaded.count == 1);
+	CHECK(errors.count == 0);
+	CHECK(border_rect_of(view, "a").size == Size2(100, 100));
+	CHECK(border_rect_of(view, "b").size == Size2(100, 100)); // an <img> of a .lottie file is the same animation
+	CHECK(a->get_frame_count() == 60.0);
+	view->process_frame_for_test(0.5);
+	CHECK(a->get_current_frame() == 15.0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Lottie][DotLottie] a version 2 .lottie gets the image it keeps as a file") {
+	SKIP_WITHOUT_DOTLOTTIE();
+	HtmlView *view = make_view("<body style='margin:0'><lottie id=a src='" + String(SAMPLES) + "image.lottie' autoplay></lottie></body>");
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0.0);
+	view->update_now();
+	REQUIRE(view->get_display_list().textures.size() > 0);
+	const Ref<Image> img = view->get_display_list().textures[0]->get_image();
+	REQUIRE(img.is_valid());
+	CHECK(img->get_size() == Vector2i(40, 40));
+	const Color middle = img->get_pixel(20, 20);
+	CHECK(middle.a > 0.9f);
+	CHECK(middle.g > 0.6f);
+	CHECK(middle.r < 0.2f);
+	CHECK(img->get_pixel(2, 2).a < 0.1f); // outside the 20 px picture
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Lottie][DotLottie] a zip that holds no animation is an error, not a crash") {
+	SKIP_WITHOUT_DOTLOTTIE();
+	TestHtmlUIUserDir::ensure();
+	{
+		Ref<FileAccess> f = FileAccess::open("user://lottie_empty.lottie", FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("PK\x03\x04 not really a zip"); // starts like one
+	}
+	Vector<uint8_t> json;
+	ERR_PRINT_OFF;
+	CHECK(DotLottie::read("user://lottie_empty.lottie", json) != OK);
+	CHECK(DotLottie::read("user://lottie_missing.lottie", json) != OK);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<body style='margin:0'><lottie id=a src='user://lottie_empty.lottie' autoplay></lottie></body>");
+	EventCounter errors;
+	view->get_element_by_id("a")->add_event_listener("error", callable_mp(&errors, &EventCounter::on));
+	view->update_now();
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0.1);
+	ERR_PRINT_ON;
+	CHECK(errors.count == 1);
 	memdelete(view);
 }
 

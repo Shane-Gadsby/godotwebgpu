@@ -376,6 +376,109 @@ func _run() -> void:
 	await _center("theme_override_font_sizes/font_size")
 	await _shot("08-unlinked")
 
+	# ---- other kinds of node: a sprite, a light and a material (task 326) ----
+	var accent := Color("#ff8800")
+	var sprite := Sprite2D.new()
+	sprite.name = "Sprite"
+	root.add_child(sprite)
+	sprite.owner = root
+	await _show(sprite)
+	var modulate_button := _button_for("modulate")
+	_check("a sprite's modulate row (a colour) has a link button", modulate_button != null)
+	_check("... and its self_modulate row", _button_for("self_modulate") != null)
+	if modulate_button:
+		await _center("modulate")
+		await _click(modulate_button)
+		var colour_popup := _popup_of(modulate_button)
+		var colour_names := _names(colour_popup)
+		_check("the colour list has --accent and no length", colour_names.has("--accent") and not colour_names.has("--radius"), str(colour_names))
+		var accent_item := _item_named(colour_popup, "--accent")
+		if accent_item:
+			await _click_item(colour_popup, accent_item)
+		_check("picking links the modulate colour", sprite.modulate.is_equal_approx(accent), str(sprite.modulate))
+		await _show(sprite)
+		_check("its row reads as linked", _chip_for("modulate") != null and _row_of(_button_for("modulate")).is_read_only())
+		await _center("modulate")
+		await _shot("09-sprite-linked")
+
+	var light := OmniLight3D.new()
+	light.name = "Light"
+	root.add_child(light)
+	light.owner = root
+	await _show(light)
+	_check("a light's colour row has a link button", _button_for("light_color") != null)
+	_check("... its energy row (a float)", _button_for("light_energy") != null)
+	_check("a row whose unit is not a pixel (omni_range, in metres) has none", _button_for("omni_range") == null)
+	var light_button := _button_for("light_color")
+	if light_button:
+		await _center("light_color")
+		await _click(light_button)
+		var light_popup := _popup_of(light_button)
+		var light_item := _item_named(light_popup, "--accent")
+		if light_item:
+			await _click_item(light_popup, light_item)
+		_check("picking links the light colour", light.light_color.is_equal_approx(accent), str(light.light_color))
+		await _show(light)
+		await _center("light_color")
+		await _shot("10-light-linked")
+
+	# A material is a resource of its own: its rows link as any resource's do.
+	var mesh := MeshInstance3D.new()
+	mesh.name = "Mesh"
+	mesh.mesh = BoxMesh.new()
+	var material := StandardMaterial3D.new()
+	mesh.material_override = material
+	root.add_child(mesh)
+	mesh.owner = root
+	await _show(material)
+	var albedo_button := _button_for("albedo_color")
+	_check("a material's albedo colour row has a link button", albedo_button != null)
+	if albedo_button:
+		await _click(albedo_button)
+		var albedo_popup := _popup_of(albedo_button)
+		var albedo_item := _item_named(albedo_popup, "--accent")
+		if albedo_item:
+			await _click_item(albedo_popup, albedo_item)
+		_check("picking links the albedo", material.albedo_color.is_equal_approx(accent), str(material.albedo_color))
+		await _show(material)
+		await _center("albedo_color")
+		await _shot("11-material-linked")
+
+	# A script links a property of the sub-resource through its node: the material's own row shows it, in the node's inspector.
+	var other := StandardMaterial3D.new()
+	mesh.material_override = other
+	ThemeDB.link_property(mesh, "material_override:albedo_color", "--accent")
+	_check("the script's link follows the variable", other.albedo_color.is_equal_approx(accent), str(other.albedo_color))
+	await _show(mesh)
+	# The material is a section of the node's inspector (an inspector inside it) once the resource's own button is clicked.
+	for row in _find_all(EditorInterface.get_inspector(), "EditorPropertyResource", []):
+		if str(row.get_edited_property()) == "material_override":
+			var buttons := _find_all(row, "Button", [])
+			if not buttons.is_empty():
+				await _click(buttons[0])
+	await _frames(20)
+	for inspector: EditorInspector in _find_all(EditorInterface.get_inspector(), "EditorInspector", []):
+		inspector.expand_all_folding()
+	await _frames(10)
+	var through := _chip_for("albedo_color")
+	_check("the sub-resource's own row, in the node's inspector, reads as linked", through != null and _row_of(through).is_read_only(), str(through))
+	await _center("albedo_color")
+	await _shot("12-script-link-through-node")
+	await _pause()
+	if through:
+		var through_button := _button_for("albedo_color")
+		await _click(through_button)
+		var through_popup := _popup_of(through_button)
+		var through_unlink: Button = null
+		for b: Button in _find_all(through_popup, "Button", []):
+			if b.text.begins_with("Unlink") and b.is_visible_in_tree():
+				through_unlink = b
+		_check("its list offers Unlink", through_unlink != null)
+		if through_unlink:
+			await _click(through_unlink)
+		_check("Unlink acts on the node's link, not on a link the material never had", ThemeDB.get_property_link(mesh, "material_override:albedo_color").is_empty(), ThemeDB.get_property_link(mesh, "material_override:albedo_color"))
+		_check("... and the colour stays", other.albedo_color.is_equal_approx(accent), str(other.albedo_color))
+
 	await _write("res://theme.css", original_css)
 	await _write("res://extra.css", original_extra, true)
 	print("[SL-TEST] DONE %d" % failures)
