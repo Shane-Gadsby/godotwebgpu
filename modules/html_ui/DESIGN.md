@@ -1722,3 +1722,93 @@ Measured with `tests/bench_vs_control` (window 960x540, viewport 1920x1080, RTX 
 - **Big pages do not paint what is far from the view** (`DisplayListContext::cull_min_boxes`, default 1,500 boxes, 0 = never): `Builder::prepare_cull()` gives every box the rectangle everything inside it paints in (its border box, text and inline pieces, the rectangles of the boxes below) and whether it is "plain" (no transform, filter, mask, clip-path, blend mode, shader, reflection, replaced content, form control or internal part, multicol, border image, text stroke, fixed or sticky position, shadow or outline reaching more than 128 px). `culled(box)` skips a plain box whose rectangle is outside `visible.rect` grown by 256 px, in `walk_blocks`, `walk_inline` and `paint_atomic` (not in `collect()`, which runs before the box's clip and scroll layer are pushed and so sees the wrong `visible`). A layer drawn into a picture of its own (viewport, material, filter, mask) makes `visible` invalid, as a non-translation transform does. Scrolling rebuilds the list for the new window (the painter keeps what it can). 5,000 row list: display list 18 -> 7 ms, canvas items 10 -> 0.2 ms, frame 42 -> 20 ms (Control 35). `[HtmlUI][Perf]` "painting skips plain boxes far from the visible part and nothing visible" compares the culled list with the full one at six scroll positions.
 
 Left (numbers on board task 219): 30 `opacity` canvas groups still cost about 100 us of GPU each (inventory 3.1 ms against Control 0.4); the inventory's text change lays the 500-item grid out again (1.5 ms) because a grid item with overflow visible is not a layout boundary; `prepare_cull()` is 3-4 ms on 20,000 elements and could be kept between updates; memory is about 14 KB per element.
+
+## Theme sheet leftovers (task 381)
+
+**Follow-OS poll (`ThemeDB::_arm_os_poll`, `_poll_os_color_scheme`).** While `gui/theme/follow_os_color_scheme` (or `ThemeDB.follow_os_color_scheme`) is on, the display server's colour scheme is also read once `ThemeDB::os_poll_interval` seconds (default 1) have passed. The poll is a connection to `SceneTree::process_frame` that compares `OS::get_ticks_usec()` with the last read; it is no longer a `SceneTreeTimer`, because a timer counts the scaled step, which is 0 while a game runs at `Engine.time_scale = 0`, and the poll then never fired. `process_frame` is emitted whether or not the tree is paused. The connection is made once for each scene tree (`os_poll_armed` and `_os_poll_tree`), and the first frame after the follow is switched off disconnects it. iOS already has `DisplayServer::is_dark_mode()` and the change callback (`drivers/apple_embedded`, since upstream): nothing was added, only the comment that said otherwise. Only the web display server has no callback and relies on the poll.
+
+**Linked vector components in the inspector (`StylesheetLinkEditor::_decorate_components`).** A component that follows a variable (`position:x`) now reads as the scalar rows do: its `EditorSpinSlider` is read-only and takes the accent colour for its label, the components that follow nothing stay editable, and (when the row has no bottom editor, so the vertical layout of a Vector2) a line under the row lists each linked component as `x: var(--gap)  =  12` (a `StylesheetLinkButton` chip with `info.name` = `position:x`; the chip text starts with the component name). The wide layout of a Vector3 has a bottom editor already, so it gets the read-only slider and the named button but no line. Unlinking rebuilds the row, which drops all of it.
+
+**Not done.** `:not()` guards for incomplete types in `ThemeToStylesheet`: see the task note; the exporter chooses a tier for a whole family and checks it by reading the sheet back, a guard would be a new kind of rule inside that loop and has to be proved against all 799 default theme items; a finer unit than the family (demoting only the failing items to `[item=]`) is the likelier first step. The shutdown timer error did not reproduce.
+
+## HTML Reformat Code: scripts, bindings, doctypes and the render guard per element (task 383)
+
+Adds to "HTML Reformat Code as Rider's HTML formatter does it (task 373)".
+
+- **`<script>` JavaScript and JSON** (`language/lang_format_js.cpp`). The body of a `<script>` with no `type` (or `language="javascript"`),
+  `text/javascript`, `application/javascript`, `module`, `text/ecmascript` or `application/ecmascript` is laid out as the IntelliJ
+  platform's JavaScript formatter does, and `application/json` and `application/ld+json` as its JSON formatter does. Any other type, and any
+  script the reader below cannot read (JSX, decorators, TypeScript, a syntax error, JSON with comments or a trailing comma), is left as
+  it was and moved under its tag as a block, as before.
+  - `format_script(src, begin, end, json, options, base_level, first_col, measure, ops)` returns a list of `JsOp` (a line break with a
+    level, blank lines and spaces of alignment; a space; white space as written; a piece of the source; a piece that holds line
+    breaks, written as it is) relative to the level the script's lines start at, or false. `replay_script()` writes them to a
+    `FormatWriter`. The layout measures the script with `measure = true` (no margin) when it builds its leaves, to know whether the
+    leaf has more than one line, and writes it with the real base level and column.
+  - Two steps. A scanner (comments and template literals with their `${ }` are tokens) and a recursive reader that accepts what a
+    page writes mark every token with its spacing (`sp`), a forced line break (`lf_min`), whether a source line break stays (`keep`),
+    blank lines at least (`blank_min`, or `blank_pre_fn`, which only counts where no comment comes before), and the line its
+    indentation hangs from (`ref`, `add`, `vshift`, `align`). A printer then places breaks, indents from the printed lines
+    (`line_level` of the `ref` token), writes comments and decides what depends on columns.
+  - Rules matched against Rider: statements start lines; braces stay at the end of a line (`else`, `catch`, `finally` follow the `}`;
+    `while` after a `do` block keeps its line); a block hangs from the line of its owner (`if`, `function`, the arrow's first token),
+    not the line of its brace; a statement body on its own line is one level in; `switch` cases one level in, their statements one
+    more; member chains and wrapped expressions hang one level from the start of the statement; wrapped call arguments hang from
+    the line of the `(`, and when a later argument is on its own line (or the `)` is) what the first argument holds is indented one
+    level more (`vshift`); wrapped function parameters line up under the first; an array and a call are never wrapped by the margin.
+  - Object literals: no spaces inside the braces. When the object holds a line break (a property on a line of its own, a function
+    body, a line comment) its braces are on lines of their own and its first property too, the other properties stay where they are;
+    when the line runs over the margin every property gets a line ("chop down if long"), and when the line is an object inside
+    another, the last object that ends in it is chopped and the others only have their braces on lines of their own.
+  - Blank lines: kept up to two, one blank line around function and class declarations and class methods (and none added before a
+    function whose comment is on the line of the statement before), one after the last `import`. A comment keeps the white space before
+    it on its line; a doc comment's lines are lined up under its first, any other multi-line comment is as written.
+  - Indentation and tabs follow the options (the continuation of JavaScript is one level, unlike the HTML attribute continuation).
+  - JSON puts every member and element on a line of its own, `{}` and `[]` stay, the value follows `": "`.
+- **`{{ }}` bindings** are words to Rider and to `_split_text()`: the text splits at white space outside a string (a quote, `'` or
+  back tick, inside the braces keeps its white space as written), so spaces collapse to one, a binding wraps at the margin and
+  keeps its line breaks like any text, and `(x{{ a }})` is one word (`WORD`s that touch have no space put between them).
+- **Doctype** (`_build_doctype()`): its words stand as far apart as written (no space is added or removed), a line break in it stays and is
+  indented by the continuation indent, and a line that runs over the margin breaks before the word that does.
+- **Render guard per element** (`html_render_safe`): a page that has `display: inline*` somewhere no longer makes the whole page
+  safe. `_read_display_rules()` reads the page's `<style>` rules (also inside `@media`, `@supports`, `@layer`, `@container`, `@scope`) and
+  `_node_display()` marks the elements a rule or a `style` attribute can reach (the last compound of a selector: tag, classes, id;
+  attribute and state conditions are taken as matching) as possibly inline-level (`display: inline*`, `contents`, `table-cell`,
+  `table-row`, `flow*`) or a flex or grid container. An element that may be inline is not a block for `_sensitive()`; a
+  flex or grid container's children are blocks of their own, so a line break between them shows nothing. Only a script that
+  mentions an inline `display`, or rules with rules inside them (CSS nesting) that do, still make the whole page safe.
+- **Test.** `webgpu_tests/html_rider_format/run.sh` has the JavaScript, JSON, doctype and `{{ }}` fixtures (`inputs/html/js_*`,
+  `json_*`, `t_*`, `html_doctype_*`, `html_script_realistic`, `margin60/js_settings`); the differences that stay are in `known.txt` (other
+  script types, comments in JSON, a few statements continued by a parenthesis, white space inside a string of a binding, inline
+  elements the page's rules reach). Unit tests: `[HtmlUI][Format][Rider]` "JavaScript", "JSON", "A doctype".
+
+## Editor leftovers: inline style sheets, box model layer in the game, Windows (task 376)
+
+**An inline CssStyleSheet in the UI screen.** `HtmlUIEditor::edit_document()` opens a built-in `CssStyleSheet` (a path with `::`) as a style
+sheet named `inline.css` beside its scene (`res://inline.css` for a resource of no scene), the way task 364 opens a built-in
+`HtmlDocument` as `inline.html`. `inline_files` maps each made-up path to the resource whose `source` is its text; `_write_file()`
+writes to the resource (`_write_inline()`, which also marks the scene unsaved) and `_read_text()` reads from it, so the page menu,
+Source view, undo and the Changes tab work as for a file. The sheet is linked from no page, so the preview's own `HtmlView` gets it in
+`stylesheets` (`_set_preview_sheets()`; cleared by `clear_document()`), live: the sheet's `changed` re-applies it. The page menu
+lists the scene's HtmlViews whose `stylesheets` hold the sheet first (`_inline_sheet_users()`, from `EditorNode::get_edited_scene()`;
+an HtmlView with an inline document is offered as `inline-<node name>.html` and writes go to its document), then the project's pages.
+The resource changing elsewhere (inspector, undo) updates the Source view. Not covered: the Styles pane lists a page's own rules and
+its linked sheets, so an inline sheet's rules appear in the Source view and the preview but not in the Styles pane.
+
+**Box model layer in the game.** The debugger tab's box model diagram sends `html_ui:highlight_layer` `[view_id, layer]` when the pointer
+moves over a layer (0 margin, 1 border, 2 padding, 3 content, -1 none). `Inspector::handle_message("highlight_layer")` calls
+`HtmlView::set_highlight_layer()` on that view (every other view gets -1); `_tooling_draw()` then draws the selected element's four
+layers with the chosen one at alpha 0.9 and the rest at 0.08, as the UI screen's overlay does. `HtmlView::get_highlight_layer()` is
+the test accessor (not bound to scripts).
+
+**Windows.** Two defects the stdio language server and the CLI had on Windows, found by cross-compiling the module with mingw
+(`scons platform=windows use_mingw=yes target=editor d3d12=no tests=no bin/obj/modules/html_ui`):
+- `OS_Windows::get_stdin_buffer()` returned the whole buffer it was asked for, not the `count` bytes `ReadFile` gave, so a pipe that
+  delivered a message in two writes read as the message followed by garbage (the other platforms' `fread` waits for all of it). It now
+  returns exactly what was read and an empty array at the end of input. `lang_server.cpp`'s `_setmode()` calls do nothing for the
+  engine's own I/O (it reads with `ReadFile` and writes with `WriteFile` in `WindowsTerminalLogger`, no CRT text mode) and are harmless.
+  The logger turns `\n` into `\r\n` in the header, which is what Content-Length framing wants; a body has no raw newlines (JSON escapes them).
+- The module did not compile for Windows: `CONST`, `OPTIONAL`, `near`, `far` and `small` are macros there. Renamed
+  (`LangScriptItem::CONSTANT`, `FontDisplay::OPTIONAL_DISPLAY`, locals). Rule: never name an enumerator or a local `CONST`, `OPTIONAL`,
+  `IN`, `OUT`, `ERROR`, `near`, `far` or `small`.
+Not run: a real Windows machine; the build is a cross-compile of the module's objects only (no link), and tests were not built for it.
