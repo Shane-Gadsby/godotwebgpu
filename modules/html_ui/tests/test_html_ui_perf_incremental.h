@@ -1116,6 +1116,7 @@ TEST_CASE("[HtmlUI][Perf][Bench] per-frame style and layout of the benchmark's i
 		}
 #endif
 		LocalVector<double> style_ms, layout_ms;
+		paragraph_cache_reset_stats();
 		const uint32_t regions0 = page.tree.region_layouts, inc0 = page.tree.incremental_layouts, full0 = page.tree.full_layouts;
 		for (int i = 0; i < 200; i++) {
 			frame(100 + i);
@@ -1123,6 +1124,10 @@ TEST_CASE("[HtmlUI][Perf][Bench] per-frame style and layout of the benchmark's i
 			layout_ms.push_back(page.t_layout);
 		}
 		print_line(vformat("%s: style %.3f ms, layout %.3f ms per frame (200 frames; %d boxes; %d regions, %d incremental, %d full)", key, TestHtmlUIPerf::Sample::median(style_ms) / 1000.0, TestHtmlUIPerf::Sample::median(layout_ms) / 1000.0, (int)page.tree.boxes.size(), (int)(page.tree.region_layouts - regions0), (int)(page.tree.incremental_layouts - inc0), (int)(page.tree.full_layouts - full0)));
+		{
+			const ParagraphCacheStats ps = paragraph_cache_stats();
+			print_line(vformat("%s: paragraph cache per frame: %.1f hits, %.1f misses (shaped)", key, ps.hits / 200.0, ps.misses / 200.0));
+		}
 		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), key);
 	}
 }
