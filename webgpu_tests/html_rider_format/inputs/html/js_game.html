@@ -1,0 +1,26 @@
+<script>
+(function(){
+'use strict';
+var state={health:100,score:0,items:[]};
+var hud=document.querySelector('#hud');
+function render(){
+hud.querySelector('.health').style.width=state.health+'%';
+hud.querySelector('.score').textContent='Score: '+state.score;
+}
+document.addEventListener('DOMContentLoaded',function(){
+render();
+document.querySelectorAll('.slot').forEach(function(slot,i){
+slot.addEventListener('click',function(){
+if(state.items[i]){useItem(state.items[i])}else{console.log('empty')}
+});
+});
+});
+window.onGodotMessage=function(msg){
+switch(msg.type){
+case 'damage':state.health-=msg.amount;break;
+case 'score':state.score+=msg.amount;break;
+}
+render();
+};
+})();
+</script>

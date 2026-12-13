@@ -1,0 +1,14 @@
+<script>
+class A{}
+class B extends A{constructor(x){super(x);this.x=x}
+method(){return this.x}
+static make(){return new B(1)}
+get v(){return 1}
+set v(n){}
+#priv=1;
+field=2;
+static s=3;
+async am(){}
+}
+const C=class{};
+</script>

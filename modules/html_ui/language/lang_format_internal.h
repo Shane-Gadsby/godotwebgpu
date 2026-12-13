@@ -685,6 +685,29 @@ private:
 	}
 };
 
+// The text of a <script> laid out as Rider's JavaScript or JSON formatter does it (lang_format_js.cpp). The result is a list of
+// operations on a FormatWriter, relative to the level the script's lines start at, so a caller can measure it before it knows where
+// it will be written. False when the text uses something the formatter does not read: the caller keeps the text as it was.
+struct JsOp {
+	enum Type : uint8_t {
+		BRK, // A line break: a = level, b = blank lines, c = spaces after the indentation.
+		SPACE,
+		GAP, // White space as written (text).
+		EMIT, // The source text [a, b).
+		VERB, // The source text [a, b), more than one line, as it is.
+		LIT,
+	};
+	Type type = BRK;
+	int a = 0;
+	int b = 0;
+	int c = 0;
+	String text;
+};
+
+bool format_script(const String &p_src, int p_begin, int p_end, bool p_json, const LangFormatOptions &p_opt, int p_base_level, int p_first_col, bool p_measure, Vector<JsOp> &r_ops);
+bool script_ops_multiline(const Vector<JsOp> &p_ops);
+void replay_script(FormatWriter &p_w, const String &p_src, const Vector<JsOp> &p_ops, int p_base_level);
+
 // The HTML layout (lang_format_html.cpp): lays the document out through the writer as Rider's HTML formatter does. False with the
 // reason and the offset of the problem when the text cannot be formatted.
 bool format_html(const LangDocument &p_doc, const LangFormatOptions &p_options, FormatWriter &p_writer, String &r_error, int &r_error_offset);
