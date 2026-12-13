@@ -286,4 +286,46 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a child added to or taken from an owner i
 	run_random("owner of rows, risky", rows, 78, 100, true);
 }
 
+// A resize restyles nothing while nothing styled has read the viewport's size, and restyles everything once something has (task 303).
+TEST_CASE("[HtmlUI][Perf] a resize restyles only a page that reads the viewport") {
+	{
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(800, 600));
+		view->add_stylesheet_string("body{margin:0} #a{width:50%;height:20px} #b{width:120px;height:20px}");
+		view->load_html_string("<div id='a'></div><div id='b'></div>");
+		view->update_now();
+		view->set_size(Size2(600, 400));
+		view->update_now();
+		CHECK_MESSAGE((int)view->get_update_stats()["restyled_elements"] == 0, "a page that never read the viewport was restyled by a resize");
+		CHECK(view->get_element_by_id("a")->get_bounding_rect().size.x == doctest::Approx(300.0f));
+		memdelete(view);
+	}
+	{
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(800, 600));
+		view->add_stylesheet_string("body{margin:0} #a{width:50vw;height:20px} #b{width:120px;height:20px} @media (max-width: 700px){#b{width:60px}}");
+		view->load_html_string("<div id='a'></div><div id='b'></div>");
+		view->update_now();
+		CHECK(view->get_element_by_id("b")->get_bounding_rect().size.x == doctest::Approx(120.0f));
+		view->set_size(Size2(600, 400));
+		view->update_now();
+		CHECK_MESSAGE((int)view->get_update_stats()["restyled_elements"] > 0, "a page that reads the viewport was not restyled by a resize");
+		CHECK(view->get_element_by_id("a")->get_bounding_rect().size.x == doctest::Approx(300.0f));
+		CHECK(view->get_element_by_id("b")->get_bounding_rect().size.x == doctest::Approx(60.0f));
+		memdelete(view);
+	}
+	{
+		// What env() reads moves with the view: a page that uses it restyles too.
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(800, 600));
+		view->add_stylesheet_string("body{margin:0} #a{width:calc(100px + env(safe-area-inset-left, 0px));height:20px}");
+		view->load_html_string("<div id='a'></div>");
+		view->update_now();
+		view->set_size(Size2(600, 400));
+		view->update_now();
+		CHECK_MESSAGE((int)view->get_update_stats()["restyled_elements"] > 0, "a page that reads env() was not restyled by a resize");
+		memdelete(view);
+	}
+}
+
 } // namespace TestHtmlUILayoutPerf

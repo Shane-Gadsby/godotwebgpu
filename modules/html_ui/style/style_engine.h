@@ -212,7 +212,9 @@ public:
 	void set_user_agent_sheet_enabled(bool p_enabled); // Default on: the HTML UA stylesheet (style/ua_stylesheet.css)
 	void set_quirks_mode(bool p_quirks); // The document is in quirks mode: the quirks UA rules apply (tables do not inherit the font, forms have a margin)
 	void set_sheets(const Vector<StyleSheetEntry> &p_sheets); // Author sheets (<link>, <style>, HtmlView.stylesheets)
-	void set_environment(const MediaEnvironment &p_env);
+	// Returns whether the styles may be different now, so every element restyles; false when only the viewport's size changed and nothing
+	// styled so far was computed from it (a view resized by the user restyles nothing then).
+	bool set_environment(const MediaEnvironment &p_env);
 	// CSS.registerProperty(): registers a custom property as an @property rule would (typed, animatable, inherits as given), and wins
 	// over an @property rule of the same name. Returns "" on success, else the error Chrome throws ("SyntaxError: Failed to execute ...").
 	// p_has_initial is false when no initial value was given.

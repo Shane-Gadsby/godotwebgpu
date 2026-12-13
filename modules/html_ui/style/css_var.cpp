@@ -111,6 +111,7 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 		CssTokenList env_value;
 		const CssTokenList *value = nullptr;
 		if (is_env) {
+			css_note_viewport_read(); // the values env() reads move with the view (the safe area, the title bar)
 			const String *text = p_lookup.env_vars ? p_lookup.env_vars->getptr(name) : nullptr;
 			if (text) {
 				css_tokenize(*text, env_value);
