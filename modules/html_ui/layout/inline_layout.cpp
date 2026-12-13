@@ -2775,6 +2775,14 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							while (c > p.lo && !ifc.gend[c]) {
 								c--;
 							}
+							if (c <= p.lo && acc <= 0.0f) {
+								// Chrome keeps the first glyph of a line whatever the room, and the box clips it (and the ellipsis after it).
+								c = p.lo + 1;
+								while (c < p.hi && !ifc.gend[c]) {
+									c++;
+								}
+								c = MIN(c, p.hi);
+							}
 							p.full_w = p.w;
 							p.hi = c;
 							p.w = a2 - acc;
@@ -2868,6 +2876,13 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							while (c < p.hi && !ifc.gend[c]) {
 								c++;
 							}
+							if (c >= p.hi && acc <= 0.0f && p.hi > p.lo) {
+								// the last glyph stays, as the first does in a left-to-right line
+								c = p.hi - 1;
+								while (c > p.lo && !ifc.gend[c]) {
+									c--;
+								}
+							}
 							p.lo = c;
 						} else {
 							int c = p.lo;
@@ -2877,6 +2892,13 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							}
 							while (c > p.lo && !ifc.gend[c]) {
 								c--;
+							}
+							if (c <= p.lo && acc <= 0.0f) {
+								c = p.lo + 1;
+								while (c < p.hi && !ifc.gend[c]) {
+									c++;
+								}
+								c = MIN(c, p.hi);
 							}
 							p.hi = c;
 						}

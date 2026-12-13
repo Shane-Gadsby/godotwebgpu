@@ -1089,8 +1089,8 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
-	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-		// A gradient has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
+	if (!has_marker_content && (p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT || p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+		// A gradient (or a shader()) has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
 		// 8 px for Inter at 16 px and 7 for a font whose ascent rounds to 14), sitting on the baseline with the 7 px after it that an
 		// image marker has. (Probed in Chrome 159 with Inter at 17 sizes from 10 to 64 px: the parity fixture list_style_gradient_sizes.)
 		const float side = p_ctx.font_metrics(*ms).ascent / 2.0f;

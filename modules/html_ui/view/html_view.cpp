@@ -34,6 +34,7 @@
 #include "../layout/layout_used_values.h"
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/shader_picture.h"
 #include "../style/css_values.h"
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
@@ -105,6 +106,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	HtmlUI::html_ui_shader_pictures_release((uint64_t)get_instance_id()); // the pictures of its shader() masks and border images
 	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
@@ -867,6 +869,8 @@ void HtmlView::_update(bool p_force) {
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
+		ctx.parent_viewport = get_viewport() ? get_viewport()->get_viewport_rid() : RID();
+		ctx.picture_slot = (uint64_t)get_instance_id();
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
@@ -1906,32 +1910,10 @@ Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
 	if (!it) {
 		return Rect2();
 	}
-	LocalVector<BoxId> chain;
-	for (BoxId b = it->value; b != INVALID_BOX; b = layout_tree.boxes[b].parent) {
-		chain.push_back(b);
-	}
-	Matrix4 m;
-	for (int i = (int)chain.size() - 1; i >= 0; i--) {
-		if (layout_tree.boxes[chain[i]].style && !layout_tree.boxes[chain[i]].anonymous) {
-			bool any = false;
-			m = m * transform_box_matrix(layout_tree, chain[i], &any);
-		}
-	}
-	const Rect2 r = layout_tree.boxes[it->value].border_rect;
-	Rect2 out;
-	bool first = true;
-	for (int c = 0; c < 4; c++) {
-		Vector2 q;
-		m.project_plane_point(r.position + Vector2((c & 1) ? r.size.x : 0.0f, (c & 2) ? r.size.y : 0.0f), q);
-		if (first) {
-			out = Rect2(q, Vector2());
-			first = false;
-		} else {
-			out.expand_to(q);
-		}
-	}
-	out.position -= _scroll_of_ancestors(it->value);
-	return out;
+	// _visual_rect_of() takes the four corners up through every ancestor's matrix, projecting to the screen at each (which is the flattening
+	// Chrome does at an element that is not preserve-3d), through the planes' own matrices inside a 3D rendering context, and moves them by the
+	// scroll of the containers on the way.
+	return _visual_rect_of(p_node, true);
 }
 
 bool HtmlView::has_point(const Point2 &p_point) const {

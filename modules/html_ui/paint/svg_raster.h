@@ -99,6 +99,11 @@ void svg_clear_files();
 // Rasterised, its alpha is the clip or the mask. Empty when no element of that kind has the id.
 String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, const String &p_id, bool p_mask, const Vector2 &p_size);
 
+// The same for an element of another SVG file (`mask-image: url(file.svg#id)`): the file's content goes into the <defs> of a root of our
+// own (user space is the p_size box in px, as for the document's own references) and the rectangle is masked by the element. Empty
+// when the file has no <mask> (or, for p_mask false, <clipPath>) with that id.
+String svg_external_reference(const String &p_source, const String &p_id, bool p_mask, const Vector2 &p_size);
+
 String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles);
 
 } // namespace HtmlUI

@@ -3840,6 +3840,9 @@ EditorFileSystem::EditorFileSystem() {
 }
 
 EditorFileSystem::~EditorFileSystem() {
+	if (singleton == this) {
+		singleton = nullptr; // (a deleted one left the pointer dangling: whatever asked for it next, a test after one that made its own, crashed)
+	}
 	memdelete(filesystem);
 	filesystem = nullptr;
 	ResourceSaver::set_get_resource_id_for_path(nullptr);

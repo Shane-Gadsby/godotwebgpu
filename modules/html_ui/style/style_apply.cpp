@@ -2612,7 +2612,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return true;
 		case CSS_PROP_LIST_STYLE_IMAGE: {
 			BackgroundLayer l;
-			if (!css_parse_image(r, ctx, l) || !r.at_end()) {
+			if (!css_parse_image(r, ctx, l, true) || !r.at_end()) {
 				return false;
 			}
 			s.list_style_image = l;
@@ -3193,7 +3193,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		// ---- border-image, Godot resources, text additions ----
 		case CSS_PROP_BORDER_IMAGE_SOURCE: {
 			BackgroundLayer l;
-			if (!css_parse_image(r, ctx, l) || !r.at_end()) {
+			if (!css_parse_image(r, ctx, l, true) || !r.at_end()) {
 				return false;
 			}
 			s.border_image_source = l;

@@ -48,6 +48,18 @@ static _FORCE_INLINE_ float layout_unit_floor(float p_value) {
 	return Math::floor(p_value * 64.0f + 0.001f) / 64.0f;
 }
 
+// A box on whole device pixels, as Blink does it (PixelSnappedIntRect): each edge rounded, the size the difference of the rounded edges.
+// Position and size go through layout_unit_floor() first, since Blink adds LayoutUnits. A box that snaps to nothing has no size.
+static _FORCE_INLINE_ Rect2 snap_box_rect(const Rect2 &p_rect) {
+	const float x = layout_unit_floor(p_rect.position.x);
+	const float y = layout_unit_floor(p_rect.position.y);
+	const float x0 = Math::round(x);
+	const float y0 = Math::round(y);
+	const float x1 = Math::round(x + layout_unit_floor(p_rect.size.x));
+	const float y1 = Math::round(y + layout_unit_floor(p_rect.size.y));
+	return Rect2(x0, y0, x1 - x0, y1 - y0);
+}
+
 struct RoundedRect {
 	Rect2 rect;
 	Vector2 radii[4]; // top-left, top-right, bottom-right, bottom-left (x = horizontal, y = vertical)
@@ -91,6 +103,7 @@ struct PaintOp {
 	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
 	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
+	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
 	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
 	int fx_count = 0;
@@ -173,6 +186,17 @@ struct ViewportSpec {
 	bool projected = false;
 	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 	float resolution = 1.0f;
+	// A plane of a 3D rendering context that another plane crosses is cut along the line, and this is one piece of it (task 236): a convex
+	// polygon of the plane's own coordinates, z of a vertex 1 when the edge to the next is the plane's own and 0 when it is a cut. The picture
+	// is the whole plane's (a piece's rect is only as large as the piece needs); the quad drawn is the polygon.
+	Vector<Vector3> piece;
+	// The pieces of one plane share one picture (task 366): the first piece has the content and `share_id` (the plane's box, plus one); the
+	// others have the same `share_id` and `share_user`, no content of their own, and draw the first one's picture through their polygons.
+	uint64_t share_id = 0;
+	bool share_user = false;
+	// A projected plane whose picture changes only when the display list does (nothing inside plays a video or a Lottie, shows a canvas, or
+	// runs a shader that reads TIME or the pointer): the painter renders its viewport once per change (UPDATE_ONCE), not every frame.
+	bool is_static = false;
 	// A filter of the element whose picture the viewport is (DisplayList::filters, or -1): what is inside the element needs canvas groups
 	// of its own (rounded clips, filters, masks), which cannot be inside the filter's canvas group, so the element is drawn here and a filter
 	// group of its own takes the viewport's picture as its only content. `inherited` is the opacity of the plain layers around it,
