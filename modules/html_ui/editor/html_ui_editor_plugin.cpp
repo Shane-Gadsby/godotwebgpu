@@ -1564,6 +1564,7 @@ void HtmlUIEditor::_reload_preview() {
 	reload_ms = reload_ms <= 0 ? stats.last_reload_ms : reload_ms * 0.5 + stats.last_reload_ms * 0.5;
 	_refresh_overlay();
 	tools->document_reloaded();
+	designer->document_reloaded();
 	_refresh_changes();
 }
 

@@ -234,6 +234,7 @@ private:
 	Vector<Rect2> _snap_targets(const Vector<int> &p_exclude);
 	Zone _zone_at(const Point2 &p_point) const;
 	Rect2 _handle_rect(HtmlUI::VisualHandle p_handle) const;
+	bool _pill_available(ZoneKind p_kind, HtmlUI::DesignerSide p_side) const;
 	Rect2 _pill_rect(ZoneKind p_kind, HtmlUI::DesignerSide p_side) const;
 	Rect2 _band_rect(ZoneKind p_kind, HtmlUI::DesignerSide p_side) const;
 	int _node_at(const Point2 &p_point) const;

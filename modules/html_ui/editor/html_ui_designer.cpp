@@ -488,6 +488,19 @@ Rect2 HtmlUIDesigner::_handle_rect(VisualHandle p_handle) const {
 }
 
 // The grabber of a padding (inside the border box) or margin (outside) band: a small pill in the middle of the side.
+// A padding grip needs room inside the box: two of them on a thin box would sit on its middle, where a drag moves it.
+bool HtmlUIDesigner::_pill_available(ZoneKind p_kind, DesignerSide p_side) const {
+	if (p_kind != Z_PADDING) {
+		return true;
+	}
+	const Rect2 r = target.border_rect;
+	const float px = _px();
+	const bool vertical = p_side == BAND_TOP || p_side == BAND_BOTTOM;
+	const float extent = vertical ? r.size.y : r.size.x;
+	const float cross = vertical ? r.size.x : r.size.y;
+	return extent >= 33.0f * px && cross >= 34.0f * px;
+}
+
 Rect2 HtmlUIDesigner::_pill_rect(ZoneKind p_kind, DesignerSide p_side) const {
 	const Rect2 r = target.border_rect;
 	const float px = _px();
@@ -590,7 +603,7 @@ HtmlUIDesigner::Zone HtmlUIDesigner::_zone_at(const Point2 &p_point) const {
 		for (int k = 0; k < 2; k++) {
 			for (int s = 0; s < 4; s++) {
 				const ZoneKind kind = k == 0 ? Z_PADDING : Z_MARGIN;
-				if (_pill_rect(kind, DesignerSide(s)).grow(3.0f * px).has_point(p_point)) {
+				if (_pill_available(kind, DesignerSide(s)) && _pill_rect(kind, DesignerSide(s)).grow(1.5f * px).has_point(p_point)) {
 					z.kind = kind;
 					z.side = DesignerSide(s);
 					return z;
@@ -1171,9 +1184,17 @@ bool HtmlUIDesigner::can_drop(const Point2 &p_point, const Variant &p_data) {
 void HtmlUIDesigner::drop_payload(const Point2 &p_point, const Variant &p_data) {
 	const Dictionary d = p_data;
 	const String type = d.get("type", String());
-	const DesignerDrop target_drop = palette_drop;
 	palette_dragging = false;
 	palette_drop = DesignerDrop();
+	if (!items_valid) {
+		_read_items();
+	}
+	// Where it lands is read at the drop, from where the drop is.
+	Vector<int> dragged;
+	if (type == "html_ui_node") {
+		dragged.push_back(d.get("node", -1));
+	}
+	const DesignerDrop target_drop = DesignerGeometry::drop_target(items, dragged, p_point);
 	if (type == "html_ui_insert") {
 		_insert_at(target_drop, d.get("html", String()), d.get("label", String("element")));
 	} else if (type == "html_ui_node" && target_drop.valid) {
@@ -1343,6 +1364,9 @@ void HtmlUIDesigner::draw(Control *p_overlay) {
 					if (hot || (gesture == G_BAND && zone.kind == kind && zone.side == side)) {
 						p_overlay->draw_rect(_band_rect(kind, side), kind == Z_PADDING ? PADDING_COLOR : MARGIN_COLOR);
 					}
+					if (!_pill_available(kind, side)) {
+						continue;
+					}
 					const Rect2 pill = _pill_rect(kind, side);
 					const Color fill = kind == Z_PADDING ? Color(0.45, 0.72, 0.35) : Color(0.95, 0.65, 0.3);
 					p_overlay->draw_rect(pill, hot ? fill : fill.lerp(Color(1, 1, 1), 0.35));
@@ -1444,7 +1468,6 @@ void HtmlUIDesigner::build_tabs(TabContainer *p_tabs) {
 	pane = memnew(HtmlUIDesignPane(this));
 	pane->set_name(TTR("Design"));
 	p_tabs->add_child(pane);
-	_refresh_palette();
 }
 
 // The elements, the project's components and the UI kit's pieces the palette offers.
@@ -1519,7 +1542,7 @@ void HtmlUIDesigner::set_active(bool p_active) {
 			editor->pick_button->set_pressed(false);
 		}
 		if (editor->tabs && pane) {
-			editor->tabs->set_current_tab(pane->get_index());
+			editor->tabs->set_current_tab(editor->tabs->get_tab_idx_from_control(pane));
 		}
 		_refresh_cache();
 		editor->overlay->clear_selection();
@@ -2006,6 +2029,7 @@ Dictionary HtmlUIDesigner::get_state() const {
 	d["guides"] = guides.size();
 	d["drop_valid"] = reorder_drop.valid || palette_drop.valid;
 	d["drop_parent"] = (gesture == G_REORDER ? reorder_drop : palette_drop).parent;
+	d["drop_container"] = global((gesture == G_REORDER ? reorder_drop : palette_drop).container);
 	d["gesture_text"] = gesture_text;
 	d["gesture_where"] = gesture_where;
 	d["last_destination"] = last_destination;

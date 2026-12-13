@@ -2,6 +2,7 @@
 # Designer test (task 294): the UI screen's visual page designer in a windowed editor under Xvfb, driven by real mouse drags on a scratch
 # copy of the project. Prints [DESIGN-TEST] lines; exit 1 when one failed or the run did not finish.
 #   OUT=<folder>  screenshots there
+#   KEEP_LOG=<file>  copy of the editor's whole log
 #   VIDEO=<file>  also a clip of the run (ffmpeg x11grab, H.264)
 # EDITOR_BIN overrides the editor.
 set -uo pipefail
@@ -33,6 +34,7 @@ timeout 420 xvfb-run -a -s "-screen 0 1600x1000x24" bash -c '
 	"$EDITOR" --editor --path "$WORK/project" --rendering-driver opengl3 --position 0,0 --resolution 1600x1000 > "$LOG" 2>&1
 	[ -n "${FF:-}" ] && { kill -INT $FF; wait $FF 2>/dev/null; }
 	true'
+[ -n "${KEEP_LOG:-}" ] && cp "$LOG" "$KEEP_LOG"
 grep -E "\[DESIGN-TEST\]|SCRIPT ERROR" "$LOG"
 grep -q "\[DESIGN-TEST\] DONE" "$LOG" || { echo "[DESIGN-TEST] the run did not finish"; tail -15 "$LOG"; exit 1; }
 grep -q "\[DESIGN-TEST\] FAIL" "$LOG" && exit 1

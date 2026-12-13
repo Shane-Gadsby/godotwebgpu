@@ -8,6 +8,8 @@ var out := OS.get_environment("DESIGN_OUT")
 var failed := 0
 var passed := 0
 var shot_index := 0
+var _last_pointer := Vector2.ZERO
+var _warp := false
 var css_original := ""
 var html_original := ""
 
@@ -86,6 +88,10 @@ func _center(id: String) -> Vector2:
 	return view.get_global_transform() * rect.get_center()
 
 
+func _page_point(x: float, y: float) -> Vector2:
+	return _view().get_global_transform() * Vector2(x, y)
+
+
 func _rect(id: String) -> Rect2:
 	var view := _view()
 	var rect: Rect2 = view.query_selector("#" + id).get_bounding_rect()
@@ -106,6 +112,13 @@ func _motion(p: Vector2, held: bool, mods := {}) -> void:
 	var m := InputEventMouseMotion.new()
 	m.position = p
 	m.global_position = p
+	# Godot starts a drag and drop from the relative motion it adds up, so a motion says how far it moved.
+	m.relative = p - _last_pointer
+	m.screen_relative = m.relative
+	_last_pointer = p
+	# A drag and drop asks where the real pointer is each frame (the drop target is drawn there), so it goes along on the hidden display.
+	if _warp:
+		Input.warp_mouse(p)
 	if held:
 		m.button_mask = MOUSE_BUTTON_MASK_LEFT
 	_event_mods(m, mods)
@@ -205,6 +218,16 @@ func _scenario() -> void:
 		if b.text == "Design":
 			toggle = b
 	_check(toggle != null, "the toolbar has a Design switch")
+	# A preview of 640 x 480 at 100%, with the source out of the way: the drags are on whole pixels.
+	for b in _find_all(_editor(), "CheckButton", []):
+		if b.text == "Source":
+			b.button_pressed = false
+	for sb in _find_all(_editor(), "SpinBox", []):
+		if sb.value == 1280:
+			sb.value = 640
+		elif sb.value == 720:
+			sb.value = 480
+	await _wait(0.8)
 	toggle.button_pressed = true
 	await _wait(1.0)
 	_check(_view() != null and _state().get("active", false), "design mode is on and the preview shows #a")
@@ -228,7 +251,7 @@ func _selection() -> void:
 	await _shot("multi_select")
 	await _click(_center("b"), {"shift": true})
 	_check(_state().selection_ids == ["a"], "Shift-click on a selected one takes it out (%s)" % str(_state().selection_ids))
-	await _click(Vector2(1000, 800))
+	await _click(_page_point(600, 400))
 	_check(_state().selection_ids.is_empty(), "a click on nothing clears the selection (%s)" % str(_state().selection_ids))
 	# A marquee round two of the stack's boxes picks those two and not the stack.
 	var s2 := _rect("s2")
@@ -240,7 +263,7 @@ func _selection() -> void:
 	await _release(to)
 	var ids: Array = _state().selection_ids
 	_check(ids.size() == 2 and ids.has("s2") and ids.has("s3"), "a marquee selects what it holds (%s)" % str(ids))
-	await _click(Vector2(1000, 800))
+	await _click(_page_point(600, 400))
 
 
 func _resize() -> void:
@@ -268,7 +291,7 @@ func _resize() -> void:
 	# Alt grows from the centre: the left and top follow.
 	h = _handle("e")
 	await _drag(h, h + Vector2(10, 0) * s, {"ctrl": true, "alt": true})
-	_check(_css().contains("width: 140px") and _css().contains("left: 690px"), "Alt grows from the centre")
+	_check(_css().contains("width: 140px") and _css().contains("left: 390px"), "Alt grows from the centre")
 	await _undo()
 	_check(_css() == css_original, "back to the original")
 
@@ -279,15 +302,15 @@ func _move() -> void:
 	var c := _center("b")
 	await _drag(c, c + Vector2(-50, 30) * s, {"ctrl": true})
 	var css := _css()
-	_check(css.contains(".second { left: 850px; top: 170px;"), "dragging an absolute element writes left and top where they are declared (%s)" % css.get_slice("\n", 2))
+	_check(css.contains(".second { left: 470px; top: 130px;"), "dragging an absolute element writes left and top where they are declared (%s)" % css.get_slice("\n", 2))
 	await _undo()
 	_check(_css() == css_original, "undo")
 	# Snapping to the left edge of #a: the drag stops 3 px short and the guide pulls it in.
-	await _drag_to(c, c + Vector2(-197, 0) * s, {}, 14)
+	await _drag_to(c, c + Vector2(-117, 0) * s, {}, 14)
 	_check(int(_state().guides) >= 1, "a snapped move draws a guide (%d)" % _state().guides)
 	await _shot("snap_guide")
-	await _release(c + Vector2(-197, 0) * s)
-	_check(_css().contains(".second { left: 700px;"), "and lands on the line (%s)" % _css().get_slice("\n", 2))
+	await _release(c + Vector2(-117, 0) * s)
+	_check(_css().contains(".second { left: 400px;"), "and lands on the line (%s)" % _css().get_slice("\n", 2))
 	await _undo()
 	_check(_css() == css_original, "undo")
 
@@ -305,11 +328,14 @@ func _bands() -> void:
 	_check(_css().contains("padding-left: 18px"), "the left padding grip adds padding-left after the shorthand")
 	await _undo()
 	_check(_css() == css_original, "undo")
-	await _motion(c, false)
+	await _select("row")
+	await _motion(_center("row"), false)
 	g = _handle("margin_top")
 	await _drag(g, g + Vector2(0, -6) * s, {"ctrl": true})
 	_check(_css().contains("margin-top: 14px"), "the margin grip writes margin-top")
 	await _undo()
+	await _select("pad")
+	await _motion(c, false)
 	g = _handle("padding_top")
 	await _drag(g, g + Vector2(0, 6) * s, {"ctrl": true, "shift": true})
 	_check(_css().contains("padding: 16px"), "Shift changes all four sides, as the shorthand")
@@ -342,7 +368,7 @@ func _align() -> void:
 		return
 	top.pressed.emit()
 	await _wait(0.8)
-	_check(_css().contains(".second { left: 900px; top: 40px;"), "Top aligns the second one's top to the first's (%s)" % _css().get_slice("\n", 2))
+	_check(_css().contains(".second { left: 520px; top: 20px;"), "Top aligns the second one's top to the first's (%s)" % _css().get_slice("\n", 2))
 	await _undo()
 	_check(_css() == css_original, "undo")
 	await _select("row")
@@ -358,7 +384,7 @@ func _align() -> void:
 		_check(_css().contains("justify-content: flex-end") and _css().contains("align-items: flex-end"), "the bottom right cell writes justify-content and align-items")
 		await _undo()
 		_check(_css() == css_original, "undo")
-	await _click(Vector2(1000, 800))
+	await _click(_page_point(600, 400))
 
 
 func _reorder() -> void:
@@ -395,13 +421,17 @@ func _insert() -> void:
 	var rect := tree.get_item_area_rect(item)
 	var from := tree.get_global_transform() * rect.get_center()
 	var to := _center("empty")
+	_warp = true
 	await _drag_to(from, to, {}, 16)
 	_check(bool(_state().drop_valid), "dragging a palette item over the page shows a drop target")
 	await _shot("insert_indicator")
 	await _release(to)
+	_warp = false
 	var html := _html()
 	var re := RegEx.create_from_string("<div id=\"empty\">\\s*<div></div>\\s*</div>")
 	_check(re.search(html) != null, "the div landed inside #empty")
+	if re.search(html) == null:
+		print("[DESIGN-TEST] page after the drop:\n", html)
 	await _shot("inserted")
 	await _undo()
 	_check(_html() == html_original, "undo removes it")
