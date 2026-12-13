@@ -60,7 +60,7 @@ after an intended change, in the same commit.
 | load: first frame ready to draw | from the start of the build to `RenderingServer.frame_pre_draw` of the first frame: build, style, layout, display list, canvas items; no present |
 | load: first frame presented | the same to `frame_post_draw` (includes the present) |
 | frame time | between the starts of two frames, median, p99 and the "1% low" (the mean of the slowest 1% of frames) |
-| CPU: update before draw | frame start to `frame_pre_draw`: input, scripts, containers or HtmlView style, layout and paint recording, canvas item updates: the main thread's work before it draws |
+| CPU: update before draw | from after the harness's own per-frame reads (below) to `frame_pre_draw`: input, scripts, containers or HtmlView style, layout and paint recording, canvas item updates: the main thread's work before it draws. The harness reads `HtmlView.get_update_timings()` and `get_paint_stats()` at the top of the frame, which only the HtmlView side has, so the window starts after them and measures the engines and nothing else (the frame time still counts from the frame's start) |
 | CPU: of which the screen's script | the per-frame code in `step()` (setting texts and widths, sending input); it runs inside the line above |
 | CPU: render | the viewport's measured render CPU time (`viewport_get_measured_render_time_cpu`) |
 | GPU: render | the viewport's measured GPU time. Under Xvfb the card runs at low clocks, so the absolute numbers are several times too high; compare the sides only |
@@ -68,7 +68,9 @@ after an intended change, in the same commit.
 | canvas draw calls, objects | the viewport's canvas draw calls and drawn objects per frame |
 | canvas items alive | Control: visible CanvasItem nodes; HtmlView: items of the retained paint tree (`get_paint_stats().items`) |
 | nodes, HTML elements | engine nodes added by the build; DOM elements |
-| memory: static, video | `MEMORY_STATIC` (debug and editor builds only; 0 in a release web template, shown as n/a) and `RENDERING_INFO_VIDEO_MEM_USED` after the build, minus before. What the screen before gave back is in it: a few hundred KiB of noise, sometimes negative |
+| memory: static | `MEMORY_STATIC` (debug and editor builds only; 0 in a release web template, shown as n/a) after the build, minus before. It counts only what goes through `Memory::alloc_static`, so it misses what the text stack (HarfBuzz, ICU, FreeType) takes with plain `malloc`, which is most of a Control screen's text: it flatters the Control side |
+| memory: process (Linux) | the process's private anonymous memory (`RssAnon` in `/proc/self/status`) after the build, minus before: everything `malloc` and `mmap` gave the process, the text stack's included. Compare the sides with this row and keep `static` for what the engine's own allocator holds. It is a high-water figure (pages the allocator keeps after a free count, and so does what the screen before gave back), moves in 4 KiB pages, and is absent where there is no `/proc` (web, other systems), shown as n/a |
+| memory: video | `RENDERING_INFO_VIDEO_MEM_USED` after the build, minus before. Every memory row has what the screen before gave back in it: a few hundred KiB of noise, sometimes negative |
 | click: handler | from injecting a press and a release at the target to the screen's handler running |
 | click: change drawn | to the end of the frame that draws the change |
 

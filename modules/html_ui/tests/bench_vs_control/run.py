@@ -53,6 +53,7 @@ ROWS = [
     ("nodes (engine) added", ("nodes", "median"), "n", False, False),
     ("HTML elements", ("elements", "median"), "n", False, True),
     ("memory: static, added (KiB)", ("memory_static_kb", "median"), "kb", False, False),
+    ("memory: process, added (KiB, Linux)", ("memory_process_kb", "median"), "kb", False, False),
     ("memory: video, added (KiB)", ("video_memory_kb", "median"), "kb", False, False),
     ("click: until the handler ran (ms)", ("click", "handler_ms", "median"), "ms", False, False),
     ("click: until the change was drawn (ms)", ("click", "visible_ms", "median"), "ms", False, False),
@@ -177,7 +178,7 @@ def combine(runs):
 def merge_impl(aggs):
     res = {}
     first = aggs[0]
-    for key in ("load_build_ms", "load_ready_ms", "load_first_frame_ms", "memory_static_kb", "video_memory_kb", "nodes", "elements", "canvas_items"):
+    for key in ("load_build_ms", "load_ready_ms", "load_first_frame_ms", "memory_static_kb", "memory_process_kb", "video_memory_kb", "nodes", "elements", "canvas_items"):
         if key in first:
             vals = [a[key]["median"] for a in aggs if key in a]
             res[key] = {"median": statistics.median(vals), "min": min(a[key]["min"] for a in aggs if key in a), "max": max(a[key]["max"] for a in aggs if key in a)}

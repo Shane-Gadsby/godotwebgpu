@@ -302,24 +302,16 @@ private:
 	uint32_t min_size_derived = 0;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
-	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
-	// is a portal call on Linux) and almost never change: they are asked once a second, not on every update.
-	struct SystemEnv {
-		uint64_t polled_usec = 0;
-		bool valid = false;
-		float device_pixel_ratio = 1.0f;
-		bool prefers_dark = false;
-		bool prefers_reduced_motion = false;
-		int prefers_contrast = 0;
-		bool prefers_reduced_transparency = false;
-		bool touch_only = false;
-	};
-	mutable SystemEnv system_env;
-	// The env() variables of the last update and what they were made from: the display's answers are polled once a second with the rest
-	// of system_env, so an update that changed none of the inputs reuses the map (building it was 0.25 ms of every update, task 219).
+	// The display server's answers (colour scheme, scale, reduced motion) are kept once for every view (HtmlUI::SystemEnvironment).
+	// What this view last read of the scale, for _raster_scale(); the serial of the answers it has seen.
+	mutable float system_scale = 1.0f;
+	mutable uint32_t system_env_serial = 0;
+	// The env() variables of the last update and what they were made from: the display's answers come from HtmlUI::SystemEnvironment
+	// (the serial says when they moved), so an update that changed none of the inputs reuses the map (building it was 0.25 ms of
+	// every update, task 219).
 	struct EnvVarsCache {
 		bool valid = false;
-		uint64_t polled_usec = 0;
+		uint32_t system_serial = 0;
 		uint32_t overrides_serial = 0;
 		Rect2 on_screen;
 		Size2 size;

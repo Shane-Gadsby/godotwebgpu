@@ -41,6 +41,7 @@
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
+#include "html_system_env.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
@@ -508,32 +509,16 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	env.viewport_size = get_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
-	const uint64_t now = OS::get_singleton()->get_ticks_usec();
-	if (!system_env.valid || now - system_env.polled_usec > 1000000) {
-		DisplayServer *ds = DisplayServer::get_singleton();
-		SystemEnv sys;
-		sys.valid = true;
-		sys.polled_usec = now;
-		if (ds) {
-			int screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
-			if (is_inside_tree() && get_window()) {
-				screen = ds->window_get_current_screen(get_window()->get_window_id());
-			}
-			sys.device_pixel_ratio = ds->screen_get_scale(screen);
-			sys.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
-			sys.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
-			sys.prefers_contrast = ds->accessibility_should_increase_contrast() > 0 ? 1 : 0;
-			sys.prefers_reduced_transparency = ds->accessibility_should_reduce_transparency() > 0;
-			sys.touch_only = ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE);
-		}
-		system_env = sys;
-	}
-	env.device_pixel_ratio = system_env.device_pixel_ratio;
-	env.prefers_dark = system_env.prefers_dark;
-	env.prefers_reduced_motion = system_env.prefers_reduced_motion;
-	env.prefers_contrast = system_env.prefers_contrast;
-	env.prefers_reduced_transparency = system_env.prefers_reduced_transparency;
-	if (system_env.touch_only) {
+	const SystemEnvironment::Global &sys = SystemEnvironment::get_global();
+	const SystemEnvironment::WindowEnv &win = SystemEnvironment::get_window(is_inside_tree() ? get_window() : nullptr);
+	system_scale = win.scale;
+	system_env_serial = SystemEnvironment::get_serial();
+	env.device_pixel_ratio = win.scale;
+	env.prefers_dark = sys.prefers_dark;
+	env.prefers_reduced_motion = sys.prefers_reduced_motion;
+	env.prefers_contrast = sys.prefers_contrast;
+	env.prefers_reduced_transparency = sys.prefers_reduced_transparency;
+	if (sys.touch_only) {
 		env.hover = false;
 		env.pointer_fine = false;
 	}
@@ -1448,7 +1433,6 @@ void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_tooling_enter_tree();
-			system_env.valid = false; // Another window or screen may answer differently.
 			env_vars_cache.valid = false;
 			set_process_internal(true);
 			ensure_input_actions();
@@ -1521,7 +1505,12 @@ void HtmlView::_notification(int p_what) {
 			layout_forced = true;
 			queue_update();
 		} break;
+		case NOTIFICATION_WM_DPI_CHANGE: {
+			SystemEnvironment::invalidate();
+			queue_update();
+		} break;
 		case NOTIFICATION_THEME_CHANGED: {
+			SystemEnvironment::invalidate(); // (cheap and rare: the next read asks the display server once for every view)
 			// A page that reads --theme-* variables styles again with the theme's new values.
 			if (theme_variables_used || theme_variables_pending) {
 				sheets_dirty = true;
@@ -1542,6 +1531,12 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			media.poll();
+			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
+			// view sees the serial move when an answer did.
+			SystemEnvironment::tick();
+			if (system_env_serial != SystemEnvironment::get_serial() && env_valid) {
+				queue_update();
+			}
 			if (!manual_clock) {
 				_frame(get_process_delta_time());
 			}

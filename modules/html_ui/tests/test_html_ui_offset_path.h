@@ -179,6 +179,76 @@ TEST_CASE("[HtmlUI][OffsetPath] a style keeps no MotionStyle until an offset pro
 
 // What a url(#id) follows is the live document: the box moves when the path's data changes, when the target stops being rendered
 // (display: none, or removed) and when it comes back.
+// css_motion_styles_differ() compares the values (it used to serialise the five longhands of both styles to Strings, which was 10% of
+// the transitions frame): it must answer what comparing the serialisations answers, for every kind of change.
+static bool motion_differs_by_text(const ComputedStyle &p_a, const ComputedStyle &p_b) {
+	for (int i = CSS_PROP_OFFSET_PATH; i <= CSS_PROP_OFFSET_POSITION; i++) {
+		if (css_serialize_motion_property((CssProp)i, p_a) != css_serialize_motion_property((CssProp)i, p_b)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+TEST_CASE("[HtmlUI][OffsetPath] a motion change is detected by value, and nothing else is") {
+	ComputedStyle plain, other_plain;
+	CHECK_FALSE(css_motion_styles_differ(plain, other_plain)); // both initial: no box on either
+	ComputedStyle base;
+	base.motion_mut().path = MotionStyle::PATH_RAY;
+	base.motion_mut().ray_angle = 90.0f;
+	base.motion_mut().distance = Length::make_px(10.0f);
+	ComputedStyle same = base;
+	CHECK_FALSE(css_motion_styles_differ(base, same)); // the same box
+	same.motion_mut().ray_contain = false; // copy on write: another box holding the same values
+	CHECK(same.motion_box != base.motion_box);
+	CHECK_FALSE(css_motion_styles_differ(base, same));
+	CHECK(css_motion_styles_differ(base, plain)); // a path against none
+	CHECK(css_motion_styles_differ(plain, base));
+
+	struct Change {
+		const char *name;
+		void (*apply)(MotionStyle &);
+	};
+	const Change changes[] = {
+		{ "path kind", [](MotionStyle &m) { m.path = MotionStyle::PATH_NONE; } },
+		{ "ray angle", [](MotionStyle &m) { m.ray_angle = 91.0f; } },
+		{ "ray size", [](MotionStyle &m) { m.ray_size = 2; } },
+		{ "ray contain", [](MotionStyle &m) { m.ray_contain = true; } },
+		{ "ray at", [](MotionStyle &m) { m.ray_has_at = true; m.ray_at[0] = Length::make_px(5.0f); } },
+		{ "box", [](MotionStyle &m) { m.box = 1; m.box_written = true; } },
+		{ "distance", [](MotionStyle &m) { m.distance = Length::make_px(11.0f); } },
+		{ "distance to 0", [](MotionStyle &m) { m.distance = Length::make_px(0.0f); } },
+		{ "rotate auto", [](MotionStyle &m) { m.rotate_auto = false; } },
+		{ "rotate angle", [](MotionStyle &m) { m.rotate_angle = 30.0f; } },
+		{ "anchor", [](MotionStyle &m) { m.anchor_auto = false; m.anchor[0] = Length::make_px(3.0f); } },
+		{ "position kind", [](MotionStyle &m) { m.position_kind = MotionStyle::POSITION_AUTO; } },
+		{ "position", [](MotionStyle &m) { m.position_kind = MotionStyle::POSITION_VALUE; m.position[1] = Length::make_px(7.0f); } },
+		{ "shape", [](MotionStyle &m) { m.path = MotionStyle::PATH_SHAPE; m.shape.kind = BasicShape::CIRCLE; m.shape.radius[0] = Length::make_px(20.0f); m.shape.radius_keyword[0] = BasicShape::RADIUS_LENGTH; } },
+		{ "url", [](MotionStyle &m) { m.path = MotionStyle::PATH_URL; m.url = "#p"; } },
+	};
+	for (const Change &c : changes) {
+		ComputedStyle moved = base;
+		c.apply(moved.motion_mut());
+		INFO(c.name);
+		CHECK(css_motion_styles_differ(base, moved));
+		CHECK(css_motion_styles_differ(moved, base));
+		CHECK(css_motion_styles_differ(base, moved) == motion_differs_by_text(base, moved));
+	}
+	// A value the serialisations do not show is not a difference: the fields of a path other than the one set, a ray's `at` that is off.
+	ComputedStyle hidden = base;
+	hidden.motion_mut().url = "#unused";
+	hidden.motion_mut().ray_at[0] = Length::make_px(99.0f);
+	hidden.motion_mut().anchor[1] = Length::make_px(99.0f); // anchor is auto
+	CHECK_FALSE(css_motion_styles_differ(base, hidden));
+	CHECK_FALSE(motion_differs_by_text(base, hidden));
+	// 0% and 0px are different values (Chrome keeps them apart in motion path values).
+	ComputedStyle percent = base, px = base;
+	percent.motion_mut().distance = Length::make_percent(0.0f);
+	px.motion_mut().distance = Length::make_px(0.0f);
+	CHECK(css_motion_styles_differ(percent, px));
+	CHECK(motion_differs_by_text(percent, px));
+}
+
 TEST_CASE("[HtmlUI][OffsetPath] a url(#id) path follows its target's d, display and removal") {
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(Size2(400, 300));

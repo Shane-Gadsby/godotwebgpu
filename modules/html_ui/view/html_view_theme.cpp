@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../theme/theme_stylesheet.h"
+#include "html_system_env.h"
 #include "html_view.h"
 
 #include "core/templates/hash_set.h"
@@ -128,6 +129,7 @@ void HtmlView::_make_style_variable_sources(const HashSet<String> &p_names, Stri
 }
 
 void HtmlView::_on_theme_variant_changed(const String &p_variant) {
+	SystemEnvironment::invalidate(); // the system's colour scheme may be what moved the variant
 	queue_update();
 }
 

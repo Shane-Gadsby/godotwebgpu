@@ -470,13 +470,58 @@ bool css_copy_motion_property(CssProp p, const ComputedStyle &from, ComputedStyl
 	return true;
 }
 
-bool css_motion_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b) {
-	for (int i = CSS_PROP_OFFSET_PATH; i <= CSS_PROP_OFFSET_POSITION; i++) {
-		if (css_serialize_motion_property((CssProp)i, p_a) != css_serialize_motion_property((CssProp)i, p_b)) {
-			return true;
-		}
+// Whether two motion lengths serialise differently: `percent_unit` is not part of Length's == but it is what tells "0%" from "0px".
+static bool motion_length_differs(const Length &p_a, const Length &p_b) {
+	return !(p_a == p_b) || p_a.percent_unit != p_b.percent_unit;
+}
+
+static bool motion_position_differs(const Length p_a[2], const Length p_b[2]) {
+	return motion_length_differs(p_a[0], p_b[0]) || motion_length_differs(p_a[1], p_b[1]);
+}
+
+// The coord-box that css_serialize_offset_path() writes, or -1 for none: the values compared are the ones that serialise.
+static int motion_written_box(const MotionStyle &p_m) {
+	return p_m.box_written && (p_m.box != 0 || p_m.path == MotionStyle::PATH_BOX) ? CLAMP((int)p_m.box, 0, 5) : -1;
+}
+
+static bool motion_path_differs(const MotionStyle &p_a, const MotionStyle &p_b) {
+	if (p_a.path != p_b.path) {
+		return true;
 	}
-	return false;
+	switch (p_a.path) {
+		case MotionStyle::PATH_RAY:
+			if (p_a.ray_angle != p_b.ray_angle || p_a.ray_size != p_b.ray_size || p_a.ray_contain != p_b.ray_contain || p_a.ray_has_at != p_b.ray_has_at) {
+				return true;
+			}
+			if (p_a.ray_has_at && motion_position_differs(p_a.ray_at, p_b.ray_at)) {
+				return true;
+			}
+			break;
+		case MotionStyle::PATH_SHAPE:
+			if (!(p_a.shape == p_b.shape)) {
+				return true;
+			}
+			break;
+		case MotionStyle::PATH_URL:
+			if (p_a.url != p_b.url) {
+				return true;
+			}
+			break;
+		default:
+			break;
+	}
+	return p_a.path != MotionStyle::PATH_NONE && motion_written_box(p_a) != motion_written_box(p_b);
+}
+
+// The values are compared as they are: the five longhands used to be serialised to Strings and those compared (10% of the transitions
+// frame, which diffs every element's style each frame). What compares here is what serialises, so the answer is the same.
+bool css_motion_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b) {
+	if (p_a.motion_box == p_b.motion_box) {
+		return false; // both initial (the usual case), or the same box
+	}
+	const MotionStyle &a = p_a.motion();
+	const MotionStyle &b = p_b.motion();
+	return motion_path_differs(a, b) || motion_length_differs(a.distance, b.distance) || a.rotate_auto != b.rotate_auto || a.rotate_angle != b.rotate_angle || a.anchor_auto != b.anchor_auto || (!a.anchor_auto && motion_position_differs(a.anchor, b.anchor)) || a.position_kind != b.position_kind || (a.position_kind == MotionStyle::POSITION_VALUE && motion_position_differs(a.position, b.position));
 }
 
 String css_serialize_motion_property(CssProp p, const ComputedStyle &s) {
