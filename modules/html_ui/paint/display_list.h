@@ -104,6 +104,8 @@ struct PaintOp {
 	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
 	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke
+	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
+	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
 	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
 	int fx_count = 0;

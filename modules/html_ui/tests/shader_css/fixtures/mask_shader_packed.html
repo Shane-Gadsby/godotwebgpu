@@ -1,0 +1,15 @@
+<!doctype html>
+<meta name="godot-state" content="hover:#a">
+<style>
+body { margin: 0; background: #fff }
+/* Six image layers, three of them shader() pictures (which cannot be packed: the GPU draws them) and three files (which are packed into one
+   picture): four samplers in all, which is what the mask shader has. The pointer is over the first box, whose rings then change: a
+   picture packed from a snapshot of the shader's pixels would keep the first count. The second box is the control: five files, packed as before, and
+   its star, ramp and icon sit where the first box's do, so they must be the same pixels. */
+.m { position: absolute; left: 20px; width: 360px; height: 80px; background: linear-gradient(90deg, #1565c0, #e91e63);
+	mask-repeat: no-repeat; mask-size: 56px 56px; mask-position: 2px 12px, 62px 12px, 122px 12px, 182px 12px, 242px 12px, 302px 12px }
+#a { top: 20px; mask-image: shader(url(../shaders/rings_n.gdshader)), url(../art/mask_star.png), shader(url(../shaders/rings_n.gdshader)), url(../art/mask_ramp.png), shader(url(../shaders/rings_n.gdshader)), url(../art/icon8.png) }
+#a:hover { --shader-rings: 2 }
+#b { top: 120px; mask-image: url(../art/mask_frame.png), url(../art/mask_star.png), url(../art/noise.png), url(../art/mask_ramp.png), url(../art/mask_frame.png), url(../art/icon8.png) }
+</style>
+<div class=m id=a></div><div class=m id=b></div>

@@ -91,8 +91,8 @@ static int count_ops(const DisplayList &p_list, PaintOpType p_type) {
 }
 
 TEST_CASE("[HtmlUI][Paint] a translucent text stroke is one group that fades once, an opaque one is drawn as it is") {
-	HtmlView *view = make_view("<div id=a style='font:40px sans-serif;-webkit-text-stroke:6px rgba(0,0,255,.5)'>Hi</div>"
-							   "<div id=b style='font:40px sans-serif;-webkit-text-stroke:6px #00f'>Hi</div>");
+	HtmlView *view = make_view("<div id=a style='font:40px sans-serif;-webkit-text-stroke:6px rgba(0,0,255,.5)'>H</div>"
+							   "<div id=b style='font:40px sans-serif;-webkit-text-stroke:6px #00f'>H</div>");
 	const DisplayList &list = view->get_display_list();
 	int fills = 0, strokes = 0, whole = 0;
 	for (const PaintOp &op : list.ops) {
@@ -116,6 +116,31 @@ TEST_CASE("[HtmlUI][Paint] a translucent text stroke is one group that fades onc
 		}
 	}
 	CHECK(found_group);
+	CHECK(count_ops(list, PAINT_PUSH_LAYER) == count_ops(list, PAINT_POP_LAYER));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint] a translucent text stroke has a group for each glyph whose stroke meets the one before, one for glyphs that are apart") {
+	// Chrome strokes each glyph on its own: the strokes of neighbouring glyphs blend over each other, a glyph's own overlap does not.
+	HtmlView *view = make_view("<div id=a style='font:40px sans-serif;letter-spacing:40px;-webkit-text-stroke:4px rgba(0,0,255,.5)'>HHH</div>"
+							   "<div id=b style='font:40px sans-serif;-webkit-text-stroke:30px rgba(0,0,255,.5)'>HHH</div>");
+	const DisplayList &list = view->get_display_list();
+	Vector<Vector2i> ranges[2];
+	int text = 0;
+	for (const PaintOp &op : list.ops) {
+		if (op.type == PAINT_TEXT && op.text_part == 2) {
+			text++;
+		}
+		if (op.type == PAINT_TEXT && op.text_part == 1) {
+			ranges[text - 1].push_back(Vector2i(op.glyph_from, op.glyph_to));
+		}
+	}
+	REQUIRE(ranges[0].size() == 1);
+	CHECK_MESSAGE(ranges[0][0] == Vector2i(0, -1), "glyphs 40 px apart under a 4 px stroke are one group");
+	REQUIRE_MESSAGE(ranges[1].size() == 3, "three glyphs under a 30 px stroke, each one touching the one before");
+	CHECK(ranges[1][0] == Vector2i(0, 1));
+	CHECK(ranges[1][1] == Vector2i(1, 2));
+	CHECK(ranges[1][2] == Vector2i(2, -1));
 	CHECK(count_ops(list, PAINT_PUSH_LAYER) == count_ops(list, PAINT_POP_LAYER));
 	memdelete(view);
 }

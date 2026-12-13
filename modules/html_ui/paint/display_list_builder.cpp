@@ -53,6 +53,7 @@
 #include "scene/resources/atlas_texture.h"
 #include "scene/resources/image_texture.h"
 #include "scene/resources/texture.h"
+#include "servers/text/text_server.h"
 
 namespace HtmlUI {
 
@@ -453,6 +454,63 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 }
 
 // ---- The builder ----
+
+// A translucent text stroke blends once where one glyph's own outline overlaps itself (it is one path) but twice where two glyphs' strokes
+// overlap (Chrome strokes each glyph on its own). The glyphs of a shaped text, in runs that go in one canvas group each: a glyph starts a
+// new run when the ink of its stroke (the glyph's outline box grown by half the stroke, and a little more for the miter tips) meets that
+// of a glyph already in the run. Boxes only over-split, which draws the same. r_starts holds the first glyph of each run (0 first).
+static void text_stroke_glyph_runs(const RID &p_shaped, float p_stroke_width, float p_letter_spacing, float p_word_spacing, Vector<int> &r_starts) {
+	r_starts.clear();
+	r_starts.push_back(0);
+	const int count = TS->shaped_text_get_glyph_count(p_shaped);
+	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_shaped);
+	if (count < 2 || !glyphs) {
+		return;
+	}
+	const int trim_pos = TS->shaped_text_get_trim_pos(p_shaped);
+	const bool rtl = TS->shaped_text_get_direction(p_shaped) == TextServer::DIRECTION_RTL;
+	const float reach = p_stroke_width * 0.5f * 2.0f + 1.0f;
+	Vector<Rect2> run_boxes;
+	float pen = 0.0f;
+	for (int i = 0; i < count; i++) {
+		const Glyph &g = glyphs[i];
+		const bool drawn = trim_pos < 0 || (rtl ? i >= trim_pos : i < trim_pos);
+		Rect2 box;
+		bool has_box = false;
+		if (drawn && g.font_rid.is_valid()) {
+			const Dictionary contours = TS->font_get_glyph_contours(g.font_rid, g.font_size, g.index);
+			if (contours.has("points")) {
+				const PackedVector3Array points = contours["points"];
+				for (int k = 0; k < points.size(); k++) {
+					const Vector2 pt = Vector2(points[k].x, points[k].y);
+					if (has_box) {
+						box.expand_to(pt);
+					} else {
+						box = Rect2(pt, Vector2());
+						has_box = true;
+					}
+				}
+			}
+			if (has_box) {
+				box.position += Vector2(pen + g.x_off, g.y_off);
+				box = box.grow(reach);
+			}
+		}
+		if (has_box) {
+			bool meets = false;
+			for (const Rect2 &other : run_boxes) {
+				meets = meets || other.intersects(box);
+			}
+			if (meets) {
+				r_starts.push_back(i);
+				run_boxes.clear();
+			}
+			run_boxes.push_back(box);
+		}
+		// (the painter gives the shaped text its letter- and word-spacing, rounded to whole pixels, just before it draws it)
+		pen += (g.advance + Math::round(p_letter_spacing) + ((g.flags & TextServer::GRAPHEME_IS_SPACE) ? Math::round(p_word_spacing) : 0.0f)) * g.repeat;
+	}
+}
 
 class Builder {
 	const LayoutTree &tree;
@@ -1243,7 +1301,15 @@ class Builder {
 					}
 				}
 			}
-			emit_image(p_img, p_dest, p_src, p_nearest, &p_clip);
+			// A scaled piece of a picture that cannot be cut out (a shader's, which only the GPU has): its source rectangle is taken in half a
+			// texel on every side, so the filter's footprint at the piece's edge stays inside the piece and does not blend in the next
+			// one (Chrome clamps to the source rectangle; this is the same to within a quarter texel inside it).
+			Rect2 src = p_src;
+			if (!unit && !p_nearest) {
+				const Vector2 inset(MIN(0.5f, src.size.x * 0.25f), MIN(0.5f, src.size.y * 0.25f));
+				src = Rect2(src.position + inset, src.size - inset * 2.0f);
+			}
+			emit_image(p_img, p_dest, src, p_nearest, &p_clip);
 			return;
 		}
 		// A gradient has no pixels: lay its box so that the part p_src lands on p_dest, and clip to the piece.
@@ -2252,16 +2318,29 @@ class Builder {
 				stroke.text_part = 1;
 				stroke.stroke_color.a = 1.0f;
 				op.text_part = 2;
+				// One group for the glyphs whose strokes do not touch, a group of its own for each that overlaps the one before: strokes of
+				// different glyphs blend over each other, as Chrome's do. (Per-glyph effects move glyphs: those keep the one group.)
+				Vector<int> starts;
+				if (op.fx_count == 0) {
+					text_stroke_glyph_runs(b.text_fragments[i].shaped, op.stroke_width, fs->letter_spacing, fs->word_spacing, starts);
+				} else {
+					starts.push_back(0);
+				}
+				auto emit_stroke = [&]() {
+					for (int s = 0; s < starts.size(); s++) {
+						stroke.glyph_from = starts[s];
+						stroke.glyph_to = s + 1 < starts.size() ? starts[s + 1] : -1;
+						push_layer(p_id, op.stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
+						emit(stroke);
+						emit_simple(PAINT_POP_LAYER, p_id);
+					}
+				};
 				if (op.stroke_first) {
-					push_layer(p_id, op.stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
-					emit(stroke);
-					emit_simple(PAINT_POP_LAYER, p_id);
+					emit_stroke();
 					emit(op);
 				} else {
 					emit(op);
-					push_layer(p_id, op.stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
-					emit(stroke);
-					emit_simple(PAINT_POP_LAYER, p_id);
+					emit_stroke();
 				}
 				continue;
 			}
@@ -3427,15 +3506,33 @@ class Builder {
 	// neighbour), and every image layer reads its place in that. p_reserve slots are left for layers added after this (mask-border, a
 	// clip-path reference). Not packed when the pictures do not fit 4096 x 4096 or one cannot be read back.
 	void pack_mask_images(MaskSpec &r_spec, const HashMap<uint64_t, Ref<Texture2D>> &p_sources, int p_reserve) {
-		HashSet<uint64_t> distinct;
+		// A shader() picture has no pixels to read back until the GPU has drawn it, so it cannot be packed: it keeps a sampler of its own,
+		// and the readable images are packed into the one that is left.
+		auto packable = [&](const MaskLayerSpec &p_layer) {
+			const Ref<Texture2D> *source = p_sources.getptr(p_layer.texture.get_id());
+			return source && source->is_valid() && !Object::cast_to<HtmlShaderPicture>(source->ptr());
+		};
+		HashSet<uint64_t> distinct, loose;
 		for (const MaskLayerSpec &l : r_spec.layers) {
 			if (l.kind == MaskLayerSpec::IMAGE) {
 				distinct.insert(l.texture.get_id());
+				if (!packable(l)) {
+					loose.insert(l.texture.get_id());
+				}
 			}
 		}
-		if ((int)distinct.size() <= MaskSpec::MAX_TEXTURES - p_reserve) {
+		const int budget = MaskSpec::MAX_TEXTURES - p_reserve;
+		if ((int)distinct.size() <= budget) {
 			return;
 		}
+		const int to_pack = (int)distinct.size() - (int)loose.size();
+		if ((int)loose.size() + MIN(to_pack, 1) > budget) {
+			WARN_PRINT_ONCE("html_ui: a mask has more shader() pictures than the mask shader has samplers for (they cannot be packed into one picture: the GPU draws them); the layers past the limit are not drawn.");
+			return;
+		}
+		auto give_up = [&]() {
+			WARN_PRINT_ONCE("html_ui: the pictures of a mask with more image layers than the mask shader has samplers could not be packed into one (too big for 4096 x 4096, or one cannot be read back); the layers past the fourth are not drawn.");
+		};
 		struct Slot {
 			uint64_t rid = 0;
 			Rect2 region;
@@ -3455,14 +3552,14 @@ class Builder {
 		int x = 0, y = 0, row_h = 0, used_w = 0;
 		for (const MaskLayerSpec &l : r_spec.layers) {
 			int found = -1;
-			if (l.kind == MaskLayerSpec::IMAGE) {
+			if (l.kind == MaskLayerSpec::IMAGE && packable(l)) {
 				for (uint32_t i = 0; i < slots.size() && found < 0; i++) {
 					found = (slots[i].rid == l.texture.get_id() && slots[i].region == l.region) ? (int)i : -1;
 				}
 				if (found < 0) {
 					const Vector2i size(MAX(1, (int)Math::ceil(l.region.size.x)), MAX(1, (int)Math::ceil(l.region.size.y)));
 					if (size.x + 2 > MAXPX) {
-						return;
+						return give_up();
 					}
 					if (x + size.x + 2 > MAXPX) {
 						x = 0;
@@ -3477,7 +3574,7 @@ class Builder {
 					row_h = MAX(row_h, size.y + 2);
 					used_w = MAX(used_w, x);
 					if (y + row_h > MAXPX) {
-						return;
+						return give_up();
 					}
 					found = slots.size();
 					slots.push_back(slot);
@@ -3500,7 +3597,7 @@ class Builder {
 				const Ref<Texture2D> *source = p_sources.getptr(slot.rid);
 				Ref<Image> image = source && source->is_valid() ? (*source)->get_image() : Ref<Image>();
 				if (image.is_null() || image->is_empty()) {
-					return;
+					return give_up();
 				}
 				image = image->duplicate();
 				if (image->is_compressed()) {
@@ -3513,7 +3610,7 @@ class Builder {
 				}
 				from = from.intersection(Rect2i(Vector2i(), image->get_size()));
 				if (from.size.x <= 0 || from.size.y <= 0) {
-					return;
+					return give_up();
 				}
 				atlas->blit_rect(image, from, slot.at);
 				// the edge pixels one pixel out
