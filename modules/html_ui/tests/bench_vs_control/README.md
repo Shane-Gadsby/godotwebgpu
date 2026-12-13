@@ -11,7 +11,7 @@ by side in one process. `project/bench.gd` is the harness, `run.py` (through `ru
 | `inventory` | 500 slots (border by rarity, icon, count); five counts change and the highlight moves |
 | `list` | 5,000 rows in a 1000x940 scroll area (rank, name, score); one mouse wheel notch per frame |
 | `settings` | about 45 widgets (sliders, check boxes, drop-downs, text fields, key buttons); three sliders move |
-| `transitions` | 60 cards that move, shrink, fade and change colour every 0.7 s: CSS transitions against one parallel `Tween` |
+| `transitions` | 60 cards that move, shrink, fade and change colour every 0.7 s: CSS transitions against one parallel `Tween`. Both sides fade each card as a group: CSS `opacity` composites the card (box, border, text) as one picture and then fades it, so each Control card is a `CanvasGroup` (positioned at the card's centre, so scaling it scales about the centre like `transform`) whose `modulate` is tweened. Fading every node with its own `modulate` draws a different picture (each part blended on its own) and is cheaper, so it is not what this compares |
 | `tooltips` | 300 cells and a pointer that moves one cell per frame: `:hover .tip { display: block }` against `mouse_entered`/`mouse_exited` signals driving one shared tooltip panel |
 
 ## Running it
@@ -68,8 +68,7 @@ after an intended change, in the same commit.
 | canvas draw calls, objects | the viewport's canvas draw calls and drawn objects per frame |
 | canvas items alive | Control: visible CanvasItem nodes; HtmlView: items of the retained paint tree (`get_paint_stats().items`) |
 | nodes, HTML elements | engine nodes added by the build; DOM elements |
-| memory: static | `MEMORY_STATIC` (debug and editor builds only; 0 in a release web template, shown as n/a) after the build, minus before. It counts only what goes through `Memory::alloc_static`, so it misses what the text stack (HarfBuzz, ICU, FreeType) takes with plain `malloc`, which is most of a Control screen's text: it flatters the Control side |
-| memory: process (Linux) | the process's private anonymous memory (`RssAnon` in `/proc/self/status`) after the build, minus before: everything `malloc` and `mmap` gave the process, the text stack's included. Compare the sides with this row and keep `static` for what the engine's own allocator holds. It is a high-water figure (pages the allocator keeps after a free count, and so does what the screen before gave back), moves in 4 KiB pages, and is absent where there is no `/proc` (web, other systems), shown as n/a |
+| memory: static | `MEMORY_STATIC` (debug and editor builds only; 0 in a release web template, shown as n/a) after the build, minus before. It counts only what goes through `Memory::alloc_static`, so it misses what the text stack (HarfBuzz, ICU, FreeType) takes with plain `malloc`, which is most of a Control screen's text: it flatters the Control side (inventory is level with Control by malloc bytes, tooltips 1.28x not 1.6x, measured with an allocation tracker). The process's own resident figures cannot stand in for it: `RssAnon` and the like only grow, so a screen that reuses pages the screen before freed reads 0. To count malloc bytes, preload an allocation counter (the `LD_PRELOAD` tracker used for task 203's investigation) or take `mallinfo2()` deltas from a native extension; the harness has no row for it |
 | memory: video | `RENDERING_INFO_VIDEO_MEM_USED` after the build, minus before. Every memory row has what the screen before gave back in it: a few hundred KiB of noise, sometimes negative |
 | click: handler | from injecting a press and a release at the target to the screen's handler running |
 | click: change drawn | to the end of the frame that draws the change |
@@ -79,6 +78,12 @@ would: `Tween`, signals and one shared tooltip panel, `ScrollContainer`, `GridCo
 uses the DOM API the same way (`text_content`, `set_style`, `add_class`) and CSS for what CSS does (transitions, `:hover`).
 One caveat on the list: a mouse wheel notch scrolls the Control side further than the HtmlView side, so the rows moving
 through differ; every frame still scrolls and both draw about 36 rows.
+
+Where the two sides still draw something different (known, not fixed): the inventory's 30 locked slots fade with `opacity: 0.4` on
+the HtmlView side, a group fade of the slot and what is in it, and with `modulate.a = 0.4` on the slot Panel on the Control side,
+which blends each node separately (the icon and the slot's background show through each other); a Control slot cannot be a
+`CanvasGroup` inside a `GridContainer`, so the two pictures differ a little and the Control side is the cheaper. The other
+screens' effects (rounded boxes, borders, clips, hover colours) are drawn alike on both sides.
 
 ## Current results
 

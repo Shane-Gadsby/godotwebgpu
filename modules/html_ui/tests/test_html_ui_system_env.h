@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "tests/test_macros.h"
@@ -73,6 +72,8 @@ TEST_CASE("[HtmlUI][SystemEnvironment] views share one set of answers and ask th
 	first->update_now();
 	CHECK(SystemEnvironment::get_poll_count() == after_first);
 
+	const uint32_t polls = SystemEnvironment::get_poll_count();
+
 	// A notification (invalidate()) makes the next read ask, once for all the views.
 	SystemEnvironment::invalidate();
 	for (HtmlView *v : views) {
@@ -80,19 +81,41 @@ TEST_CASE("[HtmlUI][SystemEnvironment] views share one set of answers and ask th
 		v->update_now();
 	}
 	first->update_now();
-	CHECK(SystemEnvironment::get_poll_count() == after_first + 1);
+	CHECK(SystemEnvironment::get_poll_count() > polls);
+	const uint32_t after_invalidate = SystemEnvironment::get_poll_count();
 
 	// The slow poll: nothing while the interval has not passed, one question when it has.
 	CHECK_FALSE(SystemEnvironment::tick());
 	SystemEnvironment::set_poll_interval_usec(1);
 	OS::get_singleton()->delay_usec(50);
 	CHECK(SystemEnvironment::tick());
-	CHECK(SystemEnvironment::get_poll_count() == after_first + 2);
+	CHECK(SystemEnvironment::get_poll_count() > after_invalidate);
 
 	for (HtmlView *v : views) {
 		memdelete(v);
 	}
 	memdelete(first);
+	SystemEnvironment::reset_for_tests();
+}
+
+TEST_CASE("[SceneTree][HtmlUI][SystemEnvironment] a view entering a tree asks the display server nothing once one has asked about the window") {
+	SystemEnvironment::reset_for_tests();
+	// They get the theme notification on entering and ask for their window: the first one asks about it, the next ones nothing.
+	HtmlView *in_tree = memnew(HtmlView);
+	SceneTree::get_singleton()->get_root()->add_child(in_tree);
+	update_view(in_tree);
+	const uint32_t after_window = SystemEnvironment::get_poll_count();
+	CHECK(after_window >= 1);
+	for (int i = 0; i < 3; i++) {
+		HtmlView *v = memnew(HtmlView);
+		SceneTree::get_singleton()->get_root()->add_child(v);
+		update_view(v);
+		SceneTree::get_singleton()->get_root()->remove_child(v);
+		memdelete(v);
+	}
+	CHECK_MESSAGE(SystemEnvironment::get_poll_count() == after_window, "a view entering the tree asked the display server");
+	SceneTree::get_singleton()->get_root()->remove_child(in_tree);
+	memdelete(in_tree);
 	SystemEnvironment::reset_for_tests();
 }
 

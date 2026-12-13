@@ -1510,7 +1510,6 @@ void HtmlView::_notification(int p_what) {
 			queue_update();
 		} break;
 		case NOTIFICATION_THEME_CHANGED: {
-			SystemEnvironment::invalidate(); // (cheap and rare: the next read asks the display server once for every view)
 			// A page that reads --theme-* variables styles again with the theme's new values.
 			if (theme_variables_used || theme_variables_pending) {
 				sheets_dirty = true;

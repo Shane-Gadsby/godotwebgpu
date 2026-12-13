@@ -70,6 +70,7 @@ SystemEnvironment::Global poll_global() {
 }
 
 void poll_window(int p_key, SystemEnvironment::WindowEnv &r_env) {
+	state().poll_count++;
 	DisplayServer *ds = DisplayServer::get_singleton();
 	r_env.window_id = p_key;
 	r_env.screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW;
@@ -161,6 +162,7 @@ const SystemEnvironment::WindowEnv &SystemEnvironment::get_window(const ::Window
 	const Point2i position = p_window ? p_window->get_position() : Point2i();
 	const Size2i size = p_window ? p_window->get_size() : Size2i();
 	WindowEnv *entry = s.windows.getptr(key);
+	const bool known = entry != nullptr;
 	if (!entry) {
 		entry = &s.windows.insert(key, WindowEnv())->value;
 	} else if (entry->key_position == position && entry->key_size == size) {
@@ -174,8 +176,8 @@ const SystemEnvironment::WindowEnv &SystemEnvironment::get_window(const ::Window
 	// A window nobody asked about, or one that left its screen (it may be on another one now).
 	WindowEnv fresh;
 	poll_window(key, fresh);
-	if (!same(fresh, *entry)) {
-		s.serial++;
+	if (known && !same(fresh, *entry)) {
+		s.serial++; // (a window seen for the first time is nobody's change)
 	}
 	fresh.key_position = position;
 	fresh.key_size = size;

@@ -144,19 +144,6 @@ func _count_elements(p_el: HtmlElement) -> int:
 		n += _count_elements(c)
 	return n
 
-# The process's private anonymous memory in KiB (Linux, /proc/self/status RssAnon; -1 elsewhere): what malloc and mmap gave the
-# process, so the allocations MEMORY_STATIC does not see (HarfBuzz, ICU and FreeType allocate with plain malloc, which is most of
-# what a Control screen's text costs) are in it. Pages the allocator keeps after a free are too: it is a high-water figure.
-func _process_anon_kb() -> int:
-	var f := FileAccess.open("/proc/self/status", FileAccess.READ)
-	if f == null:
-		return -1
-	while not f.eof_reached():
-		var line := f.get_line()
-		if line.begins_with("RssAnon:"):
-			return int(line.substr(8).strip_edges().split(" ")[0])
-	return -1
-
 func _vram() -> int:
 	return int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED))
 
@@ -169,7 +156,6 @@ func _run_one(p_name: String, p_impl: String) -> Dictionary:
 	scr.clicked.connect(func(): click_stamp = Time.get_ticks_usec())
 	await _frames(8)
 	var mem0 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
-	var anon0 := _process_anon_kb()
 	var vram0 := _vram()
 	var nodes0 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 	var t0 := Time.get_ticks_usec()
@@ -190,8 +176,6 @@ func _run_one(p_name: String, p_impl: String) -> Dictionary:
 		"video_memory_kb": (_vram() - vram0) / 1024.0,
 		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)) - nodes0,
 	}
-	if anon0 >= 0:
-		out["memory_process_kb"] = _process_anon_kb() - anon0
 	if p_impl == "html":
 		out["elements"] = _count_elements(scr.view.get_document_element())
 		out["canvas_items"] = scr.view.get_paint_stats().items
@@ -317,7 +301,7 @@ static func _stats(p_values: Array) -> Dictionary:
 # pooled statistics of every frame of every round.
 func _aggregate(p_rounds: Array) -> Dictionary:
 	var out := {"rounds": p_rounds.size()}
-	var scalars := ["load_build_ms", "load_ready_ms", "load_first_frame_ms", "memory_static_kb", "memory_process_kb", "video_memory_kb", "nodes", "elements", "canvas_items"]
+	var scalars := ["load_build_ms", "load_ready_ms", "load_first_frame_ms", "memory_static_kb", "video_memory_kb", "nodes", "elements", "canvas_items"]
 	for k in scalars:
 		var vals := []
 		for r in p_rounds:

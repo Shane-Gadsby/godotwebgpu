@@ -1,6 +1,10 @@
 extends "res://screens/base.gd"
 # 60 cards that every 0.7 s move, shrink, fade and change colour over 0.6 s: CSS transitions in the HtmlView, one parallel
-# Tween (position, scale, modulate and the colour: 4 tweeners per card) in the Control version.
+# Tween (position, scale, modulate and the colour: 4 tweeners per card) in the Control version. The fade is a group fade on
+# both sides: CSS `opacity` composites the card (box, border and text) as one picture and then fades it, so each Control card is
+# a CanvasGroup (at the card's centre, so that scaling it is scaling about the centre, as `transform` does) faded through its
+# own modulate. Fading each node with its own modulate instead draws the border, background and text blended one by one: a
+# different picture, and cheaper.
 
 const CARDS := 60
 const COLS := 10
@@ -9,7 +13,7 @@ const DURATION := 0.6
 const COLOR_A := Color("#2b3243")
 const COLOR_B := Color("#a35bd6")
 
-var cards: Array[Panel] = []
+var cards: Array[CanvasGroup] = []
 var styles: Array[StyleBoxFlat] = []
 var e_cards: Array[HtmlElement] = []
 var timer := 0.0
@@ -30,14 +34,16 @@ func build_control(p_root: Control) -> void:
 	p_root.theme = theme_
 	for i in CARDS:
 		var sb := flat(COLOR_A, 10, BORDER, 1)
+		var g := CanvasGroup.new()
+		g.position = _pos(i) + Vector2(70, 55) # the card's centre: the group scales about it
 		var c := Panel.new()
 		c.add_theme_stylebox_override("panel", sb)
-		c.position = _pos(i)
+		c.position = Vector2(-70, -55)
 		c.size = Vector2(140, 110)
-		c.pivot_offset = Vector2(70, 55)
 		label(c, "Card %d" % i, 18, TEXT, Vector2(16, 40))
-		p_root.add_child(c)
-		cards.append(c)
+		g.add_child(c)
+		p_root.add_child(g)
+		cards.append(g)
 		styles.append(sb)
 	var btn := Button.new()
 	btn.text = "Replay"
@@ -87,7 +93,7 @@ func step(p_impl: String, _frame: int, p_delta: float) -> void:
 	tween = holder.create_tween().set_parallel(true)
 	for i in CARDS:
 		var c := cards[i]
-		var to_pos := _pos(i) + (Vector2(0, 60) if state else Vector2.ZERO)
+		var to_pos := _pos(i) + Vector2(70, 55) + (Vector2(0, 60) if state else Vector2.ZERO)
 		tween.tween_property(c, "position", to_pos, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		tween.tween_property(c, "scale", Vector2(0.8, 0.8) if state else Vector2.ONE, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		tween.tween_property(c, "modulate:a", 0.4 if state else 1.0, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
