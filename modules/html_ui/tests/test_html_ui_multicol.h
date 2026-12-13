@@ -791,4 +791,218 @@ TEST_CASE("[HtmlUI][Multicol] a table that ends a set of columns drops the spaci
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Multicol] a column-span: all that is not a child splits the boxes around it into a part above and a part below") {
+	const String style = "<!DOCTYPE html><style>body{margin:0}#mc{width:600px;column-gap:20px;columns:3}#w{padding:8px 6px;border:2px solid #000}.b{height:30px;break-inside:avoid}#s{column-span:all;height:24px}</style>";
+	HtmlView *view = make_view(style + "<div id='mc'><div id='w'><div class='b' id='a1'></div><div class='b' id='a2'></div><div id='s'></div><div class='b' id='b1'></div><div class='b' id='b2'></div><div class='b' id='b3'></div></div></div><div id='after'></div>");
+	// The spanner is across the whole width, under the part of the box above it (its first set of columns) and above the part below.
+	CHECK(rect_of(view, "s") == Rect2(0, 40, 600, 24));
+	CHECK(rect_of(view, "a1").position == Point2(8, 10));
+	CHECK(rect_of(view, "a2").position.x == doctest::Approx(COL + 8.0f).epsilon(0.002));
+	CHECK(rect_of(view, "a2").position.y == 0.0f);
+	CHECK(rect_of(view, "b1").position == Point2(8, 64));
+	CHECK(rect_of(view, "b2").position.x == doctest::Approx(COL + 8.0f).epsilon(0.002));
+	CHECK(rect_of(view, "b3").position.x == doctest::Approx(2.0f * COL + 8.0f).epsilon(0.002));
+	CHECK(rect_of(view, "b3").position.y == 64.0f);
+	CHECK(rect_of(view, "mc").size.y == doctest::Approx(104.0f).epsilon(0.001)); // the balanced height of the set below is found in steps
+	CHECK(rect_of(view, "after").position.y == doctest::Approx(104.0f).epsilon(0.001));
+	// The box is one box with four pieces: the part above has the block-start edges, the part below the block-end edges.
+	const Box &w = box_of(view, "w");
+	REQUIRE(w.block_fragments.size() >= 4);
+	CHECK(w.block_fragments[0].first);
+	for (int i = 0; i < 4; i++) {
+		CHECK(!w.block_fragments[i].last);
+		CHECK(w.block_fragments[i].first == (i == 0));
+	}
+	CHECK(!w.block_fragments[4].first);
+	CHECK(w.block_fragments[4].last);
+	CHECK(w.block_fragments[0].border_rect == Rect2(0, 0, 186.65625f, 40));
+	CHECK(w.block_fragments[2].border_rect.position.y == 64.0f);
+	CHECK(w.block_fragments[4].border_rect.position.y == 64.0f);
+	CHECK(w.block_fragments[4].border_rect.size.y == doctest::Approx(40.0f));
+	CHECK(w.border_rect.position == Point2(0, 0));
+	CHECK(w.border_rect.size.y == doctest::Approx(104.0f).epsilon(0.001));
+	CHECK(w.border.top == 2.0f);
+	CHECK(w.border.bottom == 2.0f);
+	CHECK(w.padding.top == 8.0f);
+	CHECK(w.padding.bottom == 8.0f);
+	memdelete(view);
+
+	// A spanner under two boxes, one of them a block that the layout cannot split (a scroll container): that one is no spanner's parent.
+	view = make_view(style + "<div id='mc'><div id='w'><div class='b' id='a1'></div><div id='o' style='overflow:hidden'><div id='s'></div></div><div class='b' id='b1'></div></div></div>");
+	CHECK(box_of(view, "w").block_fragments.size() < 4);
+	CHECK(rect_of(view, "s").size.x < 300.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] incremental layout with a column-span: all deeper than a child equals a layout from scratch") {
+	using namespace TestHtmlUIIncremental;
+	IncPage page("<div id='top' class='card'>before</div><div id='mc' style='columns:3;column-gap:12px;width:500px;column-rule:1px solid'>"
+				 "<p id='p0'>first paragraph of the container</p><div id='w' class='card'><p id='a1'>Hello world and more text so the paragraph spans some lines</p><div id='x' class='card'><p id='a2'>nested one</p><h3 id='s' style='column-span:all'>heading</h3><p id='b2'>after the heading, still inside the nested box and its parent</p></div><p id='b1'>tail of the outer box</p></div><p id='z'>last</p></div><div id='after' class='card'>after</div>",
+			"");
+	const Fixture::Edit edits[] = {
+		{ "a1", "t", LONG_TEXT },
+		{ "b2", "t", LONG_TEXT },
+		{ "s", "t", LONG_TEXT },
+		{ "s", "s", "column-span:none" },
+		{ "s", "s", "column-span:all" },
+		{ "w", "s", "padding:20px;border:5px solid" },
+		{ "x", "s", "margin:30px 0" },
+		{ "b1", "t", "x" },
+		{ "p0", "t", LONG_TEXT },
+		{ "mc", "s", "columns:2;column-gap:12px;width:500px" },
+		{ "mc", "s", "columns:3;column-gap:12px;width:500px;height:150px" },
+		{ "w", "a", "appended" },
+		{ "x", "r", "" },
+		{ "mc", "s", "columns:3;column-gap:12px;width:500px" },
+	};
+	for (const Fixture::Edit &e : edits) {
+		apply_edit(page, e);
+		const String d = page.diff_from_scratch();
+		CHECK_MESSAGE(d.is_empty(), vformat("after editing %s (%s): %s", e.id, e.kind, d));
+	}
+	CHECK(page.incremental_count > 0);
+}
+
+TEST_CASE("[HtmlUI][Multicol] a table row is aligned by the cuts of the layout pass that last placed it, after a nested container changed them") {
+	// The nested container is laid out in rows by the outer columns (a second pass), which moves the table: the row the cut passes through
+	// in the first pass is no longer cut in the second, and its cells go back to their own vertical-align (Chrome: the middle).
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}p{margin:0}#o{columns:2;column-gap:20px;width:420px;column-fill:auto;height:100px}#n{columns:2;column-gap:10px}table{border-collapse:separate;border-spacing:0;width:100%}td{padding:0;vertical-align:middle}</style>";
+	String n;
+	for (int i = 0; i < 19; i++) {
+		n += vformat("n%d<br>", i);
+	}
+	const String html = style + "<div id='o'><p id='p'>p</p><div id='n'>" + n + "</div><table><tbody><tr id='r0'><td id='c0a'>x0<br>x1</td><td id='c0b'>y0<br>y1</td></tr><tr id='r1'><td id='c1a'>x0</td><td id='c1b'>y0<br>y1<br>y2<br>y3</td></tr></tbody></table></div>";
+	HtmlView *view = make_view(html);
+	const Box &c1a = box_of(view, "c1a");
+	REQUIRE(c1a.lines.size() == 1);
+	CHECK(rect_of(view, "r1").size.y == 80.0f);
+	CHECK(c1a.lines[0].rect.position.y == rect_of(view, "r1").position.y + 30.0f);
+	memdelete(view);
+
+	using namespace TestHtmlUIIncremental;
+	IncPage page(html, "");
+	const Fixture::Edit edits[] = {
+		{ "c1b", "t", "y0" },
+		{ "c1b", "t", LONG_TEXT },
+		{ "n", "s", "color:red" },
+		{ "p", "t", LONG_TEXT },
+		{ "p", "t", "p" },
+		{ "o", "s", "height:140px" },
+		{ "o", "s", "height:100px" },
+	};
+	for (const Fixture::Edit &e : edits) {
+		apply_edit(page, e);
+		const String d = page.diff_from_scratch();
+		CHECK_MESSAGE(d.is_empty(), vformat("after editing %s (%s): %s", e.id, e.kind, d));
+	}
+}
+
+TEST_CASE("[HtmlUI][Multicol] a table cut over balanced columns: the spacing under its last row counts in the first guess and takes no room") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}.mc{width:420px;column-gap:20px;columns:2}table{width:100%;border-spacing:6px}td{padding:2px}</style>";
+	HtmlView *view = make_view(style + "<div class='mc' id='a'><table style='padding:10px;border:5px solid #484'><tr><td>one</td></tr><tr><td>two</td></tr></table></div>"
+									   "<div class='mc' id='b'><table style='padding:12px;border:4px solid #484'><tr><td>1</td></tr><tr><td>2</td></tr><tr><td>3</td></tr><tr><td>4</td></tr><tr><td>5</td></tr></table></div>");
+	// Two rows in two columns: Chrome's first guess for the column height is half of all of it, the spacing under the last row too (96 / 2).
+	CHECK(rect_of(view, "a").size.y == 48.0f);
+	// Five rows: two in the first column and three in the second, which is as tall as its rows and edges are, the spacing under the
+	// last row not counted (the table piece is cut off at the column's end): 16 above, 6 before each row, 3 rows, 16 below.
+	CHECK(rect_of(view, "b").size.y == 100.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] the items of a flex or grid line are cut each on its own: a forced break inside one of them, and what follows the line") {
+	const String style = "<!DOCTYPE html><style>body{margin:0}#mc{width:600px;column-gap:20px;columns:3;height:80px;column-fill:auto}.r{display:flex}.r>div{flex:1}.g{display:grid;grid-template-columns:1fr 1fr}.u{height:20px}</style>";
+	const String items = "<div id='A'><div class='u' id='a1'></div><div class='u' id='a2' style='break-before:column'></div></div><div id='B'><div class='u' id='b1'></div><div class='u' id='b2'></div><div class='u' id='b3'></div><div class='u' id='b4'></div><div class='u' id='b5'></div></div>";
+	for (const char *kind : { "r", "g" }) {
+		HtmlView *view = make_view(style + "<div id='mc'><div class='" + kind + "' id='band'>" + items + "</div><div class='u' id='z'></div></div>");
+		const String k = kind;
+		// A is cut at its forced break, B where its column ends: A's second block and B's fifth are both at the top of the second column.
+		CHECK_MESSAGE(rect_of(view, "a1").position == Point2(0, 0), k);
+		CHECK_MESSAGE(rect_of(view, "a2").position.x == doctest::Approx(COL).epsilon(0.002), k);
+		CHECK_MESSAGE(rect_of(view, "a2").position.y == 0.0f, k);
+		for (int i = 1; i <= 4; i++) {
+			CHECK_MESSAGE(rect_of(view, vformat("b%d", i)).position.y == (float)(i - 1) * 20.0f, k);
+			CHECK_MESSAGE(rect_of(view, vformat("b%d", i)).position.x < COL, k);
+		}
+		CHECK_MESSAGE(rect_of(view, "b5").position.x > COL, k);
+		CHECK_MESSAGE(rect_of(view, "b5").position.y == 0.0f, k);
+		// The line is as tall in the second column as the most its items have left (20), and what follows comes up to it.
+		CHECK_MESSAGE(rect_of(view, "z").position.x == doctest::Approx(COL).epsilon(0.002), k);
+		CHECK_MESSAGE(rect_of(view, "z").position.y == 20.0f, k);
+		// The items are stretched to the line: B's fragment in the second column is as tall as the line there.
+		const Box &b = box_of(view, "B");
+		REQUIRE_MESSAGE(b.block_fragments.size() == 2, k);
+		CHECK_MESSAGE(b.block_fragments[1].border_rect.size.y == 20.0f, k);
+		CHECK_MESSAGE(b.block_fragments[0].border_rect.size.y == 80.0f, k);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Multicol] side by side paragraphs keep their own widows: each is cut where it has enough lines left") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}#mc{width:600px;column-gap:20px;columns:2;height:80px;column-fill:auto}.r{display:flex}.r>div{flex:1}</style>";
+	HtmlView *view = make_view(style + "<div id='mc'><div class='r'><div id='A'>a<br>b<br>c<br>d<br>e<br>f</div><div id='B'>a<br>b<br>c<br>d<br>e</div></div></div>");
+	// A (six lines) is cut after four, B (five) after three: with four lines it would leave one for the second column, under the two widows.
+	const Box &a = box_of(view, "A");
+	const Box &b = box_of(view, "B");
+	REQUIRE(a.lines.size() == 6);
+	REQUIRE(b.lines.size() == 5);
+	const float a_y[] = { 0, 20, 40, 60, 0, 20 };
+	const float b_y[] = { 0, 20, 40, 0, 20 };
+	for (int i = 0; i < 6; i++) {
+		CHECK(a.lines[i].rect.position.y == a_y[i]);
+	}
+	for (int i = 0; i < 5; i++) {
+		CHECK(b.lines[i].rect.position.y == b_y[i]);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] incremental layout of side by side items cut each on its own equals a layout from scratch") {
+	using namespace TestHtmlUIIncremental;
+	IncPage page("<div id='top' class='card'>before</div><div id='mc' style='columns:3;column-gap:12px;width:500px;height:120px;column-fill:auto'>"
+				 "<p id='p0'>intro</p><div id='band' style='display:flex'><div id='ia'><p id='a1'>one</p><p id='a2' style='break-before:column'>two</p></div><div id='ib'><p id='b1'>Hello world and more text so the paragraph spans some lines</p></div></div><p id='z'>after the line</p></div><div id='after' class='card'>after</div>",
+			"");
+	const Fixture::Edit edits[] = {
+		{ "b1", "t", LONG_TEXT },
+		{ "a1", "t", LONG_TEXT },
+		{ "a2", "s", "break-before:auto" },
+		{ "a2", "s", "break-before:column" },
+		{ "band", "s", "display:grid;grid-template-columns:1fr 1fr" },
+		{ "band", "s", "display:flex;align-items:flex-start" },
+		{ "z", "t", LONG_TEXT },
+		{ "mc", "s", "columns:2;column-gap:12px;width:500px;height:120px;column-fill:auto" },
+		{ "mc", "s", "columns:3;column-gap:12px;width:500px" },
+		{ "ib", "a", "appended" },
+		{ "band", "s", "display:flex" },
+	};
+	for (const Fixture::Edit &e : edits) {
+		apply_edit(page, e);
+		const String d = page.diff_from_scratch();
+		CHECK_MESSAGE(d.is_empty(), vformat("after editing %s (%s): %s", e.id, e.kind, d));
+	}
+	CHECK(page.incremental_count > 0);
+}
+
+TEST_CASE("[HtmlUI][Multicol] the part of a box above a column-span: all ends with the margin of its last child, as far as the column goes") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}#mc{columns:3;column-gap:20px;width:600px}p{margin:12px 0}h2{margin:15px 0 25px;height:24px;font-size:16px;line-height:24px;column-span:all}.w{padding:8px 6px;border:2px solid #080;margin:10px 0}.x{padding:4px;border:1px solid #a60;margin:6px 0}</style>";
+	HtmlView *view = make_view(style + "<div id='mc'><div class='w' id='w'><p id='a'>1<br>2<br>3<br>4<br>5<br>6<br>7</p><h2 id='s'>S</h2><p id='b'>1<br>2</p></div></div>"
+									   "<div id='mc2' style='columns:3;column-gap:20px;width:600px;margin-top:300px'><div class='w' id='w2'><p id='a2'>1<br>2<br>3<br>4<br>5</p><div class='x' id='x2'><p id='c2'>1<br>2<br>3<br>4</p><h2 id='s2'>S</h2><p id='d2'>1<br>2</p></div><p id='e2'>1<br>2</p></div></div>");
+	// Chrome 159 (fragments of the box, from getClientRects): above the spanner the last piece reaches the margin under its last child
+	// (52 = 40 + 12), a piece that carries on fills its column (72); the margin does not go past the end of the column.
+	const Box &w = box_of(view, "w");
+	REQUIRE(w.block_fragments.size() >= 4);
+	CHECK(w.block_fragments[0].border_rect == Rect2(0, 10, 186.65625f, 62));
+	CHECK(w.block_fragments[1].border_rect.size.y == 72.0f);
+	CHECK(w.block_fragments[2].border_rect.size.y == 52.0f);
+	// Below the spanner the box starts at the top of the columns (136 = the spanner's end and its margin), the first paragraph's margin inside it.
+	CHECK(w.block_fragments[3].border_rect.position.y == 136.0f);
+	// Two boxes split by the same spanner: both reach the bottom of the column here, where the margin of the last paragraph goes past it.
+	const Box &w2 = box_of(view, "w2");
+	REQUIRE(w2.block_fragments.size() >= 3);
+	CHECK(w2.block_fragments[2].border_rect.size.y == 97.0f);
+	const Box &x2 = box_of(view, "x2");
+	REQUIRE(x2.block_fragments.size() >= 1);
+	CHECK(x2.block_fragments[0].border_rect.size.y == 97.0f);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIMulticol

@@ -376,6 +376,10 @@ struct Box {
 	bool summary_state = false; // the box reports cache_prev's results over cache_cur's geometry: the next call must be cache_cur's
 	Vector2 anchor; // where the box's border box top-left is in the cached geometry (border_rect.position, which a caller may zero first)
 	bool frag_top = false; // a table cell whose row a multicol cut through: Chrome aligns its content to the top whatever vertical-align says
+	// A block a column-span: all descendant splits in two (multicol_layout.cpp): bit 1, the part laid out now continues one from above (its
+	// block-start edges are in the piece before), bit 2, it carries on below (its block-end edges are in the piece after). resolve_edges()
+	// leaves those edges out. Set only while the multicol container lays the pieces out and cleared after, so nothing else sees it.
+	uint8_t mc_cut = 0;
 	bool lazy_origin = false; // a cached block was kept where it is: the next move_box() counts from `anchor`, not from the origin
 	uint32_t laid_pass = 0; // LayoutEngine::cache_pass in which the geometry was laid out (its relative offsets are not applied until the pass ends)
 	uint32_t hit_pass = 0; // LayoutEngine::cache_pass of the incremental layout that kept this subtree

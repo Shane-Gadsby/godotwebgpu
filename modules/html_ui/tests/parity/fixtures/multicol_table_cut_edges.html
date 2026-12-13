@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_table_cut_edges</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{width:420px;column-gap:20px;columns:2;background:#eee;margin-bottom:10px}
+table{width:100%;background:#cfc}
+td{background:#ccf;padding:2px}
+</style>
+</head>
+<body>
+<div class="mc" id="a" style="height:150px;column-fill:auto"><table id="ta" style="padding:10px;border:5px solid #484;border-spacing:6px"><tbody><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr><tr><td>five</td><td>six</td></tr><tr><td>seven</td><td>eight</td></tr><tr><td>nine</td><td>ten</td></tr><tr><td>eleven</td><td>twelve</td></tr></tbody></table></div>
+<div class="mc" id="b"><table id="tb" style="padding:10px;border:5px solid #484;border-spacing:6px"><tbody><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr><tr><td>five</td><td>six</td></tr><tr><td>seven</td><td>eight</td></tr><tr><td>nine</td><td>ten</td></tr><tr><td>eleven</td><td>twelve</td></tr></tbody></table></div>
+<div class="mc" id="c" style="height:150px;column-fill:auto"><table id="tc" style="border:5px solid #484;border-spacing:0 6px"><tbody><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr><tr><td>five</td><td>six</td></tr><tr><td>seven</td><td>eight</td></tr><tr><td>nine</td><td>ten</td></tr><tr><td>eleven</td><td>twelve</td></tr></tbody></table></div>
+<div class="mc" id="d"><table id="td0" style="border:5px solid #484;border-spacing:4px 8px"><tbody><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr><tr><td>five</td><td>six</td></tr><tr><td>seven</td><td>eight</td></tr></tbody></table></div>
+<div class="mc" id="e" style="height:150px;column-fill:auto"><table id="te" style="padding:10px;border:5px solid #484;border-collapse:collapse"><tbody><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr><tr><td>five</td><td>six</td></tr><tr><td>seven</td><td>eight</td></tr><tr><td>nine</td><td>ten</td></tr><tr><td>eleven</td><td>twelve</td></tr></tbody></table></div>
+</body>
+</html>

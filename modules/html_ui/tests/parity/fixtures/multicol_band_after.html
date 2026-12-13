@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_band_after</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{width:600px;column-gap:20px;columns:3;height:100px;column-fill:auto;margin-bottom:10px;background:#eee}
+.r{display:flex}.r>div{flex:1;background:#ccf}
+.n{align-items:flex-start}
+.g{display:grid;grid-template-columns:1fr 1fr}.g>div{background:#cfc}
+p{margin:0}
+</style>
+</head>
+<body>
+<div class="mc"><div class="r" id="a"><div id="a1"><p>a<br>b</p><p style="break-before:column">c<br>d</p></div><div id="a2"><p>a<br>b<br>c<br>d<br>e<br>f<br>g</p></div></div><p id="az">z<br>y</p></div>
+<div class="mc"><div class="r" id="b"><div id="b1">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</div><div id="b2">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h<br>i</div></div><p id="bz">z<br>y</p></div>
+<div class="mc"><div class="g" id="c"><div id="c1"><p>a<br>b</p><p style="break-before:column">c<br>d</p></div><div id="c2"><p>a<br>b</p></div></div><p id="cz">z<br>y</p></div>
+<div class="mc"><div class="r n" id="d"><div id="d1"><p>a<br>b</p><p style="break-before:column">c<br>d</p></div><div id="d2"><p>a<br>b<br>c<br>d<br>e<br>f<br>g</p></div></div><p id="dz">z<br>y</p></div>
+<div class="mc" style="orphans:3;widows:3"><div class="r" id="e"><div id="e1">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</div><div id="e2">a<br>b<br>c<br>d<br>e<br>f<br>g</div></div><p id="ez">z<br>y</p></div>
+<div class="mc"><p id="f0">x<br>y</p><div class="r" id="f"><div id="f1"><p>a<br>b</p><p style="break-before:column">c<br>d</p></div><div id="f2">a<br>b<br>c<br>d<br>e</div></div><div class="g" id="fg"><div id="fg1">a<br>b<br>c<br>d<br>e<br>f</div><div id="fg2">a<br>b</div></div><p id="fz">z</p></div>
+<div class="mc" style="height:auto"><div class="r" id="h"><div id="h1">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</div><div id="h2">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h<br>i<br>j<br>k</div></div><p id="hz">z<br>y</p></div>
+</body>
+</html>

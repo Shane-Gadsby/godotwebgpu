@@ -56,10 +56,9 @@
 // A column-height (Multicol 2) cuts the columns into rows of that height, `column-wrap: wrap` puts rows under one another
 // (arrange()); only the last row is balanced.
 //
-// Differences from Chrome that remain: nested multicol containers are not cut across the outer columns (they move whole to the
-// next column when they do not fit), a `thead` and `tfoot` are not repeated in each column (Chrome 159 does not either), a
-// forced break inside a band is ignored, and `column-span: all` only applies to children of the multicol container, not to deeper
-// descendants (Chrome splits the boxes in between around it).
+// Differences from Chrome that remain: a `thead` and `tfoot` are not repeated in each column (Chrome 159 does not either), and the cells of
+// a table row are cut once for all of them, where Chrome fragments each on its own (the items of a flex or grid line are cut each on its
+// own, McBand). A `column-span: all` below the container's children splits the boxes between them in two (split_apply(), below).
 
 namespace HtmlUI {
 
@@ -98,13 +97,49 @@ struct McCandidate {
 	Vector<McLineRef> more_lines; // the same cut is also one between the lines of other paragraphs (side by side in a band)
 	bool forced = false;
 	bool continuous = false; // free space from prev_end to y: the column may end anywhere in it
+	int band = -1; // not a cut: the place where the items of a band begin, cut each on its own (McBand); y and prev_end are the band's top
 	// box-decoration-break: clone on the blocks this cut passes through: the block-end edges the column spends under the content that
 	// stays (they are repeated there) and the block-start edges it spends above the content that follows, in the next column.
 	float res_bottom = 0.0f;
 	float res_top = 0.0f;
 };
 
+// The items of a flex or grid line that sit side by side, each cut on its own: Chrome fragments every item at its own best break (a forced
+// break inside one of them, its widows and orphans do not move the others).
+struct McBandItem {
+	BoxId id = INVALID_BOX;
+	LocalVector<McCandidate> cands; // the cuts inside the item, none in the space it is stretched into past its content
+	float top = 0.0f;
+	float end = 0.0f; // where the item's content (and its end edges) ends: the item needs columns up to there
+	float nat_bottom = 0.0f; // its border box's bottom: further than end when the item is stretched to the line
+};
+
+struct McBand {
+	BoxId container = INVALID_BOX;
+	float top = 0.0f;
+	float bottom = 0.0f; // the lowest end of an item's content
+	bool forced = false; // an item has a forced break inside it
+	LocalVector<McBandItem> items;
+};
+
+// Where each item of a band starts in each column the band is cut over (see mc_fill()).
+struct McBandRun {
+	int band = 0;
+	int first_col = 0;
+	LocalVector<LocalVector<float>> starts; // per item: natural y where it starts in column first_col + j; INFINITY once it has ended
+};
+
+// A band ends in less flow than it took when its items are cut apart: what comes after it is `amount` higher than it was laid out, from y `at` on.
+struct McShrink {
+	float at = 0.0f;
+	float amount = 0.0f;
+	int band = 0;
+};
+
 struct McFill {
+	LocalVector<McBandRun> band_runs;
+	LocalVector<McShrink> shrinks;
+	float last_shr = 0.0f; // what the last column gets back from the bands that end in it
 	LocalVector<float> starts; // natural y where each column starts
 	LocalVector<float> ends; // natural bottom of the content of each column but the last
 	LocalVector<float> tops; // per column: the repeated block-start edges it holds above its content (0 for the first)
@@ -112,6 +147,16 @@ struct McFill {
 	float shortage = INFINITY; // the least extra height that changes what some column holds
 	bool overflowed = false; // a column holds something taller than itself
 	bool imperfect = false; // a column ends at a break that violates an avoid, orphans or widows
+};
+
+// What a block that a `column-span: all` descendant splits has had laid out so far (one entry per box while its parts are laid out): its
+// pieces, and the block-start edges of the first part, which the last part's layout has to give back to the box.
+struct McSplitAcc {
+	Vector<InlineFragment> frags;
+	float top_margin = 0.0f;
+	float top_padding = 0.0f;
+	float top_border = 0.0f;
+	bool have_top = false;
 };
 
 // How good a cut between two lines of a paragraph is: p_in_column lines of its p_total precede it in this column (p_idx in all). Fewer
@@ -129,13 +174,214 @@ int mc_line_kind(int p_kind, int p_total, int p_in_column, int p_idx, int p_orph
 	return p_kind;
 }
 
+// What picking the cut that ends one column found (mc_decide()).
+struct McDecision {
+	bool cut = false; // a cut was chosen; otherwise the flow ends here (the rest fits, or there is nothing to cut at)
+	bool forced = false;
+	bool band = false; // the cut is the one made inside a band of side by side items
+	int chosen = -1;
+	float next_start = 0.0f;
+	float prev_end = 0.0f;
+	int kind = MC_PERFECT;
+	bool imperfect = false; // the cut violates an avoid or orphans
+	bool overflowed = false;
+	float overflow_shortage = INFINITY; // how much more height would let a column hold what overflows it
+	float nonfit = INFINITY; // how much more height would let the next candidate that does not fit stay in the column
+	uint32_t band_marker = 0;
+};
+
+// What the items of a band make of one column (see mc_fill()).
+struct McBandEval {
+	bool cut = false;
+	bool forced = false;
+	int kind = MC_PERFECT;
+	float next_start = 0.0f;
+	float prev_end = 0.0f;
+};
+
+struct McNoBandHook {
+	McBandEval operator()(int, float, float) const { return McBandEval(); }
+};
+
+// Picks how the column that starts at p_s and ends at p_limit is cut, among the candidates from r_ci on (r_ci moves past what is used
+// up). p_end is where the flow ends. p_hook(band, s, limit) says what the items of a band that the column reaches make of it.
+template <class Hook>
+void mc_decide(const LocalVector<McCandidate> &p_cands, uint32_t &r_ci, float p_s, float p_limit, float p_end, McDecision &r_d, Hook &p_hook, const LocalVector<McBand> *p_bands) {
+	const float s = p_s;
+	const float limit = p_limit;
+	uint32_t ci = r_ci;
+	r_d = McDecision();
+	while (ci < p_cands.size() && p_cands[ci].y <= s + MC_EPS && (p_cands[ci].band < 0 || (*p_bands)[p_cands[ci].band].bottom <= s + MC_EPS)) {
+		ci++;
+	}
+	int pick = -1;
+	int best = -1;
+	int best_kind = -1;
+	int best_remaining = 0;
+	bool forced = false;
+	float cont_at = NAN; // a break inside a free region
+	const Vector<LineBox> *cached_lines = nullptr;
+	int cached_first = 0;
+	float nonfit = INFINITY;
+	McBandEval band_eval;
+	McBandEval best_band;
+	for (uint32_t i = ci; i < p_cands.size(); i++) {
+		const McCandidate &k = p_cands[i];
+		if (k.prev_end + k.res_bottom > limit + MC_EPS) {
+			nonfit = k.prev_end + k.res_bottom - limit;
+			break;
+		}
+		if (k.band >= 0) {
+			// Side by side items, each cut on its own: the band may be passed whole (it ends in this column, no item has a forced break
+			// that the column reaches) or ask for a cut of its own.
+			const McBand &bd = (*p_bands)[k.band];
+			if (bd.bottom <= limit + MC_EPS && !bd.forced) {
+				continue;
+			}
+			band_eval = p_hook(k.band, s, limit);
+			if (!band_eval.cut) {
+				continue;
+			}
+			if (band_eval.forced) {
+				pick = (int)i;
+				forced = true;
+				best_band = band_eval;
+				r_d.band = true;
+				break;
+			}
+			if (band_eval.kind > best_kind || (band_eval.kind == best_kind && band_eval.kind != MC_WIDOWS)) {
+				best = (int)i;
+				best_kind = band_eval.kind;
+				best_remaining = 0;
+				cont_at = NAN;
+				best_band = band_eval;
+			}
+			continue;
+		}
+		int kind = k.kind;
+		if (k.lines) {
+			if (cached_lines != k.lines) {
+				cached_lines = k.lines;
+				cached_first = 0;
+				while (cached_first < k.lines->size() && (*k.lines)[cached_first].rect.position.y < s - MC_EPS) {
+					cached_first++;
+				}
+			}
+			// Side by side paragraphs (a band) are cut together at one place; Chrome cuts each on its own, so one that would be left
+			// with too few lines for the next column gives up some of its own, which this cannot say: widows are left out there.
+			const bool shared = k.more_lines.size() > 0;
+			kind = mc_line_kind(kind, k.lines->size(), k.line_idx - cached_first, k.line_idx, k.orphans, shared ? 0 : k.widows);
+			for (int q = 0; q < k.more_lines.size(); q++) {
+				const McLineRef &ref = k.more_lines[q];
+				int first = 0;
+				while (first < ref.lines->size() && (*ref.lines)[first].rect.position.y < s - MC_EPS) {
+					first++;
+				}
+				kind = mc_line_kind(kind, ref.lines->size(), ref.line_idx - first, ref.line_idx, ref.orphans, 0);
+			}
+		}
+		if (k.forced) {
+			pick = (int)i;
+			forced = true;
+			break;
+		}
+		if (k.continuous) {
+			if (limit - k.res_bottom < k.y - MC_EPS && limit - k.res_bottom > s + MC_EPS) {
+				if (kind >= best_kind) {
+					best = (int)i;
+					best_kind = kind;
+					cont_at = limit - k.res_bottom;
+				}
+			}
+			continue;
+		}
+		// Among cuts that all leave too few lines for the next column, the one that leaves the most.
+		const int remaining = k.lines ? (int)k.lines->size() - k.line_idx : 0;
+		if (kind > best_kind || (kind == best_kind && (kind != MC_WIDOWS || remaining >= best_remaining))) {
+			best = (int)i;
+			best_kind = kind;
+			best_remaining = remaining;
+			cont_at = NAN;
+		}
+	}
+	r_d.nonfit = nonfit;
+	if (forced) {
+		r_d.cut = true;
+		r_d.forced = true;
+		r_d.chosen = pick;
+		if (p_cands[pick].band >= 0) {
+			r_d.band = true;
+			r_d.next_start = best_band.next_start;
+			r_d.prev_end = best_band.prev_end;
+		} else {
+			r_d.next_start = p_cands[pick].start;
+			r_d.prev_end = p_cands[pick].prev_end;
+		}
+		r_d.band_marker = (uint32_t)pick;
+		ci = (uint32_t)pick + 1; // this cut is used up: the margin a forced break keeps puts the next column before it
+	} else if (p_end <= limit + MC_EPS) {
+		r_ci = ci;
+		return; // the rest fits
+	} else if (best >= 0) {
+		r_d.cut = true;
+		if (best_kind == MC_ORPHANS || best_kind == MC_AVOID) {
+			r_d.imperfect = true;
+		}
+		r_d.chosen = best;
+		r_d.kind = best_kind;
+		if (p_cands[best].band >= 0) {
+			r_d.band = true;
+			r_d.band_marker = (uint32_t)best;
+			r_d.next_start = best_band.next_start;
+			r_d.prev_end = best_band.prev_end;
+			ci = (uint32_t)best + 1;
+		} else if (!Math::is_nan(cont_at)) {
+			r_d.next_start = cont_at;
+			r_d.prev_end = cont_at;
+		} else {
+			r_d.next_start = p_cands[best].start;
+			r_d.prev_end = p_cands[best].prev_end;
+			ci = (uint32_t)best + 1;
+		}
+	} else if (ci < p_cands.size() && [&]() {
+				   // (a band's marker is no place to cut)
+				   while (ci < p_cands.size() && p_cands[ci].band >= 0) {
+					   ci++;
+				   }
+				   return ci < p_cands.size();
+			   }()) {
+		// Nothing fits: the column overflows up to the first place it may end.
+		const McCandidate &k = p_cands[ci];
+		r_d.cut = true;
+		r_d.overflowed = true;
+		r_d.chosen = (int)ci;
+		r_d.next_start = k.continuous ? k.y : k.start;
+		r_d.prev_end = k.continuous ? k.y : k.prev_end;
+		r_d.overflow_shortage = MAX(MC_EPS, k.prev_end - limit);
+		ci++;
+	} else {
+		r_d.overflowed = true; // nothing to cut at: the last column holds it all
+		r_d.overflow_shortage = MAX(MC_EPS, p_end - limit);
+	}
+	r_ci = ci;
+}
+
 // p_rows: the height of each row of p_count columns when the rows differ (a nested container laid out in plan rows), the last one
 // repeating; p_height then is not used.
-void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_height, McFill &r_out, float p_top0 = 0.0f, const LocalVector<float> *p_rows = nullptr, int p_count = 1) {
+//
+// p_bands: the side by side items of flex and grid lines that are cut each on its own (McBand). The columns that reach a band cut each of
+// its items at the item's own best break (the forced breaks inside an item, its orphans and widows are its own), and the column ends at the
+// earliest of those cuts; the next column holds what each item has left, each from where it was cut (McBandRun records where). The band ends
+// at the tallest of what the items have left, which can be less than the flow it took: what follows is shrunk up by the difference
+// (McShrink), from the band's bottom on.
+void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_height, McFill &r_out, float p_top0 = 0.0f, const LocalVector<float> *p_rows = nullptr, int p_count = 1, const LocalVector<McBand> *p_bands = nullptr) {
 	r_out.starts.clear();
 	r_out.ends.clear();
 	r_out.tops.clear();
 	r_out.bots.clear();
+	r_out.band_runs.clear();
+	r_out.shrinks.clear();
+	r_out.last_shr = 0.0f;
 	r_out.tops.push_back(p_top0);
 	float cur_top = p_top0;
 	r_out.shortage = INFINITY;
@@ -144,116 +390,191 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 	r_out.starts.push_back(p_y0);
 	float s = p_y0;
 	uint32_t ci = 0;
+	// The band the columns are cutting now: where each item starts in this column (INFINITY: it has ended) and which candidate it is at.
+	int ab = -1;
+	uint32_t ab_marker = 0;
+	LocalVector<float> istart;
+	LocalVector<uint32_t> ici;
+	LocalVector<float> tmp_istart;
+	LocalVector<uint32_t> tmp_ici;
+	struct BandOut {
+		bool any_cut = false;
+		bool forced = false;
+		float next_start = INFINITY;
+		float extent = 0.0f; // how tall the column's content is, from where it starts
+		int kind = MC_PERFECT;
+		bool imperfect = false;
+		bool overflowed = false;
+		float shortage = INFINITY;
+		float rem_max = 0.0f; // the most any item has left (when none is cut)
+	};
+	BandOut tmp_out;
+	int tmp_band = -1;
+	float shr = 0.0f; // what the bands that ended in this column have given back: what comes after them is that much higher
+	auto band_advance = [&](const McBand &p_b, bool p_entering, float p_s, float p_limit, BandOut &r_o) {
+		r_o = BandOut();
+		const uint32_t n = p_b.items.size();
+		tmp_istart.resize(n);
+		tmp_ici.resize(n);
+		McNoBandHook none;
+		for (uint32_t i = 0; i < n; i++) {
+			tmp_istart[i] = INFINITY;
+			tmp_ici[i] = p_entering ? 0 : ici[i];
+			if (!p_entering && istart[i] == INFINITY) {
+				continue;
+			}
+			const McBandItem &it = p_b.items[i];
+			const float si = p_entering ? p_s : istart[i];
+			const float li = p_entering ? p_limit : si + (p_limit - p_s);
+			bool cut = false;
+			bool forced = false;
+			int kind = MC_PERFECT;
+			float ns = 0.0f;
+			float pe = 0.0f;
+			if (p_entering && it.top >= li - MC_EPS) {
+				// The item starts below this column: it moves whole to the next.
+				cut = true;
+				ns = it.top;
+				pe = it.top;
+			} else {
+				McDecision d;
+				uint32_t c = tmp_ici[i];
+				mc_decide(it.cands, c, si, li, it.end, d, none, nullptr);
+				tmp_ici[i] = c;
+				if (d.overflowed) {
+					r_o.overflowed = true;
+					r_o.shortage = MIN(r_o.shortage, d.overflow_shortage);
+				}
+				if (d.cut) {
+					cut = true;
+					ns = d.next_start;
+					pe = d.prev_end;
+					forced = d.forced;
+					kind = d.kind;
+					if (d.imperfect) {
+						r_o.imperfect = true;
+					}
+					if (!d.forced) {
+						float sh = d.nonfit;
+						if (it.end > li) {
+							sh = MIN(sh, it.end - li);
+						}
+						if (sh > MC_EPS) {
+							r_o.shortage = MIN(r_o.shortage, sh);
+						}
+					}
+				}
+			}
+			if (cut) {
+				if (ns <= si + MC_EPS) {
+					ns = si + MC_EPS * 2.0f;
+				}
+				tmp_istart[i] = ns;
+				r_o.any_cut = true;
+				r_o.forced = r_o.forced || forced;
+				r_o.kind = MIN(r_o.kind, kind);
+				r_o.next_start = MIN(r_o.next_start, ns);
+				r_o.extent = MAX(r_o.extent, pe - si);
+			} else {
+				r_o.extent = MAX(r_o.extent, it.end - si);
+				r_o.rem_max = MAX(r_o.rem_max, it.end - si);
+			}
+		}
+	};
+	// What a column that reaches a band that has not been cut yet makes of it: the evaluation is kept until the cut it gives is chosen.
+	auto band_hook = [&](int p_band, float p_s, float p_limit) {
+		McBandEval e;
+		band_advance((*p_bands)[p_band], true, p_s, p_limit, tmp_out);
+		tmp_band = p_band;
+		if (tmp_out.any_cut) {
+			e.cut = true;
+			e.forced = tmp_out.forced;
+			e.kind = tmp_out.kind;
+			e.next_start = tmp_out.next_start;
+			e.prev_end = p_s + tmp_out.extent - shr;
+		} else {
+			// No item can be cut here (the ones that overflow the column have nowhere to be cut): the band is passed.
+			r_out.shortage = MIN(r_out.shortage, tmp_out.shortage);
+		}
+		return e;
+	};
+	auto push_column = [&](float p_end_at, float p_next, float p_bot, float p_top) {
+		r_out.ends.push_back(p_end_at);
+		r_out.starts.push_back(p_next);
+		r_out.bots.push_back(p_bot);
+		cur_top = p_top;
+		r_out.tops.push_back(cur_top);
+		s = p_next;
+	};
 	for (int guard = 0; guard < 200000; guard++) {
 		float height_here = p_height;
 		if (p_rows && !p_rows->is_empty()) {
 			const int row = (int)(r_out.starts.size() - 1) / MAX(1, p_count);
 			height_here = (*p_rows)[MIN((uint32_t)row, p_rows->size() - 1)];
 		}
-		const float limit = height_here == INFINITY ? INFINITY : s + height_here - cur_top;
-		while (ci < p_cands.size() && p_cands[ci].y <= s + MC_EPS) {
-			ci++;
-		}
-		int pick = -1;
-		int best = -1;
-		int best_kind = -1;
-		int best_remaining = 0;
-		bool forced = false;
-		float cont_at = NAN; // a break inside a free region
-		const Vector<LineBox> *cached_lines = nullptr;
-		int cached_first = 0;
-		float nonfit = INFINITY;
-		for (uint32_t i = ci; i < p_cands.size(); i++) {
-			const McCandidate &k = p_cands[i];
-			if (k.prev_end + k.res_bottom > limit + MC_EPS) {
-				nonfit = k.prev_end + k.res_bottom - limit;
-				break;
+		const float limit_base = height_here == INFINITY ? INFINITY : s + height_here - cur_top;
+		shr = 0.0f;
+		if (ab >= 0) {
+			// The band carries on in this column: each item from where it was cut.
+			const McBand &bd = (*p_bands)[ab];
+			McBandRun &run = r_out.band_runs[r_out.band_runs.size() - 1];
+			for (uint32_t i = 0; i < istart.size(); i++) {
+				run.starts[i].push_back(istart[i]);
 			}
-			int kind = k.kind;
-			if (k.lines) {
-				if (cached_lines != k.lines) {
-					cached_lines = k.lines;
-					cached_first = 0;
-					while (cached_first < k.lines->size() && (*k.lines)[cached_first].rect.position.y < s - MC_EPS) {
-						cached_first++;
-					}
-				}
-				// Side by side paragraphs (a band) are cut together at one place; Chrome cuts each on its own, so one that would be left
-				// with too few lines for the next column gives up some of its own, which this cannot say: widows are left out there.
-				const bool shared = k.more_lines.size() > 0;
-				kind = mc_line_kind(kind, k.lines->size(), k.line_idx - cached_first, k.line_idx, k.orphans, shared ? 0 : k.widows);
-				for (int q = 0; q < k.more_lines.size(); q++) {
-					const McLineRef &ref = k.more_lines[q];
-					int first = 0;
-					while (first < ref.lines->size() && (*ref.lines)[first].rect.position.y < s - MC_EPS) {
-						first++;
-					}
-					kind = mc_line_kind(kind, ref.lines->size(), ref.line_idx - first, ref.line_idx, ref.orphans, 0);
-				}
+			BandOut o;
+			band_advance(bd, false, s, limit_base, o);
+			if (o.overflowed) {
+				r_out.overflowed = true;
 			}
-			if (k.forced) {
-				pick = (int)i;
-				forced = true;
-				break;
+			r_out.shortage = MIN(r_out.shortage, o.shortage);
+			if (o.imperfect) {
+				r_out.imperfect = true;
 			}
-			if (k.continuous) {
-				if (limit - k.res_bottom < k.y - MC_EPS && limit - k.res_bottom > s + MC_EPS) {
-					if (kind >= best_kind) {
-						best = (int)i;
-						best_kind = kind;
-						cont_at = limit - k.res_bottom;
-					}
+			if (o.any_cut) {
+				istart = tmp_istart;
+				ici = tmp_ici;
+				push_column(s + o.extent, o.next_start, p_cands[ab_marker].res_bottom, p_cands[ab_marker].res_top);
+				if (UpdateBudget::exceeded()) {
+					break;
 				}
 				continue;
 			}
-			// Among cuts that all leave too few lines for the next column, the one that leaves the most.
-			const int remaining = k.lines ? (int)k.lines->size() - k.line_idx : 0;
-			if (kind > best_kind || (kind == best_kind && (kind != MC_WIDOWS || remaining >= best_remaining))) {
-				best = (int)i;
-				best_kind = kind;
-				best_remaining = remaining;
-				cont_at = NAN;
-			}
-		}
-		float next_start;
-		float prev_end;
-		int chosen = -1;
-		if (forced) {
-			chosen = pick;
-			next_start = p_cands[pick].start;
-			prev_end = p_cands[pick].prev_end;
-			ci = (uint32_t)pick + 1; // this cut is used up: the margin a forced break keeps puts the next column before it
-		} else if (p_end <= limit + MC_EPS) {
-			break; // the rest fits
-		} else if (best >= 0) {
-			if (best_kind == MC_ORPHANS || best_kind == MC_AVOID) {
-				r_out.imperfect = true;
-			}
-			chosen = best;
-			if (!Math::is_nan(cont_at)) {
-				next_start = cont_at;
-				prev_end = cont_at;
+			// The band ends in this column, at the tallest of what the items have left. What follows comes up to there.
+			const int ab_band = ab;
+			ab = -1;
+			shr = MAX(0.0f, bd.bottom - (s + o.rem_max));
+			if (shr > MC_EPS) {
+				McShrink sk;
+				sk.at = bd.bottom;
+				sk.amount = shr;
+				sk.band = ab_band;
+				r_out.shrinks.push_back(sk);
 			} else {
-				next_start = p_cands[best].start;
-				prev_end = p_cands[best].prev_end;
-				ci = (uint32_t)best + 1;
+				shr = 0.0f;
 			}
-		} else if (ci < p_cands.size()) {
-			// Nothing fits: the column overflows up to the first place it may end.
-			r_out.overflowed = true;
-			const McCandidate &k = p_cands[ci];
-			chosen = (int)ci;
-			next_start = k.continuous ? k.y : k.start;
-			prev_end = k.continuous ? k.y : k.prev_end;
-			ci++;
-			r_out.shortage = MIN(r_out.shortage, MAX(MC_EPS, k.prev_end - limit));
-		} else {
-			r_out.overflowed = true; // nothing to cut at: the last column holds it all
-			r_out.shortage = MIN(r_out.shortage, MAX(MC_EPS, p_end - limit));
+			ci = ab_marker + 1;
+		}
+		const float limit = limit_base + shr;
+		tmp_band = -1;
+		McDecision d;
+		mc_decide(p_cands, ci, s, limit, p_end, d, band_hook, p_bands);
+		if (!d.cut) {
+			if (d.overflowed) {
+				r_out.overflowed = true;
+				r_out.shortage = MIN(r_out.shortage, d.overflow_shortage);
+			}
+			r_out.last_shr = shr;
 			break;
 		}
-		if (!forced) {
-			float sh = nonfit;
+		if (d.overflowed) {
+			r_out.overflowed = true;
+			r_out.shortage = MIN(r_out.shortage, d.overflow_shortage);
+		}
+		if (d.imperfect) {
+			r_out.imperfect = true;
+		}
+		if (!d.forced) {
+			float sh = d.nonfit;
 			if (p_end > limit) {
 				sh = MIN(sh, p_end - limit);
 			}
@@ -261,15 +582,43 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 				r_out.shortage = MIN(r_out.shortage, sh);
 			}
 		}
+		float next_start = d.next_start;
 		if (next_start <= s + MC_EPS) {
 			next_start = s + MC_EPS * 2.0f;
 		}
-		r_out.ends.push_back(prev_end);
-		r_out.starts.push_back(next_start);
-		r_out.bots.push_back(chosen >= 0 ? p_cands[chosen].res_bottom : 0.0f);
-		cur_top = chosen >= 0 ? p_cands[chosen].res_top : 0.0f;
-		r_out.tops.push_back(cur_top);
-		s = next_start;
+		float bot = 0.0f;
+		float top = 0.0f;
+		if (d.band) {
+			// The column ends inside a band: from here each item goes on from its own cut.
+			const McCandidate &mk = p_cands[d.band_marker];
+			McBandRun run;
+			run.band = mk.band;
+			run.first_col = (int)r_out.starts.size() - 1;
+			run.starts.resize(tmp_istart.size());
+			for (uint32_t i = 0; i < run.starts.size(); i++) {
+				run.starts[i].push_back(s);
+			}
+			r_out.band_runs.push_back(run);
+			ab = mk.band;
+			ab_marker = d.band_marker;
+			istart = tmp_istart;
+			ici = tmp_ici;
+			if (tmp_out.overflowed) {
+				r_out.overflowed = true;
+			}
+			r_out.shortage = MIN(r_out.shortage, tmp_out.shortage);
+			if (tmp_out.imperfect) {
+				r_out.imperfect = true;
+			}
+		} else if (d.chosen >= 0) {
+			bot = p_cands[d.chosen].res_bottom;
+			top = p_cands[d.chosen].res_top;
+		}
+		if (d.band) {
+			bot = p_cands[d.band_marker].res_bottom;
+			top = p_cands[d.band_marker].res_top;
+		}
+		push_column(d.band ? d.prev_end : d.prev_end - shr, next_start, bot, top);
 		if (UpdateBudget::exceeded()) {
 			break;
 		}
@@ -277,14 +626,14 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 }
 
 // The column height that balances the content of p_y0..p_end over p_count columns, within p_limit.
-float mc_balance(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing_margin, int p_count, float p_limit, McFill &r_out, float p_top0 = 0.0f) {
+float mc_balance(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing_margin, int p_count, float p_limit, McFill &r_out, float p_top0 = 0.0f, const LocalVector<McBand> *p_bands = nullptr) {
 	// Chrome's first guess counts the margin after the last block too (it takes no room in a column).
 	float h = ceil_lu(MAX(0.0f, p_end + p_trailing_margin - p_y0 + p_top0) / (float)p_count);
 	if (h > p_limit) {
 		h = p_limit;
 	}
 	for (int iter = 0; iter < 400; iter++) {
-		mc_fill(p_cands, p_y0, p_end, h, r_out, p_top0);
+		mc_fill(p_cands, p_y0, p_end, h, r_out, p_top0, nullptr, 1, p_bands);
 		if ((int)r_out.starts.size() <= p_count && !r_out.overflowed && !r_out.imperfect) {
 			break;
 		}
@@ -396,6 +745,10 @@ struct MulticolState {
 	// The nested multicol containers collect() met in the flow it is cutting (outside bands), for the outer container to plan.
 	LocalVector<BoxId> nested_seen;
 	int band_depth = 0;
+	// collect() leaves the end of the content of the box it was asked about in last_end; nostretch is an item of a flex or grid line whose
+	// cuts are wanted without the space it is stretched into.
+	float last_end = 0.0f;
+	BoxId nostretch = INVALID_BOX;
 	// What place() does is written here (McUndo) while a container's content is placed, so the next layout can take it back.
 	LocalVector<McUndo> *journal = nullptr;
 
@@ -456,8 +809,10 @@ struct MulticolState {
 	void clone_ancestor_edges(BoxId p_box, int p_k, float &r_top, float &r_bottom) const {
 		r_top = 0.0f;
 		r_bottom = 0.0f;
-		const float col_start = (*starts)[p_k];
-		const float next_start = (uint32_t)(p_k + 1) < starts->size() ? (*starts)[p_k + 1] : INFINITY;
+		// The columns themselves, not those of an item of a band that is cut on its own: the edges are repeated where the columns are cut.
+		const LocalVector<float> &st = edge_starts ? *edge_starts : *starts;
+		const float col_start = st[p_k];
+		const float next_start = (uint32_t)(p_k + 1) < st.size() ? st[p_k + 1] : INFINITY;
 		for (BoxId a = ctx.b(p_box).parent; a != INVALID_BOX && a != box; a = ctx.b(a).parent) {
 			const Box &ab = ctx.b(a);
 			if (!ab.style || ab.style->box_decoration_break != 1) {
@@ -473,12 +828,50 @@ struct MulticolState {
 			}
 		}
 	}
+	// Where the top of column p_k is (what sits under the block-start edges that cloned blocks repeat there starts below tops[k]).
+	float column_top(int p_k) const {
+		if (wrap_n > 0) {
+			return set_top + row_top(p_k / wrap_n);
+		}
+		return set_top;
+	}
 	// Where column p_k ends, for the pieces of a box that is cut at its end.
 	float column_bottom(int p_k) const {
 		if (wrap_n > 0) {
 			return set_top + row_top(p_k / wrap_n) + row_height(p_k / wrap_n, p_k >= last_row_first);
 		}
 		return set_top + set_height;
+	}
+
+	// The side by side items that are cut each on its own (McBand), found by collect_bands(): the candidates hold a marker for each.
+	LocalVector<McBand> bands;
+	// What each item of a band has been cut at, from the columns that p_fill and p_tail hold after their first p_t: p_tail balanced the
+	// columns from p_t on.
+	static void merge_tail(McFill &r_fill, const McFill &p_tail, int p_t) {
+		LocalVector<McBandRun> runs;
+		for (uint32_t i = 0; i < r_fill.band_runs.size(); i++) {
+			if (r_fill.band_runs[i].first_col + (int)r_fill.band_runs[i].starts[0].size() <= p_t) {
+				runs.push_back(r_fill.band_runs[i]);
+			}
+		}
+		for (uint32_t i = 0; i < p_tail.band_runs.size(); i++) {
+			McBandRun r = p_tail.band_runs[i];
+			r.first_col += p_t;
+			runs.push_back(r);
+		}
+		r_fill.band_runs = runs;
+		const float tail_from = p_tail.starts.is_empty() ? INFINITY : p_tail.starts[0];
+		LocalVector<McShrink> sh;
+		for (uint32_t i = 0; i < r_fill.shrinks.size(); i++) {
+			if (r_fill.shrinks[i].at <= tail_from + MC_EPS) {
+				sh.push_back(r_fill.shrinks[i]);
+			}
+		}
+		for (uint32_t i = 0; i < p_tail.shrinks.size(); i++) {
+			sh.push_back(p_tail.shrinks[i]);
+		}
+		r_fill.shrinks = sh;
+		r_fill.last_shr = p_tail.last_shr;
 	}
 
 	// Decides the columns of one set of content (p_cands, from p_y0 to p_end) and how tall the set is: fills the columns, balances
@@ -510,15 +903,15 @@ struct MulticolState {
 		if (height < 0.0f) {
 			float hcol;
 			if (balance) {
-				hcol = mc_balance(p_cands, p_y0, p_end, p_trailing, count, p_avail, r_fill);
+				hcol = mc_balance(p_cands, p_y0, p_end, p_trailing, count, p_avail, r_fill, 0.0f, &bands);
 			} else {
 				hcol = p_avail;
-				mc_fill(p_cands, p_y0, p_end, hcol, r_fill);
+				mc_fill(p_cands, p_y0, p_end, hcol, r_fill, 0.0f, nullptr, 1, &bands);
 			}
 			if (hcol == INFINITY) {
 				hcol = 0.0f;
 				for (uint32_t k = 0; k < r_fill.starts.size(); k++) {
-					const float e = k < r_fill.ends.size() ? r_fill.ends[k] : p_end;
+					const float e = k < r_fill.ends.size() ? r_fill.ends[k] : p_end - r_fill.last_shr;
 					hcol = MAX(hcol, e - r_fill.starts[k]);
 				}
 			}
@@ -526,7 +919,7 @@ struct MulticolState {
 			col_h_full = last_row_h = hcol;
 			return hcol;
 		}
-		mc_fill(p_cands, p_y0, p_end, height, r_fill);
+		mc_fill(p_cands, p_y0, p_end, height, r_fill, 0.0f, nullptr, 1, &bands);
 		const int m = (int)r_fill.starts.size();
 		const int full_rows = wrap ? (m - 1) / MAX(1, count) : 0;
 		float last_h = height;
@@ -534,7 +927,7 @@ struct MulticolState {
 			// Only the last row's columns are balanced.
 			const int t = wrap ? full_rows * count : 0;
 			McFill tail;
-			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, height, tail, r_fill.tops[t]);
+			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, height, tail, r_fill.tops[t], &bands);
 			r_fill.starts.resize(t);
 			r_fill.tops.resize(t);
 			if (r_fill.ends.size() > (uint32_t)t) {
@@ -553,6 +946,7 @@ struct MulticolState {
 			for (uint32_t i = 0; i < tail.ends.size(); i++) {
 				r_fill.ends.push_back(tail.ends[i]);
 			}
+			merge_tail(r_fill, tail, t);
 		}
 		const float row_gap = s_row_gap;
 		col_h_full = height;
@@ -572,7 +966,7 @@ struct MulticolState {
 	float arrange_in_rows(const ComputedStyle &p_style, const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing, McFill &r_fill) {
 		const bool balance = p_style.column_fill == 0;
 		const LocalVector<float> &rows = *plan_rows;
-		mc_fill(p_cands, p_y0, p_end, 0.0f, r_fill, 0.0f, &rows, count);
+		mc_fill(p_cands, p_y0, p_end, 0.0f, r_fill, 0.0f, &rows, count, &bands);
 		const int m = (int)r_fill.starts.size();
 		const int rows_used = (m - 1) / MAX(1, count) + 1;
 		const int t = (rows_used - 1) * count;
@@ -580,7 +974,7 @@ struct MulticolState {
 		float last_h = limit;
 		if (balance) {
 			McFill tail;
-			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, limit, tail, r_fill.tops[t]);
+			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, limit, tail, r_fill.tops[t], &bands);
 			r_fill.starts.resize(t);
 			r_fill.tops.resize(t);
 			if (r_fill.ends.size() > (uint32_t)t) {
@@ -599,11 +993,12 @@ struct MulticolState {
 			for (uint32_t i = 0; i < tail.ends.size(); i++) {
 				r_fill.ends.push_back(tail.ends[i]);
 			}
+			merge_tail(r_fill, tail, t);
 		} else {
 			// column-fill: auto: the row is as tall as its tallest column's content.
 			last_h = 0.0f;
 			for (int k = t; k < m; k++) {
-				const float e = (uint32_t)k < r_fill.ends.size() ? r_fill.ends[k] : p_end;
+				const float e = (uint32_t)k < r_fill.ends.size() ? r_fill.ends[k] : p_end - r_fill.last_shr;
 				last_h = MAX(last_h, e - r_fill.starts[k] + r_fill.tops[k]);
 			}
 			last_h = MIN(last_h, limit);
@@ -749,18 +1144,14 @@ struct MulticolState {
 
 	// The vertical border-spacing after the last row of a separated-borders table that ends the flow of p_id (through its last
 	// children), which Chrome does not ask a column to have room for.
-	// p_exempt: a table with edges under its rows keeps the spacing (a table cut over columns does; one that is not, does not).
-	float trailing_spacing(BoxId p_id, bool p_exempt = false, BoxId *r_table = nullptr) {
+	float trailing_spacing(BoxId p_id) {
 		for (int depth = 0; depth < 64 && p_id != INVALID_BOX; depth++) {
 			const Box &bx = ctx.b(p_id);
 			if (!bx.style || monolithic(p_id) || bx.has_inline_children) {
 				return 0.0f;
 			}
 			if (bx.style->display == DISPLAY_TABLE) {
-				if (r_table) {
-					*r_table = p_id;
-				}
-				return bx.style->border_collapse ? 0.0f : (p_exempt && bx.border.bottom + bx.padding.bottom > 0.0f ? 0.0f : bx.style->border_spacing_v);
+				return bx.style->border_collapse ? 0.0f : bx.style->border_spacing_v;
 			}
 			if (bx.border.bottom + bx.padding.bottom > 0.0f || bx.type != BOX_BLOCK_CONTAINER) {
 				return 0.0f;
@@ -984,6 +1375,45 @@ struct MulticolState {
 			band_depth++;
 			if (last - first == 1 && bb > bt) {
 				collect(items[first].id, p_avoid, r_out);
+			} else if (band_depth == 1 && (ctx.b(p_id).type == BOX_FLEX || ctx.b(p_id).type == BOX_GRID)) {
+				// Side by side items of a flex or grid line: each is cut on its own (McBand), and the flow holds a marker for the band.
+				McBand band;
+				band.container = p_id;
+				band.top = bt;
+				// The space an item is stretched into is not fragmentable, as the line it is in is as tall as its tallest item here (Chrome sizes
+				// the line of each fragment from what its items hold); but a line that is taller than every item (a definite track, a
+				// container with a height) has a size of its own, which the items fill and the columns cut through.
+				for (int pass = 0; pass < 2; pass++) {
+					band.items.clear();
+					band.bottom = -INFINITY;
+					band.forced = false;
+					for (uint32_t i = first; i < last; i++) {
+						McBandItem it;
+						it.id = items[i].id;
+						it.top = items[i].top;
+						it.nat_bottom = items[i].bottom;
+						nostretch = pass == 0 ? items[i].id : INVALID_BOX;
+						last_end = items[i].bottom;
+						collect(items[i].id, p_avoid, it.cands);
+						nostretch = INVALID_BOX;
+						it.end = pass == 1 ? items[i].bottom : MAX(items[i].top, MIN(items[i].bottom, last_end));
+						band.bottom = MAX(band.bottom, it.end);
+						for (uint32_t q = 0; q < it.cands.size(); q++) {
+							band.forced = band.forced || it.cands[q].forced;
+						}
+						band.items.push_back(it);
+					}
+					if (pass == 0 && bb - band.bottom <= MC_EPS) {
+						break;
+					}
+				}
+				McCandidate mk;
+				mk.y = bt;
+				mk.start = bt;
+				mk.prev_end = bt;
+				mk.band = (int)bands.size();
+				bands.push_back(band);
+				r_out.push_back(mk);
 			} else {
 				LocalVector<McCandidate> all;
 				LocalVector<McIv> acc;
@@ -1140,7 +1570,8 @@ struct MulticolState {
 		}
 		// Free space inside the box (a height or min-height it does not fill, or no content at all) may be cut anywhere.
 		bool sized = !p_root && (s.height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f));
-		if (!p_root && !sized && have_lo && bx.parent != INVALID_BOX) {
+		const bool explicit_sized = sized;
+		if (!p_root && !sized && have_lo && bx.parent != INVALID_BOX && p_id != nostretch) {
 			// An item of a flex or grid container or a table cell is stretched to its line, row or track: space past its content.
 			const Box &pb = ctx.b(bx.parent);
 			if (pb.type == BOX_FLEX || pb.type == BOX_GRID || (pb.style && pb.style->display == DISPLAY_TABLE_ROW)) {
@@ -1167,6 +1598,16 @@ struct MulticolState {
 				r_out.push_back(k);
 			}
 		}
+		if (!p_root) {
+			// Where the content of this box ends, not counting the space it is stretched into (collect_bands() asks for it).
+			const float box_bottom = bx.border_rect.position.y + bx.border_rect.size.y;
+			if (explicit_sized || !have_lo) {
+				last_end = box_bottom;
+			} else {
+				const BoxId lc = bx.has_inline_children ? INVALID_BOX : last_in_flow(p_id);
+				last_end = MIN(box_bottom, lo + (lc != INVALID_BOX ? MAX(0.0f, ctx.b(lc).margin.bottom) : 0.0f) + bx.border.bottom + bx.padding.bottom);
+			}
+		}
 		if (!p_root && s.box_decoration_break == 1) {
 			// A cut inside a block that clones its edges repeats them: the block-end edges under the content that stays in the column
 			// and the block-start edges above what goes on in the next.
@@ -1175,6 +1616,251 @@ struct MulticolState {
 			for (uint32_t i = first_cand; i < r_out.size(); i++) {
 				r_out[i].res_top += top_edge;
 				r_out[i].res_bottom += bottom_edge;
+				if (r_out[i].band >= 0) {
+					// The cuts inside the items of a band repeat the edges too.
+					McBand &bd = bands[r_out[i].band];
+					for (uint32_t q = 0; q < bd.items.size(); q++) {
+						for (uint32_t w = 0; w < bd.items[q].cands.size(); w++) {
+							bd.items[q].cands[w].res_top += top_edge;
+							bd.items[q].cands[w].res_bottom += bottom_edge;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// ---- Spanners that are not children of the container ----
+	//
+	// A `column-span: all` box may be a deeper descendant, through boxes that are plain blocks: Chrome splits each of those around it, into a
+	// part before and a part after, the parts laid out in the column sets above and below the spanner (the first part has no block-end
+	// edges, the next no block-start edges). Here the container lays a run of its children out, a spanner, the next run, and so on, as it
+	// does for a child spanner; the boxes in between are shown to the layout cut in two (split_apply(): only the children before or after the
+	// spanner are linked, and Box::mc_cut keeps the edges the other part has out), and their pieces are put together afterwards
+	// (split_merge()).
+
+	bool is_spanner(BoxId p_id) {
+		const Box &bx = ctx.b(p_id);
+		return bx.style && bx.style->column_span == 1 && !bx.inline_level && !ctx.is_out_of_flow(p_id) && !ctx.is_float(p_id) && !ctx.is_outside_marker(p_id) && bx.type != BOX_TEXT;
+	}
+
+	// A box a spanner inside it splits: a plain block that holds blocks (no inline content of its own, no new formatting context, no
+	// columns of its own).
+	bool splittable(BoxId p_id) {
+		const Box &bx = ctx.b(p_id);
+		if (bx.type != BOX_BLOCK_CONTAINER || bx.inline_level || bx.has_inline_children || !bx.style || monolithic(p_id) || bx.establishes_bfc || bx.orthogonal || bx.frame_root) {
+			return false;
+		}
+		const Display d = bx.style->display;
+		return (d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) && !bx.style->is_scroll_container() && bx.style->overflow_y == OVERFLOW_VISIBLE && !ctx.is_out_of_flow(p_id) && !ctx.is_float(p_id);
+	}
+
+	// The first spanner in p_top (not p_top itself) that comes after p_after in tree order (any, for INVALID_BOX), reached through boxes
+	// that can be split.
+	BoxId find_nested_spanner(BoxId p_top, BoxId p_after) {
+		if (!splittable(p_top)) {
+			return INVALID_BOX;
+		}
+		bool seen = p_after == INVALID_BOX;
+		return find_nested_spanner_in(p_top, p_after, seen, 0);
+	}
+	BoxId find_nested_spanner_in(BoxId p_box, BoxId p_after, bool &r_seen, int p_depth) {
+		if (p_depth > 32) {
+			return INVALID_BOX;
+		}
+		for (BoxId c = ctx.b(p_box).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+			if (is_spanner(c)) {
+				if (r_seen) {
+					return c;
+				}
+				if (c == p_after) {
+					r_seen = true;
+				}
+			} else if (splittable(c)) {
+				const BoxId r = find_nested_spanner_in(c, p_after, r_seen, p_depth + 1);
+				if (r != INVALID_BOX) {
+					return r;
+				}
+			}
+		}
+		return INVALID_BOX;
+	}
+
+	struct SplitSaved {
+		BoxId box = INVALID_BOX;
+		BoxId first = INVALID_BOX;
+		BoxId last = INVALID_BOX;
+		BoxId hi = INVALID_BOX; // the child that now ends the list, and what followed it
+		BoxId hi_next = INVALID_BOX;
+		uint8_t cut = 0; // what Box::mc_cut was
+		uint8_t now = 0; // what it is while the part is laid out
+	};
+	LocalVector<SplitSaved> split_saved;
+	HashMap<BoxId, McSplitAcc> split_acc;
+
+	// Shows the boxes from p_top down to the spanners p_in (the part after it is wanted) and p_out (the part before it is wanted) with
+	// only the children that part has. Either may be INVALID_BOX.
+	void split_apply(BoxId p_top, BoxId p_in, BoxId p_out) {
+		LocalVector<BoxId> in_chain, out_chain; // the parent of the spanner first, p_top last
+		for (int w = 0; w < 2; w++) {
+			const BoxId sp = w == 0 ? p_in : p_out;
+			LocalVector<BoxId> &chain = w == 0 ? in_chain : out_chain;
+			if (sp == INVALID_BOX) {
+				continue;
+			}
+			for (BoxId a = ctx.b(sp).parent; a != INVALID_BOX; a = ctx.b(a).parent) {
+				chain.push_back(a);
+				if (a == p_top) {
+					break;
+				}
+			}
+		}
+		LocalVector<BoxId> boxes;
+		for (BoxId a : in_chain) {
+			boxes.push_back(a);
+		}
+		for (BoxId a : out_chain) {
+			if (!boxes.has(a)) {
+				boxes.push_back(a);
+			}
+		}
+		struct Plan {
+			BoxId box, lo, hi;
+			uint8_t now;
+		};
+		LocalVector<Plan> plans;
+		for (BoxId a : boxes) {
+			const Box &ab = ctx.b(a);
+			Plan pl;
+			pl.box = a;
+			pl.lo = ab.first_child;
+			pl.hi = ab.last_child;
+			pl.now = ab.mc_cut;
+			for (uint32_t i = 0; i < in_chain.size(); i++) {
+				if (in_chain[i] == a) {
+					pl.lo = i == 0 ? ctx.b(p_in).next_sibling : in_chain[i - 1];
+					pl.now |= 1;
+				}
+			}
+			for (uint32_t i = 0; i < out_chain.size(); i++) {
+				if (out_chain[i] == a) {
+					if (i == 0) {
+						BoxId prev = INVALID_BOX;
+						for (BoxId c = ab.first_child; c != INVALID_BOX && c != p_out; c = ctx.b(c).next_sibling) {
+							prev = c;
+						}
+						pl.hi = prev;
+					} else {
+						pl.hi = out_chain[i - 1];
+					}
+					pl.now |= 2;
+				}
+			}
+			// The children from lo to hi; none when hi does not come after lo.
+			bool ok = false;
+			for (BoxId c = pl.lo; c != INVALID_BOX && pl.hi != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				if (c == pl.hi) {
+					ok = true;
+					break;
+				}
+			}
+			if (!ok) {
+				pl.lo = INVALID_BOX;
+				pl.hi = INVALID_BOX;
+			}
+			plans.push_back(pl);
+		}
+		for (const Plan &pl : plans) {
+			Box &ab = ctx.b(pl.box);
+			SplitSaved sv;
+			sv.box = pl.box;
+			sv.first = ab.first_child;
+			sv.last = ab.last_child;
+			sv.cut = ab.mc_cut;
+			sv.now = pl.now;
+			if (pl.hi != INVALID_BOX) {
+				sv.hi = pl.hi;
+				sv.hi_next = ctx.b(pl.hi).next_sibling;
+				ctx.b(pl.hi).next_sibling = INVALID_BOX;
+			}
+			ab.first_child = pl.lo;
+			ab.last_child = pl.hi;
+			ab.mc_cut = pl.now;
+			ab.block_fragments.clear(); // what the part before left is in split_acc
+			split_saved.push_back(sv);
+		}
+	}
+
+	// Puts the children and marks back as split_apply() found them.
+	void split_restore() {
+		for (int i = (int)split_saved.size() - 1; i >= 0; i--) {
+			const SplitSaved &sv = split_saved[i];
+			Box &ab = ctx.b(sv.box);
+			if (sv.hi != INVALID_BOX) {
+				ctx.b(sv.hi).next_sibling = sv.hi_next;
+			}
+			ab.first_child = sv.first;
+			ab.last_child = sv.last;
+			ab.mc_cut = sv.cut;
+		}
+		split_saved.clear();
+	}
+
+	// The parts of each split box that were just placed are added to the ones before, and the box gets all of them as its pieces (the box
+	// is the union). The last part gives the box back its block-start edges.
+	void split_merge() {
+		for (const SplitSaved &sv : split_saved) {
+			Box &bx = ctx.b(sv.box);
+			McSplitAcc &acc = split_acc[sv.box];
+			Vector<InlineFragment> pieces = bx.block_fragments;
+			if (pieces.is_empty()) {
+				InlineFragment f;
+				f.border_rect = bx.border_rect;
+				pieces.push_back(f);
+			}
+			if (sv.now & 1) {
+				pieces.write[0].first = false;
+			}
+			if (sv.now & 2) {
+				pieces.write[pieces.size() - 1].last = false;
+			}
+			if (!(sv.now & 1)) {
+				acc.top_margin = bx.margin.top;
+				acc.top_padding = bx.padding.top;
+				acc.top_border = bx.border.top;
+				acc.have_top = true;
+			}
+			const Rect2 pre = bx.border_rect;
+			for (int i = 0; i < pieces.size(); i++) {
+				acc.frags.push_back(pieces[i]);
+			}
+			Rect2 uni;
+			bool have = false;
+			for (int pass = 0; pass < 2 && !have; pass++) {
+				for (int i = 0; i < acc.frags.size(); i++) {
+					const Rect2 &r = acc.frags[i].border_rect;
+					if (pass == 0 && r.size.y <= 0.0f) {
+						continue; // a part that holds nothing does not stretch the box
+					}
+					uni = have ? uni.merge(r) : r;
+					have = true;
+				}
+			}
+			bx.block_fragments = acc.frags;
+			bx.border_rect = uni;
+			bx.anchor = uni.position;
+			if (journal) {
+				McUndo un;
+				un.kind = McUndo::FRAG;
+				un.box = sv.box;
+				un.r = Rect2(pre.position - uni.position, pre.size);
+				journal->push_back(un);
+			}
+			if (!(sv.now & 2) && acc.have_top) {
+				bx.margin.top = acc.top_margin;
+				bx.padding.top = acc.top_padding;
+				bx.border.top = acc.top_border;
+				split_acc.erase(sv.box);
 			}
 		}
 	}
@@ -1292,15 +1978,164 @@ struct MulticolState {
 		}
 	}
 
+	// ---- Side by side items that are cut each on its own ----
+
+	// Where an item of such a band goes: its own column starts, and whether it is stretched to the band (its last piece then ends where the
+	// band's does).
+	struct ItemPlace {
+		LocalVector<float> starts;
+		const LocalVector<float> *global = nullptr; // the starts of the columns themselves
+		bool stretch = false;
+		int last_col = 0; // the last column the band is cut over
+		float band_end = 0.0f; // where the band ends there (natural y, after the shrinks)
+	};
+	HashMap<BoxId, ItemPlace> item_runs;
+	const ItemPlace *band_item = nullptr; // for the box place() is placing now
+	const LocalVector<float> *edge_starts = nullptr; // inside such an item: the starts of the columns
+
+	// A band that its items cut apart ended in less flow than it took (McShrink): everything after it comes up by that much, and the boxes that
+	// hold it are shorter. Then each item gets the starts of its own columns, in the geometry that results.
+	void apply_bands(BoxId p_first, BoxId p_last, McFill &r_fill) {
+		item_runs.clear();
+		if (r_fill.band_runs.is_empty() && r_fill.shrinks.is_empty()) {
+			return;
+		}
+		LocalVector<McShrink> sk;
+		for (uint32_t i = 0; i < r_fill.shrinks.size(); i++) {
+			sk.push_back(r_fill.shrinks[i]);
+		}
+		struct Desc {
+			bool operator()(const McShrink &p_a, const McShrink &p_b) const { return p_a.at > p_b.at; }
+		};
+		sk.sort_custom<Desc>();
+		auto shift_after = [&](BoxId p_c, const McShrink &p_k, BoxId p_skip) {
+			if (p_c != p_skip && ctx.b(p_c).border_rect.position.y >= p_k.at - MC_EPS) {
+				const Vector2 d(0.0f, -p_k.amount);
+				ctx.shift_subtree(p_c, d, false);
+				note_shift(p_c, d);
+			}
+		};
+		for (uint32_t q = 0; q < sk.size(); q++) {
+			const McShrink &k = sk[q];
+			BoxId x = bands[k.band].container;
+			for (BoxId c = ctx.b(x).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				shift_after(c, k, INVALID_BOX);
+			}
+			while (x != INVALID_BOX && x != box) {
+				Box &xb = ctx.b(x);
+				const float cut = MIN(k.amount, xb.border_rect.size.y);
+				xb.border_rect.size.y -= cut;
+				if (journal && cut > 0.0f) {
+					McUndo u;
+					u.kind = McUndo::RESIZE;
+					u.box = x;
+					u.d = Vector2(0.0f, cut);
+					journal->push_back(u);
+				}
+				const BoxId parent = xb.parent;
+				if (parent == INVALID_BOX) {
+					break;
+				}
+				const bool top_level = parent == box;
+				for (BoxId c = top_level ? p_first : ctx.b(parent).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					shift_after(c, k, x);
+					if (top_level && c == p_last) {
+						break;
+					}
+				}
+				x = parent;
+			}
+		}
+		auto phys = [&](float p_y) {
+			float shrunk = 0.0f;
+			for (uint32_t i = 0; i < r_fill.shrinks.size(); i++) {
+				if (r_fill.shrinks[i].at <= p_y + MC_EPS) {
+					shrunk += r_fill.shrinks[i].amount;
+				}
+			}
+			return p_y - shrunk;
+		};
+		const uint32_t cols = r_fill.starts.size();
+		for (uint32_t i = 0; i < cols; i++) {
+			r_fill.starts[i] = phys(r_fill.starts[i]);
+		}
+		for (uint32_t r = 0; r < r_fill.band_runs.size(); r++) {
+			const McBandRun &run = r_fill.band_runs[r];
+			const McBand &bd = bands[run.band];
+			for (uint32_t i = 0; i < bd.items.size(); i++) {
+				ItemPlace ip;
+				ip.stretch = bd.items[i].nat_bottom >= bd.bottom - MC_EPS;
+				ip.global = &r_fill.starts;
+				ip.last_col = run.first_col + (int)run.starts[i].size() - 1;
+				ip.band_end = phys(bd.bottom);
+				ip.starts.resize(cols);
+				for (uint32_t c = 0; c < cols; c++) {
+					if ((int)c < run.first_col) {
+						ip.starts[c] = r_fill.starts[c];
+					} else if (c - run.first_col < run.starts[i].size()) {
+						const float v = run.starts[i][c - run.first_col];
+						ip.starts[c] = v == INFINITY ? INFINITY : phys(v);
+					} else {
+						ip.starts[c] = INFINITY;
+					}
+				}
+				item_runs.insert(bd.items[i].id, ip);
+			}
+		}
+	}
+
 	void place(BoxId p_id) {
+		const ItemPlace *ip = item_runs.is_empty() ? nullptr : item_runs.getptr(p_id);
+		const LocalVector<float> *saved_starts = starts;
+		const LocalVector<float> *saved_edges = edge_starts;
+		const ItemPlace *saved_item = band_item;
+		if (ip) {
+			starts = &ip->starts;
+			edge_starts = ip->global;
+		}
+		band_item = ip;
+		place_inner(p_id);
+		band_item = saved_item;
+		starts = saved_starts;
+		edge_starts = saved_edges;
+	}
+
+	// The margins under the last children of the part of p_id above a spanner, through the ones that are split too.
+	float split_trailing_margin(BoxId p_id) {
+		float sum = 0.0f;
+		for (int depth = 0; depth < 64; depth++) {
+			const Box &bx = ctx.b(p_id);
+			if (bx.has_inline_children) {
+				break;
+			}
+			const BoxId c = last_in_flow(p_id);
+			if (c == INVALID_BOX) {
+				break;
+			}
+			sum += MAX(0.0f, ctx.b(c).margin.bottom);
+			if (!(ctx.b(c).mc_cut & 2)) {
+				break;
+			}
+			p_id = c;
+		}
+		return sum;
+	}
+
+	void place_inner(BoxId p_id) {
+		const ItemPlace *self_item = band_item;
 		Rect2 uni;
 		Box &bx = ctx.b(p_id);
 		const float top = bx.border_rect.position.y;
 		const float h = bx.border_rect.size.y;
 		const int k0 = col_of(top);
-		const int k1 = h > MC_EPS ? MAX(k0, col_of(top + h - 3.0f * MC_EPS)) : k0;
+		int k1 = h > MC_EPS ? MAX(k0, col_of(top + h - 3.0f * MC_EPS)) : k0;
+		if (self_item && self_item->stretch) {
+			// An item stretched to the band has a piece in every column the band does, empty once its content has ended (as in Chrome).
+			k1 = MAX(k1, self_item->last_col);
+		}
 		const bool nested = monolithic(p_id) && nested_split(p_id);
-		if (k0 == k1 || (monolithic(p_id) && !nested)) {
+		// A part of a box a spanner splits is always placed piece by piece: the boxes after the part are not its to shift as a whole.
+		if ((k0 == k1 && bx.mc_cut == 0) || (monolithic(p_id) && !nested)) {
 			ctx.shift_subtree(p_id, delta(k0), false);
 			note_shift(p_id, delta(k0));
 			return;
@@ -1330,11 +2165,25 @@ struct MulticolState {
 			// edges its cloned ancestors repeat at the bottom.
 			float anc_top, anc_bottom;
 			clone_ancestor_edges(p_id, k, anc_top, anc_bottom);
-			const float t = k == k0 ? top + d.y : (*starts)[k] + d.y - (*tops)[k] + anc_top;
+			// The part of a box below a `column-span: all` starts at the top of the columns: the margin of its first child is inside it.
+			const float t = k == k0 && !(bx.mc_cut & 1) ? top + d.y : column_top(k) + anc_top;
 			const float col_bottom = column_bottom(k);
 			float bot = k == k1 ? top + h + d.y : MAX(col_bottom - anc_bottom, t);
+			if (k == k1 && (bx.mc_cut & 2)) {
+				// The part of a box above a `column-span: all` carries on below it: its last piece takes in the margins under its last
+				// descendants (they are not collapsed out of a box that goes on), as far as the column goes.
+				bot = MAX(t, MIN(bot + split_trailing_margin(p_id), MAX(col_bottom - anc_bottom, t)));
+			}
 			if (k == k1 && bot > col_bottom + MC_EPS && bot - col_bottom <= trail_slack + MC_EPS && t < col_bottom) {
 				bot = col_bottom;
+			}
+			if (self_item && k == k1 && k == self_item->last_col) {
+				// An item of a band ends with the band: a stretched one where the band ends in its last column, the others at most there.
+				const LocalVector<float> *own = starts;
+				starts = self_item->global;
+				const float pb = self_item->band_end + delta(k).y;
+				starts = own;
+				bot = self_item->stretch ? pb : MIN(bot, pb);
 			}
 			f.border_rect = Rect2(whole.position.x + d.x, t, whole.size.x, MAX(0.0f, bot - t));
 			f.first = k == k0;
@@ -1806,36 +2655,57 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		}
 	} else {
 		BoxId c = bx.first_child;
+		BoxId in_span = INVALID_BOX; // the spanner inside c that the run starts after: c's part below it
+		// A spanner across the whole width, between two runs: laid out under what came before.
+		auto lay_spanner = [&](BoxId p_span) {
+			saw_spanner = true;
+			FloatContext fc;
+			BlockMargins m;
+			bool run_empty = true;
+			const float h = layout_run(p_span, p_span, p_content_left, W, cursor, fc, m, run_empty, false);
+			if (Math::is_nan(first_bl)) {
+				first_bl = run_first_bl;
+			}
+			if (!Math::is_nan(run_last_bl)) {
+				last_bl = run_last_bl;
+			}
+			cursor += h;
+			r_empty = false;
+		};
 		while (c != INVALID_BOX) {
 			if (UpdateBudget::exceeded()) {
 				break;
 			}
-			const bool spans = b(c).style && b(c).style->column_span == 1 && !b(c).inline_level && !is_out_of_flow(c) && !is_float(c) && !is_outside_marker(c) && b(c).type != BOX_TEXT;
-			if (spans) {
-				saw_spanner = true;
-				FloatContext fc;
-				BlockMargins m;
-				bool run_empty = true;
-				const float h = layout_run(c, c, p_content_left, W, cursor, fc, m, run_empty, false);
-				if (Math::is_nan(first_bl)) {
-					first_bl = run_first_bl;
-				}
-				if (!Math::is_nan(run_last_bl)) {
-					last_bl = run_last_bl;
-				}
-				cursor += h;
-				r_empty = false;
+			if (in_span == INVALID_BOX && mc.is_spanner(c)) {
+				lay_spanner(c);
 				c = b(c).next_sibling;
 				continue;
 			}
 			// A run of children up to the next spanner.
+			// It also ends at a spanner inside one of the children (that child is then in the run up to the spanner, and again after it).
 			BoxId last = c;
-			for (BoxId k = b(c).next_sibling; k != INVALID_BOX; k = b(k).next_sibling) {
-				const bool ks = b(k).style && b(k).style->column_span == 1 && !b(k).inline_level && !is_out_of_flow(k) && !is_float(k) && !is_outside_marker(k) && b(k).type != BOX_TEXT;
-				if (ks) {
+			BoxId out_span = mc.find_nested_spanner(c, in_span);
+			for (BoxId k = b(c).next_sibling; k != INVALID_BOX && out_span == INVALID_BOX; k = b(k).next_sibling) {
+				if (mc.is_spanner(k)) {
 					break;
 				}
 				last = k;
+				out_span = mc.find_nested_spanner(k, INVALID_BOX);
+			}
+			const bool split = in_span != INVALID_BOX || out_span != INVALID_BOX;
+			if (split) {
+				// The boxes that spanners inside them split are shown cut in two: this run holds the part above out_span of the last, and
+				// the part under in_span of the first. They are laid out with no cache (the cache does not know what part it is asked for).
+				if (c == last) {
+					mc.split_apply(c, in_span, out_span);
+				} else {
+					if (in_span != INVALID_BOX) {
+						mc.split_apply(c, in_span, INVALID_BOX);
+					}
+					if (out_span != INVALID_BOX) {
+						mc.split_apply(last, INVALID_BOX, out_span);
+					}
+				}
 			}
 			const BoxId after = b(last).next_sibling;
 			bool run_empty = true;
@@ -1859,7 +2729,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				FloatContext fc;
 				BlockMargins m;
 				run_empty = true;
-				if (pass > 0 || restart) {
+				if (pass > 0 || restart || split) {
 					eng.cache_enabled = false;
 				}
 				const float h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
@@ -1869,41 +2739,38 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				}
 				const float end_full = end;
 				LocalVector<McCandidate> cands;
-				for (int attempt = 0; attempt < 2; attempt++) {
-					BoxId table = INVALID_BOX;
-					mc.trail_slack = MIN(mc.trailing_spacing(last, attempt == 1, &table), MAX(0.0f, end_full - y0));
-					end = end_full - mc.trail_slack;
-					cands.clear();
-					mc.nested_seen.clear();
-					mc.collect_sequence(c, last, false, cands);
-					if (sets.is_empty()) {
-						first_min = MAX(0.0f, (cands.is_empty() ? end : cands[0].prev_end) - p_content_top);
-					}
-					hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
-					if (attempt == 0 && table != INVALID_BOX && mc.trail_slack > 0.0f && b(table).border.bottom + b(table).padding.bottom > 0.0f) {
-						// A table with edges under its rows that is cut over columns keeps its spacing: arranged again with it.
-						const Box &tb = b(table);
-						if (mc.col_of(tb.border_rect.position.y + MC_EPS) != mc.col_of(tb.border_rect.position.y + tb.border_rect.size.y - 3.0f * MC_EPS)) {
-							continue;
-						}
-					}
-					break;
+				mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end_full - y0));
+				end = end_full - mc.trail_slack;
+				mc.nested_seen.clear();
+				mc.bands.clear();
+				mc.collect_sequence(c, last, false, cands);
+				if (sets.is_empty()) {
+					first_min = MAX(0.0f, (cands.is_empty() ? end : cands[0].prev_end) - p_content_top);
 				}
-				const bool marks_changed = mc.mark_cut_rows(c, last, fill.starts) && pass == 0;
+				// Chrome's first guess for the height of balanced columns counts the border-spacing under the last row of a table that ends
+				// the set too, as it counts the margin after the last block: neither takes room in a column.
+				hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()) + mc.trail_slack, avail, after == INVALID_BOX && out_span == INVALID_BOX, fill);
+				const bool marks_changed = mc.mark_cut_rows(c, last, fill.starts);
 				const bool replanned = plan_nested(mc, fill, c, last, old_planned, planned_now);
 				if (pass >= 6 || (!replanned && !marks_changed)) {
 					break;
 				}
 			}
 			eng.cache_enabled = saved_cache;
+			mc.apply_bands(c, last, fill);
 			for (BoxId k = c;; k = b(k).next_sibling) {
 				mc.place(k);
 				if (k == last) {
 					break;
 				}
 			}
+			mc.item_runs.clear();
 			if (mc.trail_slack > 0.0f) {
 				mc.trim_trailing(last, mc.trail_slack);
+			}
+			if (split) {
+				mc.split_merge();
+				mc.split_restore();
 			}
 			SetOut so;
 			so.top = y0;
@@ -1922,7 +2789,14 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			if (!Math::is_nan(run_last_bl)) {
 				last_bl = run_last_bl + mc.delta(mc.col_of(run_last_bl)).y;
 			}
-			c = after;
+			if (out_span != INVALID_BOX) {
+				lay_spanner(out_span);
+				c = last;
+				in_span = out_span;
+			} else {
+				c = after;
+				in_span = INVALID_BOX;
+			}
 		}
 		Box &xb = b(p_box);
 		xb.first_baseline = first_bl;
