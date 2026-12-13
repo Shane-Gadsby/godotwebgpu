@@ -576,8 +576,8 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 			owner = nullptr;
 			open = false;
 		} else {
-			if (c->canvas_group_owner != nullptr || c->canvas_group != nullptr) {
-				break; // a group inside the open one: the main loop handles this group on its own
+			if ((c->canvas_group_owner != nullptr && c->canvas_group_owner != owner) || c->canvas_group != nullptr) {
+				break; // a group inside the open one (the open group's own children have it as their owner): the main loop handles this group on its own
 			}
 			r_children.push_back(c);
 		}
