@@ -1673,3 +1673,39 @@ port of both halves, in the parts HTML uses.
   (`inputs/<group>.args`, recorded with `inputs/<group>.settings`) and requires Rider's recorded output (`record.sh`); the files of
   `inputs/known/` must differ, each with its reason in `known.txt`; every output must format to itself. Unit tests are
   `[HtmlUI][Format][Rider]`.
+
+## Multicol correctness leftovers (task 378)
+
+- **Nested multicol across outer columns.** A multicol container with an auto height, one set of columns (no `column-span: all` child) and no
+  `column-height` that sits in another one's flow is cut by the outer columns, as Chrome 159 does: its columns fill what is left of the outer
+  column, and the rest carries on in a new row of columns in the next outer column (balanced, the last row; `column-fill: auto` rows are as tall as
+  their content). `layout_multicol()` of the outer container decides per run: the run is laid out, `MulticolState::collect_nested()` offers each
+  such container as one free interval from where its first column can hold something (`McNested::first_min`, written by the nested container's own
+  layout; less room than that moves the container whole to the next column), the columns are filled, and `plan_nested()` turns a cut through it into
+  `McPlan` (`LayoutTree::mc_plan[nested]`: owner, the height of the first row = what is left of the outer column under the container's top edge,
+  then each outer column's height, and a hash). The run is then laid out again with the cache off (the plan is part of the cache key,
+  `LayoutCacheKey::plan` = `FlowCtx::mc_plan_key()`, which is 0 unless the plan's owner is the nearest multicol ancestor) and the nested container
+  arranges its columns in those rows (`MulticolState::arrange_in_rows()`, rows stacked without a gap, so the outer cut falls exactly at the end of each
+  row: `collect_nested()` gives forced cuts there). Up to 6 passes; a balanced outer container converges on Chrome's answer. An outer container
+  starts every layout from no plans (`restart`), so an incremental layout equals one from scratch. `place()` cuts a nested container like any block
+  (pieces per outer column; a block already cut by the nested columns maps each of its pieces; `McUndo::RULES`, `FRAG` with piece deltas undo it).
+  Column rules of the nested container sit in the row they belong to. Not in a flex/grid/table band (those keep it whole).
+- **Widows and orphans** (`mc_line_kind()`): a cut after `c` lines of a paragraph of `n` violates orphans when `c < orphans`, widows when `n - c < widows`
+  and `c > orphans` (Blink pulls lines to the next column but never below `orphans`, so a cut after exactly `orphans` lines is the best there is).
+  Fixtures `multicol_orphans_matrix` (48 combinations), `multicol_widows_accepted`.
+- **Bands are used.** `collect()` had never called `collect_bands()` for flex, grid and table containers; it does now, so the cuts of a table row are
+  those every cell allows (a cut between the lines of several cells is held to each cell's orphans: `McIv::srcs`, `McCandidate::more_lines`; side by
+  side paragraphs ignore widows, Chrome cuts each on its own). `effective_break()` looks through a band with one item. A forced break inside one of
+  several side by side items is still ignored (Chrome fragments each item on its own; one cut for the band cannot say that).
+- **Table spacing.** A separated-borders table that ends a set drops the spacing under its last row from its box and from the blocks that end with it
+  (`trim_trailing()`, `McUndo::RESIZE`), also with padding or border under the rows; a table that is cut keeps the spacing when it has edges.
+  A table with `border-collapse: collapse` has no padding (CSS 2.1 17.6.2: `resolve_edges()` and the intrinsic width).
+- **`column-rule-break: none`** carries the rule of a column gap through the gap between rows of columns (`column-height` + `column-wrap`); `normal` and
+  `intersection` break it, as Chrome paints them. The last row's rule is as tall as the set. No difference at a spanner in Chrome 159.
+- **`grid-lanes-direction: row`** (`GridLayout::run_masonry_rows()`): the lanes are `grid-template-rows`; items are as wide as their content and as tall as
+  their lane, dealt out along the rows with the same tolerance rule as columns. `normal` with only `grid-template-rows` given means row. Parity fixtures
+  `lanes_row_*` (named `lanes_` so `chrome_dump.mjs` starts Chrome with `--enable-experimental-web-platform-features`).
+- **`flow-tolerance`**: `infinite` (stored as `FLOW_TOLERANCE_INFINITE`), a percentage is of the content box in the grid axis (the width for column lanes; the
+  spec calls the property `fit-tolerance` now). Chrome 159 has neither name, so unit tests only.
+- Not done: `column-span: all` on a box that is not a child of the container (Chrome splits the boxes in between around it); a forced break inside one of
+  several side by side items of a band; a cut table with `border-spacing` and borders is a few px off Chrome (fixture left out).
