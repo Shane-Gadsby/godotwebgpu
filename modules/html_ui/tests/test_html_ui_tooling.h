@@ -529,12 +529,12 @@ TEST_CASE("[HtmlUI][Tooling][Profiler] the update stats count what an update res
 	CHECK(int(height["relaid_boxes"]) > 0);
 	CHECK(int(height["relaid_boxes"]) < int(height["boxes"]) / 2);
 
-	// A resize is a full layout: every box.
+	// A resize lays out again from the root (the boxes that are asked what they were asked before answer from the cache, task 379).
 	view->set_size(Size2(300, 300));
 	view->update_now();
 	Dictionary resized = view->get_update_stats();
 	CHECK(bool(resized["laid_out"]));
-	CHECK(int(resized["relaid_boxes"]) > int(resized["boxes"]) / 2);
+	CHECK(int(resized["relaid_boxes"]) > 0);
 	memdelete(view);
 }
 
