@@ -36,6 +36,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
+#include "core/os/os.h"
 #include "core/templates/hash_set.h"
 #include "scene/gui/control.h"
 #include "scene/main/node.h"
@@ -756,8 +757,8 @@ void ThemeDB::os_color_scheme_changed() {
 	}
 }
 
-// The operating system tells when its colour scheme changes on Linux (X11 and Wayland, through the desktop portal), Windows, macOS
-// and Android. A platform without the callback keeps the scheme it had at start, and set_theme_variant() is how a game follows it
+// The operating system tells when its colour scheme changes on Linux (X11 and Wayland, through the desktop portal), Windows, macOS,
+// iOS and Android. A platform without the callback keeps the scheme it had at start, and set_theme_variant() is how a game follows it
 // by hand. The editor owns that callback of its own, so it never follows.
 void ThemeDB::_update_os_follow() {
 	DisplayServer *ds = DisplayServer::get_singleton();
@@ -778,11 +779,14 @@ void ThemeDB::_update_os_follow() {
 	}
 }
 
-// The scene tree the poll timer is on: a timer dies with its tree (a test makes one for each case), so another tree is armed again.
+// The scene tree the poll runs on: it is a connection to the tree's process_frame signal, which dies with the tree (a test makes one
+// for each case), so another tree is armed again.
 static ObjectID _os_poll_tree;
 
-// The poll runs from the scene tree's timers, which do not exist while the project settings are read: it is armed from the message
-// queue's first run (set_follow_os_color_scheme() defers it).
+// The poll runs once a frame from the scene tree, which does not exist while the project settings are read: it is armed from the
+// message queue's first run (set_follow_os_color_scheme() defers it). It counts real time (OS ticks) and not a SceneTreeTimer's: a
+// timer counts the scaled step, which is 0 while a game is paused with Engine.time_scale = 0 (a slow-motion pause, a menu), and the
+// system going dark must still be noticed then. process_frame is emitted whether or not the tree is paused.
 void ThemeDB::_arm_os_poll() {
 	if (!follow_os_color_scheme) {
 		return;
@@ -793,16 +797,30 @@ void ThemeDB::_arm_os_poll() {
 	}
 	os_poll_armed = true;
 	_os_poll_tree = tree->get_instance_id();
-	tree->create_timer(os_poll_interval, true, false, false)->connect("timeout", callable_mp(this, &ThemeDB::_poll_os_color_scheme), CONNECT_ONE_SHOT);
+	os_poll_last_usec = OS::get_singleton()->get_ticks_usec();
+	const Callable poll = callable_mp(this, &ThemeDB::_poll_os_color_scheme);
+	if (!tree->is_connected(SNAME("process_frame"), poll)) {
+		tree->connect(SNAME("process_frame"), poll);
+	}
 }
 
 void ThemeDB::_poll_os_color_scheme() {
-	os_poll_armed = false;
 	if (!follow_os_color_scheme) {
+		// Not followed any more: the poll stops (and arms again if it is followed again).
+		SceneTree *tree = SceneTree::get_singleton();
+		const Callable poll = callable_mp(this, &ThemeDB::_poll_os_color_scheme);
+		if (tree && tree->is_connected(SNAME("process_frame"), poll)) {
+			tree->disconnect(SNAME("process_frame"), poll);
+		}
+		os_poll_armed = false;
 		return;
 	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if ((double)(now - os_poll_last_usec) * 1e-6 < os_poll_interval) {
+		return;
+	}
+	os_poll_last_usec = now;
 	os_color_scheme_changed();
-	_arm_os_poll();
 }
 
 void ThemeDB::set_follow_os_color_scheme(bool p_follow) {

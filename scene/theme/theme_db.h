@@ -90,6 +90,7 @@ class ThemeDB : public Object {
 	bool os_dark = false;
 	bool os_callback_set = false;
 	bool os_poll_armed = false;
+	uint64_t os_poll_last_usec = 0;
 	void _arm_os_poll();
 	void _poll_os_color_scheme();
 	float root_font_scale = 1.0f;
@@ -227,8 +228,8 @@ public:
 	// pages fills in) those of the pages on screen.
 	PackedStringArray get_theme_variants() const;
 	static inline void (*page_variants_collector)(HashSet<String> &r_variants) = nullptr;
-	// While the operating system's colour scheme is followed it is also read on a timer: not every display server calls back when it
-	// changes (the web and iOS ones do not), and a poll costs one call a second. Seconds between two reads.
+	// While the operating system's colour scheme is followed it is also read by the clock once a frame: not every display server calls back when it
+	// changes (the web one does not), and a poll costs one call a second. Seconds between two reads.
 	static inline double os_poll_interval = 1.0;
 	// Whether the operating system is in dark mode; a test sets another reader for it (the display server is asked when it is none).
 	static inline bool (*os_dark_mode_reader)() = nullptr;

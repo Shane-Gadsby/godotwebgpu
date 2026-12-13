@@ -512,6 +512,13 @@ TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] the variants of the pages on scree
 	CHECK_FALSE(db->get_theme_variants().has("sepia")); // a page that is gone lists nothing
 }
 
+// One frame of the main loop after p_seconds of real time. The poll counts the clock, not the step the scene tree is given (a game at
+// Engine.time_scale = 0 steps it by 0), so the test steps by 0 and waits.
+static void poll_frame(double p_seconds) {
+	OS::get_singleton()->delay_usec((uint32_t)(p_seconds * 1000000.0));
+	SceneTree::get_singleton()->process(0.0);
+}
+
 TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] following the system reads it on a timer where the display server does not call back") {
 	Ref<Theme> theme = make_theme(SHEET);
 	Scope scope(theme);
@@ -519,7 +526,7 @@ TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] following the system reads it on a
 	const bool editor_hint = Engine::get_singleton()->is_editor_hint();
 	Engine::get_singleton()->set_editor_hint(false); // the editor never follows, so never polls
 	const double interval = ThemeDB::os_poll_interval;
-	ThemeDB::os_poll_interval = 0.5;
+	ThemeDB::os_poll_interval = 0.2;
 	ThemeDB::os_dark_mode_reader = &read_os_dark;
 	g_os_dark = false;
 	Listener listener;
@@ -529,20 +536,20 @@ TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] following the system reads it on a
 	CHECK(db->get_effective_theme_variant() == "light");
 	// The system changes with no call to os_color_scheme_changed(): only time passes.
 	g_os_dark = true;
-	SceneTree::get_singleton()->process(0.2);
+	poll_frame(0.08);
 	CHECK(db->get_effective_theme_variant() == "light");
-	SceneTree::get_singleton()->process(0.4);
+	poll_frame(0.15);
 	CHECK(db->get_effective_theme_variant() == "dark");
 	CHECK(near_color(theme->get_stylesheet_variable("--bg"), Color::html("#101010")));
 	CHECK(listener.variants == Vector<String>({ "light", "dark" }));
 
 	// It keeps reading, and a set variant is left alone.
 	g_os_dark = false;
-	SceneTree::get_singleton()->process(0.6);
+	poll_frame(0.25);
 	CHECK(db->get_effective_theme_variant() == "light");
 	db->set_theme_variant("high-contrast");
 	g_os_dark = true;
-	SceneTree::get_singleton()->process(0.6);
+	poll_frame(0.25);
 	CHECK(db->get_effective_theme_variant() == "high-contrast");
 	db->set_theme_variant("");
 	CHECK(db->get_effective_theme_variant() == "dark");
@@ -550,10 +557,42 @@ TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] following the system reads it on a
 	// Not followed any more: the timer does nothing and stops.
 	db->set_follow_os_color_scheme(false);
 	g_os_dark = false;
-	SceneTree::get_singleton()->process(0.6);
-	SceneTree::get_singleton()->process(0.6);
+	poll_frame(0.25);
+	poll_frame(0.25);
 	CHECK(db->get_effective_theme_variant() == "");
 	db->disconnect("theme_variant_changed", callable_mp(&listener, &Listener::on_variant));
+	ThemeDB::os_poll_interval = interval;
+	Engine::get_singleton()->set_editor_hint(editor_hint);
+}
+
+TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] the system poll keeps reading while the time scale is 0") {
+	Ref<Theme> theme = make_theme(SHEET);
+	Scope scope(theme);
+	ThemeDB *db = ThemeDB::get_singleton();
+	const bool editor_hint = Engine::get_singleton()->is_editor_hint();
+	Engine::get_singleton()->set_editor_hint(false);
+	const double interval = ThemeDB::os_poll_interval;
+	const double scale = Engine::get_singleton()->get_time_scale();
+	ThemeDB::os_poll_interval = 0.2;
+	ThemeDB::os_dark_mode_reader = &read_os_dark;
+	g_os_dark = false;
+
+	db->set_follow_os_color_scheme(true);
+	CHECK(db->get_effective_theme_variant() == "light");
+	// Engine.time_scale = 0: the scene tree is stepped by 0 s a frame while real time passes.
+	Engine::get_singleton()->set_time_scale(0.0);
+	g_os_dark = true;
+	poll_frame(0.08);
+	CHECK(db->get_effective_theme_variant() == "light");
+	poll_frame(0.15);
+	CHECK(db->get_effective_theme_variant() == "dark");
+	g_os_dark = false;
+	poll_frame(0.25);
+	CHECK(db->get_effective_theme_variant() == "light");
+
+	db->set_follow_os_color_scheme(false);
+	poll_frame(0.25);
+	Engine::get_singleton()->set_time_scale(scale);
 	ThemeDB::os_poll_interval = interval;
 	Engine::get_singleton()->set_editor_hint(editor_hint);
 }
