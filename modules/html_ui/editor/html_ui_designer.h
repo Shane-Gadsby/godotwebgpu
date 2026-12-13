@@ -188,6 +188,8 @@ private:
 	Vector<Rect2> selection_rects;
 	bool has_target = false;
 	HtmlUI::VisualTarget target; // The primary element of a single selection.
+	bool has_group = false; // A selection of several elements that can be resized together.
+	HtmlUI::VisualTarget group_target; // Its bounds, as one target the size handles act on.
 	Vector<HtmlUI::DesignerGapBar> gap_bars;
 	float column_gap = 0, row_gap = 0;
 	String container_kind; // "flex", "grid" or "".
@@ -211,6 +213,8 @@ private:
 	Rect2 marquee_rect;
 	Vector<HtmlUI::SnapGuide> guides;
 	Rect2 live_rect; // Where the dragged element is now.
+	bool copy_move = false; // An Alt-drag of elements placed by offsets: the copies go where the pointer is, the originals stay.
+	Vector<Rect2> ghost_rects; // Where each copy would land.
 	String gesture_text; // What the drag writes, and where, for the chip next to it.
 	String gesture_where;
 	HtmlUI::DesignerDrop reorder_drop;
@@ -261,7 +265,11 @@ private:
 	void _container_cell(int p_x, int p_y);
 	void _insert_at(const HtmlUI::DesignerDrop &p_drop, const String &p_html, const String &p_label);
 	void _duplicate_or_move(const HtmlUI::DesignerDrop &p_drop, bool p_copy);
-	bool _nudge(const Vector2 &p_delta);
+	bool _nudge(const Vector2 &p_delta, bool p_far = false);
+	bool _reorder_by_key(const Vector2 &p_delta, bool p_far);
+	void _show_selection_in_source(const String &p_status);
+	bool _commit_move_copy(const Vector<NodeProps> &p_edits);
+	Vector<HtmlUI::DesignerAlignItem> _selection_items() const;
 	String _destination_for(int p_node) const;
 	Vector<HtmlUI::DesignerAlignItem> _align_items() const;
 

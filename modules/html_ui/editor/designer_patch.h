@@ -123,6 +123,11 @@ public:
 	static Vector<SourceEdit> move(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, int p_parent, int p_before, String *r_error = nullptr);
 	// Inserts a copy of each of p_nodes (their markup as written) as a child of p_parent before p_before, in document order, as one patch.
 	static Vector<SourceEdit> copy(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, int p_parent, int p_before, String *r_error = nullptr);
+	// Copies p_nodes in place (each copy right after the last of them, in document order, so they all share a parent) and writes each
+	// copy's properties into its own style attribute: the original stays as it is. p_properties holds each node's (a node without an
+	// entry is copied as it is). Returns the page's text after the copy, and the offsets of the copies' start tags in it. Empty text and
+	// r_error set when the nodes do not share a parent or cannot be copied.
+	static String copy_with_style(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, const HashMap<int, Vector<StyleProperty>> &p_properties, Vector<int> &r_offsets, String *r_error = nullptr);
 	// Where the start tags of the elements a patch inserts begin in the text the patch makes, in the order the elements appear in it.
 	static Vector<int> inserted_offsets(const Vector<SourceEdit> &p_edits);
 	// Removes each of p_nodes, as one patch.

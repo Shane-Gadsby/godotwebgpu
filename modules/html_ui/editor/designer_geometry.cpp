@@ -232,6 +232,102 @@ VisualEditResult DesignerGeometry::drag(const VisualTarget &p_target, VisualHand
 	return out;
 }
 
+// ---- Group resize ----
+
+Rect2 DesignerGeometry::group_bounds(const Vector<DesignerAlignItem> &p_items) {
+	Rect2 out;
+	bool first = true;
+	for (const DesignerAlignItem &it : p_items) {
+		out = first ? it.target.border_rect : out.merge(it.target.border_rect);
+		first = false;
+	}
+	return out;
+}
+
+VisualTarget DesignerGeometry::group_target(const Vector<DesignerAlignItem> &p_items) {
+	VisualTarget t;
+	t.border_rect = group_bounds(p_items);
+	t.border_box_sizing = true;
+	t.position = "static";
+	for (const DesignerAlignItem &it : p_items) {
+		if (is_positioned(it.target)) {
+			t.position = "absolute";
+		}
+	}
+	t.containing_box = Rect2(Point2(-1e6f, -1e6f), Size2(2e6f, 2e6f));
+	return t;
+}
+
+DesignerGroupResult DesignerGeometry::group_resize(const Vector<DesignerAlignItem> &p_items, VisualHandle p_handle, const Vector2 &p_delta, const VisualSnap *p_snap, float p_threshold, bool p_keep_ratio, bool p_from_centre) {
+	DesignerGroupResult out;
+	if (p_items.is_empty() || p_handle == VH_NONE || p_handle == VH_MOVE) {
+		out.error = "Nothing to resize.";
+		return out;
+	}
+	const VisualTarget group = group_target(p_items);
+	const VisualEditResult g = drag(group, p_handle, p_delta, p_snap, p_threshold, p_keep_ratio, p_from_centre);
+	if (!g.ok) {
+		out.error = g.error;
+		return out;
+	}
+	const Rect2 old_bounds = group.border_rect;
+	const Rect2 new_bounds = g.rect;
+	const float sx = old_bounds.size.x > 0 ? new_bounds.size.x / old_bounds.size.x : 1.0f;
+	const float sy = old_bounds.size.y > 0 ? new_bounds.size.y / old_bounds.size.y : 1.0f;
+	out.rect = new_bounds;
+	out.guides_x = g.guides_x;
+	out.guides_y = g.guides_y;
+	for (const DesignerAlignItem &it : p_items) {
+		const Rect2 old = it.target.border_rect;
+		const Point2 pos(Math::round(new_bounds.position.x + (old.position.x - old_bounds.position.x) * sx), Math::round(new_bounds.position.y + (old.position.y - old_bounds.position.y) * sy));
+		const Size2 size(MAX(1.0f, Math::round(old.size.x * sx)), MAX(1.0f, Math::round(old.size.y * sy)));
+		DesignerGroupResult::PerItem per;
+		per.node = it.node;
+		per.rect = Rect2(pos, size);
+		VisualTarget t = it.target;
+		const Vector2 shift = is_positioned(t) ? pos - old.position : Vector2();
+		if (Math::abs(shift.x) > 0.01f || Math::abs(shift.y) > 0.01f) {
+			const VisualEditResult moved = VisualEdit::drag(t, VH_MOVE, shift, nullptr, 0);
+			if (!moved.ok) {
+				out.ok = false;
+				out.error = moved.error;
+				out.items.clear();
+				return out;
+			}
+			per.properties = moved.properties;
+			t.border_rect.position += shift;
+			apply_to_target(t, moved.properties);
+		}
+		const Vector2 grow = size - old.size;
+		if (Math::abs(grow.x) > 0.01f || Math::abs(grow.y) > 0.01f) {
+			const VisualEditResult sized = VisualEdit::drag(t, VH_SE, grow, nullptr, 0);
+			if (!sized.ok) {
+				out.ok = false;
+				out.error = sized.error;
+				out.items.clear();
+				return out;
+			}
+			for (const StyleProperty &p : sized.properties) {
+				bool replaced = false;
+				for (StyleProperty &q : per.properties) {
+					if (q.name == p.name) {
+						q.value = p.value;
+						replaced = true;
+					}
+				}
+				if (!replaced) {
+					per.properties.push_back(p);
+				}
+			}
+		}
+		if (!per.properties.is_empty()) {
+			out.items.push_back(per);
+		}
+	}
+	out.ok = true;
+	return out;
+}
+
 // ---- Padding and margin bands ----
 
 DesignerBandResult DesignerGeometry::band_drag(const String &p_kind, DesignerSide p_side, const float p_start[4], const Vector2 &p_delta, bool p_mirror, bool p_all, bool p_snap) {

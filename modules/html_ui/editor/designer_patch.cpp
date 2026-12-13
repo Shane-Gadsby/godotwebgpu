@@ -567,6 +567,75 @@ Vector<SourceEdit> DesignerPatch::copy(const String &p_html, const HtmlSourceTre
 	return all;
 }
 
+String DesignerPatch::copy_with_style(const String &p_html, const HtmlSourceTree &p_tree, const Vector<int> &p_nodes, const HashMap<int, Vector<StyleProperty>> &p_properties, Vector<int> &r_offsets, String *r_error) {
+	r_offsets.clear();
+	auto fail = [&](const String &p_message) {
+		if (r_error) {
+			*r_error = p_message;
+		}
+		return String();
+	};
+	const Vector<int> nodes = outermost(p_tree, p_nodes);
+	if (nodes.is_empty() || !p_tree.is_valid_node(nodes[0])) {
+		return fail("Nothing to copy.");
+	}
+	const int parent = p_tree.get(nodes[0]).parent;
+	for (int n : nodes) {
+		if (p_tree.get(n).parent != parent) {
+			return fail("Elements with different parents cannot be copied together.");
+		}
+	}
+	if (parent < 0) {
+		return fail("The element has no parent to hold a copy.");
+	}
+	// Right after the last of them: before the sibling that follows it.
+	const Vector<int> &siblings = p_tree.get(parent).children;
+	const int at = siblings.find(nodes[nodes.size() - 1]);
+	const int before = at >= 0 && at + 1 < siblings.size() ? siblings[at + 1] : -1;
+	String error;
+	const Vector<SourceEdit> edits = copy(p_html, p_tree, nodes, parent, before, &error);
+	if (!error.is_empty()) {
+		return fail(error);
+	}
+	const Vector<int> offsets = inserted_offsets(edits);
+	if (offsets.size() != nodes.size()) {
+		return fail("The copy could not be placed.");
+	}
+	const String text = SourceText::apply_edits(p_html, edits);
+	const HtmlSourceTree tree = HtmlSourceTree::scan(text);
+	Vector<SourceEdit> style_edits;
+	for (int i = 0; i < nodes.size(); i++) {
+		const HashMap<int, Vector<StyleProperty>>::ConstIterator props = p_properties.find(nodes[i]);
+		if (!props || props->value.is_empty()) {
+			continue;
+		}
+		int copy_node = -1;
+		for (int n = 0; n < tree.nodes.size() && copy_node < 0; n++) {
+			if (tree.get(n).type == HtmlSourceNode::ELEMENT && tree.get(n).start_tag_span.begin == offsets[i]) {
+				copy_node = n;
+			}
+		}
+		if (copy_node < 0) {
+			return fail("The copy could not be found to place it.");
+		}
+		String style_error;
+		SourceText::append_edits(style_edits, StyleWriter::inline_edits(text, tree, copy_node, props->value, &style_error));
+		if (!style_error.is_empty()) {
+			return fail(style_error);
+		}
+	}
+	// The offsets move by what the style attributes added before each tag.
+	r_offsets = offsets;
+	for (int i = 0; i < r_offsets.size(); i++) {
+		for (const SourceEdit &e : style_edits) {
+			if (e.begin <= offsets[i]) {
+				r_offsets.write[i] += e.replacement.length() - (e.end - e.begin);
+			}
+		}
+	}
+	return SourceText::apply_edits(text, style_edits);
+}
+
 Vector<int> DesignerPatch::inserted_offsets(const Vector<SourceEdit> &p_edits) {
 	// The edits in the order they land (those at one position keep theirs), each shifting what comes after it.
 	struct Item {

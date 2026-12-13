@@ -664,6 +664,107 @@ static DesignerAlignItem abs_item(int p_node, const Rect2 &p_rect) {
 	return it;
 }
 
+TEST_CASE("[HtmlUI][EditorTools][Designer] a group resize scales every box about the group's bounds") {
+	Vector<DesignerAlignItem> items;
+	items.push_back(abs_item(1, Rect2(100, 100, 100, 50)));
+	items.push_back(abs_item(2, Rect2(300, 200, 100, 100)));
+	DesignerAlignItem flow;
+	flow.node = 3;
+	flow.target.position = "static";
+	flow.target.border_rect = Rect2(100, 300, 200, 40);
+	items.push_back(flow);
+	CHECK(DesignerGeometry::group_bounds(items) == Rect2(100, 100, 300, 240));
+
+	// The corner out by half again: sizes grow by 1.5, and positions measured from the group's origin do too.
+	DesignerGroupResult r = DesignerGeometry::group_resize(items, VH_SE, Vector2(150, 120), nullptr, 0, false, false);
+	REQUIRE(r.ok);
+	CHECK(r.rect == Rect2(100, 100, 450, 360));
+	REQUIRE(r.items.size() == 3);
+	CHECK(r.items[0].node == 1);
+	CHECK(props(r.items[0].properties) == "width: 150px; height: 75px"); // Its origin is the group's: no offset changes.
+	CHECK(r.items[1].node == 2);
+	CHECK(props(r.items[1].properties) == "left: 400px; top: 250px; width: 150px; height: 150px");
+	CHECK(r.items[1].rect == Rect2(400, 250, 150, 150));
+	CHECK(r.items[2].node == 3);
+	CHECK(props(r.items[2].properties) == "width: 300px; height: 60px"); // In the flow: only its size.
+
+	// The top left corner in: the group's origin moves, so the offsets do, and an element in the flow still gets only a size.
+	r = DesignerGeometry::group_resize(items, VH_NW, Vector2(60, 48), nullptr, 0, false, false);
+	REQUIRE(r.ok);
+	CHECK(r.rect == Rect2(160, 148, 240, 192)); // 0.8 of 300 x 240
+	CHECK(props(r.items[0].properties) == "left: 160px; top: 148px; width: 80px; height: 40px");
+	CHECK(props(r.items[1].properties) == "left: 320px; top: 228px; width: 80px; height: 80px");
+	CHECK(props(r.items[2].properties) == "width: 160px; height: 32px");
+
+	// Shift keeps the group's shape: the larger change wins (30 / 300 against 5 / 240).
+	r = DesignerGeometry::group_resize(items, VH_SE, Vector2(30, 5), nullptr, 0, true, false);
+	REQUIRE(r.ok);
+	CHECK(props(r.items[0].properties) == "width: 110px; height: 55px");
+
+	// An edge handle scales one axis: an element unchanged on it writes nothing there.
+	r = DesignerGeometry::group_resize(items, VH_E, Vector2(150, 0), nullptr, 0, false, false);
+	REQUIRE(r.ok);
+	CHECK(props(r.items[0].properties) == "width: 150px");
+	CHECK(props(r.items[2].properties) == "width: 300px");
+
+	// A group of elements in the flow has no left or top to give: only the far edges resize it.
+	Vector<DesignerAlignItem> flow_only;
+	flow_only.push_back(flow);
+	DesignerAlignItem second = flow;
+	second.node = 4;
+	second.target.border_rect = Rect2(100, 350, 200, 40);
+	flow_only.push_back(second);
+	CHECK_FALSE(DesignerGeometry::group_resize(flow_only, VH_W, Vector2(-10, 0), nullptr, 0, false, false).ok);
+	r = DesignerGeometry::group_resize(flow_only, VH_S, Vector2(0, 45), nullptr, 0, false, false);
+	REQUIRE(r.ok);
+	CHECK(props(r.items[0].properties) == "height: 60px"); // 90 to 135 high: 1.5
+	CHECK(props(r.items[1].properties) == "height: 60px");
+
+	// Nothing changes when the handle does not move.
+	r = DesignerGeometry::group_resize(items, VH_SE, Vector2(), nullptr, 0, false, false);
+	REQUIRE(r.ok);
+	CHECK(r.items.is_empty());
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Designer] a copy lands after the original with its own offsets, and the original is untouched") {
+	const String html = "<body>\n\t<div id=\"a\" class=\"abs\">A</div>\n\t<div id=\"b\" class=\"abs\" style=\"left: 5px; color: red\">B</div>\n\t<p id=\"c\">C</p>\n</body>\n";
+	const HtmlSourceTree tree = HtmlSourceTree::scan(html);
+	const int a = node_of(tree, "a"), b = node_of(tree, "b"), c = node_of(tree, "c");
+	HashMap<int, Vector<StyleProperty>> props_of;
+	props_of[a].push_back({ "left", "30px" });
+	props_of[a].push_back({ "top", "40px" });
+	props_of[b].push_back({ "left", "70px" });
+	Vector<int> nodes;
+	nodes.push_back(a);
+	String error;
+	Vector<int> offsets;
+	String text = DesignerPatch::copy_with_style(html, tree, nodes, props_of, offsets, &error);
+	REQUIRE(error.is_empty());
+	CHECK(text == "<body>\n\t<div id=\"a\" class=\"abs\">A</div>\n\t<div id=\"a\" class=\"abs\" style=\"left: 30px; top: 40px;\">A</div>\n\t<div id=\"b\" class=\"abs\" style=\"left: 5px; color: red\">B</div>\n\t<p id=\"c\">C</p>\n</body>\n");
+	REQUIRE(offsets.size() == 1);
+	CHECK(text.substr(offsets[0], 9) == "<div id=\"");
+	CHECK(text.substr(offsets[0]).begins_with("<div id=\"a\" class=\"abs\" style=\"left: 30px"));
+
+	// Two, one with a style attribute already: each copy's offsets go in its own attribute, the offsets of both are right.
+	nodes.push_back(b);
+	text = DesignerPatch::copy_with_style(html, tree, nodes, props_of, offsets, &error);
+	REQUIRE(error.is_empty());
+	REQUIRE(offsets.size() == 2);
+	CHECK(text.substr(offsets[0]).begins_with("<div id=\"a\" class=\"abs\" style=\"left: 30px; top: 40px;\">"));
+	CHECK(text.substr(offsets[1]).begins_with("<div id=\"b\" class=\"abs\" style=\"left: 70px; color: red\">"));
+	CHECK(text.count("left: 5px") == 1); // The original's own style attribute is as it was.
+
+	// Elements with different parents are not copied together.
+	const String nested = "<body>\n\t<div id=\"a\"></div>\n\t<section><div id=\"b\"></div></section>\n</body>\n";
+	const HtmlSourceTree nested_tree = HtmlSourceTree::scan(nested);
+	nodes.clear();
+	nodes.push_back(node_of(nested_tree, "a"));
+	nodes.push_back(node_of(nested_tree, "b"));
+	CHECK(DesignerPatch::copy_with_style(nested, nested_tree, nodes, props_of, offsets, &error).is_empty());
+	CHECK_FALSE(error.is_empty());
+	(void)c;
+}
+
 TEST_CASE("[HtmlUI][EditorTools][Designer] align and distribute write the properties a person would") {
 	Vector<DesignerAlignItem> items;
 	items.push_back(abs_item(1, Rect2(10, 10, 40, 40)));
