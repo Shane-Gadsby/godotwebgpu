@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>select_vertical_classic</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Latin;font-size:15px;line-height:20px}
+body{margin:0;width:800px;height:600px;background:#ffffff;color:#000000;overflow:hidden}
+h2{position:absolute;margin:0;font-size:12px;font-weight:400;color:#555}
+
+select{font-family:Latin;font-size:15px;position:absolute}
+.v{position:absolute;top:60px;width:200px;height:300px;writing-mode:vertical-rl}
+.v select{position:static}
+</style>
+</head>
+<body>
+<h2 style="left:20px;top:20px">vertical-rl base select (open, pointer over Cherry)</h2>
+<div class="v" style="left:20px"><select id="s1"><option id="a1">Apple</option><option selected>Banana</option><option id="c1">Cherry</option></select></div>
+<div class="v" style="left:300px;writing-mode:vertical-lr"><select id="s2"><option>Apple</option><option selected>Banana</option></select></div>
+<div class="v" style="left:520px;writing-mode:sideways-lr"><select id="s3"><option>Apple</option><option selected>Banana</option></select></div>
+</body>
+</html>

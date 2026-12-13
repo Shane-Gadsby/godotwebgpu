@@ -183,7 +183,10 @@ select:-godot-native-auto:disabled::picker-icon::before, select:-godot-native-au
 /* A list box scrolls its rows (Chrome: the select itself, overflow hidden scroll, which an author overflow replaces by the cascade); here its list part does,
    inheriting the select's computed overflow, and the select's own box lays out as overflow: visible (box_tree.cpp). */
 select[multiple], select[size]:not([size="0"]):not([size="1"]) { display: inline-block; align-items: normal; vertical-align: text-bottom; overflow: hidden scroll }
-select::picker(select) { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0 }
+select::picker(select) { writing-mode: horizontal-tb; display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0 }
+select:-godot-native-base::picker(select) { writing-mode: inherit } /* Chrome's base select is page content and turns with the select; a classic select's menu is a native horizontal one */
+select:not([multiple]):not([size]) :is(option, optgroup) { writing-mode: horizontal-tb }
+select:-godot-native-base:not([multiple]):not([size]) :is(option, optgroup) { writing-mode: inherit }
 select:open::picker(select) { display: block }
 select:-godot-native-auto::picker(select) { background-color: #ffffff; border: 1px solid #767676; color: #000000 }
 option, optgroup { display: block }

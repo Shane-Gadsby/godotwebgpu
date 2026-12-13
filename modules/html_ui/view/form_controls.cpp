@@ -32,6 +32,7 @@
 
 #include "form_controls.h"
 
+#include "../layout/layout_frame.h"
 #include "../paint/display_list_builder.h"
 #include "html_view.h"
 
@@ -2626,7 +2627,31 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			}
 		}
 		RID full = ts->create_shaped_text();
-		ts->shaped_text_add_string(full, shown, font->get_rids(), size, font->get_opentype_features(), String());
+		{
+			// A vertical-rl or vertical-lr control with upright characters shapes them apart with the font's vertical forms (the `vert` feature: brackets,
+			// the long vowel mark and the small kana of Japanese turn to their vertical forms), as the layout does for text of the page; they are not kerned.
+			const bool upright_runs = (style->writing_mode == WRITING_MODE_VERTICAL_RL || style->writing_mode == WRITING_MODE_VERTICAL_LR) && style->text_orientation != TEXT_ORIENTATION_SIDEWAYS;
+			if (!upright_runs || shown.is_empty()) {
+				ts->shaped_text_add_string(full, shown, font->get_rids(), size, font->get_opentype_features(), String());
+			} else {
+				const int n = shown.length();
+				int from = 0;
+				while (from < n) {
+					const bool upright = char_is_upright(shown[from], style->text_orientation);
+					int to = from + 1;
+					while (to < n && char_is_upright(shown[to], style->text_orientation) == upright) {
+						to++;
+					}
+					Dictionary features = font->get_opentype_features();
+					if (upright) {
+						features["vert"] = 1;
+						features["kern"] = 0;
+					}
+					ts->shaped_text_add_string(full, shown.substr(from, to - from), font->get_rids(), size, features, String());
+					from = to;
+				}
+			}
+		}
 		box.paragraph = full;
 		st.full = full;
 

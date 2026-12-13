@@ -1482,12 +1482,12 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	const Rect2 host = p_view._rect_of(popup_node, true);
 	const Size2 view = p_view.get_size();
 	const float gap = 0.0f;
-	// A select that runs down the page opens its picker beside it, on the side its blocks stack towards (the left of a vertical-rl select, the
+	// A base select that runs down the page opens its picker beside it (a classic select's menu is a horizontal native one, below it), on the side its blocks stack towards (the left of a vertical-rl select, the
 	// right of a vertical-lr and a sideways-lr one), as long as the picker's blocks fit there and there is no more room on the other side,
 	// from where the line starts (the top; the bottom of a sideways-lr one, or of a right-to-left line) and at least as long as the select.
 	HashMap<NodeId, BoxId>::ConstIterator hit = p_view.layout_tree.node_to_box.find(popup_node);
 	const Box *host_box = hit && hit->value < p_view.layout_tree.boxes.size() ? &p_view.layout_tree.boxes[hit->value] : nullptr;
-	if (host_box && host_box->node == popup_node && dom.get(popup_node).tag == tag_select() && frame_vertical(host_box->frame)) {
+	if (host_box && host_box->node == popup_node && dom.get(popup_node).tag == tag_select() && frame_vertical(host_box->frame) && host_box->style && host_box->style->appearance == 2) {
 		const bool blocks_to_left = host_box->frame == FRAME_RL;
 		const bool start_at_bottom = (host_box->frame == FRAME_SLR) != (host_box->style && host_box->style->direction == DIRECTION_RTL);
 		const float natural_w = pb.border_rect.size.x + MAX(0.0f, pb.scroll_size.x - pb.padding_rect().size.x);

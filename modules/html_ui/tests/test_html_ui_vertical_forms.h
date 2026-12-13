@@ -32,7 +32,9 @@
 
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/layout/layout_internal.h"
 #include "modules/html_ui/tests/test_html_ui_formparts.h"
+#include "servers/text/text_server.h"
 
 // Form controls with a vertical writing mode (board task 360): the control is worked out in its own frame, as a horizontal one, and turned into the page's where it is
 // drawn, hit and measured. Chrome 159 is the reference (parity fixtures form_vertical_*, the pixel look forms_vertical).
@@ -276,6 +278,55 @@ TEST_CASE("[HtmlUI][VerticalForms] a vertical select's picker opens beside it, o
 		CHECK_MESSAGE(pr.size.y >= host.size.y - 0.01f, mode);
 		memdelete(view);
 	}
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] a classic select's menu is horizontal and opens below the select, whatever the writing mode (Chrome's is a native menu)") {
+	HtmlView *view = make_view("<style>body{margin:0}.w{position:absolute;left:100px;top:100px;width:100px;height:150px;writing-mode:vertical-rl}</style><div class='w'><select id='s'><option>Apple<option>Banana<option>Cherry</select></div>");
+	Ref<HtmlElement> s = el(view, "s");
+	const Rect2 host = rect_of(view, s->get_node());
+	click_at(view, host.position + host.size * 0.5f);
+	view->update_now();
+	view->update_now();
+	const NodeId picker = part_of(view, "s", "picker");
+	REQUIRE(picker != INVALID_NODE);
+	const Rect2 pr = rect_of(view, picker);
+	CHECK(pr.position.y == doctest::Approx(host.position.y + host.size.y).epsilon(0.01)); // below the select
+	CHECK(pr.size.x > pr.size.y * 0.9f); // wider than tall: three horizontal rows are not a column of them
+	CHECK(view->get_dom().get(picker).type == NODE_ELEMENT);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] a vertical field's upright characters use the font's vertical forms") {
+	// A fallback face of this machine may have no `vert` forms: then both shapings are the same and there is nothing to tell apart.
+	HtmlView *plain = make_view("<style>body{margin:0}input{font:20px 'Noto Sans CJK JP','Noto Sans CJK TC','Noto Sans JP',sans-serif;inline-size:150px}</style><div style='writing-mode:vertical-rl'><input id='i' value='&#x300c;&#x3042;&#x300d;' style='text-orientation:sideways'></div>");
+	HtmlView *upright = make_view("<style>body{margin:0}input{font:20px 'Noto Sans CJK JP','Noto Sans CJK TC','Noto Sans JP',sans-serif;inline-size:150px}</style><div style='writing-mode:vertical-rl'><input id='i' value='&#x300c;&#x3042;&#x300d;'></div>");
+	auto glyph_of = [](HtmlView *p_view, int p_which) {
+		const BoxId b = box_of(p_view, "i");
+		const Box &box = p_view->get_layout_tree().boxes[b];
+		REQUIRE(box.text_fragments.size() >= 1);
+		const Glyph *g = TS->shaped_text_get_glyphs(box.text_fragments[0].shaped);
+		REQUIRE(TS->shaped_text_get_glyph_count(box.text_fragments[0].shaped) > p_which);
+		return g[p_which].index;
+	};
+	// The bracket is the first glyph; the vertical form is a different glyph in a font that has one.
+	RID shaped = TS->create_shaped_text();
+	Ref<Font> f = FontResolver::resolve(*plain->get_layout_tree().boxes[box_of(plain, "i")].style);
+	REQUIRE(f.is_valid());
+	Dictionary vert;
+	vert["vert"] = 1;
+	TS->shaped_text_add_string(shaped, String::chr(0x300c), f->get_rids(), 20, vert, String());
+	RID shaped_h = TS->create_shaped_text();
+	TS->shaped_text_add_string(shaped_h, String::chr(0x300c), f->get_rids(), 20, Dictionary(), String());
+	const bool font_has_vert = TS->shaped_text_get_glyph_count(shaped) > 0 && TS->shaped_text_get_glyph_count(shaped_h) > 0 && TS->shaped_text_get_glyphs(shaped)[0].index != TS->shaped_text_get_glyphs(shaped_h)[0].index;
+	TS->free_rid(shaped);
+	TS->free_rid(shaped_h);
+	if (font_has_vert) {
+		CHECK(glyph_of(upright, 0) != glyph_of(plain, 0));
+	} else {
+		WARN_MESSAGE(false, "no face with vertical forms for U+300C on this machine");
+	}
+	memdelete(plain);
+	memdelete(upright);
 }
 
 TEST_CASE("[HtmlUI][VerticalForms] a control in a vertical div the page does not size is as long as a horizontal one is wide (the div is an orthogonal flow, laid out in its own frame)") {
