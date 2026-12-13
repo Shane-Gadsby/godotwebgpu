@@ -666,6 +666,12 @@ struct MulticolState {
 					if (cell.frag_top != cut) {
 						cell.frag_top = cut;
 						changed = true;
+						// The cell, its row, the table and what holds it up to the run were laid out with the old alignment: their caches
+						// do not know the mark, so they must not answer the next layout.
+						const BoxId top = ctx.b(p_last).parent;
+						for (BoxId u = c; u != INVALID_BOX && u != top; u = ctx.b(u).parent) {
+							ctx.cache_invalidate(u);
+						}
 					}
 				}
 			}
@@ -1397,6 +1403,8 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			McFill fill;
 			float hcol = 0.0f;
 			// The run is laid out, cut into columns, and laid out again once if the cuts went through table rows (their cells then align to the top).
+			// The marks of the last layout are cleared first, so an incremental layout starts where a layout from scratch does.
+			mc.mark_cut_rows(c, last, LocalVector<float>());
 			for (int pass = 0; pass < 2; pass++) {
 				fc = FloatContext();
 				m = BlockMargins();

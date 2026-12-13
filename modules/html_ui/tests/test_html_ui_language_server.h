@@ -472,7 +472,10 @@ TEST_CASE("[HtmlUI][LanguageServer] completion, formatting, code actions and wor
 	REQUIRE(talk.error_code(r) == 0);
 	const Array ranged = talk.result(r);
 	REQUIRE(ranged.size() == 1);
-	CHECK(int(Dictionary(Dictionary(ranged[0])["range"])["start"].operator Dictionary()["line"]) == 1);
+	// The edit leaves the first rule alone: in a style sheet it starts where that rule ends (Rider puts a blank line before the rule it lays out).
+	const Dictionary ranged_start = Dictionary(Dictionary(ranged[0])["range"])["start"];
+	CHECK_MESSAGE((int(ranged_start["line"]) == 1 || (int(ranged_start["line"]) == 0 && int(ranged_start["character"]) >= 12)), Variant(ranged_start));
+	CHECK_FALSE(String(Dictionary(ranged[0])["newText"]).contains("red"));
 
 	// Code actions: the quick fixes of the editor, including the one that writes a rule into the linked sheet.
 	open_text(talk, html_uri, "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"card nothing-styles-this\">x</div>\n", 3);
