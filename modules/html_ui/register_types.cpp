@@ -180,6 +180,12 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/editor/problems/duplicate_properties", true);
 	GLOBAL_DEF("html_ui/editor/problems/missing_files", true);
 #endif
+	// Pictures decode off the main thread and arrive when they are ready (paint/image_decode.h); off, a view decodes them in place.
+	GLOBAL_DEF("html_ui/images/async_decode", true);
+	// Small pictures that arrive are copied into shared atlas pages, one upload for each page a frame (paint/image_atlas.h). Off by default.
+	GLOBAL_DEF("html_ui/images/atlas", false);
+	// Seconds every picture takes to arrive, to see the pending state on a machine whose files load at once.
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/image_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
 	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.

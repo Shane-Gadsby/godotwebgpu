@@ -376,6 +376,13 @@ private:
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
 	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
+	// Pictures decode off the main thread (paint/image_decode.h): the update that is not a forced one opens an asynchronous decode scope,
+	// collects the cache keys it found pending in image_waits, and _images_poll() (each frame) takes the arrivals of those keys.
+	bool async_image_decode = true;
+	HashSet<String> image_waits;
+	uint64_t image_serial_seen = 0;
+	void _images_poll(bool p_wait);
+	void _images_arrived(const Vector<String> &p_keys);
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _fonts_arrived(const Vector<String> &p_families);
@@ -819,6 +826,10 @@ public:
 	TextRendering get_text_rendering() const { return text_rendering; }
 	void set_msdf_min_size(float p_size);
 	float get_msdf_min_size() const { return msdf_min_size; }
+	void set_async_image_decode(bool p_enabled) { async_image_decode = p_enabled; }
+	bool get_async_image_decode() const { return async_image_decode; }
+	// Pictures this view is still waiting for (tests).
+	int get_pending_image_count() const { return image_waits.size(); }
 	void set_font_load_delay(float p_seconds);
 	float get_font_load_delay() const { return font_display.get_load_delay(); }
 	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).

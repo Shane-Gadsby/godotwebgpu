@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../paint/display_list_builder.h"
+#include "../paint/image_decode.h"
 #include "../paint/svg_raster.h"
 #include "image_source.h"
 #include "layout_internal.h"
@@ -311,7 +312,10 @@ bool img_is_broken(FlowCtx &p_ctx, NodeId p_node) {
 	if (svg_is_svg_path(src)) {
 		return svg_load_file(src, p_ctx.eng.base_path, p_ctx.eng.gate) == nullptr;
 	}
-	return html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate).is_null();
+	// A picture still being decoded is neither broken nor sized (paint/image_decode.h).
+	ImageState state = IMAGE_FAILED;
+	html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate, &state);
+	return state == IMAGE_FAILED;
 }
 
 // What Chrome shows of a broken image that has alt text: the broken image icon and the text, inline for an inline <img> and in the
@@ -395,11 +399,14 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 				natural = lottie_size;
 			}
 		} else if (!src.is_empty()) {
-			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
+			ImageState state = IMAGE_FAILED;
+			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate, &state, true);
 			if (tex.is_valid()) {
 				// A candidate made for a denser screen covers fewer CSS px: its pixels over its density (srcset `2x`, or a width over
 				// the source size).
 				natural = Vector2(tex->get_width(), tex->get_height()) / chosen.density;
+			} else if (state == IMAGE_PENDING) {
+				natural = Vector2(0, 0); // on its way: as big as the attributes or the style say, else nothing (a browser's own)
 			}
 		}
 		if (natural.x >= 0) {
@@ -446,9 +453,12 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			String src = attr_or_empty(dom, p_node, "src");
 			Vector2 natural(-1, -1);
 			if (!src.is_empty() && !svg_is_svg_path(src)) {
-				Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
+				ImageState state = IMAGE_FAILED;
+				Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate, &state);
 				if (tex.is_valid()) {
 					natural = Vector2(tex->get_width(), tex->get_height());
+				} else if (state == IMAGE_PENDING) {
+					natural = Vector2(0, 0); // not yet: no alt text, no icon
 				}
 			}
 			if (natural.x < 0) {

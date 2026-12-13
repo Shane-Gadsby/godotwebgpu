@@ -760,6 +760,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="async_image_decode" type="bool" setter="set_async_image_decode" getter="get_async_image_decode" default="true" experimental="">
+			Whether the pictures of the page ([code]&lt;img&gt;[/code], [code]background-image[/code], [code]list-style-image[/code], [code]content: url()[/code], [code]border-image[/code], masks and the like) are decoded off the main thread. A picture that has not arrived is neither broken (no alt text, no broken image icon) nor sized: an [code]&lt;img&gt;[/code] takes the size its [code]width[/code] and [code]height[/code] attributes or its CSS give it, else nothing, and only what uses the picture is laid out and painted again when it arrives. [method update_now] is the synchronous update: it decodes what the page needs in place, so a script that asks for the page now gets it as it will look. The default is the project setting [code]html_ui/images/async_decode[/code] (on; off in the editor). The project setting [code]html_ui/debug/image_load_delay[/code] holds every picture back for that many seconds, to see the pending state on a machine that loads files at once. Where there are no threads (a web export without thread support) the main thread decodes the pictures in small slices of a frame instead.
+		</member>
 		<member name="auto_direction" type="bool" setter="set_auto_direction" getter="get_auto_direction" default="true">
 			When [code]true[/code], the root element gets [code]dir="rtl"[/code] while the view's layout direction is right to left (its locale, as for a [Control]: see [member Control.layout_direction]), so the whole page mirrors, and loses it again otherwise. A [code]dir[/code] the page's own [code]&lt;html&gt;[/code] carries is never touched.
 		</member>
