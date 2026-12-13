@@ -696,6 +696,24 @@ cd ef</textarea><input id="pw" type="password" value="secret"><input id="ph" pla
 	memdelete(v);
 }
 
+TEST_CASE("[HtmlUI][Accessibility] a soft wrap is no line break in a textarea's accessible text") {
+	// The server adds a line break after every line that is not "last", so a soft wrap would put a character in the assistive
+	// technology's text that the value does not have (and shift every offset after it). Only a hard break is one (task 335).
+	HtmlView *v = make_view(R"(<body style="margin:0"><textarea id="w" cols="5" rows="8">aaaa bbbb cccc dddd
+ee</textarea></body>)",
+			Size2(600, 300));
+	RecordingSink sink;
+	sync_all(v, sink);
+	const int n = sink.text_line_last.size();
+	REQUIRE(n >= 4); // soft wraps make at least three lines out of the first paragraph, and "ee" is another
+	CHECK(sink.text_line_last[n - 1] == 1); // the last line of the field
+	CHECK(sink.text_line_last[n - 2] == 0); // the line that ends in the hard break is followed by a break
+	for (int i = 0; i < n - 2; i++) {
+		CHECK(sink.text_line_last[i] == 1); // a soft wrap is followed by none
+	}
+	memdelete(v);
+}
+
 TEST_CASE("[HtmlUI][Accessibility] only changed nodes are sent again") {
 	HtmlView *v = make_view(R"(<body><h1 id="h">Title</h1><button id="btn">Go</button><p id="para">text</p><ul id="ul"><li id="a">one</li><li id="b">two</li></ul></body>)");
 	RecordingSink sink;
@@ -1031,8 +1049,8 @@ static int count_issues(const Array &p_issues, const String &p_type) {
 
 TEST_CASE("[HtmlUI][Accessibility] the audit finds small targets, faint text, missing names and unreachable controls") {
 	const char *page = R"HTML(<style>body { margin: 0; background: #fff; color: #000; } .b { display: block; margin: 8px; }</style><body>
-<button id="tiny" class="b" style="width:16px;height:16px">x</button>
-<button id="mid" class="b" style="width:30px;height:30px">y</button>
+<button id="tiny" class="b" style="width:16px;height:16px;margin-bottom:2px">x</button>
+<button id="mid" class="b" style="width:30px;height:30px;margin-top:2px">y</button>
 <button id="big" class="b" style="width:60px;height:50px">z</button>
 <img id="noalt" src="x.png"><img id="alt" src="x.png" alt="ok"><img id="deco" src="x.png" alt="">
 <button id="noname" class="b" style="width:60px;height:50px"></button>
@@ -1076,7 +1094,7 @@ TEST_CASE("[HtmlUI][Accessibility] the audit counts the area a pointer hits, not
 	// WCAG 2.5.8 measures what the user agent responds to. A pointer on an ::after or on a child that reaches past the box is a
 	// click on the control, so a 10px control with a 12px halo is a 34px target, as in Chrome; a clipped halo, one that ignores the
 	// pointer and a hidden one are not (task 218).
-	const char *page = R"HTML(<style>body { margin: 0; background: #fff; color: #000; } .t { position: relative; display: block; margin: 40px; width: 10px; height: 10px; padding: 0; border: 0; }
+	const char *page = R"HTML(<style>body { margin: 0; background: #fff; color: #000; } .t { position: relative; display: block; margin: 10px 40px; width: 10px; height: 10px; padding: 0; border: 0; }
 .halo::after { content: ""; position: absolute; inset: -12px; }
 .none::after { content: ""; position: absolute; inset: -12px; pointer-events: none; }
 .hid::after { content: ""; position: absolute; inset: -12px; visibility: hidden; }
@@ -1108,6 +1126,54 @@ TEST_CASE("[HtmlUI][Accessibility] the audit counts the area a pointer hits, not
 		}
 	}
 	CHECK(found);
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Accessibility] an undersized target passes when a 24px circle on it meets no other target (WCAG 2.5.8 spacing)") {
+	// Every box is 16 px, absolutely placed, so the distances are exact. A circle of diameter 24 is centred on each box's centre.
+	const char *page = R"HTML(<style>body { margin: 0; background: #fff; } button { position: absolute; width: 16px; height: 16px; padding: 0; border: 0; }</style><body>
+<button id="alone" style="left:200px;top:200px">a</button>
+<button id="p1" style="left:20px;top:20px">b</button>
+<button id="p2" style="left:50px;top:20px">c</button>
+<button id="q1" style="left:20px;top:100px">d</button>
+<button id="q2" style="left:50px;top:100px">e</button>
+<button id="next_to_big" style="left:400px;top:20px">f</button>
+<button id="big" style="left:424px;top:20px;width:60px;height:60px">g</button>
+<button id="near_big" style="left:400px;top:120px">h</button>
+<button id="big2" style="left:421px;top:114px;width:60px;height:60px">i</button>
+</body>)HTML";
+	HtmlView *v = make_view(page, Size2(600, 400));
+	Array issues = v->audit_accessibility();
+	CHECK_FALSE(has_issue(issues, "target-size", "button#alone")); // nothing near it
+	// p1 and p2 are 30 px apart (centres), so their circles do not meet and both pass; so do q1 and q2.
+	CHECK_FALSE(has_issue(issues, "target-size", "button#p1"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#p2"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#q1"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#q2"));
+	// The circle of #next_to_big (centre x 408, radius 12) reaches x 420, short of the big target at 424: it passes; #near_big's
+	// circle (centre (408, 128)) reaches x 420 and y 116..140, and big2 starts at x 421: passes too.
+	CHECK_FALSE(has_issue(issues, "target-size", "button#next_to_big"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#near_big"));
+	// Still under 44, so the comfort warning stays for a target that passes on spacing.
+	CHECK(has_issue(issues, "target-size-comfortable", "button#alone"));
+	memdelete(v);
+
+	const char *crowded = R"HTML(<style>body { margin: 0; background: #fff; } button { position: absolute; width: 16px; height: 16px; padding: 0; border: 0; }</style><body>
+<button id="p1" style="left:20px;top:20px">b</button>
+<button id="p2" style="left:36px;top:20px">c</button>
+<button id="next_to_big" style="left:400px;top:20px">f</button>
+<button id="big" style="left:416px;top:20px;width:60px;height:60px">g</button>
+<button id="far" style="left:200px;top:200px">a</button>
+<button id="below" style="left:200px;top:230px">z</button>
+</body>)HTML";
+	v = make_view(crowded, Size2(600, 400));
+	issues = v->audit_accessibility();
+	CHECK(has_issue(issues, "target-size", "button#p1")); // circles meet its neighbour's circle (centres 16 apart)
+	CHECK(has_issue(issues, "target-size", "button#p2"));
+	CHECK(has_issue(issues, "target-size", "button#next_to_big")); // its circle meets the big target
+	CHECK_FALSE(has_issue(issues, "target-size", "button#big"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#far")); // 30 px between centres: the circles do not meet
+	CHECK_FALSE(has_issue(issues, "target-size", "button#below"));
 	memdelete(v);
 }
 

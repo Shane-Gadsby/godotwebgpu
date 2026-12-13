@@ -241,6 +241,14 @@ Array Accessibility::audit() {
 			}
 		}
 	}
+	// The targets, measured: every enabled interactive element and the area that answers for it. An undersized one is checked
+	// against the others in the second loop (WCAG 2.5.8 "Spacing").
+	struct TargetEntry {
+		NodeId node = INVALID_NODE;
+		Rect2 rect;
+		bool exempt = false; // an inline link in a sentence: not measured, and not an obstacle either (its box may span lines)
+	};
+	Vector<TargetEntry> entries;
 	for (int i = 1; i < t.nodes.size(); i++) {
 		const A11yNode &n = t.nodes[i];
 		if (n.is_text || n.is_pseudo || !is_element(n.node) || n.disabled || String(n.aria_role) == "option") {
@@ -251,6 +259,8 @@ Array Accessibility::audit() {
 			continue;
 		}
 		const ComputedStyle *st = view->get_style_result().get(dom, n.node);
+		TargetEntry entry;
+		entry.node = n.node;
 		// Links inside a sentence are exempt (WCAG 2.5.8 "inline").
 		if (String(n.aria_role) == "link" && st && st->display == DISPLAY_INLINE) {
 			bool prose = false;
@@ -263,9 +273,7 @@ Array Accessibility::audit() {
 					}
 				}
 			}
-			if (prose) {
-				continue;
-			}
+			entry.exempt = prose;
 		}
 		// A control that its <label> also activates is as big as the two together.
 		Rect2 target = n.bounds;
@@ -278,12 +286,45 @@ Array Accessibility::audit() {
 				target = target.merge(view->get_node_rect(l, true));
 			}
 		}
-		const float w = target.size.x, h = target.size.y;
+		entry.rect = target;
+		entries.push_back(entry);
+	}
+	// WCAG 2.5.8 "Spacing": an undersized target passes when a 24 px circle centred on its box meets no other target and no other
+	// undersized target's circle. Targets of any size are obstacles; the circles of two undersized ones meet when their centres are
+	// closer than a diameter.
+	constexpr float TARGET_MIN = 24.0f;
+	auto undersized = [&](const Rect2 &r) { return r.size.x < TARGET_MIN - 0.01f || r.size.y < TARGET_MIN - 0.01f; };
+	auto spaced_out = [&](int p_index) {
+		const Rect2 &r = entries[p_index].rect;
+		const Vector2 centre = r.get_center();
+		const float radius = TARGET_MIN * 0.5f;
+		for (int j = 0; j < entries.size(); j++) {
+			if (j == p_index || entries[j].exempt) {
+				continue;
+			}
+			const Rect2 &o = entries[j].rect;
+			const float dx = MAX(MAX(o.position.x - centre.x, centre.x - (o.position.x + o.size.x)), 0.0f);
+			const float dy = MAX(MAX(o.position.y - centre.y, centre.y - (o.position.y + o.size.y)), 0.0f);
+			if (dx * dx + dy * dy < radius * radius - 0.01f) {
+				return false;
+			}
+			if (undersized(o) && centre.distance_to(o.get_center()) < TARGET_MIN - 0.01f) {
+				return false;
+			}
+		}
+		return true;
+	};
+	for (int i = 0; i < entries.size(); i++) {
+		if (entries[i].exempt) {
+			continue;
+		}
+		const NodeId node = entries[i].node;
+		const float w = entries[i].rect.size.x, h = entries[i].rect.size.y;
 		const Vector2 size(Math::round(w * 10.0f) / 10.0f, Math::round(h * 10.0f) / 10.0f);
-		if (w < 24.0f - 0.01f || h < 24.0f - 0.01f) {
-			report("target-size", "error", n.node, vformat("Interactive target is %s x %s px; WCAG 2.2 asks for at least 24 x 24 and game consoles for 44 x 44.", String::num(size.x, 1), String::num(size.y, 1)), size, Vector2(24, 24));
+		if (undersized(entries[i].rect) && !spaced_out(i)) {
+			report("target-size", "error", node, vformat("Interactive target is %s x %s px; WCAG 2.2 asks for at least 24 x 24, or space around it so a 24 px circle on it meets no other target, and game consoles for 44 x 44.", String::num(size.x, 1), String::num(size.y, 1)), size, Vector2(24, 24));
 		} else if (w < 44.0f - 0.01f || h < 44.0f - 0.01f) {
-			report("target-size-comfortable", "warning", n.node, vformat("Interactive target is %s x %s px; 44 x 44 is comfortable for touch and gamepad cursors.", String::num(size.x, 1), String::num(size.y, 1)), size, Vector2(44, 44));
+			report("target-size-comfortable", "warning", node, vformat("Interactive target is %s x %s px; 44 x 44 is comfortable for touch and gamepad cursors.", String::num(size.x, 1), String::num(size.y, 1)), size, Vector2(44, 44));
 		}
 	}
 
