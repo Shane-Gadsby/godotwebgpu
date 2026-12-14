@@ -3250,7 +3250,6 @@ void CanvasPainter::_track_ops() {
 	}
 	uint64_t prev_base = 0;
 	int ordinal = 0;
-	int hot_total = 0;
 	int groups = 0;
 	bool in_group = false;
 	for (int i = 0; i < n; i++) {
@@ -3299,7 +3298,6 @@ void CanvasPainter::_track_ops() {
 		const bool hot = op.paint_hot != 0 && replay_serial - op.paint_hot <= HOT_QUIET;
 		op_hot[i] = hot ? 1 : 0;
 		if (hot) {
-			hot_total++;
 			if (!in_group) {
 				groups++;
 				in_group = true;
@@ -3308,8 +3306,8 @@ void CanvasPainter::_track_ops() {
 			in_group = false;
 		}
 	}
-	if (groups > HOT_GROUPS_MAX || hot_total * 3 > n) {
-		// Most of the page changes (an animation of everything), or in too many places: cuts would only add items.
+	if (groups > HOT_GROUPS_MAX) {
+		// Ops that change in too many places (an animation of everything): the cuts would only add items.
 		for (int i = 0; i < n; i++) {
 			op_hot[i] = 0;
 		}
@@ -4658,6 +4656,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 	tree = &p_tree;
 	list = &p_list;
 	_find_square_clips();
+	hot_runs = 0;
 	_track_ops();
 	hoisted.resize(p_list.ops.size());
 	for (uint32_t i = 0; i < hoisted.size(); i++) {
@@ -4713,6 +4712,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		run.fill = f.fill;
 		run.simple = simple;
 		run.rows = f.rows;
+		hot_runs += f.hot ? 1 : 0;
 		run.content = hmix(run.key, run.rows);
 		run.op_begin = f.begin;
 		run.op_end = f.end;
@@ -4898,6 +4898,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	msdf_resolved.clear();
 	_build_specs(p_tree, p_list);
 	stats = Stats();
+	stats.hot_cuts = hot_runs;
 	bool full = p_full || !root || parent_item != p_parent || !ops_texture.is_valid();
 	parent_item = p_parent;
 	rows_dirty = false;

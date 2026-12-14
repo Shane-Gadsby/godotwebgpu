@@ -181,6 +181,7 @@ private:
 	HashMap<uint64_t, OpTrack> op_track;
 	LocalVector<uint8_t> op_hot; // per op of the display list: it changed in the last HOT_QUIET replays
 	uint32_t replay_serial = 0;
+	int hot_runs = 0; // runs of the specs just built that hold hot ops only
 	bool hot_cuts_enabled = true;
 	HashSet<const ComputedStyle *> msdf_resolved; // the styles whose MSDF fonts this replay has resolved already
 	bool rows_only = false; // _rewrite_rows(): the draw functions write their rows and add no canvas command

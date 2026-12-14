@@ -640,6 +640,9 @@ Dictionary HtmlView::get_paint_stats() const {
 	d["created"] = st.created;
 	d["kept"] = st.kept;
 	d["freed"] = st.freed;
+	d["recycled"] = st.recycled;
+	d["rows_rewritten"] = st.rows_rewritten;
+	d["hot_cuts"] = st.hot_cuts;
 	d["rows"] = st.rows;
 	d["full"] = st.full;
 	d["updates"] = (int64_t)update_serial;

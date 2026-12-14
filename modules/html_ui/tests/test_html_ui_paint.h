@@ -975,4 +975,60 @@ TEST_CASE("[HtmlUI][Paint] a run recorded again reuses the canvas item of the ru
 	memdelete(view);
 }
 
+
+// The benchmark's HUD (tests/bench_vs_control/project/screens/hud.gd): three bars, about fifteen values rewritten every frame, a few
+// more that rotate. Once the painter has seen which ops change, a frame records those runs and not the page.
+TEST_CASE("[HtmlUI][Paint] a HUD that rewrites its values every frame records only the runs of those values") {
+	const String css = "<style>.a{position:absolute}.bar{position:absolute;left:40px;background:#151a24;border:1px solid #333c52;border-radius:4px;width:420px}"
+					   ".fill{height:100%;border-radius:3px;white-space:nowrap;overflow:hidden;padding-left:11px}.score{right:40px;width:380px;text-align:right;font-size:28px;top:32px}"
+					   ".timer{right:40px;width:380px;text-align:right;font-size:20px;top:76px}.fps{left:40px;top:1030px;font-size:14px}"
+					   ".st{top:120px;width:36px;height:36px;background:#2b3243;border:1px solid #333c52;border-radius:6px;font-size:14px;padding:6px 0 0 8px}"
+					   ".quests{left:40px;top:420px;width:420px;height:200px;background:#1d2330;border:1px solid #333c52;border-radius:8px;padding:8px 12px}"
+					   ".quests p{margin:0 0 6px 0;height:24px}.chat{left:40px;top:760px;width:520px;height:200px;background:rgba(20,26,36,0.8);border-radius:6px;padding:8px 10px}"
+					   ".chat p{margin:0 0 4px 0;font-size:14px;height:24px}</style>";
+	String h = "<div class='bar' style='top:32px;height:28px'><div class='fill' id='hp' style='background:#d03a3a;width:100%'><span id='hptxt'>HP 100</span></div></div>";
+	h += "<div class='bar' style='top:68px;height:20px'><div class='fill' id='mana' style='background:#3a6fd0;width:100%'><span id='mptxt'>MP 100</span></div></div>";
+	h += "<div class='a score' id='score'>SCORE 000000</div><div class='a timer' id='timer'>TIME 00:00.0</div><div class='a fps' id='fps'>FPS 144</div>";
+	for (int k = 0; k < 8; k++) {
+		h += vformat("<div class='a st' style='left:%dpx' id='st%d'>%d</div>", 40 + k * 44, k, k * 3 + 1);
+	}
+	h += "<div class='a quests'>";
+	for (int k = 0; k < 4; k++) {
+		h += vformat("<p id='q%d'>Quest %d  0/10</p>", k, k);
+	}
+	h += "</div><div class='a chat'>";
+	for (int k = 0; k < 6; k++) {
+		h += vformat("<p id='c%d'>chat %d</p>", k, k);
+	}
+	h += "</div>";
+	HtmlView *view = make_row_view(css + h, true);
+	view->get_painter().set_track_repaints(true);
+	const int total_ops = view->get_display_list().ops.size();
+	int worst_ops = 0;
+	int worst_created = 0;
+	for (int frame = 1; frame <= 40; frame++) {
+		view->get_element_by_id("hp")->set_style("width", vformat("%d%%", 100 - frame));
+		view->get_element_by_id("mana")->set_style("width", vformat("%d%%", 50 + frame));
+		view->get_element_by_id("hptxt")->set_text_content(vformat("HP %d", 100 - frame));
+		view->get_element_by_id("mptxt")->set_text_content(vformat("MP %d", 50 + frame));
+		view->get_element_by_id("score")->set_text_content(vformat("SCORE %06d", frame * 37));
+		view->get_element_by_id("timer")->set_text_content(vformat("TIME 00:%02d.%d", frame / 10, frame % 10));
+		view->get_element_by_id("fps")->set_text_content(vformat("FPS %d", 140 + frame % 7));
+		view->get_element_by_id("st" + itos(frame % 8))->set_text_content(itos(frame % 97));
+		view->get_element_by_id("q" + itos(frame % 4))->set_text_content(vformat("Quest %d  %d/10", frame % 4, frame % 11));
+		view->get_element_by_id("c" + itos(frame % 6))->set_text_content(vformat("chat %d %d", frame % 6, frame % 100));
+		view->update_now();
+		if (frame > 30) {
+			worst_ops = MAX(worst_ops, ops_recorded(view));
+			worst_created = MAX(worst_created, (int)view->get_painter().get_stats().created);
+		}
+	}
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	CHECK_MESSAGE(view->get_painter().get_stats().hot_cuts >= 3, "hot runs ", view->get_painter().get_stats().hot_cuts);
+	CHECK_MESSAGE(worst_ops * 2 <= total_ops, "ops recorded per frame ", worst_ops, " of ", total_ops);
+	print_line(vformat("HUD: %d ops, worst frame records %d ops in %d items", total_ops, worst_ops, worst_created));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint
