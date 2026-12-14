@@ -360,19 +360,36 @@ struct StyleEngine::Impl {
 	}
 	uint64_t link_colors_signature = 0; // of the body's link and alink colours: -webkit-link reads them
 
-	// Rule index.
+	// Rule index: the rules of one origin group, bucketed by what their subject names. A view has one of its own (the author's rules)
+	// and, when the user-agent sheet is on, reads a second one that every view of the process shares (UaIndex).
+	struct RuleIndex {
+		LocalVector<DeclSet> sets;
+		LocalVector<IndexedSelector> selectors;
+		// The rules with no declaration (an emptied rule, one with every declaration commented out): nothing to cascade, so they are
+		// not in the buckets below, but the styles inspector lists them (get_matched_rules()). Their sets hold no declarations.
+		LocalVector<DeclSet> empty_sets;
+		LocalVector<IndexedSelector> empty_selectors;
+		HashMap<StringName, LocalVector<int>> by_id;
+		HashMap<StringName, LocalVector<int>> by_class;
+		HashMap<StringName, LocalVector<int>> by_tag;
+		LocalVector<int> universal;
+		LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
+		void clear() {
+			sets.clear();
+			selectors.clear();
+			empty_sets.clear();
+			empty_selectors.clear();
+			by_id.clear();
+			by_class.clear();
+			by_tag.clear();
+			universal.clear();
+			for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
+				pseudo_selectors[i].clear();
+			}
+		}
+	};
 	bool index_valid = false;
-	LocalVector<DeclSet> sets;
-	LocalVector<IndexedSelector> selectors;
-	// The rules with no declaration (an emptied rule, one with every declaration commented out): nothing to cascade, so they are
-	// not in the buckets below, but the styles inspector lists them (get_matched_rules()). Their sets hold no declarations.
-	LocalVector<DeclSet> empty_sets;
-	LocalVector<IndexedSelector> empty_selectors;
-	HashMap<StringName, LocalVector<int>> by_id;
-	HashMap<StringName, LocalVector<int>> by_class;
-	HashMap<StringName, LocalVector<int>> by_tag;
-	LocalVector<int> universal;
-	LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
+	RuleIndex rules; // this view's own: the author sheets (and the user-agent sheets when they are not shared)
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
@@ -490,6 +507,7 @@ struct StyleEngine::Impl {
 	void apply_invalidations(Dom &p_dom);
 	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom = nullptr);
 	ComputedStyle probe_a, probe_b;
+	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
@@ -619,6 +637,54 @@ struct StyleEngine::Impl {
 	AncestorFilter filter;
 
 	// ---- index (style_engine.cpp) ----
+	// The user-agent sheet (and in quirks mode the quirks sheet) indexed once for the process, per quirks flag: its rules expanded,
+	// bucketed and fingerprinted, and what registering them leaves in the tables below (flags, invalidation sets, sharing leaves).
+	// Immutable once built, so every view reads it without a lock and none pays for it again (style_engine.cpp, build_ua_index()).
+	// The sheet holds no @layer, @scope, @container, @keyframes, @media, @property or other at-rule that needs the view (only one
+	// @starting-style), so nothing in it depends on the view's environment; build_ua_index() refuses to share a sheet that ever does.
+	struct UaIndex {
+		RuleIndex rules;
+		bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
+		bool has_ancestor_deps = false;
+		bool has_structural_from_end = false;
+		bool has_structural_nonsubject = false;
+		bool has_inherit_keyword = false;
+		bool has_attr_function = false;
+		bool has_starting_rules = false;
+		bool has_cq_units = false;
+		bool custom_cq = false;
+		uint32_t next_seq = 0;
+		// Style sharing leaves and the keys they are looked up by (their numbers stay: the author's leaves are added after them).
+		bool fp_ok = true;
+		HashSet<StringName> fp_classes;
+		HashSet<StringName> fp_ids;
+		uint32_t fp_state_mask = 0;
+		LocalVector<FpLeaf> fp_leaves;
+		HashMap<String, int> fp_leaf_index;
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
+		LocalVector<int> fp_leaves_any;
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute;
+		// Selector invalidation.
+		HashMap<StringName, uint8_t> inv_class;
+		HashMap<StringName, uint8_t> inv_id;
+		HashMap<StringName, uint8_t> inv_attr;
+		uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
+		uint8_t inv_class_union = 0, inv_id_union = 0;
+		uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
+		LocalVector<StateInvalidationSet> state_sets;
+		LocalVector<HasEntry> has_entries;
+		bool has_has_selectors = false;
+	};
+	// The shared index of this view (null: the user-agent sheet is off, or it is registered into `index` like an author sheet).
+	const UaIndex *ua_index = nullptr;
+	// Tests: false registers the user-agent sheet into this view's own index, as every view did before the index was shared.
+	bool share_ua_index = true;
+	// Set while build_ua_index() registers the user-agent sheet: its declarations resolve url() against nothing the view owns.
+	bool building_ua_index = false;
+	static const UaIndex *shared_ua_index(bool p_quirks);
+	static UaIndex *build_ua_index(bool p_quirks);
+	void adopt_ua_index(const UaIndex &p_index);
+
 	void ensure_index();
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
