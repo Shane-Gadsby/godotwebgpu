@@ -4404,6 +4404,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 	// after an op is inserted or removed; and they end at RUN_MAX in any case.
 	static const int RUN_MIN = 8;
 	static const int RUN_MAX = 128;
+	static const uint32_t SPAN_INK_MAX = 512; // where a span's companion ends because the ink after it is long (a hoisted box is tested against all of it)
 	static const uint64_t RUN_MASK = 31;
 	struct Frame {
 		int spec = 0;
@@ -4435,7 +4436,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 	bool run_hoists = false; // the run being built has a hoisted interior
 	uint64_t run_hoist_key = 0; // what the hoisted ops of the run being built draw
 	int span_comp = -1; // the spec of the span's companion, once it has one
-		specs.clear();
+	specs.clear();
 	Spec root_spec;
 	root_spec.kind = Node::ROOT;
 	specs.push_back(root_spec);
@@ -4586,6 +4587,9 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				const bool simple = !fill && _simple_eligible(op);
 				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple)) {
 					flush_run();
+				}
+				if (f.count == 0 && run_ink.size() > SPAN_INK_MAX) {
+					close_span(); // a long span: what a box is checked against stays short, the next companion starts after this
 				}
 				f.nearest = nearest;
 				f.fill = fill;

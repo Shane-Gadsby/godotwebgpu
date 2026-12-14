@@ -516,13 +516,24 @@ TEST_CASE("[HtmlUI][Paint] big plain rectangles are drawn without the painter's 
 	CHECK(fill_runs_of("<div style='height:200px;background:#246;border:1px solid #fff'></div>") == 0); // a border
 	CHECK(fill_runs_of("<div style='height:200px;background:#246;opacity:.5'></div>") == 0); // inside a layer
 	CHECK(fill_runs_of("<div style='height:200px;background:#246;transform:translateX(0.5px)'></div>") == 0);
+	// A scrolled page only moves what it holds by whole pixels: its rows are plain rectangles too (and a fractional scroll position is not).
+	for (const float scroll : { 100.0f, 100.5f }) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->get_painter().set_record_digest(true);
+		view->load_html_string("<div style='height:150px;background:#246'></div><div style='height:150px;background:#642'></div><div style='height:150px;background:#246'></div><div style='height:150px;background:#642'></div>");
+		view->set_scroll_offset(Vector2(0, scroll));
+		view->update_now();
+		CHECK_MESSAGE((view->get_painter().get_stats().fill_runs >= 1) == (scroll == 100.0f), "scroll ", scroll);
+		memdelete(view);
+	}
 }
 
 // The interior of a box that is not a plain rectangle (a corner, a border, a fractional edge) is drawn as a rectangle of the default
 // canvas shader and the painter's shader only draws the ring around it (task 203, synthesis H).
-static int interior_runs_of(const String &p_html, bool p_split = true) {
+static int interior_runs_of(const String &p_html, bool p_split = true, const Size2 &p_size = Size2(400, 300)) {
 	HtmlView *view = memnew(HtmlView);
-	view->set_size(Size2(400, 300));
+	view->set_size(p_size);
 	view->get_painter().set_split_boxes(p_split);
 	view->get_painter().set_record_digest(true);
 	view->load_html_string(p_html);
@@ -549,6 +560,12 @@ TEST_CASE("[HtmlUI][Paint] the interior of a rounded or bordered box is drawn ap
 	// A box drawn after text that reaches its interior cannot move before the text; one that the text does not reach can.
 	CHECK(interior_runs_of("<p style='margin:0'>some text some text</p><div style='position:absolute;left:0;top:0;width:300px;height:100px;background:#468;border-radius:10px'></div>") == 0);
 	CHECK(interior_runs_of("<p style='margin:0'>some text some text</p><div style='position:absolute;left:0;top:100px;width:300px;height:100px;background:#468;border-radius:10px'></div>") == 1);
+	// A long span ends its run of interiors, so that a box is never tested against thousands of earlier rings.
+	String many;
+	for (int i = 0; i < 400; i++) {
+		many += "<div style='height:30px;margin:2px;background:#246;border-radius:6px'></div>";
+	}
+	CHECK(interior_runs_of(many, true, Size2(400, 14000)) > 1);
 	// Boxes inside boxes: each interior is drawn before the rings, in order.
 	CHECK(interior_runs_of("<div style='height:200px;background:#246;border-radius:12px;padding:20px'><div style='height:100px;background:#468;border:2px solid #fff;border-radius:8px'></div></div>") == 1);
 }
