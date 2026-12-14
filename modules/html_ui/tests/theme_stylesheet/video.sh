@@ -8,6 +8,8 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"
 OUT="${VIDEO:?VIDEO=<out.mp4>}"
 WORK="$(mktemp -d)"
+# The add-on changes editor settings (game window placement): keep them out of the user's own ~/.config/godot.
+export XDG_CONFIG_HOME="$WORK/config" XDG_DATA_HOME="$WORK/data" XDG_CACHE_HOME="$WORK/cache"
 trap 'rm -rf "$WORK"' EXIT
 cp -r "$ROOT/modules/html_ui/examples/theme_stylesheet" "$WORK/project"
 mkdir -p "$WORK/project/addons/theme_stylesheet_test"
