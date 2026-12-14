@@ -1026,7 +1026,7 @@ TEST_CASE("[HtmlUI][Paint] a HUD that rewrites its values every frame records on
 	String error;
 	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
 	CHECK_MESSAGE(view->get_painter().get_stats().hot_cuts >= 3, "hot runs ", view->get_painter().get_stats().hot_cuts);
-	CHECK_MESSAGE(worst_ops * 3 <= total_ops, "ops recorded per frame ", worst_ops, " of ", total_ops);
+	CHECK_MESSAGE(worst_ops * 5 <= total_ops * 2, "ops recorded per frame ", worst_ops, " of ", total_ops);
 	print_line(vformat("HUD: %d ops, worst frame records %d ops in %d items", total_ops, worst_ops, worst_created));
 	memdelete(view);
 }

@@ -3241,6 +3241,7 @@ void CanvasPainter::_track_ops() {
 	uint64_t prev_base = 0;
 	int ordinal = 0;
 	int hot_total = 0;
+	uint32_t prev_hot = 0;
 	for (int i = 0; i < n; i++) {
 		const PaintOp &op = list->ops[i];
 		switch (op.type) {
@@ -3285,11 +3286,14 @@ void CanvasPainter::_track_ops() {
 			}
 		}
 		const bool hot = op.paint_hot != 0 && replay_serial - op.paint_hot <= HOT_QUIET;
-		op_hot[i] = hot ? 1 : 0;
-		hot_total += hot ? 1 : 0;
+		// The hot ops of one DOM node that follow each other (the lines of a paragraph) share a run.
+		const uint32_t hot_id = hot ? (uint32_t)((owner * 0x9E3779B97F4A7C15ULL) >> 33) | 1 : 0;
+		op_hot[i] = hot_id;
+		hot_total += (hot_id != 0 && hot_id != prev_hot) ? 1 : 0;
+		prev_hot = hot_id;
 	}
-	// Each hot op gets a run of its own, so the bound is on how many there are: ops that change in too many places (an animation of
-	// everything) gain nothing from cuts, which would only add items. Once off, the cuts come back when under half the bound.
+	// Each group of hot ops gets a run of its own, so the bound is on how many groups there are: ops that change in too many places (an
+	// animation of everything) gain nothing from cuts, which would only add items. Once off, the cuts come back when under half the bound.
 	cuts_off = cuts_off ? hot_total > HOT_OPS_MAX / 2 : hot_total > HOT_OPS_MAX;
 	if (cuts_off) {
 		for (int i = 0; i < n; i++) {
@@ -4678,7 +4682,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		bool nearest = false;
 		bool fill = false; // the run is plain rectangles, drawn without the painter shader (_fill_eligible())
 		bool simple = true; // every op so far is _simple_eligible(): the run takes the simple variant of the shader
-		bool hot = false; // the ops of the run changed lately (_track_ops()): a run of them is cut from the ones around it
+		uint32_t hot = 0; // the ops of the run changed lately (_track_ops()): the group they belong to; a run of them is cut from the ones around it
 		uint64_t rows = 0; // what the op rows of the run hold (Spec::rows)
 		bool is_layer = false; // a PUSH_LAYER frame that can move the pixels of what is below it (_layer_keeps_pixels()): no box below it is drawn as a plain rectangle
 	};
@@ -4742,7 +4746,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		run.fill = f.fill;
 		run.simple = simple;
 		run.rows = f.rows;
-		hot_runs += f.hot ? 1 : 0;
+		hot_runs += f.hot != 0 ? 1 : 0;
 		run.content = hmix(run.key, run.rows);
 		run.op_begin = f.begin;
 		run.op_end = f.end;
@@ -4861,8 +4865,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				const bool nearest = op.type == PAINT_IMAGE && op.nearest;
 				const bool fill = layers_open == 0 && _fill_eligible(op);
 				const bool simple = !fill && _simple_eligible(op);
-				const bool hot_op = op_hot[i] != 0;
-				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple || hot_op)) { // a hot op starts a run, and ends it
+				const uint32_t hot_op = op_hot[i];
+				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple || hot_op != f.hot)) { // a group of hot ops is a run of its own
 					flush_run();
 				}
 				if (f.count == 0 && run_ink.size() > SPAN_INK_MAX) {
@@ -4907,7 +4911,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 					f.rows = hmix(f.rows, h);
 				}
 				f.key = hmix(f.key, cmd_h);
-				if (hot_op || f.count >= RUN_MAX || (f.count >= RUN_MIN && (cmd_h >> 7 & RUN_MASK) == 0)) {
+				if (f.count >= RUN_MAX || (hot_op == 0 && f.count >= RUN_MIN && (cmd_h >> 7 & RUN_MASK) == 0)) {
 					flush_run();
 				}
 			} break;
