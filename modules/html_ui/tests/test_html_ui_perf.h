@@ -826,7 +826,8 @@ TEST_CASE("[HtmlUI][Perf] HtmlView at its minimum width derives its minimum size
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(Size2(640, 480));
 	view->add_stylesheet_string(css);
-	view->load_html_string("<div id='a' class='box'><span id='t'>score 0</span></div><div id='b' class='box'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
+	// (A standard page: in quirks mode the root and the body fill the view, so its own layout is never the content's height.)
+	view->load_html_string("<!DOCTYPE html><div id='a' class='box'><span id='t'>score 0</span></div><div id='b' class='box'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
 	view->update_now();
 	(void)view->get_combined_minimum_size();
 	view->set_size(Size2(view->get_measured_min_size().x, 480));
@@ -1538,6 +1539,28 @@ TEST_CASE("[HtmlUI][Perf] painting skips plain boxes far from the visible part a
 	}
 	CHECK(checked > 100);
 	CHECK(total_culled * 4 < total_full);
+}
+
+// The minimum height is the content's, whatever height the view has: measuring the initial containing block (always the view's own
+// height) let a view grow in the editor and never shrink back, since Reset Size and undo asked for the larger height again.
+TEST_CASE("[SceneTree][HtmlUI][Perf] HtmlView's minimum height follows its content, not its own height") {
+	HtmlView *view = memnew(HtmlView);
+	SceneTree::get_singleton()->get_root()->add_child(view); // in a tree, as in the editor: the minimum size is measured with each layout
+	view->add_stylesheet_string("body{margin:8px;font:14px sans-serif} button{height:30px}");
+	// A page with no doctype (quirks mode: the root and the body fill the view) and a standard one.
+	for (const String &page : { String("<button>Play</button>"), String("<!DOCTYPE html><button>Play</button>") }) {
+		view->load_html_string(page);
+		for (float h : { 200.0f, 1000.0f, 3644.0f, 120.0f }) {
+			view->set_size(Size2(400, h));
+			view->update_now();
+			view->update_minimum_size();
+			const Size2 m = view->get_combined_minimum_size();
+			CHECK_MESSAGE(m.y >= 46.0f, vformat("%s at height %f: min %s", page, h, m));
+			CHECK_MESSAGE(m.y <= 60.0f, vformat("%s at height %f: min %s", page, h, m));
+		}
+	}
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIPerf
