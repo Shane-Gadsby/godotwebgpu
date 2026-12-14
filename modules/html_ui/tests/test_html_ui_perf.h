@@ -46,7 +46,7 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <signal.h>
@@ -213,7 +213,7 @@ struct Page {
 	double anim_time = 0.0;
 	bool paint_enabled = false; // the timed rows below turn it on
 	static uint64_t cpu_usec() {
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 		struct timespec ts;
 		clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
 		return uint64_t(ts.tv_sec) * 1000000 + uint64_t(ts.tv_nsec) / 1000;
@@ -438,7 +438,7 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 
 // ---- A sampling profiler for the dev loop: HTML_UI_PERF_PROFILE=<op key> writes raw stack samples (offsets into the
 // executable) to the file named by HTML_UI_PERF_PROFILE_OUT; modules/html_ui/tests/perf_profile.py turns them into a table.
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 static const int PROF_MAX_SAMPLES = 400000;
 static const int PROF_DEPTH = 24;
 static void *prof_frames[PROF_MAX_SAMPLES][PROF_DEPTH];
@@ -817,7 +817,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; }
 	drop(tall);
 	check("the tall child removed");
 	CHECK(page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_size.y < 160.0f);
-	const NodeId far = add("b1", "far");
+	const NodeId far_child = add("b1", "far");
 	check("a child far to the right");
 	CHECK(page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_size.x > 400.0f);
 	const NodeId xf = add("a2", "xf");
@@ -872,7 +872,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; }
 	check("the remembering box removed");
 	drop(xf);
 	check("the transformed child removed");
-	drop(far);
+	drop(far_child);
 	check("the far child removed");
 	CHECK_MESSAGE(page.tree.region_layouts - regions >= 10, "too few updates were laid out as regions");
 	print_line(vformat("region overflow checked: %d region layouts, %d full layouts", (int)(page.tree.region_layouts - regions), (int)page.tree.full_layouts));
@@ -1313,7 +1313,7 @@ TEST_CASE("[HtmlUI][Perf] game UI of about 1,100 elements") {
 		elements += page.dom.is_alive(i) && page.dom.get(i).type == NODE_ELEMENT ? 1 : 0;
 	}
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 	const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
 	if (!prof.is_empty()) {
 		for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
@@ -1463,7 +1463,7 @@ TEST_CASE("[HtmlUI][Perf] list edits timing") {
 	Page page(build_list_html(2000), build_list_css());
 	page.update(true);
 	page.update(true);
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 	{
 		const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
 		if (prof == "v1") {

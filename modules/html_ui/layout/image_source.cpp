@@ -166,10 +166,8 @@ void parse_srcset(const String &p_srcset, Vector<SrcsetCandidate> &r_out) {
 					have_x = true;
 					cand.density = (float)v;
 				}
-			} else if (unit == 'h' || unit == 'H') {
-				bad = true; // the height descriptor is not supported
 			} else {
-				bad = true;
+				bad = true; // (includes the height descriptor, which is not supported)
 			}
 		}
 		if (bad) {

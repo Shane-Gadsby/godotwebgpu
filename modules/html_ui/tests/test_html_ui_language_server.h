@@ -438,7 +438,7 @@ TEST_CASE("[HtmlUI][LanguageServer] completion, formatting, code actions and wor
 	CHECK(Dictionary(talk.result(talk.request("godotHtml/status", "")))["documents"] == Variant(3));
 
 	// Completion: a property being typed, by the editor's own completion, replacing the typed part.
-	open_text(talk, css_uri, ".card { disp }\n", 2);
+	(void)open_text(talk, css_uri, ".card { disp }\n", 2);
 	Dictionary r = talk.request("textDocument/completion", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":0,\"character\":12},\"context\":{\"triggerKind\":1}}", css_uri));
 	REQUIRE(talk.error_code(r) == 0);
 	const Array items = Dictionary(talk.result(r))["items"];
@@ -453,7 +453,7 @@ TEST_CASE("[HtmlUI][LanguageServer] completion, formatting, code actions and wor
 		}
 	}
 	// A class in a page names the classes the project's sheets declare.
-	open_text(talk, html_uri, "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"ca\">x</div>\n", 2);
+	(void)open_text(talk, html_uri, "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"ca\">x</div>\n", 2);
 	r = talk.request("textDocument/completion", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":1,\"character\":14},\"context\":{\"triggerKind\":1}}", html_uri));
 	CHECK(has_label(Dictionary(talk.result(r))["items"], "card"));
 
@@ -464,10 +464,10 @@ TEST_CASE("[HtmlUI][LanguageServer] completion, formatting, code actions and wor
 	REQUIRE(formatting.size() == 1);
 	CHECK_MESSAGE(String(Dictionary(formatting[0])["newText"]).contains("color: red"), String(Dictionary(formatting[0])["newText"]));
 	CHECK(String(Dictionary(formatting[0])["newText"]).contains("\n"));
-	open_text(talk, messy_uri, String(Dictionary(formatting[0])["newText"]), 2);
+	(void)open_text(talk, messy_uri, String(Dictionary(formatting[0])["newText"]), 2);
 	CHECK(Array(talk.result(talk.request("textDocument/formatting", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"options\":{}}", messy_uri)))).is_empty());
 	// Only the lines asked for.
-	open_text(talk, messy_uri, "a{color:red}\nb{color:blue}\n", 3);
+	(void)open_text(talk, messy_uri, "a{color:red}\nb{color:blue}\n", 3);
 	r = talk.request("textDocument/rangeFormatting", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":12}},\"options\":{}}", messy_uri));
 	REQUIRE(talk.error_code(r) == 0);
 	const Array ranged = talk.result(r);
@@ -478,7 +478,7 @@ TEST_CASE("[HtmlUI][LanguageServer] completion, formatting, code actions and wor
 	CHECK_FALSE(String(Dictionary(ranged[0])["newText"]).contains("red"));
 
 	// Code actions: the quick fixes of the editor, including the one that writes a rule into the linked sheet.
-	open_text(talk, html_uri, "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"card nothing-styles-this\">x</div>\n", 3);
+	(void)open_text(talk, html_uri, "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"card nothing-styles-this\">x</div>\n", 3);
 	r = talk.request("textDocument/codeAction", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":1,\"character\":20},\"end\":{\"line\":1,\"character\":24}},\"context\":{\"diagnostics\":[]}}", html_uri));
 	REQUIRE(talk.error_code(r) == 0);
 	const Array actions = talk.result(r);
@@ -494,7 +494,7 @@ TEST_CASE("[HtmlUI][LanguageServer] completion, formatting, code actions and wor
 	CHECK(in_sheet);
 
 	// Workspace symbols: the names of the project, fuzzy matched.
-	open_text(talk, css_uri, ".card { color: red; }\n.card-title { color: blue; }\n", 3);
+	(void)open_text(talk, css_uri, ".card { color: red; }\n.card-title { color: blue; }\n", 3);
 	r = talk.request("workspace/symbol", "{\"query\":\"cardt\"}");
 	REQUIRE(talk.error_code(r) == 0);
 	const Array symbols = talk.result(r);

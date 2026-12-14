@@ -1,6 +1,6 @@
 /**************************************************************************/
-/*  html_binding.h                                                        */
-/*  test_html_ui_scripts.h                                                 */
+/*  test_html_ui_scripts.h                                                */
+/**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
 /*                        https://godotengine.org                         */
@@ -113,6 +113,8 @@ TEST_CASE("[HtmlUI][Scripts] every script falls back to a face that has its lett
 	CHECK(seen.size() >= 7);
 }
 
+// The built-in Japanese and CJK faces are the editor's fonts (font_resolver.cpp, make_builtin_fallbacks()): not in an export template.
+#ifdef TOOLS_ENABLED
 TEST_CASE("[HtmlUI][Scripts] lang picks the face for a Han character: Japanese and Chinese forms differ") {
 	const String han = chr(0x76F4);
 	Page p("<p id='ja' lang='ja'>" + han + "</p><p id='hans' lang='zh-Hans'>" + han + "</p><p id='hant' lang='zh_TW'>" + han + "</p><div lang='ja-JP'><p><span id='inh'>" + han + "</span></p></div><p id='none'>" + han + "</p>");
@@ -125,6 +127,7 @@ TEST_CASE("[HtmlUI][Scripts] lang picks the face for a Han character: Japanese a
 	CHECK(p.font_of("hant") == hans); // no Traditional face of its own: the general CJK one
 	CHECK(p.font_of("none") == hans);
 }
+#endif // TOOLS_ENABLED
 
 TEST_CASE("[HtmlUI][Scripts] a project fallback list for a language comes before the built-in faces") {
 	const String han = chr(0x76F4);

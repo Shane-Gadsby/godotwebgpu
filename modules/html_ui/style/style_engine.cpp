@@ -2256,11 +2256,15 @@ template <typename T>
 struct ViewportReadWatch {
 	T &impl;
 	const uint32_t before = css_viewport_read_count();
+	const uint32_t height_before = css_viewport_height_read_count();
 	explicit ViewportReadWatch(T &p_impl) :
 			impl(p_impl) {}
 	~ViewportReadWatch() {
 		if (css_viewport_read_count() != before) {
 			impl.viewport_dependent = true;
+		}
+		if (css_viewport_height_read_count() != height_before) {
+			impl.viewport_height_dependent = true;
 		}
 	}
 };
@@ -3158,6 +3162,10 @@ void StyleEngine::set_style_sharing_enabled(bool p_enabled) {
 		impl->sharing_enabled = p_enabled;
 		impl->force_full = true;
 	}
+}
+
+bool StyleEngine::is_viewport_height_dependent() const {
+	return impl->viewport_height_dependent;
 }
 
 bool StyleEngine::is_style_sharing_enabled() const {

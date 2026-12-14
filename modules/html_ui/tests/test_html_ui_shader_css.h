@@ -200,7 +200,7 @@ TEST_CASE("[HtmlUI][ShaderCss] --shader-* custom properties become the uniforms,
 	REQUIRE(find_param(m, "axis"));
 	CHECK(find_param(m, "axis")->value == Variant(Vector3(1, 0, 0)));
 	REQUIRE(find_param(m, "weights"));
-	CHECK(find_param(m, "weights")->value == Variant(Vector4(0.1f, 0.2f, 0.3f, 0.4f)));
+	CHECK(find_param(m, "weights")->value == Variant(Vector4(0.1, 0.2, 0.3, 0.4)));
 	REQUIRE(find_param(m, "tint"));
 	CHECK(find_param(m, "tint")->value.get_type() == Variant::COLOR);
 	CHECK(((Color)find_param(m, "tint")->value).is_equal_approx(Color(0, 1, 0)));

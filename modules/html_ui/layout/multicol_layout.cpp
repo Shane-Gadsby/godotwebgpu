@@ -1272,8 +1272,8 @@ struct MulticolState {
 						changed = true;
 						// The cell, its row, the table and what holds it up to the run were laid out with the old alignment: their caches
 						// do not know the mark, so they must not answer the next layout.
-						const BoxId top = ctx.b(p_last).parent;
-						for (BoxId u = c; u != INVALID_BOX && u != top; u = ctx.b(u).parent) {
+						const BoxId run_parent = ctx.b(p_last).parent;
+						for (BoxId u = c; u != INVALID_BOX && u != run_parent; u = ctx.b(u).parent) {
 							ctx.cache_invalidate(u);
 						}
 					}
@@ -2462,11 +2462,11 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	// an earlier layout stopped, and an incremental layout must give what a layout from scratch does): the plans made before are
 	// dropped and what they shaped is laid out again.
 	bool restart = false;
-	for (BoxId n : old_planned) {
-		const McPlan *pl = tree.mc_plan.getptr(n);
+	for (BoxId plan_box : old_planned) {
+		const McPlan *pl = tree.mc_plan.getptr(plan_box);
 		if (pl && pl->owner == p_box) {
-			restart = restart || mc_plan_key(n) != 0;
-			tree.mc_plan.erase(n);
+			restart = restart || mc_plan_key(plan_box) != 0;
+			tree.mc_plan.erase(plan_box);
 		}
 	}
 	float first_min = 0.0f;
@@ -2551,8 +2551,8 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		};
 		LocalVector<BoxId> seen;
 		seen = p_mc.nested_seen;
-		for (BoxId n : seen) {
-			const Box &nb = b(n);
+		for (BoxId plan_box : seen) {
+			const Box &nb = b(plan_box);
 			const float top = nb.border_rect.position.y + nb.border.top + nb.padding.top;
 			const float bottom = nb.border_rect.position.y + nb.border_rect.size.y - nb.border.bottom - nb.padding.bottom;
 			LocalVector<float> want;
@@ -2567,34 +2567,34 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				}
 			}
 			LocalVector<float> have;
-			if (mc_plan_key(n) != 0) {
-				have = tree.mc_plan.getptr(n)->rows;
+			if (mc_plan_key(plan_box) != 0) {
+				have = tree.mc_plan.getptr(plan_box)->rows;
 			}
 			if (!mc_rows_equal(want, have)) {
 				changed = true;
 				if (want.is_empty()) {
-					tree.mc_plan.erase(n);
+					tree.mc_plan.erase(plan_box);
 				} else {
 					McPlan pl;
 					pl.owner = p_box;
 					pl.rows = want;
 					pl.key = mc_plan_hash(want);
-					tree.mc_plan.insert(n, pl);
+					tree.mc_plan.insert(plan_box, pl);
 				}
 			}
 			if (!want.is_empty()) {
-				r_now.push_back(n);
+				r_now.push_back(plan_box);
 			}
 		}
 		// Plans this container made for containers that are no longer in the flow it cuts.
-		for (BoxId n : p_old) {
-			if (!in_run(n) || seen.has(n)) {
+		for (BoxId plan_box : p_old) {
+			if (!in_run(plan_box) || seen.has(plan_box)) {
 				continue;
 			}
-			const McPlan *pl = tree.mc_plan.getptr(n);
+			const McPlan *pl = tree.mc_plan.getptr(plan_box);
 			if (pl && pl->owner == p_box) {
-				changed = changed || mc_plan_key(n) != 0;
-				tree.mc_plan.erase(n);
+				changed = changed || mc_plan_key(plan_box) != 0;
+				tree.mc_plan.erase(plan_box);
 			}
 		}
 		return changed;

@@ -811,7 +811,6 @@ String format_currency(double p_value, const String &p_currency, const String &p
 		}
 	}
 	String number = format_number(Math::abs(p_value), digits, p_locale);
-	String shown_code = code;
 	String label;
 	const String style = p_style.to_lower();
 	if (style == "code") {

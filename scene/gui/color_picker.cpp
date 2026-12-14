@@ -2134,17 +2134,17 @@ void ColorPicker::_build_named_color_section(const Ref<NamedColorSource> &p_sour
 			const Dictionary entry = colors[i];
 			const String name = entry.get("name", String());
 			const String label = entry.get("label", name);
-			const Color color = entry.get("color", Color());
+			const Color preset_color = entry.get("color", Color());
 			String tooltip = entry.get("tooltip", String());
 			if (tooltip.is_empty()) {
-				tooltip = vformat("%s\n%s", name, color_to_string(color, color.a < 1));
+				tooltip = vformat("%s\n%s", name, color_to_string(preset_color, preset_color.a < 1));
 			}
 
 			HBoxContainer *row = memnew(HBoxContainer);
 			row->set_meta(SNAME("filter_text"), (name + " " + label + " " + String(group.get("title", String()))).to_lower());
 			list->add_child(row);
 
-			ColorPresetButton *swatch = memnew(ColorPresetButton(color, swatch_size, true));
+			ColorPresetButton *swatch = memnew(ColorPresetButton(preset_color, swatch_size, true));
 			swatch->set_toggle_mode(false);
 			swatch->set_tooltip_override(tooltip);
 			swatch->set_accessibility_name(vformat(atr(ETR("Color: %s")), name));

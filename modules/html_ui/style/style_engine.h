@@ -328,6 +328,8 @@ public:
 	};
 	void set_style_sharing_enabled(bool p_enabled);
 	bool is_style_sharing_enabled() const;
+	// Whether anything styled so far was computed from the viewport's height (a vh unit, a media query on the height); once true it stays true.
+	bool is_viewport_height_dependent() const;
 	SharingStats get_sharing_stats() const;
 	void reset_sharing_stats();
 

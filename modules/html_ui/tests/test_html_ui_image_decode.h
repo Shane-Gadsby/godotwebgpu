@@ -389,17 +389,17 @@ TEST_CASE("[HtmlUI][ImageDecode][Atlas] a picture has its edge pixels repeated a
 TEST_CASE("[HtmlUI][ImageDecode][Atlas] only a caller that draws a region gets one: the others get a texture of the picture alone") {
 	Fixture fixture;
 	AtlasOn atlas;
-	const String small = png_url(10, 10, Color(0, 1, 0));
+	const String small_png = png_url(10, 10, Color(0, 1, 0));
 	const String big = png_url(100, 100, Color(0, 0, 1));
 	{
 		ImageDecodeScope scope(true);
-		html_ui_load_image(small, String(), nullptr, nullptr, true);
+		html_ui_load_image(small_png, String(), nullptr, nullptr, true);
 		html_ui_load_image(big, String(), nullptr, nullptr, true);
 	}
 	ImageDecode::wait_all();
-	CHECK(Object::cast_to<AtlasTexture>(html_ui_load_image(small, String(), nullptr, nullptr, true).ptr()));
+	CHECK(Object::cast_to<AtlasTexture>(html_ui_load_image(small_png, String(), nullptr, nullptr, true).ptr()));
 	CHECK_FALSE(Object::cast_to<AtlasTexture>(html_ui_load_image(big, String(), nullptr, nullptr, true).ptr())); // too big: a texture of its own
-	Ref<Texture2D> whole = html_ui_load_image(small, String(), nullptr, nullptr, false); // a shader sampler, a mask, a border image
+	Ref<Texture2D> whole = html_ui_load_image(small_png, String(), nullptr, nullptr, false); // a shader sampler, a mask, a border image
 	REQUIRE(whole.is_valid());
 	CHECK_FALSE(Object::cast_to<AtlasTexture>(whole.ptr()));
 	CHECK(whole->get_width() == 10);

@@ -440,7 +440,7 @@ public:
 				if (i < n && compound[i] == ':') {
 					return false;
 				}
-				ident();
+				(void)ident(); // Only to advance past the name.
 				if (i < n && compound[i] == '(') {
 					int d = 0;
 					while (i < n) {
@@ -876,11 +876,11 @@ private:
 								}
 								j++;
 							}
-							CItem w;
-							w.kind = CItem::WORD;
-							w.begin = word_begin;
-							w.end = j;
-							r_items.push_back(w);
+							CItem word;
+							word.kind = CItem::WORD;
+							word.begin = word_begin;
+							word.end = j;
+							r_items.push_back(word);
 						}
 						i = braces_end;
 						piece = i;

@@ -87,7 +87,7 @@ void css_apply_forced_colors(ComputedStyle &s, const ComputedStyle *p_parent, co
 		return;
 	}
 	const Palette pal = make_palette(p_dark);
-	static const StringName tag_a("a"), tag_button("button"), tag_input("input"), tag_select("select"), tag_textarea("textarea"), tag_mark("mark"), tag_option("option"), tag_progress("progress"), tag_meter("meter");
+	static const StringName tag_a("a"), tag_button("button"), tag_input("input"), tag_select("select"), tag_textarea("textarea"), tag_mark("mark");
 	static const StringName href("href"), type("type");
 
 	bool is_link = false, is_button = false, is_field = false, is_mark = false, disabled = false;

@@ -60,8 +60,6 @@ bool is_list_box_select(const Dom &p_dom, NodeId p_select) {
 	return s && s->strip_edges().is_valid_int() && s->strip_edges().to_int() > 1;
 }
 
-const Color ACCENT = Color(0.0f, 0.4588f, 1.0f, 1.0f); // Chrome's default accent colour, #0075ff
-const Color CONTROL_BORDER = Color(0.4627f, 0.4627f, 0.4627f, 1.0f); // #767676
 const Color PLACEHOLDER_DEFAULT = Color(0.4588f, 0.4588f, 0.4588f, 1.0f); // #757575
 // Chrome 159's selection in the focused field (Linux): a dark blue with white text, a deeper blue in the dark scheme.
 const Color SELECTION_DEFAULT = Color(51.0f / 255.0f, 103.0f / 255.0f, 209.0f / 255.0f, 1.0f);
@@ -181,22 +179,6 @@ void pop_clip_op(Vector<PaintOp> &r_ops) {
 	PaintOp op;
 	op.type = PAINT_POP_CLIP;
 	r_ops.push_back(op);
-}
-
-// A line segment with round caps, drawn as a rotated capsule in its own layer (strokes of check marks and chevrons).
-void add_segment(Vector<PaintOp> &r_ops, BoxId p_box, const Vector2 &p_from, const Vector2 &p_to, float p_width, const Color &p_color) {
-	const Vector2 d = p_to - p_from;
-	const float len = d.length();
-	PaintOp layer;
-	layer.type = PAINT_PUSH_LAYER;
-	layer.box = p_box;
-	layer.opacity = 1.0f;
-	layer.transform = Transform2D(d.angle(), (p_from + p_to) * 0.5f);
-	r_ops.push_back(layer);
-	r_ops.push_back(make_box(p_box, Rect2(-len * 0.5f - p_width * 0.5f, -p_width * 0.5f, len + p_width, p_width), p_width * 0.5f, p_color));
-	PaintOp pop;
-	pop.type = PAINT_POP_LAYER;
-	r_ops.push_back(pop);
 }
 
 // The OS clipboard through the DisplayServer; where the platform has none (headless), a process-wide stand-in so copy and
@@ -505,7 +487,6 @@ String FormControls::get_value(HtmlView &p_view, NodeId p_node) {
 			return files.is_empty() ? String() : "C:\\fakepath\\" + files[0].get_file();
 		}
 		case KIND_COLOR: {
-			Color c;
 			const String v = attr_of(dom, p_node, names().value).strip_edges().to_lower();
 			if (v.length() == 7 && v[0] == '#' && v.substr(1).is_valid_hex_number(false)) {
 				return v;

@@ -1003,7 +1003,9 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip shown inside a fixed-size grid 
 	for (int i = 0; i < 7; i++) {
 		const String tip = vformat("tip%d", shown_cells[i]);
 		const String cls = i % 2 == 0 ? "tip shown" : "tip";
-		const Fixture::Edit e = { tip.utf8().get_data(), "c", cls.utf8().get_data() };
+		const CharString tip_utf8 = tip.utf8();
+		const CharString cls_utf8 = cls.utf8();
+		const Fixture::Edit e = { tip_utf8.get_data(), "c", cls_utf8.get_data() };
 		apply_edit(page, e);
 		const String diff = page.diff_from_scratch();
 		CHECK_MESSAGE(diff.is_empty(), vformat("after showing or hiding tip %d: %s", shown_cells[i], diff));
@@ -1175,7 +1177,7 @@ static void bench_hud_frame(IncPage &p_page, int p_frame) {
 }
 
 TEST_CASE("[HtmlUI][Perf][Bench] per-frame style and layout of the benchmark's inventory and HUD screens") {
-	const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
+	[[maybe_unused]] const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
 	for (int which = 0; which < 2; which++) {
 		const char *key = which == 0 ? "bench_inventory" : "bench_hud";
 		IncPage page(which == 0 ? bench_inventory_html() : bench_hud_html(), which == 0 ? BENCH_INVENTORY_CSS : BENCH_HUD_CSS, Vector2(1920, 1080));
@@ -1190,7 +1192,7 @@ TEST_CASE("[HtmlUI][Perf][Bench] per-frame style and layout of the benchmark's i
 		for (int i = 0; i < 20; i++) {
 			frame(i);
 		}
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 		if (prof == key) {
 			TestHtmlUIPerf::profile_fn([&](int p_iter) { frame(100 + p_iter); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
 			continue;
@@ -1247,7 +1249,7 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] a new view's first update, HUD page") {
 	for (int i = 0; i < 3; i++) {
 		one(nullptr); // the first view of the process warms fonts and tables
 	}
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 	if (OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE") == "first_frame") {
 		TestHtmlUIPerf::profile_fn([&](int) { one(nullptr); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
 		return;
@@ -1267,6 +1269,8 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] a new view's first update, HUD page") {
 // A new view's first update clears the registered faces; with none registered that must not start over the fonts, the metrics and the
 // system font lookups of the last view (task 203: it was most of the first layout), and what a face being added does clear must not
 // make the engine's emoji copy again.
+// The chains this compares end in the editor's built-in fallback faces (make_builtin_fallbacks()), which an export template has none of.
+#ifdef TOOLS_ENABLED
 TEST_CASE("[HtmlUI][Perf][FirstFrame] clearing no faces keeps the resolved fonts, adding one keeps the emoji copy") {
 	FontResolver::clear_font_faces(true);
 	ComputedStyle style;
@@ -1301,5 +1305,6 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] clearing no faces keeps the resolved fonts
 	CHECK(shared);
 	FontResolver::clear_font_faces(true);
 }
+#endif // TOOLS_ENABLED
 
 } // namespace TestHtmlUIIncremental

@@ -242,7 +242,7 @@ TEST_CASE("[HtmlUI][StyleVariables][SceneTree] linking from script: nodes, resou
 	CHECK(near_color(sprite->get_modulate(), Color::html("#3366ff")));
 	CHECK(Math::is_equal_approx(sprite->get_self_modulate().a, 0.25f));
 	CHECK(near_color(light->get_color(), Color::html("#3366ff")));
-	CHECK(Math::is_equal_approx(light->get_param(Light3D::PARAM_ENERGY), 3.0f));
+	CHECK(Math::is_equal_approx(light->get_param(Light3D::PARAM_ENERGY), (real_t)3.0));
 	CHECK(near_color(material->get_albedo(), Color::html("#3366ff")));
 
 	// ... and following the variable, in the call that sets it.
@@ -251,7 +251,7 @@ TEST_CASE("[HtmlUI][StyleVariables][SceneTree] linking from script: nodes, resou
 	CHECK(near_color(sprite->get_modulate(), Color(1, 0, 0)));
 	CHECK(near_color(light->get_color(), Color(1, 0, 0)));
 	CHECK(near_color(material->get_albedo(), Color(1, 0, 0)));
-	CHECK(Math::is_equal_approx(light->get_param(Light3D::PARAM_ENERGY), 8.0f));
+	CHECK(Math::is_equal_approx(light->get_param(Light3D::PARAM_ENERGY), (real_t)8.0));
 	CHECK(Math::is_equal_approx(material->get_emission_energy_multiplier(), 8.0f));
 	// A text value does the same.
 	db->set_style_variable("--accent", "#00ff00");

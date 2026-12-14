@@ -513,7 +513,7 @@ TEST_CASE("[HtmlUI][EditorTools][Designer] snapping a move lands on edges and ce
 	DesignerSnapResult s = DesignerGeometry::snap_move(Rect2(10, 100, 40, 40), Vector2(48.4f, 0), &snap, 4);
 	REQUIRE(s.hit_x.size() == 1);
 	CHECK(s.hit_x[0] == 100);
-	CHECK(Math::is_equal_approx(s.delta.x, 50.0f)); // The right edge, 98.4 now, lands on the line at 100.
+	CHECK(Math::is_equal_approx(s.delta.x, (real_t)50.0)); // The right edge, 98.4 now, lands on the line at 100.
 	CHECK(s.delta.y == 0);
 	// Not snapped: a whole pixel.
 	s = DesignerGeometry::snap_move(Rect2(10, 100, 40, 40), Vector2(7.4f, 0.6f), &snap, 0);

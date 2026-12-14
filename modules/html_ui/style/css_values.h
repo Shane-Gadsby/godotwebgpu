@@ -45,6 +45,11 @@ namespace HtmlUI {
 // styles depend on the viewport's size; one that never does can take a resize without restyling anything.
 uint32_t css_viewport_read_count();
 void css_note_viewport_read();
+// The same for the viewport's height alone (a vh, vb, vmin or vmax unit, cqh with no container, a media feature on the height, the aspect
+// ratio or the orientation): an HtmlView whose styles read it has no content height of its own to give as a minimum, or its minimum would
+// follow its height and the view would grow every frame (a 100vh div with a margin around it).
+uint32_t css_viewport_height_read_count();
+void css_note_viewport_height_read();
 
 // ASCII case-insensitive comparison of a token's text with a lower-case C string.
 bool css_ascii_eq(const String &p_text, const char *p_lower);

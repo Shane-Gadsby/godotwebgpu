@@ -750,7 +750,6 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 	layout_of(type, seconds, fields, seps);
 	// datetime-edit [text, field, text, field, ... text], the indicator, the picker.
 	Vector<PartSpec> specs;
-	Vector<String> keep_names;
 	PartSpec edit = { "datetime-edit", -1 };
 	specs.push_back(edit);
 	for (int i = 0; i < fields.size(); i++) {
@@ -1059,10 +1058,10 @@ bool FormControls::_datetime_key(HtmlView &p_view, NodeId p_node, const Ref<Inpu
 		}
 		if (kind != F_YEAR && v > mx) {
 			st.dt_typed = String::chr(u); // Start again with this digit.
-			if (u - '0' > mx) {
+			if ((int)(u - '0') > mx) {
 				return true;
 			}
-			done = (u - '0') * 10 > mx;
+			done = (int)(u - '0') * 10 > mx;
 		}
 		const int value = st.dt_typed.to_int();
 		if (value < field_min(kind) && kind != F_YEAR) {

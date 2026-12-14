@@ -858,14 +858,14 @@ TEST_CASE("[HtmlUI][Flow] replaced elements") {
 		ComputedStyle maxed = img;
 		maxed.width = Length::make_px(120);
 		maxed.max_width = Length::make_px(30);
-		NodeId small = d.add(p, "img", maxed);
+		NodeId small_img = d.add(p, "img", maxed);
 		d.layout();
 		CHECK_NEAR(d.rect(plain).size.x, 120);
 		CHECK_NEAR(d.rect(plain).size.y, 60);
 		CHECK_NEAR(d.rect(half).size.x, 60);
 		CHECK_NEAR(d.rect(half).size.y, 30); // the ratio is kept
-		CHECK_NEAR(d.rect(small).size.x, 30);
-		CHECK_NEAR(d.rect(small).size.y, 15);
+		CHECK_NEAR(d.rect(small_img).size.x, 30);
+		CHECK_NEAR(d.rect(small_img).size.y, 15);
 		// Images sit on the baseline: the bottom edge of the tallest rests on it.
 		CHECK_NEAR(d.rect(plain).position.y + 60, d.box(p).lines[0].baseline);
 	}

@@ -156,8 +156,10 @@ bool numeric_feature(const String &p_name, MediaEval &me, double &r_value, Featu
 		}
 		return true;
 	}
-	if (p_name == "width" || p_name == "device-width" || p_name == "height" || p_name == "device-height" || p_name == "aspect-ratio" || p_name == "device-aspect-ratio") {
+	if (p_name == "width" || p_name == "device-width") {
 		css_note_viewport_read();
+	} else if (p_name == "height" || p_name == "device-height" || p_name == "aspect-ratio" || p_name == "device-aspect-ratio") {
+		css_note_viewport_height_read();
 	}
 	if (p_name == "width" || p_name == "device-width") {
 		r_value = env.viewport_size.x;
@@ -223,7 +225,7 @@ String discrete_feature(const String &n, const MediaEval &me, bool &r_known) {
 		return String();
 	}
 	if (n == "orientation") {
-		css_note_viewport_read();
+		css_note_viewport_height_read();
 		return env.viewport_size.y >= env.viewport_size.x ? "portrait" : "landscape";
 	}
 	if (n == "prefers-color-scheme") {
@@ -556,7 +558,7 @@ void note_problem(MediaEval &me, TokenReader p_inner, bool p_function, const Css
 	const bool numeric = known;
 	if (!known) {
 		bool discrete_known = false;
-		discrete_feature(bare, me, discrete_known);
+		(void)discrete_feature(bare, me, discrete_known);
 		known = discrete_known || bare == "-godot-input" || bare == "input";
 	}
 	pr.name = name;

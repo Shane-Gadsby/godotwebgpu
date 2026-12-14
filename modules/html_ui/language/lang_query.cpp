@@ -261,7 +261,7 @@ void LangDocument::_query_html(int p_offset, LangPositionInfo &r_info) const {
 		r_info.context = CONTEXT_HTML_TAG_SPACE;
 		for (int i = 0; i < e.attributes.size(); i++) {
 			const HtmlSourceNode::Attr &a = e.attributes[i];
-			if (!a.span.is_valid() || !(a.span.begin <= p_offset && p_offset <= a.span.end + (a.quote && !a.unterminated ? 0 : 0))) {
+			if (!a.span.is_valid() || !(a.span.begin <= p_offset && p_offset <= a.span.end)) {
 				continue;
 			}
 			r_info.attribute = a.name;

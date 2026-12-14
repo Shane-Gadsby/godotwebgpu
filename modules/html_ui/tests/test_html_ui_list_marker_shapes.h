@@ -102,11 +102,11 @@ TEST_CASE("[HtmlUI][ListMarker] disc, circle and square are drawn as shapes of B
 		CHECK(ops[0].type == PAINT_BOX); // (no PAINT_TEXT: the glyph is not drawn)
 		const Rect2 r = ops[0].shape.rect;
 		if (m.box->marker_shape == 2) {
-			CHECK(Math::is_equal_approx(r.size.x, (float)side + 2.0f)); // stroked 1 px on the square's edge: the border box is a pixel past it each side
+			CHECK(Math::is_equal_approx(r.size.x, (real_t)side + 2)); // stroked 1 px on the square's edge: the border box is a pixel past it each side
 			CHECK(ops[0].border_widths[0] == 1.0f);
 			CHECK(ops[0].color.a == 0.0f); // not filled
 		} else {
-			CHECK(Math::is_equal_approx(r.size.x, (float)side));
+			CHECK(Math::is_equal_approx(r.size.x, (real_t)side));
 			CHECK(ops[0].color.a == 1.0f);
 		}
 		CHECK(Math::is_equal_approx(r.size.x, r.size.y));
@@ -190,7 +190,7 @@ TEST_CASE("[HtmlUI][ListMarker] in vertical writing the shape is turned a quarte
 	CHECK(Math::abs(ops[0].shape.rect.position.x - (f.rect.get_end().x - 3 * (asc - asc * 2 / 3) / 2 - side)) < 0.51f);
 	CHECK(Math::abs(ops[0].shape.rect.position.y - (f.rect.position.y + 1)) < 0.51f);
 	CHECK(ops[0].shape.rect.position.y < 60.0f); // in the padding before the item's first line
-	CHECK(Math::is_equal_approx(ops[0].shape.rect.size.x, (float)side));
+	CHECK(Math::is_equal_approx(ops[0].shape.rect.size.x, (real_t)side));
 	memdelete(view);
 }
 

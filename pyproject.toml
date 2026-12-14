@@ -84,6 +84,7 @@ skip = [
 	"modules/html_ui/kits/game_ui/ui_kit/strings.gd", # the kit's French, German and Spanish strings
 	"modules/html_ui/tests/test_html_ui_completion.h", # half-typed words are the completion tests' input
 	"modules/html_ui/tests/test_html_ui_problems.h", # misspelt names are what the problems tests flag
+	"modules/html_ui/tools/gen_currency_data.mjs", # quotes Chrome's currency names in other languages
 	"platform/android/java/lib/src/main/java/com/*",
 	"platform/web/package-lock.json",
 ]
@@ -98,6 +99,7 @@ ignore-words-list = [
 	"findn",
 	"gird",
 	"hel",
+	"inh", # an element id in the HTML UI script tests
 	"inout",
 	"labelin",
 	"lod",
@@ -108,6 +110,7 @@ ignore-words-list = [
 	"optin",
 	"ot",
 	"outin",
+	"pres", # element ids (preserve-3d) in an HTML UI parity fixture
 	"paeth",
 	"parm",
 	"pEvent",

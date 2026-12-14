@@ -1258,7 +1258,7 @@ bool HtmlView3D::pointer_scroll(int p_id, const Vector2 &p_notches) {
 	}
 	owner = p_id;
 	const MouseButton buttons[2] = { p_notches.y < 0.0f ? MouseButton::WHEEL_UP : MouseButton::WHEEL_DOWN, p_notches.x < 0.0f ? MouseButton::WHEEL_LEFT : MouseButton::WHEEL_RIGHT };
-	const float amounts[2] = { Math::abs(p_notches.y), Math::abs(p_notches.x) };
+	const float amounts[2] = { (float)Math::abs(p_notches.y), (float)Math::abs(p_notches.x) };
 	for (int i = 0; i < 2; i++) {
 		if (amounts[i] <= 0.0f) {
 			continue;

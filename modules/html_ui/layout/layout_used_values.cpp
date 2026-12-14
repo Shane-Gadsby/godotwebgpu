@@ -299,11 +299,11 @@ bool layout_used_value_text(const LayoutTree &p_tree, const ComputedStyle &p_sty
 		case CSS_PROP_MARGIN:
 		case CSS_PROP_PADDING:
 		case CSS_PROP_INSET: {
-			const CssProp first = p_prop == CSS_PROP_MARGIN ? CSS_PROP_MARGIN_TOP : (p_prop == CSS_PROP_PADDING ? CSS_PROP_PADDING_TOP : CSS_PROP_TOP);
+			const CssProp first_side = p_prop == CSS_PROP_MARGIN ? CSS_PROP_MARGIN_TOP : (p_prop == CSS_PROP_PADDING ? CSS_PROP_PADDING_TOP : CSS_PROP_TOP);
 			String v[4];
 			for (int i = 0; i < 4; i++) {
-				if (!layout_used_value_text(p_tree, p_style, p_node, (CssProp)(first + i), v[i])) {
-					v[i] = css_serialize_property((CssProp)(first + i), p_style);
+				if (!layout_used_value_text(p_tree, p_style, p_node, (CssProp)(first_side + i), v[i])) {
+					v[i] = css_serialize_property((CssProp)(first_side + i), p_style);
 				}
 			}
 			r_text = shorthand_text(v);

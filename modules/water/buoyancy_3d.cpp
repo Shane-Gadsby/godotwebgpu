@@ -321,7 +321,7 @@ void Buoyancy3D::_tick_hull(RigidBody3D *p_body, WaterSurface3D *p_water, double
 	const float mass = p_body->get_mass();
 	const Vector3 gscale = gt.basis.get_scale().abs();
 	const float length = reference_length > 0.0f ? reference_length : hull.length * MAX(gscale.x, MAX(gscale.y, gscale.z));
-	const float area_scale = Math::pow(Math::abs(gt.basis.determinant()), 2.0f / 3.0f);
+	const float area_scale = Math::pow((float)Math::abs(gt.basis.determinant()), 2.0f / 3.0f);
 	const float hull_area = MAX(hull.surface_area * area_scale, 1e-6f);
 	const float q_ref = 0.5f * fluid_density * reference_speed * reference_speed;
 	const float inv_ref = 1.0f / MAX(reference_speed, 1e-3f);

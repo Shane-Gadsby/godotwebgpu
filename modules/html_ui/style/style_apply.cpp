@@ -1634,7 +1634,7 @@ bool parse_bi_edges(TokenReader &r, const StyleContext &ctx, bool p_width, Borde
 			r.next();
 		} else {
 			e.kind = BorderImageEdge::LENGTH;
-			if (!css_parse_length_percentage(r, ctx, e.length, LP_NON_NEGATIVE | (p_width ? 0 : LP_NO_PERCENT))) {
+			if (!css_parse_length_percentage(r, ctx, e.length, LP_NON_NEGATIVE | (p_width ? 0u : (uint32_t)LP_NO_PERCENT))) {
 				return false;
 			}
 		}

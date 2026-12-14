@@ -707,7 +707,7 @@ public:
 			if (const FontVariation *variation = Object::cast_to<FontVariation>(p_res.ptr())) {
 				Ref<Font> base = variation->get_base_font();
 				if (Object::cast_to<FontFile>(base.ptr()) && !is_file(base)) {
-					resource_url(base, p_hint + "-base", String(), r_error);
+					(void)resource_url(base, p_hint + "-base", String(), r_error); // For its side effect: it saves the file and records it in saved_assets.
 					if (!r_error.is_empty()) {
 						return String();
 					}
@@ -1893,7 +1893,7 @@ int ThemeToStylesheet::run_cli(const List<String> &p_args) {
 	}
 	OS::get_singleton()->print("wrote %s\n", out_path.utf8().get_data());
 	if (!result.files.is_empty()) {
-		OS::get_singleton()->print("wrote %d resource file%s in %s_assets/\n", result.files.size(), result.files.size() == 1 ? "" : "s", out_path.get_basename().utf8().get_data());
+		OS::get_singleton()->print("wrote %d resource file%s in %s_assets/\n", (int)result.files.size(), result.files.size() == 1 ? "" : "s", out_path.get_basename().utf8().get_data());
 	}
 	OS::get_singleton()->print("%s\n", result.summary().utf8().get_data());
 	return 0;

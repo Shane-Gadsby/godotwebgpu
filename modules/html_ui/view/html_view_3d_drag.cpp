@@ -324,12 +324,12 @@ void HtmlView3D::_drag_update(int p_id, const Vector3 &p_origin, const Vector3 &
 		_drag_make_ghost(*route);
 	}
 	const Ref<HtmlDataTransfer> transfer = dd.get_transfer();
-	const Variant data = Variant(transfer);
-	_drag_start_viewport_drag(*route, data);
+	const Variant drag_data = Variant(transfer);
+	_drag_start_viewport_drag(*route, drag_data);
 
 	// 1. A Control of the viewport (the 2D UI is drawn over the world, so it comes first).
 	Point2 local;
-	Control *control = _drag_find_control(*route, data, local);
+	Control *control = _drag_find_control(*route, drag_data, local);
 
 	// 2. Else the nearest other panel under the ray.
 	HtmlView3D *over = nullptr;
@@ -359,7 +359,7 @@ void HtmlView3D::_drag_update(int p_id, const Vector3 &p_origin, const Vector3 &
 		route->target_page = page;
 		route->target_control = ObjectID();
 		// The page holds the drag as a foreign one until the ray leaves it, whether or not it accepts it right now.
-		over->view->get_drag_drop().route_over(*over->view, page, data);
+		over->view->get_drag_drop().route_over(*over->view, page, drag_data);
 		route->target_panel = over->get_instance_id();
 	} else if (control) {
 		route->target_control = control->get_instance_id();

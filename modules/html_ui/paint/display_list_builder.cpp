@@ -1705,10 +1705,10 @@ class Builder {
 		for (int i = 0; i < 4 && f < 1.0f; i++) {
 			w[i] *= f;
 		}
-		const float xs[4] = { area.position.x, area.position.x + w[3], area.position.x + area.size.x - w[1], area.position.x + area.size.x };
-		const float ys[4] = { area.position.y, area.position.y + w[0], area.position.y + area.size.y - w[2], area.position.y + area.size.y };
-		const float sxs[4] = { 0.0f, slice[3], isz.x - slice[1], isz.x };
-		const float sys[4] = { 0.0f, slice[0], isz.y - slice[2], isz.y };
+		const float xs[4] = { (float)area.position.x, (float)(area.position.x + w[3]), (float)(area.position.x + area.size.x - w[1]), (float)(area.position.x + area.size.x) };
+		const float ys[4] = { (float)area.position.y, (float)(area.position.y + w[0]), (float)(area.position.y + area.size.y - w[2]), (float)(area.position.y + area.size.y) };
+		const float sxs[4] = { 0.0f, (float)slice[3], (float)(isz.x - slice[1]), (float)isz.x };
+		const float sys[4] = { 0.0f, (float)slice[0], (float)(isz.y - slice[2]), (float)isz.y };
 		// The scale of the edge tiles: an edge of the image is scaled so that it is as thick as its border. The middle follows
 		// the top (or bottom) edge horizontally and the left (or right) vertically.
 		auto scale_of = [&](int a, int b) { return slice[a] > 0.0f && w[a] > 0.0f ? w[a] / slice[a] : (slice[b] > 0.0f && w[b] > 0.0f ? w[b] / slice[b] : 1.0f); };
@@ -3718,20 +3718,20 @@ class Builder {
 			Ref<Image> dst = Image::create_empty(px.x, px.y, false, Image::FORMAT_RGBA8);
 			const Vector2 per_css = Vector2(source->get_width(), source->get_height()) / isz;
 			for (const BorderImagePiece &piece : pieces) {
-				const Rect2 visible = piece.dest.intersection(piece.clip);
-				if (visible.size.x <= 0.0f || visible.size.y <= 0.0f || piece.dest.size.x <= 0.0f || piece.dest.size.y <= 0.0f) {
+				const Rect2 visible_part = piece.dest.intersection(piece.clip);
+				if (visible_part.size.x <= 0.0f || visible_part.size.y <= 0.0f || piece.dest.size.x <= 0.0f || piece.dest.size.y <= 0.0f) {
 					continue;
 				}
 				// The part of the piece's source that the visible part of the tile shows.
-				const Vector2 f0 = (visible.position - piece.dest.position) / piece.dest.size;
-				const Vector2 f1 = (visible.position + visible.size - piece.dest.position) / piece.dest.size;
+				const Vector2 f0 = (visible_part.position - piece.dest.position) / piece.dest.size;
+				const Vector2 f1 = (visible_part.position + visible_part.size - piece.dest.position) / piece.dest.size;
 				const Vector2 s0 = (piece.src.position + f0 * piece.src.size) * per_css;
 				const Vector2 s1 = (piece.src.position + f1 * piece.src.size) * per_css;
 				Rect2i from(Vector2i((int)Math::floor(s0.x + 0.001f), (int)Math::floor(s0.y + 0.001f)), Vector2i(0, 0));
 				from.size = Vector2i(MAX(1, (int)Math::ceil(s1.x - 0.001f) - from.position.x), MAX(1, (int)Math::ceil(s1.y - 0.001f) - from.position.y));
 				from = from.intersection(Rect2i(0, 0, source->get_width(), source->get_height()));
-				const Vector2i d0((int)Math::round((visible.position.x - area.position.x) * scale), (int)Math::round((visible.position.y - area.position.y) * scale));
-				const Vector2i d1((int)Math::round((visible.position.x + visible.size.x - area.position.x) * scale), (int)Math::round((visible.position.y + visible.size.y - area.position.y) * scale));
+				const Vector2i d0((int)Math::round((visible_part.position.x - area.position.x) * scale), (int)Math::round((visible_part.position.y - area.position.y) * scale));
+				const Vector2i d1((int)Math::round((visible_part.position.x + visible_part.size.x - area.position.x) * scale), (int)Math::round((visible_part.position.y + visible_part.size.y - area.position.y) * scale));
 				const Vector2i dsize(MAX(1, d1.x - d0.x), MAX(1, d1.y - d0.y));
 				if (from.size.x <= 0 || from.size.y <= 0) {
 					continue;

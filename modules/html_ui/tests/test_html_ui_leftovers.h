@@ -219,21 +219,21 @@ static String line_starts(HtmlView *p_view, const String &p_id) {
 }
 
 TEST_CASE("[HtmlUI][Leftovers] line-break: strict, loose and anywhere move the break opportunities of Japanese text") {
-	const String small = String::utf8("きゃきゅきょっぁぃぅぇぉゃゅょゎァィゥェォッャュョヮヵヶ日本語ラーメンカレーライスサーバー");
+	const String small_kana = String::utf8("きゃきゅきょっぁぃぅぇぉゃゅょゎァィゥェォッャュョヮヵヶ日本語ラーメンカレーライスサーバー");
 	const String iter = String::utf8("日々日々々日ゝ日ゞ日ヽ日ヾ日〻日々日々日ゝゞヽヾ日々日日");
 	HtmlView *view = make_view(
 			"<style>div{margin:0;font-size:16px;line-height:20px}</style>"
 			"<div id='sn' lang='ja' style='width:48px;line-break:normal'>" +
-			small + "</div>"
-					"<div id='ss' lang='ja' style='width:48px;line-break:strict'>" +
-			small + "</div>"
-					"<div id='sl' lang='ja' style='width:48px;line-break:loose'>" +
-			small + "</div>"
-					"<div id='sa' lang='ja' style='width:64px;line-break:anywhere'>" +
-			small + "</div>"
-					"<div id='ss64' lang='ja' style='width:64px;line-break:strict'>" +
-			small + "</div>"
-					"<div id='in' lang='ja' style='width:64px;line-break:auto'>" +
+			small_kana + "</div>"
+						 "<div id='ss' lang='ja' style='width:48px;line-break:strict'>" +
+			small_kana + "</div>"
+						 "<div id='sl' lang='ja' style='width:48px;line-break:loose'>" +
+			small_kana + "</div>"
+						 "<div id='sa' lang='ja' style='width:64px;line-break:anywhere'>" +
+			small_kana + "</div>"
+						 "<div id='ss64' lang='ja' style='width:64px;line-break:strict'>" +
+			small_kana + "</div>"
+						 "<div id='in' lang='ja' style='width:64px;line-break:auto'>" +
 			iter + "</div>"
 				   "<div id='il' lang='ja' style='width:64px;line-break:loose'>" +
 			iter + "</div>"
