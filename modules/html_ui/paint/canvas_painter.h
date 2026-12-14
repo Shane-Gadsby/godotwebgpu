@@ -34,6 +34,8 @@
 
 #include "core/io/image.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 
 namespace HtmlUI {
 
@@ -74,6 +76,9 @@ public:
 		int square_clips = 0; // of the nodes recorded by the last replay, the rounded clips drawn as a scissor because their content never reaches a corner (_find_square_clips())
 		int fill_runs = 0; // of the nodes recorded by the last replay, the runs of plain rectangles drawn without the painter's shader (_fill_eligible())
 		int interior_runs = 0; // of the nodes recorded by the last replay, the runs of box interiors drawn as plain rectangles beside the shader run that draws their rings (_box_interior())
+		int rows_rewritten = 0; // runs whose op rows were rewritten in place (same canvas commands, other numbers): no item touched, no server call
+		int recycled = 0; // of the nodes recorded by the last replay, the ones that took the item of a node the replay would have freed (canvas_item_clear() and record again)
+		int hot_cuts = 0; // runs of the last replay that hold only ops seen changing, cut out of their neighbours (_track_ops())
 		int rows = 0; // rows of the data texture in use
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
@@ -95,7 +100,11 @@ private:
 		};
 		Kind kind = RUN;
 		RID item;
-		uint64_t key = 0; // what this node itself draws (a run: its ops; a group: the push op)
+		uint64_t key = 0; // what this node itself draws (a run: its canvas commands; a group: the push op)
+		uint64_t rows = 0; // RUN: what its op rows hold (the numbers the quads' UV address), apart from the commands in `key`: a change rewrites the rows in place
+		uint64_t cmd_digest = 0; // only with record_digest: the digest of what was recorded apart from the rows
+		RID run_material; // RUN: the material its item has now (none for a run of plain rectangles)
+		bool nearest = false; // RUN: its item samples with nearest filtering
 		uint64_t content = 0; // key and the keys of everything below (and, for a layer, its params)
 		uint64_t params = 0; // LAYER: the transform and the exact opacity, which a match updates in place instead of recording again
 		uint64_t kids = 0; // VIEWPORT: what is drawn into its viewport (the keys of everything below), apart from the node's own spec
@@ -127,6 +136,7 @@ private:
 	struct Spec {
 		Node::Kind kind = Node::RUN;
 		uint64_t key = 0;
+		uint64_t rows = 0; // RUN: see Node::rows
 		uint64_t content = 0;
 		uint64_t params = 0; // LAYER: see Node::params
 		uint64_t kids = 0; // groups: the content of what is inside, alone
@@ -162,6 +172,18 @@ private:
 	LocalVector<uint8_t> square_clips; // per op of the display list: a PUSH_CLIP drawn as a scissor
 	LocalVector<uint8_t> hoisted; // per op of the display list: a PAINT_BOX whose interior is drawn by the run of interiors before its run (_box_interior())
 	bool split_boxes = true;
+	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
+	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
+	struct OpTrack {
+		uint64_t hash = 0;
+		uint32_t changed = 0; // the replay number at which the hash last differed
+	};
+	HashMap<uint64_t, OpTrack> op_track;
+	LocalVector<uint8_t> op_hot; // per op of the display list: it changed in the last HOT_QUIET replays
+	uint32_t replay_serial = 0;
+	bool hot_cuts_enabled = true;
+	HashSet<const ComputedStyle *> msdf_resolved; // the styles whose MSDF fonts this replay has resolved already
+	bool rows_only = false; // _rewrite_rows(): the draw functions write their rows and add no canvas command
 	LocalVector<uint64_t> op_hashes;
 	LocalVector<Level> stack;
 	RID parent_item;
@@ -199,6 +221,13 @@ private:
 	void _reconcile(Node *p_node, int p_spec);
 	Node *_create_node(Node *p_parent, int p_spec);
 	void _record_run(Node *p_node, const Spec &p_spec);
+	void _setup_run(Node *p_node, const Spec &p_spec);
+	bool _rewrite_rows(Node *p_node, const Spec &p_spec);
+	Node *_recycle_run(Node *p_node, const Spec &p_spec);
+	void _track_ops();
+	uint64_t _hash_op_commands(const PaintOp &p_op, uint64_t p_full, const Rect2 *p_interior) const;
+	static constexpr uint32_t HOT_QUIET = 120; // replays an op stays cut out after it last changed
+	static constexpr int HOT_GROUPS_MAX = 64; // more runs of changing ops than this and the replay cuts none
 	bool _fill_eligible(const PaintOp &p_op) const;
 	static int _ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips);
 	bool _layer_keeps_pixels(const PaintOp &p_op) const;
@@ -279,6 +308,7 @@ public:
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
 	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
+	void set_hot_cuts(bool p_enabled) { hot_cuts_enabled = p_enabled; } // cut runs around ops that change (_track_ops()); the tests turn it off to compare
 	void set_split_boxes(bool p_enabled) { split_boxes = p_enabled; } // draw box interiors as plain rectangles (_box_interior()); the tests turn it off to compare
 	const Stats &get_stats() const { return stats; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.

@@ -1165,6 +1165,9 @@ RID CanvasPainter::_new_item(RID p_parent) {
 }
 
 RID CanvasPainter::_run() {
+	if (rows_only) {
+		return RID(); // _rewrite_rows(): nothing is drawn, so no item is needed
+	}
 	Level &lv = stack[stack.size() - 1];
 	if (lv.draws_on_item) {
 		return lv.item;
@@ -1360,6 +1363,9 @@ static void put_shape(float *p_row, int p_slot, const RoundedRect &p_shape) {
 }
 
 void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
+	if (rows_only) {
+		return; // the quad is as it was: only the row it addresses has new numbers
+	}
 	const int width = 64 * tex_pages;
 	const int page = p_row / tex_rows;
 	const int y = p_row % tex_rows;
@@ -2773,7 +2779,10 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		if (TS->shaped_text_get_glyph_count(frag.shaped) > 0 && g0[0].font_size > 0) {
 			size_ratio = CLAMP(style->font_size / (float)g0[0].font_size, 0.75f, 1.34f);
 		}
-		FontResolver::resolve_msdf(*style); // Registers the MSDF fonts the glyphs below look up.
+		if (!msdf_resolved.has(style)) { // once a replay for each style, not once for each fragment drawn
+			msdf_resolved.insert(style);
+			FontResolver::resolve_msdf(*style); // Registers the MSDF fonts the glyphs below look up.
+		}
 	}
 	bool scaled = false;
 	Transform2D base_transform; // what the run is drawn under: the stretch below, or nothing
@@ -3191,6 +3200,122 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 	return h;
 }
 
+// What a box or a shadow puts on the canvas apart from the numbers of its op row: the rectangles of its quads. A run's key is made of
+// these, and what the rows hold goes into the run's `rows` key, so a box that only changes colour (or a radius, or a border colour) is a
+// run with the same commands and other rows (_rewrite_rows()). Other ops have no rows: their key is p_full, all of them. p_interior is
+// the interior of a box whose run draws only its ring (_box_interior()).
+uint64_t CanvasPainter::_hash_op_commands(const PaintOp &p_op, uint64_t p_full, const Rect2 *p_interior) const {
+	uint64_t h = hmix(0xC0DD5ULL, (uint64_t)p_op.type);
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_OUTLINE:
+		case PAINT_FOCUS_RING: {
+			const Rect2 r = snap_box_rect(p_op.shape.rect);
+			h = hbytes(h, &r, sizeof(Rect2));
+			if (p_interior) {
+				h = hbytes(h, p_interior, sizeof(Rect2));
+				h = hfloat(h, render_scale);
+			}
+			return h;
+		}
+		case PAINT_SHADOW: {
+			// The row exists, and the quad has its size, as the shadow's colour is visible and its shape and offsets say.
+			const Shadow &sh = p_op.shadow;
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			h = hmix(h, (sh.color.a > 0.0f ? 1 : 0) | (sh.inset ? 2 : 0));
+			h = hfloat(hfloat(hfloat(hfloat(h, sh.offset_x), sh.offset_y), sh.blur), sh.spread);
+			return h;
+		}
+		default:
+			return p_full;
+	}
+}
+
+// Finds the ops that change from one replay to the next. The display list takes an op it did not rebuild from the last list with its hash
+// (PaintOp::paint_hash), so only an op the display list built anew is hashed here and compared with what the same place of the same box
+// drew last time. An op that differed is "hot" (PaintOp::paint_hot is this replay's number) for HOT_QUIET replays, and _build_specs() cuts
+// the runs around it: a text that changes every frame then sits in a run of its own, and its neighbours keep theirs.
+void CanvasPainter::_track_ops() {
+	const int n = list->ops.size();
+	replay_serial++;
+	op_hot.resize(n);
+	for (int i = 0; i < n; i++) {
+		op_hot[i] = 0;
+	}
+	if (!hot_cuts_enabled || !root) {
+		return; // the first replay of a page records everything anyway: what it would remember of every op is not worth its time
+	}
+	if ((int)op_track.size() > n * 4 + 4096) {
+		op_track.clear(); // the page moved on: what it remembers is not worth keeping
+	}
+	uint64_t prev_base = 0;
+	int ordinal = 0;
+	int hot_total = 0;
+	int groups = 0;
+	bool in_group = false;
+	for (int i = 0; i < n; i++) {
+		const PaintOp &op = list->ops[i];
+		switch (op.type) {
+			case PAINT_BOX:
+			case PAINT_SHADOW:
+			case PAINT_GRADIENT:
+			case PAINT_IMAGE:
+			case PAINT_TEXT:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING:
+			case PAINT_STYLEBOX:
+				break;
+			default:
+				continue;
+		}
+		// A box is made again when its text or its content changes (layout rebuilds the subtree): the DOM node it paints stays.
+		uint64_t owner = (uint64_t)op.box | (1ULL << 40);
+		if (op.box != INVALID_BOX && (uint32_t)op.box < tree->boxes.size() && tree->boxes[op.box].node != INVALID_NODE) {
+			owner = (uint64_t)tree->boxes[op.box].node;
+		}
+		const uint64_t base = hmix(hmix(0x7AC4ULL, owner), (uint64_t)op.type | ((uint64_t)(uint32_t)op.text_fragment << 8));
+		ordinal = base == prev_base ? ordinal + 1 : 0;
+		prev_base = base;
+		if (op.paint_hash == 0) {
+			uint64_t h = _hash_op(op);
+			if ((op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW) && !_fill_eligible(op)) {
+				h = _hash_op_commands(op, h, nullptr); // a change of rows alone is no reason to cut the run (_rewrite_rows())
+			}
+			const uint64_t id = hmix(base, (uint64_t)ordinal);
+			OpTrack *t = op_track.getptr(id);
+			if (!t) {
+				OpTrack fresh;
+				fresh.hash = h;
+				op_track.insert(id, fresh);
+				op.paint_hot = 0;
+			} else {
+				if (t->hash != h) {
+					t->hash = h;
+					t->changed = replay_serial;
+				}
+				op.paint_hot = t->changed;
+			}
+		}
+		const bool hot = op.paint_hot != 0 && replay_serial - op.paint_hot <= HOT_QUIET;
+		op_hot[i] = hot ? 1 : 0;
+		if (hot) {
+			hot_total++;
+			if (!in_group) {
+				groups++;
+				in_group = true;
+			}
+		} else {
+			in_group = false;
+		}
+	}
+	if (groups > HOT_GROUPS_MAX || hot_total * 3 > n) {
+		// Most of the page changes (an animation of everything), or in too many places: cuts would only add items.
+		for (int i = 0; i < n; i++) {
+			op_hot[i] = 0;
+		}
+	}
+}
+
 // The rows a run of ops can need at most (a gradient takes two, and one more for the page boundary it may not straddle).
 int CanvasPainter::_run_rows(int p_begin, int p_end) const {
 	int rows = 0;
@@ -3321,6 +3446,7 @@ void CanvasPainter::_end_record(Node *p_node) {
 		p_node->row_count = used;
 	}
 	if (record_digest) {
+		p_node->cmd_digest = cur_digest;
 		p_node->rows_digest = _rows_digest(p_node->row_start, p_node->row_count);
 		p_node->digest = hmix(cur_digest, p_node->rows_digest);
 	}
@@ -4129,25 +4255,8 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
-	if (spec.kind == Node::RUN && spec.fill) {
-		_record_fill_run(node, spec);
-	} else if (spec.kind == Node::RUN) {
-		RenderingServer *rs = RenderingServer::get_singleton();
-		if (spec.simple) {
-			if (!simple_material.is_valid()) {
-				simple_material = rs->material_create();
-				rs->material_set_shader(simple_material, get_simple_shader());
-				rs->material_set_param(simple_material, "ops", ops_texture);
-			}
-			rs->canvas_item_set_material(node->item, simple_material);
-			stats.simple_runs++;
-		} else {
-			rs->canvas_item_set_material(node->item, material);
-		}
-		if (spec.nearest) {
-			rs->canvas_item_set_default_texture_filter(node->item, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
-		}
-		_record_run(node, spec);
+	if (spec.kind == Node::RUN) {
+		_setup_run(node, spec);
 	} else if (spec.kind == Node::BACKDROP) {
 		_record_backdrop(node, spec);
 	} else if (spec.kind == Node::SHADER) {
@@ -4157,6 +4266,108 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 		_reconcile(node, p_spec);
 	}
 	return node;
+}
+
+// Gives a run's item its material and filter and records the run into it (an item that is new, or one that was cleared).
+void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	RID want; // a run of plain rectangles takes the engine's own shader
+	if (!p_spec.fill) {
+		if (p_spec.simple) {
+			if (!simple_material.is_valid()) {
+				simple_material = rs->material_create();
+				rs->material_set_shader(simple_material, get_simple_shader());
+				rs->material_set_param(simple_material, "ops", ops_texture);
+			}
+			want = simple_material;
+			stats.simple_runs++;
+		} else {
+			want = material;
+		}
+	}
+	if (p_node->run_material != want) {
+		rs->canvas_item_set_material(p_node->item, want);
+		p_node->run_material = want;
+	}
+	const bool nearest = p_spec.nearest && !p_spec.fill;
+	if (p_node->nearest != nearest) {
+		rs->canvas_item_set_default_texture_filter(p_node->item, nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT);
+		p_node->nearest = nearest;
+	}
+	p_node->rows = p_spec.rows;
+	if (p_spec.fill) {
+		_record_fill_run(p_node, p_spec);
+	} else {
+		_record_run(p_node, p_spec);
+	}
+}
+
+// A run whose commands changed takes the item of a node that would be freed (or of itself): the item is cleared and the run recorded into
+// it again, which saves a pair of server calls and a free, and keeps the item's place among its siblings.
+CanvasPainter::Node *CanvasPainter::_recycle_run(Node *p_node, const Spec &p_spec) {
+	RenderingServer::get_singleton()->canvas_item_clear(p_node->item);
+	if (p_node->row_count > 0) {
+		_free_range(p_node->row_start, p_node->row_count);
+	}
+	p_node->row_start = 0;
+	p_node->row_count = 0;
+	p_node->key = p_spec.key;
+	p_node->content = p_spec.content;
+	p_node->digest = 0;
+	p_node->rows_digest = 0;
+	p_node->cmd_digest = 0;
+	stats.created++;
+	stats.recycled++;
+	_setup_run(p_node, p_spec);
+	return p_node;
+}
+
+// A run that matched on its commands and not on its rows: the quads are as they were, so the rows are written again in place and uploaded
+// with the texture, and no canvas item is touched. False when the rows do not come out the same in number (then the caller records it again).
+bool CanvasPainter::_rewrite_rows(Node *p_node, const Spec &p_spec) {
+	const bool had_failed = alloc_failed;
+	alloc_failed = false;
+	rows_only = true;
+	next_row = p_node->row_start;
+	row_limit = p_node->row_start + p_node->row_count;
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		const PaintOp &op = list->ops[i];
+		switch (op.type) {
+			case PAINT_BOX:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING: {
+				Rect2 inner;
+				const bool split = hoisted[i] && _box_interior(op, inner);
+				_draw_box(op, true, split ? &inner : nullptr);
+			} break;
+			case PAINT_SHADOW:
+				_draw_shadow(op);
+				break;
+			default:
+				continue; // draws no row
+		}
+		if (track_repaints) {
+			const Rect2 bounds = paint_op_bounds(*tree, op);
+			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
+				stats.repainted.push_back(bounds);
+				stats.repainted_ops.push_back(i);
+			}
+		}
+	}
+	rows_only = false;
+	const bool ok = !alloc_failed && next_row == p_node->row_start + p_node->row_count;
+	alloc_failed = had_failed;
+	if (!ok) {
+		return false;
+	}
+	p_node->rows = p_spec.rows;
+	if (record_digest) {
+		p_node->rows_digest = _rows_digest(p_node->row_start, p_node->row_count);
+		p_node->digest = hmix(p_node->cmd_digest, p_node->rows_digest);
+	}
+	stack.clear();
+	stats.rows_rewritten++;
+	return true;
 }
 
 // Makes p_node's children the nodes of spec p_spec: nodes with the same key are kept, the rest are freed or recorded.
@@ -4208,12 +4419,22 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 		matched.push_back(match);
 		spec_of.push_back(s);
 	}
-	// Free before recording, so the rows of what goes can be taken by what comes.
+	// Free before recording, so the rows of what goes can be taken by what comes. A run that goes keeps its item for a run that comes
+	// (_recycle_run()): its rows are free at once, the item is cleared when a new run takes it, and what nobody takes is freed after.
+	LocalVector<Node *> spare;
 	for (uint32_t i = 0; i < old.size(); i++) {
 		if (!taken[i]) {
-			_free_node(old[i]);
+			if (old[i]->kind == Node::RUN && old[i]->item.is_valid()) {
+				_free_range(old[i]->row_start, old[i]->row_count);
+				old[i]->row_start = 0;
+				old[i]->row_count = 0;
+				spare.push_back(old[i]);
+			} else {
+				_free_node(old[i]);
+			}
 		}
 	}
+	uint32_t spare_next = 0;
 	RenderingServer *rs = RenderingServer::get_singleton();
 	for (uint32_t k = 0; k < matched.size(); k++) {
 		Node *node = matched[k];
@@ -4222,7 +4443,12 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			if (spec.kind == Node::LAYER && node->params != spec.params) {
 				_apply_layer(node, list->ops[spec.op_begin]);
 			}
-			if (node->content != spec.content) {
+			if (spec.kind == Node::RUN && node->rows != spec.rows) {
+				if (!_rewrite_rows(node, spec)) {
+					_recycle_run(node, spec);
+				}
+				node->content = spec.content;
+			} else if (node->content != spec.content) {
 				_reconcile(node, spec_of[k]);
 				node->content = spec.content;
 				if (node->kind == Node::VIEWPORT) {
@@ -4255,6 +4481,8 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			} else {
 				stats.kept++;
 			}
+		} else if (spec.kind == Node::RUN && spare_next < spare.size()) {
+			node = _recycle_run(spare[spare_next++], spec);
 		} else {
 			node = _create_node(p_node, spec_of[k]);
 		}
@@ -4271,8 +4499,14 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 					p_node->children.push_back(matched[j]);
 				}
 			}
+			for (; spare_next < spare.size(); spare_next++) {
+				_free_node(spare[spare_next]);
+			}
 			return;
 		}
+	}
+	for (; spare_next < spare.size(); spare_next++) {
+		_free_node(spare[spare_next]);
 	}
 }
 
@@ -4416,12 +4650,15 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		bool nearest = false;
 		bool fill = false; // the run is plain rectangles, drawn without the painter shader (_fill_eligible())
 		bool simple = true; // every op so far is _simple_eligible(): the run takes the simple variant of the shader
+		bool hot = false; // the ops of the run changed lately (_track_ops()): a run of them is cut from the ones around it
+		uint64_t rows = 0; // what the op rows of the run hold (Spec::rows)
 		bool is_layer = false; // a PUSH_LAYER frame that can move the pixels of what is below it (_layer_keeps_pixels()): no box below it is drawn as a plain rectangle
 	};
 	int layers_open = 0;
 	tree = &p_tree;
 	list = &p_list;
 	_find_square_clips();
+	_track_ops();
 	hoisted.resize(p_list.ops.size());
 	for (uint32_t i = 0; i < hoisted.size(); i++) {
 		hoisted[i] = 0;
@@ -4475,7 +4712,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		run.nearest = f.nearest;
 		run.fill = f.fill;
 		run.simple = simple;
-		run.content = run.key;
+		run.rows = f.rows;
+		run.content = hmix(run.key, run.rows);
 		run.op_begin = f.begin;
 		run.op_end = f.end;
 		_add_spec(f.spec, run);
@@ -4483,6 +4721,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		f.begin = -1;
 		f.count = 0;
 		f.key = 0;
+		f.rows = 0;
 	};
 	auto close_span = [&]() {
 		if (span_comp >= 0) {
@@ -4585,7 +4824,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				const bool nearest = op.type == PAINT_IMAGE && op.nearest;
 				const bool fill = layers_open == 0 && _fill_eligible(op);
 				const bool simple = !fill && _simple_eligible(op);
-				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple)) {
+				const bool hot_op = op_hot[i] != 0;
+				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple || f.hot != hot_op)) {
 					flush_run();
 				}
 				if (f.count == 0 && run_ink.size() > SPAN_INK_MAX) {
@@ -4594,12 +4834,13 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				f.nearest = nearest;
 				f.fill = fill;
 				f.simple = simple;
+				f.hot = hot_op;
 				if (f.count == 0) {
 					f.begin = i;
 				}
 				f.end = i + 1;
 				f.count++;
-				uint64_t key_h = h;
+				uint64_t key_h = h; // what the run of the op's companion (a hoisted interior) draws
 				Rect2 inner;
 				bool hoist = !fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
 				for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
@@ -4609,7 +4850,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				if (hoist) {
 					hoisted[i] = 1;
 					run_hoists = true;
-					key_h = hfloat(hmix(h, 0x401C0DEULL), render_scale);
+					// What the interior's rectangle draws: where, and in which colour (the rest of the box is the ring's, and its rows').
+					key_h = hbytes(hbytes(hfloat(hmix(0x401C0DEULL, (uint64_t)op.type), render_scale), &inner, sizeof(Rect2)), &op.color, sizeof(Color));
 					run_hoist_key = hmix(run_hoist_key, key_h);
 					Rect2 strips[4];
 					const int n = _ring_strips(snap_box_rect(op.shape.rect).grow(1.0f), inner, strips);
@@ -4621,8 +4863,14 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				} else if (ink.size.x > 0.0f && ink.size.y > 0.0f) {
 					run_ink.push_back(ink);
 				}
-				f.key = hmix(f.key, key_h);
-				if (f.count >= RUN_MAX || (f.count >= RUN_MIN && (h >> 7 & RUN_MASK) == 0)) {
+				// Boxes and shadows of a shader run: the key holds the quads, the rows' key the numbers they address.
+				uint64_t cmd_h = key_h;
+				if (!fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW)) {
+					cmd_h = _hash_op_commands(op, h, hoist ? &inner : nullptr);
+					f.rows = hmix(f.rows, h);
+				}
+				f.key = hmix(f.key, cmd_h);
+				if (f.count >= RUN_MAX || (f.count >= RUN_MIN && (cmd_h >> 7 & RUN_MASK) == 0)) {
 					flush_run();
 				}
 			} break;
@@ -4647,6 +4895,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		clear();
 		return;
 	}
+	msdf_resolved.clear();
 	_build_specs(p_tree, p_list);
 	stats = Stats();
 	bool full = p_full || !root || parent_item != p_parent || !ops_texture.is_valid();

@@ -860,4 +860,120 @@ TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to 
 	memdelete(view);
 }
 
+
+// ---- Row-only updates and cuts around changing ops (task 203, synthesis F)
+
+static HtmlView *make_row_view(const String &p_html, bool p_split_boxes, bool p_hot_cuts = true) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_split_boxes(p_split_boxes);
+	view->get_painter().set_hot_cuts(p_hot_cuts);
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+TEST_CASE("[HtmlUI][Paint] a box that only changes colour has its op row rewritten and no canvas item recorded again") {
+	const String a = "<div id='b' style='width:80px;height:30px;border:2px solid #fff;border-radius:6px;background:#246'>x</div><p>text</p>";
+	const String b = "<div id='b' style='width:80px;height:30px;border:2px solid #fff;border-radius:6px;background:#a46'>x</div><p>text</p>";
+	for (int split = 0; split < 2; split++) {
+		// A split box draws its interior as a plain rectangle of the same colour: only the border's colour is then row-only.
+		HtmlView *view = make_row_view(a, split == 1);
+		Ref<HtmlElement> box = view->get_element_by_id("b");
+		REQUIRE(box.is_valid());
+		box->set_style(split ? "border-color" : "background-color", split ? "#f80" : "#a46");
+		view->update_now();
+		const CanvasPainter::Stats stats = view->get_painter().get_stats();
+		CHECK_MESSAGE(stats.rows_rewritten >= 1, "split ", split, " rewritten ", stats.rows_rewritten);
+		CHECK_MESSAGE(stats.created == 0, "split ", split, " created ", stats.created);
+		CHECK_MESSAGE(stats.freed == 0, "split ", split, " freed ", stats.freed);
+		CHECK(stats.uploaded);
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		// What is drawn is what a fresh page of the new colour draws, rows included.
+		HtmlView *fresh = make_row_view(split ? "<div id='b' style='width:80px;height:30px;border:2px solid #f80;border-radius:6px;background:#246'>x</div><p>text</p>" : b, split == 1);
+		CHECK(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest());
+		memdelete(fresh);
+		// And back again.
+		box->set_style(split ? "border-color" : "background-color", split ? "#fff" : "#246");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().created == 0);
+		HtmlView *first = make_row_view(a, split == 1);
+		CHECK(view->get_painter().get_recorded_digest() == first->get_painter().get_recorded_digest());
+		memdelete(first);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint] a box that changes shape is recorded again, not rewritten") {
+	HtmlView *view = make_row_view("<div id='b' style='width:80px;height:30px;border:2px solid #fff;border-radius:6px;background:#246'></div><p>text</p>", false);
+	view->get_element_by_id("b")->set_style("width", "120px");
+	view->update_now();
+	const CanvasPainter::Stats stats = view->get_painter().get_stats();
+	CHECK(stats.created >= 1);
+	CHECK(stats.rows_rewritten == 0);
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	memdelete(view);
+}
+
+static String hud_like_html() {
+	String html;
+	for (int i = 0; i < 40; i++) {
+		html += vformat("<div style='width:120px;height:20px;border:1px solid #fff;border-radius:3px;background:#246'><span id='t%d'>value %d</span></div>", i, i);
+	}
+	return html;
+}
+
+// The number of ops the last replay recorded again.
+static int ops_recorded(HtmlView *p_view) {
+	return p_view->get_painter().get_stats().repainted_ops.size();
+}
+
+TEST_CASE("[HtmlUI][Paint] a text that changes every frame is cut out of its neighbours and records alone") {
+	for (int cuts = 0; cuts < 2; cuts++) {
+		HtmlView *view = make_row_view(hud_like_html(), false, cuts == 1);
+		view->get_painter().set_track_repaints(true);
+		Ref<HtmlElement> t = view->get_element_by_id("t20");
+		REQUIRE(t.is_valid());
+		int last_ops = 0;
+		int last_created = 0;
+		for (int frame = 0; frame < 5; frame++) {
+			t->set_text_content(vformat("v%d", 100 + frame));
+			view->update_now();
+			last_ops = ops_recorded(view);
+			last_created = view->get_painter().get_stats().created;
+		}
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		if (cuts == 1) {
+			CHECK_MESSAGE(last_ops <= 2, "ops recorded ", last_ops);
+			CHECK_MESSAGE(last_created == 1, "created ", last_created);
+			CHECK(view->get_painter().get_stats().kept >= 1);
+		} else {
+			CHECK_MESSAGE(last_ops >= 8, "without cuts the whole run: ", last_ops);
+		}
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint] a run recorded again reuses the canvas item of the run it replaces") {
+	HtmlView *view = make_row_view(hud_like_html(), false, false);
+	const int items = view->get_painter().count_items();
+	view->get_element_by_id("t20")->set_text_content("changed");
+	view->update_now();
+	const CanvasPainter::Stats stats = view->get_painter().get_stats();
+	CHECK(stats.created >= 1);
+	CHECK_MESSAGE(stats.recycled == stats.created, "recycled ", stats.recycled, " of ", stats.created);
+	CHECK(stats.freed == 0);
+	CHECK(view->get_painter().count_items() == items);
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	HtmlView *fresh = make_row_view(hud_like_html().replace(">value 20<", ">changed<"), false, false);
+	CHECK(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest());
+	memdelete(fresh);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint

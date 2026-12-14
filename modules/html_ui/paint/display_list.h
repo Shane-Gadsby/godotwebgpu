@@ -118,6 +118,7 @@ struct PaintOp {
 	bool force_mask = false; // PAINT_PUSH_CLIP: clip with the mask shader even when the shape is a plain rectangle (a scissor cannot follow a rotation).
 	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
 	mutable uint64_t paint_hash = 0; // what the painter's key of the op was (CanvasPainter::_hash_op()), kept with it so that an op the display list takes from the last build is not hashed again; 0: not worked out
+	mutable uint32_t paint_hot = 0; // the painter's replay number at which this op's content last differed from what its box drew before (CanvasPainter::_track_ops()); carried with the op, like paint_hash. 0: not seen to change
 	bool group_opacity = false; // PAINT_PUSH_LAYER, opacity < 1 only: the layer is a canvas group drawn once through `opacity` (overlapping items composite before they fade), not a modulate its items inherit.
 };
 
