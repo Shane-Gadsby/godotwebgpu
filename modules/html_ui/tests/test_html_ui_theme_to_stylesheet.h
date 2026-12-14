@@ -30,6 +30,9 @@
 
 #pragma once
 
+// Editor tooling (modules/html_ui/editor, language/): not in an export template, whose tests (dev_mode) would not link.
+#ifdef TOOLS_ENABLED
+
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
@@ -688,3 +691,5 @@ TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] Godot's default theme comes ba
 }
 
 } // namespace TestHtmlUIThemeToStylesheet
+
+#endif // TOOLS_ENABLED
