@@ -33,6 +33,7 @@
 #include "../dom/html_limits.h"
 #include "../style/computed_style.h"
 #include "../style/css_values.h"
+#include "../style/style_engine.h"
 
 #include "core/crypto/crypto_core.h"
 #include "core/io/file_access.h"
@@ -698,11 +699,24 @@ struct Serializer {
 		// inherits comes from the element that refers to it, as a use's clone does.
 		const NodeId parent = dom.get(target).parent;
 		const ComputedStyle *parent_style = parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT ? styles.get(dom, parent) : nullptr;
+		ComputedStyle *parent_owned = nullptr;
+		if (!parent_style && parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT && styles.engine) {
+			parent_owned = memnew(ComputedStyle);
+			if (styles.engine->compute_on_demand(dom, styles, parent, *parent_owned)) {
+				parent_style = parent_owned;
+			} else {
+				memdelete(parent_owned);
+				parent_owned = nullptr;
+			}
+		}
 		String saved = out;
 		out = String();
 		in_external++;
 		element(target, parent_style, false);
 		in_external--;
+		if (parent_owned) {
+			memdelete(parent_owned);
+		}
 		external += out;
 		out = saved;
 	}
@@ -718,6 +732,16 @@ struct Serializer {
 			return;
 		}
 		const ComputedStyle *cs = styles.get(dom, p_node);
+		ComputedStyle *cs_owned = nullptr;
+		if (!cs && styles.engine) {
+			cs_owned = memnew(ComputedStyle);
+			if (styles.engine->compute_on_demand(dom, styles, p_node, *cs_owned)) {
+				cs = cs_owned;
+			} else {
+				memdelete(cs_owned);
+				cs_owned = nullptr;
+			}
+		}
 		out += "<" + tag;
 		if (lower == "mask" && cs && cs->mask_type == 1 && !dom.has_attribute(p_node, StringName("mask-type"))) {
 			out += " mask-type=\"alpha\""; // the mask-type property (CSS) of the element: the SVG attribute is what the renderer reads
@@ -813,6 +837,9 @@ struct Serializer {
 			external_insert_at = out.length();
 		}
 		children(p_node, cs);
+		if (cs_owned) {
+			memdelete(cs_owned);
+		}
 		out += "</" + tag + ">";
 	}
 
@@ -845,14 +872,40 @@ String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, co
 		// The renderer takes every <mask> as a luminance mask. A mask-type: alpha one is drawn as the group it holds instead, and the
 		// alpha of that picture is the mask.
 		const ComputedStyle *cs = p_styles.get(p_dom, target);
+		ComputedStyle *cs_owned = nullptr;
+		if (!cs && p_styles.engine) {
+			cs_owned = memnew(ComputedStyle);
+			if (p_styles.engine->compute_on_demand(p_dom, p_styles, target, *cs_owned)) {
+				cs = cs_owned;
+			} else {
+				memdelete(cs_owned);
+				cs_owned = nullptr;
+			}
+		}
 		const bool alpha = (cs && cs->mask_type == 1) || (p_dom.get_attribute(target, StringName("mask-type")) && p_dom.get_attribute(target, StringName("mask-type"))->strip_edges().to_lower() == "alpha");
+		if (cs_owned) {
+			memdelete(cs_owned);
+		}
 		if (alpha) {
 			const NodeId parent = p_dom.get(target).parent;
 			const ComputedStyle *parent_style = parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT ? p_styles.get(p_dom, parent) : nullptr;
+			ComputedStyle *parent_owned = nullptr;
+			if (!parent_style && parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT && p_styles.engine) {
+				parent_owned = memnew(ComputedStyle);
+				if (p_styles.engine->compute_on_demand(p_dom, p_styles, parent, *parent_owned)) {
+					parent_style = parent_owned;
+				} else {
+					memdelete(parent_owned);
+					parent_owned = nullptr;
+				}
+			}
 			s.included.insert(p_id);
 			s.in_external++;
 			s.element(target, parent_style, false);
 			s.in_external--;
+			if (parent_owned) {
+				memdelete(parent_owned);
+			}
 			String xml = s.out;
 			if (!xml.begins_with("<mask") || !xml.ends_with("</mask>")) {
 				return String();

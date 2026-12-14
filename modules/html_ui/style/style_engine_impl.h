@@ -679,6 +679,8 @@ struct StyleEngine::Impl {
 	const UaIndex *ua_index = nullptr;
 	// Tests: false registers the user-agent sheet into this view's own index, as every view did before the index was shared.
 	bool share_ua_index = true;
+	// Tests: false makes update() descend into display: none subtrees and store their styles, as before task 400.
+	bool skip_hidden_subtrees = true;
 	// Set while build_ua_index() registers the user-agent sheet: its declarations resolve url() against nothing the view owns.
 	bool building_ua_index = false;
 	static const UaIndex *shared_ua_index(bool p_quirks);
@@ -717,11 +719,12 @@ struct StyleEngine::Impl {
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
 	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
-	void anim_build_keyframe(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
+	void anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
 	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite);
 	// Script animations (style_script_animation.cpp).
 	void script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
-	void script_rebuild_keyframes(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim);
+	void script_update_finished(NodeId p_node, ElementAnim &r_anim);
+	void script_rebuild_keyframes(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim);
 	void script_tick(ElementAnim &r_anim); // gives the animations waiting for a start time one
 	bool script_running(const ElementAnim &p_anim) const;
 	void script_cleanup(NodeId p_node, ElementAnim &r_anim);
@@ -731,8 +734,11 @@ struct StyleEngine::Impl {
 	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
 	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.
 	void anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node = INVALID_NODE);
+	void cancel_css_animations(NodeId p_node, ElementAnim &r_ea, bool p_erase_if_empty, LocalVector<NodeId> *r_deferred_erase = nullptr);
+	bool clear_pseudo_styles(StyleResult &r_result, NodeId p_node);
+	void clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, NodeId p_root, bool p_only_styled_or_dirty, LocalVector<NodeId> *r_deferred_anim_erase = nullptr);
 	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
-	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim);
+	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, LocalVector<NodeId> *r_deferred_anim_erase = nullptr);
 };
 
 } // namespace HtmlUI

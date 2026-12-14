@@ -1046,7 +1046,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 
 // Computes the style of one keyframe from its declarations (the cascade result p_base with the declarations on top), and adds the
 // longhands and custom properties it animates to p_ra.
-void StyleEngine::Impl::anim_build_keyframe(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks) {
+void StyleEngine::Impl::anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks) {
 	const String *base = &base_path;
 	LocalVector<uint16_t> props;
 	for (const CssDeclaration &d : p_decls) {
@@ -1131,6 +1131,38 @@ void StyleEngine::Impl::anim_drop_transition(ElementAnim &r_ea, int p_index, Nod
 	ev.uid = r_ea.transitions[p_index].uid;
 	anim_events.push_back(ev);
 	r_ea.transitions.remove_at(p_index);
+}
+
+void StyleEngine::Impl::cancel_css_animations(NodeId p_node, ElementAnim &r_ea, bool p_erase_if_empty, LocalVector<NodeId> *r_deferred_erase) {
+	while (!r_ea.transitions.is_empty()) {
+		const int idx = r_ea.transitions.size() - 1;
+		if (!r_ea.transitions[idx].finished) {
+			anim_drop_transition(r_ea, idx, p_node);
+		} else {
+			r_ea.transitions.remove_at(idx);
+		}
+	}
+	for (const RunningAnimation &ra : r_ea.animations) {
+		if (!ra.cancelled) {
+			StyleEvent ev;
+			ev.node = p_node;
+			ev.type = StringName("cancel");
+			ev.uid = ra.uid;
+			anim_events.push_back(ev);
+		}
+	}
+	r_ea.animations.clear();
+	r_ea.base_custom.clear();
+	r_ea.custom_values.clear();
+	r_ea.custom_applied.clear();
+	r_ea.custom_restyle = false;
+	if (p_erase_if_empty && r_ea.scripts.is_empty()) {
+		if (r_deferred_erase) {
+			r_deferred_erase->push_back(p_node);
+		} else {
+			anims.erase(p_node);
+		}
+	}
 }
 
 void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &ns, bool p_had_old) {
@@ -1260,68 +1292,90 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 		anim_custom_transitions(*ea, existed, ns, p_old_displayed);
 	}
 
-	// Keyframe animations.
-	Vector<RunningAnimation> next;
-	for (const AnimationDef &def : ns.animations) {
-		if (def.name == StringName()) {
-			continue;
-		}
-		const CssRule *rule = nullptr;
-		const CssRule *const *rp = keyframes.getptr(def.name);
-		if (rp) {
-			rule = *rp;
-		}
-		if (!rule) {
-			continue;
-		}
-		RunningAnimation ra;
-		bool found = false;
-		for (const RunningAnimation &old : ea->animations) {
-			if (old.name == def.name) {
-				ra = old;
-				found = true;
+	// CSS Animations 1 / Transitions 1-2: display: none terminates running CSS animations and cancels CSS transitions
+	// unless an active allow-discrete transition on display keeps the element rendered while leaving.
+	bool display_hidden = false;
+	if (skip_hidden_subtrees && ns.display == DISPLAY_NONE) {
+		bool display_staying_visible = false;
+		for (const RunningTransition &rt : ea->transitions) {
+			if (!rt.finished && rt.prop == CSS_PROP_DISPLAY && rt.from.display != DISPLAY_NONE) {
+				display_staying_visible = true;
 				break;
 			}
 		}
-		if (!found) {
-			ra.name = def.name;
-			ra.clock.anchor = now;
-			ra.uid = next_uid++;
-			ra.css_paused = false;
-		}
-		if (def.paused != ra.css_paused) {
-			// Only a change of animation-play-state moves it: script that paused or resumed the animation is not undone by a restyle.
-			ra.css_paused = def.paused;
-			if (def.paused) {
-				ra.clock.pause(now);
-			} else {
-				ra.clock.resume(now);
-			}
-		}
-		ra.def = def;
-		ra.keyframes.clear();
-		ra.props.clear();
-		for (const CssKeyframe &kf : rule->keyframes) {
-			for (float offset : kf.offsets) {
-				KeyframeStyle ks;
-				ks.offset = offset;
-				anim_build_keyframe(p_dom, p_node, ns, p_parent, kf.declarations, ra, ks);
-				ra.keyframes.push_back(ks);
-			}
-		}
-		// Sort by offset (stable).
-		for (int i = 1; i < ra.keyframes.size(); i++) {
-			for (int j = i; j > 0 && ra.keyframes[j - 1].offset > ra.keyframes[j].offset; j--) {
-				SWAP(ra.keyframes.write[j - 1], ra.keyframes.write[j]);
-			}
-		}
-		next.push_back(ra);
+		display_hidden = !display_staying_visible;
 	}
-	ea->animations = next;
-	script_rebuild_keyframes(p_dom, p_node, ns, p_parent, *ea);
-	if (ea->transitions.is_empty() && ea->animations.is_empty() && ea->scripts.is_empty()) {
-		anims.erase(p_node);
-		return;
+	if (display_hidden) {
+		cancel_css_animations(p_node, *ea, false);
+		script_rebuild_keyframes(p_dom, p_node, ns, p_parent, *ea);
+		if (ea->scripts.is_empty()) {
+			anims.erase(p_node);
+			return;
+		}
+	} else {
+		// Keyframe animations.
+		Vector<RunningAnimation> next;
+		for (const AnimationDef &def : ns.animations) {
+			if (def.name == StringName()) {
+				continue;
+			}
+			const CssRule *rule = nullptr;
+			const CssRule *const *rp = keyframes.getptr(def.name);
+			if (rp) {
+				rule = *rp;
+			}
+			if (!rule) {
+				continue;
+			}
+			RunningAnimation ra;
+			bool found = false;
+			for (const RunningAnimation &old : ea->animations) {
+				if (old.name == def.name) {
+					ra = old;
+					found = true;
+					break;
+				}
+			}
+			if (!found) {
+				ra.name = def.name;
+				ra.clock.anchor = now;
+				ra.uid = next_uid++;
+				ra.css_paused = false;
+			}
+			if (def.paused != ra.css_paused) {
+				// Only a change of animation-play-state moves it: script that paused or resumed the animation is not undone by a restyle.
+				ra.css_paused = def.paused;
+				if (def.paused) {
+					ra.clock.pause(now);
+				} else {
+					ra.clock.resume(now);
+				}
+			}
+			ra.def = def;
+			ra.keyframes.clear();
+			ra.props.clear();
+			for (const CssKeyframe &kf : rule->keyframes) {
+				for (float offset : kf.offsets) {
+					KeyframeStyle ks;
+					ks.offset = offset;
+					anim_build_keyframe(p_dom, p_node, ns, p_parent, kf.declarations, ra, ks);
+					ra.keyframes.push_back(ks);
+				}
+			}
+			// Sort by offset (stable).
+			for (int i = 1; i < ra.keyframes.size(); i++) {
+				for (int j = i; j > 0 && ra.keyframes[j - 1].offset > ra.keyframes[j].offset; j--) {
+					SWAP(ra.keyframes.write[j - 1], ra.keyframes.write[j]);
+				}
+			}
+			next.push_back(ra);
+		}
+		ea->animations = next;
+		script_rebuild_keyframes(p_dom, p_node, ns, p_parent, *ea);
+		if (ea->transitions.is_empty() && ea->animations.is_empty() && ea->scripts.is_empty()) {
+			anims.erase(p_node);
+			return;
+		}
 	}
 	// What the custom properties that can animate cascade to now (the next style change compares with it, and a keyframe
 	// without a declaration at an end animates from or to it).
@@ -1454,17 +1508,46 @@ void StyleEngine::Impl::anim_refresh_custom(Dom &p_dom, NodeId p_node, const Com
 	r_style = displayed;
 }
 
-bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea) {
+bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea, LocalVector<NodeId> *r_deferred_anim_erase) {
 	int32_t slot = p_dom.is_alive(p_node) ? p_dom.get(p_node).style_index : -1;
 	if (slot < 0 || slot >= r_result.styles.size()) {
+		// Hidden descendants hold no style slot, but script Web Animations still advance and finish (Web Animations 1).
+		if (!ea.scripts.is_empty()) {
+			script_tick(ea);
+			script_update_finished(p_node, ea);
+			script_cleanup(p_node, ea);
+			return script_running(ea);
+		}
 		return false;
 	}
 	script_tick(ea);
 	if (!ea.has_base) {
 		return script_running(ea); // its first style comes with the next update()
 	}
+	const Display old_display = r_result.styles[slot].display;
 	ComputedStyle displayed;
 	anim_apply_overlay(p_node, ea, displayed);
+	if (skip_hidden_subtrees && old_display != DISPLAY_NONE && displayed.display == DISPLAY_NONE) {
+		// An allow-discrete exit transition just finished: clear pseudos, descendants and any remaining CSS animations.
+		if (ea.base.display == DISPLAY_NONE) {
+			cancel_css_animations(p_node, ea, false);
+			if (!ea.scripts.is_empty()) {
+				anim_apply_overlay(p_node, ea, displayed);
+			} else {
+				displayed = ea.base;
+			}
+		}
+		note_container(p_node, displayed);
+		clear_pseudo_styles(r_result, p_node);
+		clear_hidden_subtree(p_dom, r_result, p_node, false, r_deferred_anim_erase);
+		if (ea.transitions.is_empty() && ea.animations.is_empty() && ea.scripts.is_empty() && r_deferred_anim_erase) {
+			r_deferred_anim_erase->push_back(p_node);
+		}
+	} else if (skip_hidden_subtrees && old_display == DISPLAY_NONE && displayed.display != DISPLAY_NONE) {
+		// A delayed allow-discrete enter transition just became visible: the next update() must style pseudos and descendants.
+		note_container(p_node, displayed);
+		p_dom.mark_dirty(p_node, DIRTY_STYLE | DIRTY_CHILD_STYLE | DIRTY_LAYOUT | DIRTY_PAINT);
+	}
 	if (!custom_maps_equal(ea.custom_values, ea.custom_applied)) {
 		// An animated custom property moved: the element (and what inherits it) computes its style again.
 		ea.custom_applied = ea.custom_values;
@@ -1589,7 +1672,7 @@ bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 			remove.push_back(kv.key);
 			continue;
 		}
-		if (I.anim_update_element(p_dom, r_result, kv.key, kv.value)) {
+		if (I.anim_update_element(p_dom, r_result, kv.key, kv.value, &remove)) {
 			running = true;
 		}
 		if (kv.value.had_scripts && kv.value.transitions.is_empty() && kv.value.animations.is_empty() && kv.value.scripts.is_empty() && kv.value.custom_values.is_empty() && kv.value.custom_applied.is_empty()) {

@@ -2580,3 +2580,47 @@ run again, texts included. The changes below keep that to what changed.
 
 Not done: uploading only the dirty rows of the ops texture. The server only has `texture_2d_update()` for a whole image, so that
 needs an engine API (a partial update) outside this module.
+
+### No computed style for `display: none` subtrees (task 400, part A)
+
+Every element inside a `display: none` subtree used to store a full `ComputedStyle` (6,152 bytes) in `StyleResult::styles`,
+though nothing lays it out or paints it. On the `tooltips` screen, 600 of 1,204 elements sit inside hidden tooltips; skipping
+them saves 5,383 KiB of static and heap memory on `tooltips` (static ratio to `Control` 1.75 down to 1.01, heap ratio 1.39
+down to 0.82).
+
+- **Skip descent in `StyleEngine::update()` (`style/style_engine.cpp`).** The `display: none` element itself still gets its
+  own `ComputedStyle` slot (so every reader sees `display == DISPLAY_NONE`), while its pseudo-elements are skipped (any
+  existing ones have their `PseudoStyle::style_index` set to `-1`) and `update()` does not descend into its children. When an
+  element transitions from displayed to `display: none`, or when a full restyle sees a `display: none` subtree with live
+  animation, container or `@starting-style` state, `clear_hidden_subtree()` clears every descendant's `style_index`, pseudo
+  styles, container query registration (`containers`), `@starting-style` `styled_once` entry and CSS animations and transitions.
+  When a previously styled subtree is moved under an already-hidden element (`DIRTY_CHILD_STYLE | DIRTY_CHILDREN_CHANGED`),
+  `clear_hidden_subtree(..., true)` walks only styled or dirty nodes under it. When the element becomes displayed again,
+  `display` changed and every descendant has `style_index == -1`, so `update()` styles the whole subtree anew.
+- **Animations and transitions (`style/style_animation.cpp`, `style/style_script_animation.cpp`).** Per CSS Animations 1 and
+  CSS Transitions 1 and 2, `display: none` terminates running CSS animations and cancels CSS transitions (`cancel_css_animations()`,
+  emitting `cancel` animation events), unless an active `transition-behavior: allow-discrete` transition on `display` keeps the
+  displayed value visible while leaving. `note_container()` runs after `anim_style_changed()` and `anim_refresh_custom()` so an
+  exiting element stays a query container until it actually hides. Inside `anim_update_element()`, flipping displayed `display`
+  to `DISPLAY_NONE` (when an `allow-discrete` exit ends) clears pseudo styles and descendants using a deferred erase list so
+  `animate()` never mutates `I.anims` during iteration; flipping from `DISPLAY_NONE` (a delayed `allow-discrete` enter) marks
+  `DIRTY_STYLE | DIRTY_CHILD_STYLE` so the next `update()` styles the subtree. Script Web Animations (`ElementAnim::scripts`)
+  remain active and continue ticking, finishing and firing events when `style_index < 0`, and `get_animation_properties()`
+  falls back to `ScriptAnimation::source` when keyframes have not been rebuilt yet.
+- **On-demand resolution (`StyleEngine::compute_on_demand()`).** Readers that may query a style inside a `display: none`
+  subtree compute it on demand without mutating `StyleResult` or `Node::style_index`: walk up to the nearest styled ancestor,
+  build a local `AncestorFilter`, cascade down the unstyled chain (including customizable `<select>` `::picker(select)`
+  inheritance, body overflow propagation, active script Web Animations and optional `PseudoElement`), and restore
+  `I.root_font_size`. `StyleResult::engine` carries a non-owning `const StyleEngine *` set by `update()` for callers that only
+  receive a `StyleResult`. Callers using this path: `StyleEngine::get_computed_value_text()`, `StyleEngine::compute_part_style()`,
+  `HtmlView::get_computed_styles()`, `HtmlView::get_default_computed_properties()`, `Inspector::serialize_element()`,
+  `HtmlAnimation::commit_styles()`, `paint/svg_raster.cpp` (`svg_serialize_reference()` for `<mask>` including CSS `mask-type: alpha`
+  and `<clipPath>`, `svg_serialize_inline()` for `<use href="#id">` into hidden `<svg>`/`<defs>`), `layout/transform_context.cpp`
+  (`svg_target_is_rendered()` for `offset-path: url(#id)` under `<g style="display: none">`), and `view/html_accessibility.cpp`
+  (`is_block_level()`, `own_hidden()`, `pseudo_text()` when `aria-labelledby`/`aria-describedby` reads hidden content, plus
+  `owner_exposed()` using `is_hidden(e, true)`).
+- **Tests:** `StyleEngine::set_skip_hidden_subtrees_for_test(false)` forces the old full-tree styling for equivalence checks.
+  `[HtmlUI][HiddenStyle]` (`tests/test_html_ui_hidden_style.h`) verifies stored style counts, hide/show/reparent clearing,
+  layout/display-list/computed-style equivalence across nested hidden subtrees, inheritance, custom properties, `:has()`,
+  siblings, counters, `allow-discrete` transitions and `@starting-style`, CSS animation cancellation and restart, Web
+  Animations and `commit_styles()`, and every on-demand reader.
