@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# mypy: ignore-errors
 """mem2.py <dump>: live bytes grouped by the outermost matching phase (first match in ROOTS order)."""
 
 import bisect

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# mypy: ignore-errors
 """an.py <samples> <frames> [--under S] [--not-under S] [--rows N] [--callers S] [--callees S] [--us 100] [--short N]
 Function-level table from the preload sampler's output. Times are ms per frame (samples * interval / frames)."""
 
