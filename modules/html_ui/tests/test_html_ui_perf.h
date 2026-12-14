@@ -268,6 +268,7 @@ struct Page {
 				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 			}
 		}
+		dom.compact_dirty_nodes();
 		t_style = double(t1 - t0);
 		t_layout = double(t2 - t1);
 	}
@@ -537,6 +538,16 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 		if (x.type != BOX_TEXT && x.type != BOX_INLINE && (!same_float(x.scroll_size.x, y.scroll_size.x) || !same_float(x.scroll_size.y, y.scroll_size.y))) {
 			return where + vformat(": scroll_size (%f, %f) vs (%f, %f)", x.scroll_size.x, x.scroll_size.y, y.scroll_size.x, y.scroll_size.y);
 		}
+		// The scrollable overflow and the hit ink: what a region layout settles from the boxes around it instead of walking the page.
+		if (x.hit_ink_valid != y.hit_ink_valid || (x.hit_ink_valid && !same_rect(x.hit_ink, y.hit_ink))) {
+			return where + ": hit_ink " + describe_rect(x.hit_ink) + " vs " + describe_rect(y.hit_ink);
+		}
+		if (x.type != BOX_TEXT && x.type != BOX_INLINE && (!same_float(x.scroll_min.x, y.scroll_min.x) || !same_float(x.scroll_min.y, y.scroll_min.y))) {
+			return where + ": scroll_min differs";
+		}
+		if (x.hit_ink_valid && !same_rect(x.overflow_ink, y.overflow_ink)) {
+			return where + ": overflow_ink " + describe_rect(x.overflow_ink) + " vs " + describe_rect(y.overflow_ink);
+		}
 		if (x.text != y.text || x.text_fragments.size() != y.text_fragments.size() || x.lines.size() != y.lines.size() || x.inline_fragments.size() != y.inline_fragments.size()) {
 			return where + ": text or line counts differ";
 		}
@@ -590,6 +601,45 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 	}
 	if (!same_float(p_a.document_scroll_size.x, p_b.document_scroll_size.x) || !same_float(p_a.document_scroll_size.y, p_b.document_scroll_size.y)) {
 		return "document_scroll_size differs";
+	}
+	if (!same_float(p_a.boxes[0].scroll_min.x, p_b.boxes[0].scroll_min.x) || !same_float(p_a.boxes[0].scroll_min.y, p_b.boxes[0].scroll_min.y)) {
+		return "the document's scroll_min differs";
+	}
+	{
+		// The scroll containers are the same boxes (the lists may be in another order).
+		LocalVector<uint64_t> ka, kb;
+		for (BoxId id : p_a.scroll_containers) {
+			ka.push_back(((uint64_t)p_a.boxes[id].node << 8) | p_a.boxes[id].pseudo);
+		}
+		for (BoxId id : p_b.scroll_containers) {
+			kb.push_back(((uint64_t)p_b.boxes[id].node << 8) | p_b.boxes[id].pseudo);
+		}
+		ka.sort();
+		kb.sort();
+		bool same = ka.size() == kb.size();
+		for (uint32_t i = 0; same && i < ka.size(); i++) {
+			same = ka[i] == kb[i];
+		}
+		if (!same) {
+			return vformat("scroll_containers differ (%d vs %d)", (int)ka.size(), (int)kb.size());
+		}
+		// ... and so are the boxes of content-visibility.
+		LocalVector<uint64_t> ca, cb;
+		for (BoxId id : p_a.cv_boxes) {
+			ca.push_back(((uint64_t)p_a.boxes[id].node << 8) | p_a.boxes[id].pseudo);
+		}
+		for (BoxId id : p_b.cv_boxes) {
+			cb.push_back(((uint64_t)p_b.boxes[id].node << 8) | p_b.boxes[id].pseudo);
+		}
+		ca.sort();
+		cb.sort();
+		bool cv_same = ca.size() == cb.size() && p_a.has_skipped == p_b.has_skipped && p_a.has_cv_auto == p_b.has_cv_auto;
+		for (uint32_t i = 0; cv_same && i < ca.size(); i++) {
+			cv_same = ca[i] == cb[i];
+		}
+		if (!cv_same) {
+			return vformat("content-visibility boxes differ (%d vs %d, skipped %d/%d)", (int)ca.size(), (int)cb.size(), (int)p_a.has_skipped, (int)p_b.has_skipped);
+		}
 	}
 	// Every node the full layout maps to a box is mapped to the equivalent box in the incremental tree.
 	for (const KeyValue<NodeId, BoxId> &kv : p_b.node_to_box) {
@@ -696,6 +746,159 @@ TEST_CASE("[HtmlUI][Perf] incremental layout equals a full layout") {
 	page.update();
 	CHECK_MESSAGE(incremental >= 10, "too few updates took the incremental path");
 	print_line(vformat("incremental layout checked: %d incremental layouts, %d full", incremental, (int)page.tree.full_layouts));
+}
+
+// A layout of confined regions settles the scrollable overflow, the scroll sizes and the hit ink of the regions and of the boxes above them
+// (FlowCtx::finish_regions()), where a full layout walks every box: they must come out the same.
+TEST_CASE("[HtmlUI][Perf][Incremental] a region layout settles the overflow a full walk settles") {
+	const String css = R"(
+body { margin: 0; font-family: PerfInter; font-size: 14px; }
+.wrap { width: 600px; }
+.sc { width: 300px; height: 150px; overflow: auto; }
+.row { display: flex; width: 280px; height: 40px; }
+.plain { display: flex; width: 600px; height: 50px; }
+.slot { display: flow-root; width: 60px; height: 40px; flex: none; }
+.blk { display: flow-root; width: 200px; height: 40px; }
+.clip { overflow: hidden; }
+.persp { width: 200px; height: 60px; perspective: 300px; }
+.tall { width: 20px; height: 500px; }
+.far { margin-left: 400px; width: 20px; height: 20px; }
+.xf { width: 10px; height: 10px; transform: translate(50px, 200px); }
+.px { width: 30px; height: 30px; transform: rotateY(60deg); }
+.moved { position: relative; left: 30px; top: 20px; width: 20px; height: 20px; }
+.inner { overflow: auto; width: 40px; height: 30px; }
+.stk { position: sticky; top: 0; width: 50px; height: 10px; }
+.cvh { content-visibility: hidden; width: 50px; height: 20px; contain-intrinsic-size: 50px 20px; }
+.cva { content-visibility: hidden; width: 50px; contain-intrinsic-size: auto 40px; }
+)";
+	const String html = R"(
+<div class="wrap">
+  <div id="sc" class="sc">
+    <div class="stk" id="stk"></div>
+    <div class="row" id="r1"><div class="slot" id="a1"></div><div class="slot" id="a2"></div><div class="slot" id="a3"></div></div>
+    <div class="row" id="r2"><div class="slot" id="b1"></div><div class="slot" id="b2"></div></div>
+  </div>
+  <div class="plain" id="pl"><div class="slot" id="c1"></div><div class="slot clip" id="c2"></div></div>
+  <div class="persp" id="ps"><div class="blk" id="p1"></div></div>
+  <div class="blk" id="d1"></div>
+  <div class="cvh" id="cv0"><span>skipped content</span></div>
+</div>
+)";
+	Page page(html, css);
+	page.update(true);
+	REQUIRE(page.tree.retained);
+
+	uint32_t regions = page.tree.region_layouts;
+	auto check = [&](const String &p_what) {
+		LayoutTree fresh;
+		LayoutEngine engine;
+		engine.layout(page.dom, page.result, page.viewport, fresh);
+		const String diff = compare_trees(page.tree, fresh);
+		CHECK_MESSAGE(diff.is_empty(), p_what, ": ", diff);
+	};
+	auto add = [&](const char *p_parent, const char *p_class) {
+		const NodeId n = page.dom.create_element("div");
+		page.dom.set_attribute(n, "class", p_class);
+		page.dom.append_child(page.id(p_parent), n);
+		page.update();
+		return n;
+	};
+	auto drop = [&](NodeId p_node) {
+		page.dom.destroy_subtree(p_node);
+		page.update();
+	};
+	// A sticky box is moved by scrolling (what the view applies after each layout) and put back before the next one.
+	page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_offset = Vector2(0, 30);
+	page.layout.apply_sticky_offsets(page.dom, page.result, page.tree);
+	REQUIRE(page.tree.boxes[page.tree.node_to_box[page.id("stk")]].sticky_shift.y > 0.0f);
+	const NodeId tall = add("a1", "tall");
+	check("a tall child in a slot of the scroll container (a sticky box put back)");
+	CHECK(page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_size.y > 400.0f);
+	drop(tall);
+	check("the tall child removed");
+	CHECK(page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_size.y < 160.0f);
+	const NodeId far = add("b1", "far");
+	check("a child far to the right");
+	CHECK(page.tree.boxes[page.tree.node_to_box[page.id("sc")]].scroll_size.x > 400.0f);
+	const NodeId xf = add("a2", "xf");
+	check("a transformed child");
+	const NodeId doc_tall = add("c1", "tall");
+	check("a tall child that grows the document");
+	CHECK(page.tree.document_scroll_size.y > 0.0f);
+	drop(doc_tall);
+	check("the document's growth removed");
+	const NodeId clipped = add("c2", "tall");
+	check("a tall child in a clipping slot");
+	drop(clipped);
+	check("and removed");
+	const NodeId persp = add("p1", "px");
+	check("a child of a perspective parent");
+	drop(persp);
+	check("and removed");
+	const NodeId moved = add("d1", "moved");
+	check("a relatively positioned child");
+	drop(moved);
+	check("and removed");
+	// A scroll container comes into a region and goes out of it again.
+	const NodeId inner = add("a3", "inner");
+	check("a scroll container in a region");
+	const uint32_t with_inner = page.tree.scroll_containers.size();
+	const NodeId in_tall = [&] {
+		const NodeId n = page.dom.create_element("div");
+		page.dom.set_attribute(n, "class", "tall");
+		page.dom.append_child(inner, n);
+		page.update();
+		return n;
+	}();
+	check("its content grows");
+	drop(in_tall);
+	check("its content removed");
+	drop(inner);
+	check("the scroll container removed");
+	CHECK(page.tree.scroll_containers.size() == with_inner - 1);
+	// Boxes of content-visibility come into a region, and go out of it.
+	const NodeId cvh = add("b2", "cvh");
+	check("a content-visibility: hidden box in a region");
+	const NodeId beside = add("b1", "tall");
+	check("a change beside a content-visibility box of the same region");
+	drop(beside);
+	check("and undone");
+	const NodeId cva = add("a3", "cva");
+	check("a box that remembers its size in a region");
+	CHECK(page.tree.cv_boxes.size() >= 3);
+	drop(cvh);
+	check("the hidden box removed");
+	drop(cva);
+	check("the remembering box removed");
+	drop(xf);
+	check("the transformed child removed");
+	drop(far);
+	check("the far child removed");
+	CHECK_MESSAGE(page.tree.region_layouts - regions >= 10, "too few updates were laid out as regions");
+	print_line(vformat("region overflow checked: %d region layouts, %d full layouts", (int)(page.tree.region_layouts - regions), (int)page.tree.full_layouts));
+}
+
+// A page with a border-collapse table lays out in full: the collapsed borders are resolved for a whole table from its cells.
+TEST_CASE("[HtmlUI][Perf][Incremental] a page with a collapsed table lays out in full") {
+	Page page(R"(<div class="w"><table class="ct" id="t"><tr><td id="t1">a</td><td id="t2">b</td></tr></table><div class="blk" id="x"></div></div>)", R"(
+body { margin: 0; font-family: PerfInter; font-size: 14px; }
+.w { width: 400px; }
+.ct { border-collapse: collapse; }
+td { border: 3px solid #333; padding: 2px; }
+.blk { display: flow-root; width: 100px; height: 20px; }
+)");
+	page.update(true);
+	REQUIRE(page.tree.retained);
+	CHECK(page.tree.has_collapsed_tables);
+	const uint32_t incremental = page.tree.incremental_layouts;
+	page.dom.set_text(page.dom.get(page.id("t1")).first_child, "a much longer cell text");
+	page.update();
+	CHECK(page.relaid_out);
+	CHECK_MESSAGE(page.tree.incremental_layouts == incremental, "a page with a collapsed table took the incremental path");
+	LayoutTree fresh;
+	LayoutEngine engine;
+	engine.layout(page.dom, page.result, page.viewport, fresh);
+	CHECK_MESSAGE(compare_trees(page.tree, fresh).is_empty(), compare_trees(page.tree, fresh));
 }
 
 // ---- An incremental paint must record what a fresh paint records.

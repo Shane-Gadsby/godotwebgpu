@@ -657,16 +657,20 @@ Dictionary HtmlView::get_paint_stats() const {
 }
 
 void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
+	// Only the nodes the DOM listed when it set a dirty bit are looked at, not the whole document (Dom::get_dirty_nodes()).
 	uint8_t flags = 0;
-	for (uint32_t i = 0; i < dom.size(); i++) {
-		if (!dom.is_alive(i)) {
+	for (const NodeId id : dom.get_dirty_nodes()) {
+		HtmlUI::Node &n = dom.get_mut(id);
+		if (n.type == NODE_FREE) {
 			continue;
 		}
-		HtmlUI::Node &n = dom.get_mut(i);
 		flags |= n.dirty;
 		if (p_clear) {
 			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 		}
+	}
+	if (p_clear) {
+		dom.compact_dirty_nodes();
 	}
 	r_flags = flags;
 }
@@ -1115,7 +1119,7 @@ void HtmlView::_apply_scroll_offsets() {
 	}
 	document_scroll = document_scroll.clamp(Vector2(), max_doc);
 	layout_tree.boxes[0].scroll_offset = document_scroll;
-	for (uint32_t i = 1; i < layout_tree.boxes.size(); i++) {
+	for (const BoxId i : layout_tree.scroll_containers) { // (the scroll containers the layout found, not every box)
 		Box &b = layout_tree.boxes[i];
 		if (b.node == INVALID_NODE || !b.style || !b.style->is_scroll_container()) {
 			continue;

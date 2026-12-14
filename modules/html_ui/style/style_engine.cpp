@@ -1225,14 +1225,14 @@ void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEn
 	}
 	p_dom.mark_dirty(p_anchor, DIRTY_STYLE);
 	if (p_entry.flags & INV_DESCENDANTS) {
-		p_dom.get_mut(p_anchor).dirty |= DIRTY_SUBTREE_STYLE;
+		p_dom.add_dirty_bits(p_anchor, DIRTY_SUBTREE_STYLE);
 	}
 	if (p_entry.flags & INV_SIBLINGS) {
 		for (NodeId s = p_dom.get(p_anchor).next_sibling; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
 			if (p_dom.get(s).type == NODE_ELEMENT) {
 				p_dom.mark_dirty(s, DIRTY_STYLE);
 				if (has_ancestor_deps) {
-					p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
+					p_dom.add_dirty_bits(s, DIRTY_SUBTREE_STYLE);
 				}
 			}
 		}
@@ -1441,14 +1441,14 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 		}
 		if (f & INV_DESCENDANTS) {
 			p_dom.mark_dirty(e.node, DIRTY_STYLE);
-			p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
+			p_dom.add_dirty_bits(e.node, DIRTY_SUBTREE_STYLE);
 		}
 		if (f & INV_SIBLINGS) {
 			for (NodeId s = p_dom.get(e.node).next_sibling; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
 				if (p_dom.get(s).type == NODE_ELEMENT) {
 					p_dom.mark_dirty(s, DIRTY_STYLE);
 					if (has_ancestor_deps) {
-						p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
+						p_dom.add_dirty_bits(s, DIRTY_SUBTREE_STYLE);
 					}
 				}
 			}
@@ -1466,7 +1466,7 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 					mark_keyed_descendants(p_dom, e.node, set.key_type, set.key_name, quirks_mode);
 				} else {
 					p_dom.mark_dirty(e.node, DIRTY_STYLE);
-					p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
+					p_dom.add_dirty_bits(e.node, DIRTY_SUBTREE_STYLE);
 				}
 			}
 			if (set.flags & INV_SIBLINGS) {
@@ -1477,7 +1477,7 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 					if (state_set_key_matches(p_dom.get(s), set.key_type, set.key_name, quirks_mode)) {
 						p_dom.mark_dirty(s, DIRTY_STYLE);
 						if (!keyed && (set.flags & INV_DESCENDANTS)) {
-							p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
+							p_dom.add_dirty_bits(s, DIRTY_SUBTREE_STYLE);
 						}
 					}
 					if (keyed && (set.flags & INV_DESCENDANTS)) {
@@ -3121,7 +3121,7 @@ bool StyleEngine::Impl::mark_container_restyle(Dom &p_dom, NodeId p_node, bool p
 			continue;
 		}
 		p_dom.mark_dirty(c, DIRTY_STYLE);
-		p_dom.get_mut(c).dirty |= DIRTY_SUBTREE_STYLE;
+		p_dom.add_dirty_bits(c, DIRTY_SUBTREE_STYLE);
 		marked = true;
 	}
 	if (has_container_pseudo_rules) {
@@ -3246,6 +3246,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	if (full) {
 		r_result.may_have_content_visibility = false;
+		r_result.may_have_flows = false;
+		r_result.may_have_resize = false;
+		r_result.may_have_text_fx = false;
 		r_result.styles.clear();
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();

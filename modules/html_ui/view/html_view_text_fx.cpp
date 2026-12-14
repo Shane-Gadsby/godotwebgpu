@@ -642,7 +642,7 @@ const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out) {
 	const LayoutTree &t = p_view.layout_tree;
 	Vector<NodeId> found;
 	pseudo_box.clear();
-	for (uint32_t i = 0; i < t.boxes.size(); i++) {
+	for (uint32_t i = 0; p_view.style_result.may_have_text_fx && i < t.boxes.size(); i++) { // (no style has an effect or a typewriter: no box to find)
 		const Box &b = t.boxes[i];
 		if (b.node == INVALID_NODE || b.type == BOX_TEXT || !b.style) {
 			continue;

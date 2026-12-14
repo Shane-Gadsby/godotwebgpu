@@ -69,9 +69,9 @@ bool is_table_row_part(const Box &p_box) {
 // Moves every sticky box back to where the layout put it (the tree is attached).
 void LayoutEngine::undo_sticky_offsets(LayoutTree &r_tree) {
 	FlowCtx ctx(*this);
-	for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
+	for (const BoxId i : r_tree.sticky_boxes) {
 		Box &bx = r_tree.boxes[i];
-		if (bx.sticky_shift != Vector2()) {
+		if (i != 0 && bx.sticky_shift != Vector2()) {
 			ctx.shift_subtree(i, -bx.sticky_shift, false);
 			r_tree.boxes[i].sticky_shift = Vector2();
 		}
@@ -89,9 +89,9 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 	FlowCtx ctx(*this);
 	// Undo the last shifts first: a sticky box inside another one is positioned from the final position of its parent.
 	undo_sticky_offsets(r_tree);
-	for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
+	for (const BoxId i : r_tree.sticky_boxes) {
 		const Box &bx = r_tree.boxes[i];
-		if (!bx.style || bx.type == BOX_TEXT || bx.anonymous || bx.style->position != POSITION_STICKY) {
+		if (i == 0 || !bx.style || bx.type == BOX_TEXT || bx.anonymous || bx.style->position != POSITION_STICKY) {
 			continue;
 		}
 		// The scrollport: the nearest scroll container's padding box, as laid out (scroll offset added back), or the viewport.

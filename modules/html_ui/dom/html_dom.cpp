@@ -106,7 +106,8 @@ void Dom::clear() {
 		free_list.push_back(i);
 	}
 	nodes[0].type = NODE_DOCUMENT;
-	nodes[0].dirty = DIRTY_ALL_OWN;
+	dirty_nodes.clear();
+	_set_dirty(0, DIRTY_ALL_OWN);
 	id_index.clear();
 	id_index_dirty = true;
 	if (!top_layer.is_empty()) {
@@ -253,7 +254,7 @@ void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
 		return;
 	}
 	// Whoever marks a node layout dirty means the node itself (its ancestors only learn that something below changed).
-	nodes[p_node].dirty |= p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
+	_set_dirty(p_node, p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0));
 
 	// What an ancestor learns: a descendant needs style (DIRTY_CHILD_STYLE), and the geometry or pixels under it changed.
 	uint8_t up = p_flags & (DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
@@ -264,7 +265,7 @@ void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
 		return;
 	}
 	for (NodeId p = nodes[p_node].parent; p != INVALID_NODE; p = nodes[p].parent) {
-		nodes[p].dirty |= up;
+		_set_dirty(p, up);
 	}
 }
 
@@ -275,15 +276,15 @@ void Dom::_mark_child_list_dirty(NodeId p_parent) {
 		return;
 	}
 	constexpr uint8_t up = DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE;
-	nodes[p_parent].dirty |= up | DIRTY_CHILD_LIST;
+	_set_dirty(p_parent, up | DIRTY_CHILD_LIST);
 	for (NodeId p = nodes[p_parent].parent; p != INVALID_NODE; p = nodes[p].parent) {
-		nodes[p].dirty |= up;
+		_set_dirty(p, up);
 	}
 }
 
 void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
-		nodes[n].dirty |= p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
+		_set_dirty(n, p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0));
 	}
 }
 
@@ -291,7 +292,7 @@ void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 // nodes between it and the change (text, parts of a control) restyle too, to be safe about which of them a selector counts.
 void Dom::_mark_last_element_style_dirty(NodeId p_prev) {
 	for (NodeId n = p_prev; n != INVALID_NODE; n = nodes[n].prev_sibling) {
-		nodes[n].dirty |= DIRTY_STYLE;
+		_set_dirty(n, DIRTY_STYLE);
 		if (nodes[n].type == NODE_ELEMENT && !nodes[n].internal) {
 			break;
 		}
@@ -302,19 +303,42 @@ void Dom::_mark_last_element_style_dirty(NodeId p_prev) {
 void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 	for (NodeId c = nodes[p_parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
 		if (c != p_except) {
-			nodes[c].dirty |= DIRTY_STYLE;
+			_set_dirty(c, DIRTY_STYLE);
 		}
 	}
-	nodes[p_parent].dirty |= DIRTY_CHILD_STYLE;
+	_set_dirty(p_parent, DIRTY_CHILD_STYLE);
 }
 
 void Dom::mark_all_dirty(uint8_t p_flags) {
 	const uint8_t extra = ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
 	for (uint32_t i = 0; i < nodes.size(); i++) {
 		if (nodes[i].type != NODE_FREE) {
-			nodes[i].dirty |= p_flags | extra;
+			_set_dirty(i, p_flags | extra);
 		}
 	}
+}
+
+void Dom::compact_dirty_nodes() {
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i < dirty_nodes.size(); i++) {
+		const NodeId id = dirty_nodes[i];
+		Node &n = nodes[id];
+		if (n.type == NODE_FREE || !n.dirty) {
+			n.in_dirty_list = false;
+			continue;
+		}
+		dirty_nodes[kept++] = id;
+	}
+	dirty_nodes.resize(kept);
+}
+
+bool Dom::dirty_list_complete() const {
+	for (uint32_t i = 0; i < nodes.size(); i++) {
+		if (nodes[i].dirty && !nodes[i].in_dirty_list) {
+			return false;
+		}
+	}
+	return true;
 }
 
 // ---- Nodes ----
@@ -329,10 +353,12 @@ NodeId Dom::_alloc_node(NodeType p_type) {
 		nodes.push_back(Node());
 	}
 	const uint32_t generation = nodes[id].generation;
+	const bool listed = nodes[id].in_dirty_list; // the slot's old entry in the dirty list is still there
 	nodes[id] = Node();
 	nodes[id].generation = generation;
+	nodes[id].in_dirty_list = listed;
 	nodes[id].type = p_type;
-	nodes[id].dirty = DIRTY_ALL_OWN;
+	_set_dirty(id, DIRTY_ALL_OWN);
 	_bump_unlogged();
 	return id;
 }
@@ -412,6 +438,11 @@ NodeId Dom::create_element(const StringName &p_tag) {
 	}
 	if (nodes[id].tag == StringName("bdi")) {
 		dir_auto_possible = true;
+	}
+	if (!text_control_seen) {
+		static const StringName input_tag("input"), textarea_tag("textarea"), select_tag("select");
+		const StringName &tag = nodes[id].tag;
+		text_control_seen = tag == input_tag || tag == textarea_tag || tag == select_tag;
 	}
 	if (!media_slot_seen) {
 		static const StringName slot_tag("godot-slot"), video_tag("video"), iframe_tag("iframe"), lottie_tag("lottie");
@@ -545,11 +576,11 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	if (appended) {
 		// Only the neighbour changes (:last-child, +), and what reads the position from the end (the engine knows which).
 		_mark_last_element_style_dirty(prev);
-		nodes[p_parent].dirty |= DIRTY_CHILD_STYLE;
+		_set_dirty(p_parent, DIRTY_CHILD_STYLE);
 	} else {
 		_mark_siblings_style_dirty(p_parent, p_child);
 	}
-	nodes[p_parent].dirty |= DIRTY_CHILDREN_CHANGED;
+	_set_dirty(p_parent, DIRTY_CHILDREN_CHANGED);
 	_mark_child_list_dirty(p_parent);
 	if (track_tree_changes) {
 		_log_invalidation(p_parent, INVALIDATE_TREE, StringName());
@@ -571,11 +602,11 @@ void Dom::remove_child(NodeId p_child) {
 
 	if (was_last) {
 		_mark_last_element_style_dirty(prev);
-		nodes[parent].dirty |= DIRTY_CHILD_STYLE;
+		_set_dirty(parent, DIRTY_CHILD_STYLE);
 	} else {
 		_mark_siblings_style_dirty(parent, INVALID_NODE);
 	}
-	nodes[parent].dirty |= DIRTY_CHILDREN_CHANGED;
+	_set_dirty(parent, DIRTY_CHILDREN_CHANGED);
 	_mark_child_list_dirty(parent);
 	if (track_tree_changes) {
 		_log_invalidation(parent, INVALIDATE_TREE, StringName());
@@ -599,8 +630,10 @@ void Dom::destroy_subtree(NodeId p_node) {
 		const NodeId n = doomed[i - 1];
 		implicit_anchors.erase(n);
 		const uint32_t generation = nodes[n].generation + 1;
+		const bool listed = nodes[n].in_dirty_list;
 		nodes[n] = Node();
 		nodes[n].generation = generation;
+		nodes[n].in_dirty_list = listed;
 		free_list.push_back(n);
 	}
 	id_index_dirty = true;

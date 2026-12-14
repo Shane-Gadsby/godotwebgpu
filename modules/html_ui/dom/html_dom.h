@@ -149,6 +149,7 @@ struct Attribute {
 struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
+	bool in_dirty_list = false; // Dom::dirty_nodes holds this node's slot (kept across a free: the slot's entry is still there); only Dom writes it
 	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
@@ -230,6 +231,7 @@ private:
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	HashSet<StringName> on_attributes; // every `on:<event>` attribute name set on any element since the document was made (lower case): see has_seen_on_attribute()
+	bool text_control_seen = false; // An <input>, <textarea> or <select> was created: the form controls look for the boxes of text controls (FormControls::prepare)
 	bool media_slot_seen = false; // A <godot-slot>, <video>, <iframe> or <lottie> was created, or a src names a .json or .lottie file: the view places slots and syncs media (HtmlView::_position_slots)
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
@@ -266,6 +268,19 @@ private:
 	mutable LocalVector<int32_t> sibling_cache_position;
 	mutable LocalVector<int32_t> sibling_cache_total;
 
+	// The nodes that have a dirty byte: every write of one goes through _set_dirty(), which lists the node the first time its byte is not
+	// zero, so the stages that read dirty bits look at this list and not at the whole document (the cost of a frame follows what changed,
+	// not the size of the page). A node may stay in the list after its bits were cleared (the style stage clears its own): compact_dirty_nodes()
+	// drops those. Entries are unique and in no particular order.
+	LocalVector<NodeId> dirty_nodes;
+	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags) {
+		Node &n = nodes[p_node];
+		n.dirty |= p_flags;
+		if (n.dirty && !n.in_dirty_list) {
+			n.in_dirty_list = true;
+			dirty_nodes.push_back(p_node);
+		}
+	}
 	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
 	void _mark_child_list_dirty(NodeId p_parent);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
@@ -290,6 +305,7 @@ public:
 	bool has_seen_on_attribute(const StringName &p_name) const { return on_attributes.has(p_name); }
 	// Whether the page may hold anything HtmlView::_position_slots() places or syncs. Sticky: never cleared (a page that had one keeps being walked).
 	bool has_seen_media_or_slot() const { return media_slot_seen; }
+	bool has_seen_text_control() const { return text_control_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
 	// Limits. The Dom never fails a create_*() call itself (too much of the view assumes they work); the code that makes nodes
@@ -397,6 +413,14 @@ public:
 	bool is_inclusive_ancestor(NodeId p_ancestor, NodeId p_node) const;
 
 	void mark_dirty(NodeId p_node, uint8_t p_flags) { _mark_dirty_up(p_node, p_flags); }
+	// Sets bits on one node only (no ancestors learn of it): for the stages that mark nodes while they run.
+	void add_dirty_bits(NodeId p_node, uint8_t p_flags) { _set_dirty(p_node, p_flags); }
+	// The nodes that may have a dirty bit set: every one that has is in it, some that no longer have are too (see _set_dirty()).
+	const LocalVector<NodeId> &get_dirty_nodes() const { return dirty_nodes; }
+	// Drops the nodes whose dirty byte is zero (or that are gone) from get_dirty_nodes(). O(its length).
+	void compact_dirty_nodes();
+	// Tests: whether every node with a dirty bit is in get_dirty_nodes() (a write that went around _set_dirty() breaks it).
+	bool dirty_list_complete() const;
 	// Class, id, attribute and state changes since the style engine last consumed them (StyleEngine::update() clears
 	// them). The engine reads them to restyle only the descendants and siblings that a selector can see the change from.
 	// When the log overflowed, entries were dropped: the consumer must treat every dirty node as changed in unknown ways.

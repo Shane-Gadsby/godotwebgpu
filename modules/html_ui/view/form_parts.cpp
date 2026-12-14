@@ -1438,6 +1438,9 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 bool FormControls::place_resizers(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
 	bool changed = false;
+	if (!p_view.style_result.may_have_resize && resizer_hosts.is_empty()) {
+		return false; // no style asks for a resizer, and none is out: no box to look at
+	}
 	static const StringName resizer_tag("-godot-pe-resizer");
 	LocalVector<NodeId> hosts;
 	const LayoutTree &tree = p_view.layout_tree;
