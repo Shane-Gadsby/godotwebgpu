@@ -3694,16 +3694,13 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (p_spec.kind == Node::CLIP) {
-		if ((!op.shape.is_rounded() || p_spec.square) && !op.force_mask && op.polygon_index < 0) {
+		if (_clip_is_scissor(op, p_spec.square)) {
 			if (p_spec.square) {
 				stats.square_clips++;
 			}
 			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
 			rs->canvas_item_set_clip(p_node->item, true);
-			rs->canvas_item_set_custom_rect(p_node->item, true, op.shape.rect);
-			if (record_digest) {
-				p_node->digest = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
-			}
+			_apply_clip(p_node, op);
 			return;
 		}
 		// A rounded clip: the item draws the shape itself and, as a clip-only canvas group, masks its children with it.
@@ -3802,6 +3799,22 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	_apply_layer(p_node, op);
+}
+
+bool CanvasPainter::_clip_is_scissor(const PaintOp &p_op, bool p_square) const {
+	return (!p_op.shape.is_rounded() || p_square) && !p_op.force_mask && p_op.polygon_index < 0;
+}
+
+// A scissor clip's rectangle changed (and nothing else about it): give the item the new one.
+void CanvasPainter::_apply_clip(Node *p_node, const PaintOp &p_op) {
+	RenderingServer::get_singleton()->canvas_item_set_custom_rect(p_node->item, true, p_op.shape.rect);
+	if (record_digest) {
+		p_node->digest = hbytes(0x5C155ULL, &p_op.shape.rect, sizeof(Rect2));
+	}
+	if (track_repaints) {
+		stats.repainted.push_back(p_op.shape.rect);
+		stats.repainted_ops.push_back((int)(&p_op - list->ops.ptr()));
+	}
 }
 
 uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
@@ -4244,6 +4257,7 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->content = spec.content;
 	node->kids = spec.kids;
 	node->params = spec.params;
+	node->loose = spec.loose;
 	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
@@ -4377,7 +4391,9 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 	LocalVector<Node *> matched;
 	LocalVector<int> spec_of;
 	HashMap<uint64_t, LocalVector<int>> by_key;
+	HashMap<uint64_t, LocalVector<int>> by_loose;
 	bool indexed = false;
+	bool loose_indexed = false;
 	uint32_t cursor = 0;
 	for (int s = specs[p_spec].first_child; s >= 0; s = specs[s].next) {
 		const uint64_t key = specs[s].key;
@@ -4411,6 +4427,31 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 		matched.push_back(match);
 		spec_of.push_back(s);
 	}
+	// A scissor clip that changed its rectangle and nothing else is the same clip: the specs no node matched exactly are paired, in order,
+	// with the nodes of their `loose` key that nobody matched (_apply_clip() gives it the new rectangle).
+	for (uint32_t k = 0; k < matched.size(); k++) {
+		const uint64_t loose = specs[spec_of[k]].loose;
+		if (matched[k] || loose == 0) {
+			continue;
+		}
+		if (!loose_indexed) {
+			for (uint32_t i = 0; i < old.size(); i++) {
+				if (!taken[i] && old[i]->loose != 0) {
+					by_loose[old[i]->loose].push_back((int)i);
+				}
+			}
+			loose_indexed = true;
+		}
+		if (LocalVector<int> *candidates = by_loose.getptr(loose)) {
+			for (int idx : *candidates) {
+				if (!taken[idx]) {
+					taken[idx] = 1;
+					matched[k] = old[idx];
+					break;
+				}
+			}
+		}
+	}
 	// Free before recording, so the rows of what goes can be taken by what comes. A run that goes keeps its item for a run that comes
 	// (_recycle_run()): its rows are free at once, the item is cleared when a new run takes it, and what nobody takes is freed after.
 	LocalVector<Node *> spare;
@@ -4434,6 +4475,11 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 		if (node) {
 			if (spec.kind == Node::LAYER && node->params != spec.params) {
 				_apply_layer(node, list->ops[spec.op_begin]);
+			}
+			if (spec.kind == Node::CLIP && node->params != spec.params) {
+				_apply_clip(node, list->ops[spec.op_begin]);
+				node->params = spec.params;
+				node->key = spec.key;
 			}
 			if (spec.kind == Node::RUN && node->rows != spec.rows) {
 				if (!_rewrite_rows(node, spec)) {
@@ -4756,6 +4802,13 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				if (op.type == PAINT_PUSH_CLIP && square_clips[i]) {
 					group.square = true;
 					group.key = hmix(group.key, 0x5C1A5ULL);
+				}
+				if (op.type == PAINT_PUSH_CLIP && _clip_is_scissor(op, group.square)) {
+					// A scissor is only its rectangle: a clip that is resized (a bar that fills) and nothing else keeps its item and what is
+					// inside it (_reconcile() pairs it by `loose` when no node has its exact key), and the rectangle is a param of the node,
+					// as a layer's transform is (_apply_clip()).
+					group.loose = hmix(hmix(0x5C155D0ULL, (uint64_t)group.kind), group.square ? 0x5C1A5ULL : 0);
+					group.params = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
 				}
 				if (op.type == PAINT_PUSH_LAYER) {
 					group.params = _layer_params(op);

@@ -101,6 +101,7 @@ private:
 		Kind kind = RUN;
 		RID item;
 		uint64_t key = 0; // what this node itself draws (a run: its canvas commands; a group: the push op)
+		uint64_t loose = 0; // CLIP drawn as a scissor: what it is made of apart from its rectangle (Spec::loose)
 		uint64_t rows = 0; // RUN: what its op rows hold (the numbers the quads' UV address), apart from the commands in `key`: a change rewrites the rows in place
 		uint64_t cmd_digest = 0; // only with record_digest: the digest of what was recorded apart from the rows
 		RID run_material; // RUN: the material its item has now (none for a run of plain rectangles)
@@ -137,6 +138,7 @@ private:
 		Node::Kind kind = Node::RUN;
 		uint64_t key = 0;
 		uint64_t rows = 0; // RUN: see Node::rows
+		uint64_t loose = 0; // CLIP drawn as a scissor: a key without its rectangle, by which a node whose rectangle alone changed is matched (the rectangle is `params`)
 		uint64_t content = 0;
 		uint64_t params = 0; // LAYER: see Node::params
 		uint64_t kids = 0; // groups: the content of what is inside, alone
@@ -241,6 +243,8 @@ private:
 	static constexpr float INTERIOR_MIN_AREA = 256.0f; // px^2 of layout: the least interior worth a rectangle of its own and four strips
 	void _record_group(Node *p_node, const Spec &p_spec);
 	void _apply_layer(Node *p_node, const PaintOp &p_op);
+	bool _clip_is_scissor(const PaintOp &p_op, bool p_square) const;
+	void _apply_clip(Node *p_node, const PaintOp &p_op);
 	uint64_t _layer_params(const PaintOp &p_op) const;
 	void _free_node(Node *p_node);
 	void _clear_tree();
