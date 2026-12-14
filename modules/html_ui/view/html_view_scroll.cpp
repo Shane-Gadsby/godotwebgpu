@@ -1383,8 +1383,10 @@ void ScrollController::_set_hover(HtmlView &p_view, const BarHit &p_hit) {
 	if (hover.box == p_hit.box && hover.vertical == p_hit.vertical && hover.part == p_hit.part) {
 		return;
 	}
+	const BoxId prev_box = hover.box;
 	hover = p_hit;
-	p_view.paint_forced = true;
+	p_view._mark_scrolled_box(prev_box);
+	p_view._mark_scrolled_box(hover.box);
 	p_view.queue_update();
 }
 
@@ -1432,9 +1434,10 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 
 bool ScrollController::_bar_release(HtmlView &p_view) {
 	if (drag.active || drag.repeating) {
+		const BoxId prev_box = drag.box;
 		drag = BarDrag();
 		touch_index = -1;
-		p_view.paint_forced = true;
+		p_view._mark_scrolled_box(prev_box);
 		p_view.queue_update();
 		return true;
 	}
@@ -1518,7 +1521,7 @@ bool ScrollController::_bar_press(HtmlView &p_view, const Vector2 &p_position, f
 		default:
 			break;
 	}
-	p_view.paint_forced = true;
+	p_view._mark_scrolled_box(hit.box);
 	p_view.queue_update();
 	return true;
 }

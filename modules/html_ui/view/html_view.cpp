@@ -208,8 +208,12 @@ void HtmlView::_on_shader_changed() {
 }
 
 void HtmlView::_watch_shaders() {
+	if (display_list.chunks_valid && display_list.chunks_with_shaders == 0 && watched_shaders.is_empty()) {
+		return;
+	}
 	const Callable on_changed = callable_mp(this, &HtmlView::_on_shader_changed);
-	const Vector<Ref<Shader>> &now = display_list.shaders;
+	Vector<Ref<Shader>> now;
+	display_list.collect_shaders(now);
 	for (const Ref<Shader> &old : watched_shaders) {
 		if (old.is_valid() && !now.has(old) && old->is_connected(CoreStringName(changed), on_changed)) {
 			old->disconnect(CoreStringName(changed), on_changed);
@@ -224,8 +228,12 @@ void HtmlView::_watch_shaders() {
 }
 
 void HtmlView::_watch_styleboxes() {
+	if (display_list.chunks_valid && display_list.chunks_with_styleboxes == 0 && watched_styleboxes.is_empty()) {
+		return;
+	}
 	const Callable on_changed = callable_mp(this, &HtmlView::_on_stylebox_changed);
-	Vector<Ref<StyleBox>> now = display_list.styleboxes;
+	Vector<Ref<StyleBox>> now;
+	display_list.collect_styleboxes(now);
 	for (const Ref<StyleBox> &old : watched_styleboxes) {
 		if (old.is_valid() && !now.has(old) && old->is_connected(CoreStringName(changed), on_changed)) {
 			old->disconnect(CoreStringName(changed), on_changed);
@@ -437,6 +445,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	cv_pinned = HtmlUI::INVALID_NODE;
 	cv_signature = 0;
 	display_list.clear();
+	scrolled_boxes.clear();
 	style_result.styles.clear();
 	style_result.pseudo_styles.clear();
 	dom.clear();
@@ -693,7 +702,7 @@ void HtmlView::_update(bool p_force) {
 		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
 	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
-	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !style_full) {
+	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && scrolled_boxes.is_empty() && !style_full) {
 		return;
 	}
 	updating = true;
@@ -861,6 +870,7 @@ void HtmlView::_update(bool p_force) {
 		cull_cache.invalidate();
 		paint_cache.invalidate();
 		display_list.clear();
+		scrolled_boxes.clear();
 		painter.clear();
 	}
 	if (!laid_out && root != INVALID_NODE && _content_visibility_pass(size, false)) {
@@ -893,7 +903,7 @@ void HtmlView::_update(bool p_force) {
 			paint_forced = true;
 		}
 	}
-	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
+	if (root != INVALID_NODE && (laid_out || paint_forced || !scrolled_boxes.is_empty() || (flags & DIRTY_PAINT))) {
 		DisplayListContext ctx;
 		ctx.dom = &dom;
 		ctx.base_path = _document_path();
@@ -934,6 +944,10 @@ void HtmlView::_update(bool p_force) {
 			paint_cache.invalidate(); // fonts, sheets, a viewport or something else the keys cannot see: nothing of the last list is taken
 		}
 		ctx.paint_cache = &paint_cache;
+		ctx.retain_chunks = true;
+		if (!scrolled_boxes.is_empty()) {
+			ctx.scrolled_boxes = &scrolled_boxes;
+		}
 		if (_alive(focused)) {
 			ctx.focus_key = ((uint64_t)focused.id + 1) | ((uint64_t)(dom.get(focused.id).state & (STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_FOCUS_WITHIN)) << 32);
 		}
@@ -947,6 +961,7 @@ void HtmlView::_update(bool p_force) {
 			return;
 		}
 		layout_tree.damage.clear();
+		scrolled_boxes.clear();
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
@@ -1120,18 +1135,25 @@ void HtmlView::_apply_scroll_offsets() {
 		document_scroll = -last_document_scroll_min; // a document that grows leftwards starts at its right end
 	}
 	document_scroll = document_scroll.clamp(Vector2(), max_doc);
-	layout_tree.boxes[0].scroll_offset = document_scroll;
+	if (layout_tree.boxes[0].scroll_offset != document_scroll) {
+		layout_tree.boxes[0].scroll_offset = document_scroll;
+		_mark_scrolled_box(0);
+	}
 	for (const BoxId i : layout_tree.scroll_containers) { // (the scroll containers the layout found, not every box)
 		Box &b = layout_tree.boxes[i];
 		if (b.node == INVALID_NODE || !b.style || !b.style->is_scroll_container()) {
 			continue;
 		}
+		const Vector2 prev = b.scroll_offset;
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
 		if (it) {
 			b.scroll_offset = it->value.clamp(Vector2(), _max_scroll(i));
 			it->value = b.scroll_offset;
 		} else if (b.scroll_min != Vector2()) {
 			b.scroll_offset = (-b.scroll_min).clamp(Vector2(), _max_scroll(i)); // untouched: at the side the lines come from
+		}
+		if (b.scroll_offset != prev) {
+			_mark_scrolled_box(i);
 		}
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
@@ -1169,7 +1191,7 @@ void HtmlView::_set_scroll_quiet(BoxId p_box, const Vector2 &p_offset) {
 	layout_tree.boxes[p_box].scroll_offset = p_offset;
 	_hit_changed();
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
-	paint_forced = true;
+	_mark_scrolled_box(p_box);
 }
 
 Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
@@ -1953,7 +1975,7 @@ void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	_position_slots();
-	paint_forced = true;
+	_mark_scrolled_box(0);
 	queue_update();
 }
 

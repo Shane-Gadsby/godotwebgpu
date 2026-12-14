@@ -4930,6 +4930,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 // ---- Replay
 
 void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent, bool p_full) {
+	p_list.ensure_flat();
 	tree = &p_tree;
 	list = &p_list;
 	if (!is_available() || !p_parent.is_valid()) {
