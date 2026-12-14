@@ -753,7 +753,7 @@ TEST_CASE("[HtmlUI][Perf] painter keeps what did not change") {
 	page.dom.set_state(page.id("r60"), STATE_HOVER, true);
 	page.update();
 	const CanvasPainter::Stats hover = page.painter.get_stats();
-	CHECK(hover.created > 0);
+	CHECK(hover.created + hover.rows_rewritten > 0); // a row's hover is a colour: its op row is rewritten in place and no item is recorded
 	CHECK(hover.created * 2 < first.created);
 	CHECK_FALSE(hover.full);
 	CHECK(hover.uploaded);
