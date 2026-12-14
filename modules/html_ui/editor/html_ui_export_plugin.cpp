@@ -32,12 +32,105 @@
 
 #include "html_ui_export_plugin.h"
 
+#include "../paint/canvas_painter.h"
+#include "../view/html_view_3d.h"
+#include "../view/html_view_transition.h"
+
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
+#include "editor/file_system/editor_file_system.h"
+#include "servers/rendering/rendering_server.h"
+
+void HtmlUIExportPlugin::get_bakeable_shader_codes(Vector<Pair<String, String>> &r_canvas, Vector<Pair<String, String>> &r_spatial) {
+	HtmlUI::CanvasPainter::get_shader_codes(r_canvas);
+	HtmlUI::ViewTransitions::get_shader_codes(r_canvas);
+	HtmlView3D::get_shader_codes(r_spatial);
+}
+
+// Walks the project's files: `canvas` as soon as one shows the module in use, `spatial` when something names HtmlView3D.
+static void scan_directory(EditorFileSystemDirectory *p_dir, bool &r_canvas, bool &r_spatial) {
+	if (!p_dir || (r_canvas && r_spatial)) {
+		return;
+	}
+	for (int i = 0; i < p_dir->get_file_count() && !(r_canvas && r_spatial); i++) {
+		const String path = p_dir->get_file_path(i);
+		const String ext = path.get_extension().to_lower();
+		if (ext == "html" || ext == "htm" || ext == "css") {
+			r_canvas = true;
+			continue;
+		}
+		if (ext != "gd" && ext != "gdb" && ext != "cs" && ext != "tscn" && ext != "tres") {
+			continue;
+		}
+		Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+		if (f.is_null() || f->get_length() > (4 << 20)) {
+			continue;
+		}
+		const String text = f->get_as_text();
+		if (text.contains("HtmlView3D")) {
+			r_canvas = true;
+			r_spatial = true;
+		} else if (text.contains("Html") || text.contains("StyleBoxCss") || text.contains("ThemeStylesheet")) {
+			r_canvas = true;
+		}
+	}
+	for (int i = 0; i < p_dir->get_subdir_count() && !(r_canvas && r_spatial); i++) {
+		scan_directory(p_dir->get_subdir(i), r_canvas, r_spatial);
+	}
+}
+
+void HtmlUIExportPlugin::find_module_use(bool &r_canvas, bool &r_spatial) {
+	r_canvas = false;
+	r_spatial = false;
+	if (EditorFileSystem::get_singleton()) {
+		scan_directory(EditorFileSystem::get_singleton()->get_filesystem(), r_canvas, r_spatial);
+	}
+}
 
 void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) {
 	added.clear();
 	mode = GLOBAL_GET("html_ui/export/svg_files");
+
+	// The shaders for the bake (see the header). `shader_baker` is the feature the baker itself is active on, and the web the one
+	// platform whose bake sweeps every version of every shader it has met (the others bake what the project's resources reach).
+	const int bake = GLOBAL_GET("html_ui/export/bake_shaders");
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (bake == 2 || !rs || !p_features.has("shader_baker") || !p_features.has("web")) {
+		return;
+	}
+	bool canvas = true, spatial = true;
+	if (bake == 0) {
+		find_module_use(canvas, spatial);
+	}
+	Vector<Pair<String, String>> canvas_codes, spatial_codes;
+	get_bakeable_shader_codes(canvas_codes, spatial_codes);
+	if (canvas) {
+		for (const Pair<String, String> &code : canvas_codes) {
+			const RID shader = rs->shader_create_from_code(code.second, code.first);
+			baked_canvas_shaders.push_back(shader);
+		}
+	}
+	if (spatial) {
+		for (const Pair<String, String> &code : spatial_codes) {
+			Ref<Shader> shader;
+			shader.instantiate();
+			shader->set_code(code.second);
+			baked_spatial_shaders.push_back(shader);
+		}
+	}
+	rs->sync();
+	print_verbose(vformat("HtmlUI: %d canvas and %d spatial shader(s) made for the shader bake.", baked_canvas_shaders.size(), baked_spatial_shaders.size()));
+}
+
+void HtmlUIExportPlugin::_export_end() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (const RID &shader : baked_canvas_shaders) {
+		if (rs && shader.is_valid()) {
+			rs->free_rid(shader);
+		}
+	}
+	baked_canvas_shaders.clear();
+	baked_spatial_shaders.clear();
 }
 
 static bool is_path_delimiter(char32_t c) {

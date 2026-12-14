@@ -118,6 +118,11 @@ namespace HtmlUI {
 // they came from). While it runs the page is hidden and a tree of elements the view adds to the DOM, the pseudo-elements,
 // styles and animates the snapshots through the ordinary cascade.
 class ViewTransitions {
+public:
+	// The name and code of the two shaders the images composite with, for the export baker (task 203).
+	static void get_shader_codes(Vector<Pair<String, String>> &r_codes);
+
+private:
 	struct Snapshot {
 		Rect2 rect; // Where the element was, in the unscrolled document.
 		CanvasPainter *painter = nullptr;

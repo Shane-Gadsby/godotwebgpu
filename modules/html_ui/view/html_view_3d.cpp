@@ -511,6 +511,20 @@ void HtmlView3D::_rebuild_mesh() {
 	notifier->set_aabb(built_mesh->get_aabb().grow(0.01));
 }
 
+String HtmlView3D::_shader_code(bool p_double_sided, bool p_transparent) {
+	String code = SHADER_TEMPLATE;
+	code = code.replace("%CULL%", p_double_sided ? "cull_disabled" : "cull_back");
+	code = code.replace("%BLEND%", p_transparent ? "blend_premul_alpha" : "blend_mix");
+	code = code.replace("%ALPHA%", p_transparent ? "ALPHA = c.a;" : "");
+	return code;
+}
+
+void HtmlView3D::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	for (int key = 0; key < 4; key++) {
+		r_codes.push_back(Pair<String, String>(vformat("html_view_3d_%d", key), _shader_code((key & 1) != 0, (key & 2) != 0)));
+	}
+}
+
 void HtmlView3D::_rebuild_material() {
 	const int key = (double_sided ? 1 : 0) | (transparent ? 2 : 0);
 	Ref<Shader> shader;
@@ -518,12 +532,8 @@ void HtmlView3D::_rebuild_material() {
 	if (it) {
 		shader = it->value;
 	} else {
-		String code = SHADER_TEMPLATE;
-		code = code.replace("%CULL%", double_sided ? "cull_disabled" : "cull_back");
-		code = code.replace("%BLEND%", transparent ? "blend_premul_alpha" : "blend_mix");
-		code = code.replace("%ALPHA%", transparent ? "ALPHA = c.a;" : "");
 		shader.instantiate();
-		shader->set_code(code);
+		shader->set_code(_shader_code(double_sided, transparent));
 		shared_shaders[key] = shader;
 	}
 	builtin_material.instantiate();

@@ -338,22 +338,16 @@ void ViewTransitions::_free_snapshot(Snapshot &p_snapshot) {
 // image with an opacity. `pair` is mix-blend-mode: plus-lighter inside the image pair's own isolated group: one quad covers both images and each
 // fragment adds what the old image and what the new one give there (each found through the inverse of its own placement), so a cross-fade
 // of complementary opacities is exactly a mix of the two, and where only one image is, that one at its own opacity.
-void ViewTransitions::_ensure_shaders() {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs || over_shader.is_valid()) {
-		return;
-	}
-	over_shader = rs->shader_create();
-	rs->shader_set_code(over_shader, R"(
+static const char *OVER_SHADER_CODE = R"(
 shader_type canvas_item;
 render_mode unshaded, blend_premul_alpha;
 uniform float opacity = 1.0;
 void fragment() {
 	COLOR = texture(TEXTURE, UV) * opacity;
 }
-)");
-	pair_shader = rs->shader_create();
-	rs->shader_set_code(pair_shader, R"(
+)";
+
+static const char *PAIR_SHADER_CODE = R"(
 shader_type canvas_item;
 render_mode unshaded, blend_premul_alpha;
 uniform sampler2D old_tex : filter_linear, repeat_disable;
@@ -384,7 +378,22 @@ void fragment() {
 	vec4 n = image(new_tex, new_row0, new_row1, new_size, group_pos) * new_opacity;
 	COLOR = min(o + n, vec4(1.0)) * opacity;
 }
-)");
+)";
+
+void ViewTransitions::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	r_codes.push_back(Pair<String, String>("html_ui_transition_over", OVER_SHADER_CODE));
+	r_codes.push_back(Pair<String, String>("html_ui_transition_pair", PAIR_SHADER_CODE));
+}
+
+void ViewTransitions::_ensure_shaders() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || over_shader.is_valid()) {
+		return;
+	}
+	over_shader = rs->shader_create();
+	rs->shader_set_code(over_shader, OVER_SHADER_CODE);
+	pair_shader = rs->shader_create();
+	rs->shader_set_code(pair_shader, PAIR_SHADER_CODE);
 }
 
 // The recorded list of a snapshot drawn into a texture of its own, shown by a quad under p_parent.

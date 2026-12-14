@@ -32,7 +32,9 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "core/templates/pair.h"
 #include "editor/export/editor_export_plugin.h"
+#include "scene/resources/shader.h"
 
 // Exports the .svg files a page names, as the source text HtmlView reads (task 233).
 //
@@ -44,19 +46,39 @@
 // The setting `html_ui/export/svg_files` chooses which: 0 the .svg files the exported .html and .css files name (`src`, `href`,
 // `url()`; relative paths are read against the file that names them), 1 every .svg file of the project, 2 none (the filter for
 // non-resource files, or nothing). A file already added by another route is not added again.
+//
+// It also puts the shaders HtmlView builds from code into the export's shader bake (task 203). A shader made with
+// RenderingServer::shader_set_code is no resource, so the baker's scan of the project never finds it, and the first HTML frame of a web
+// export compiled the painter's shaders (a stutter, and on WebGPU a synchronous pipeline compile on the GPU process's main thread).
+// The baker bakes every version of every ShaderRD it has met ("all-versions sweep", for a platform with target capability overrides:
+// WebGPU), so this plugin only has to make the shaders in the editor before the bake begins (_export_begin) and free them after
+// (_export_end): their cache key is their code, which is the key the exported game asks for. Nothing in the baker or the templates
+// changes, so a template built earlier finds them. `html_ui/export/bake_shaders` chooses: 0 when the project uses the module (an
+// .html, .htm or .css file, or a script or scene that names an Html class; the 3D quad's four spatial shaders only when it names
+// HtmlView3D), 1 always, 2 never. Only an export that bakes shaders (the preset's `shader_baker/enabled`) makes any.
 
 class HtmlUIExportPlugin : public EditorExportPlugin {
 	GDCLASS(HtmlUIExportPlugin, EditorExportPlugin);
 
 	HashSet<String> added;
 	int mode = 0;
+	Vector<RID> baked_canvas_shaders; // made for the bake, freed at the export's end
+	Vector<Ref<Shader>> baked_spatial_shaders;
 
 protected:
 	virtual void _export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags) override;
+	virtual void _export_end() override;
 	virtual void _export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features) override;
 
 public:
 	virtual String get_name() const override { return "HtmlUI"; }
+
+	// What the project uses of the module, for the bake: p_canvas the painter and the transitions, p_spatial HtmlView3D's quad.
+	// Scans the editor's file system once: the extensions above, and the text of scripts and scenes.
+	static void find_module_use(bool &r_canvas, bool &r_spatial);
+
+	// The name and code of every shader the module builds from code (the painter's, the transitions', and HtmlView3D's when p_spatial).
+	static void get_bakeable_shader_codes(Vector<Pair<String, String>> &r_canvas, Vector<Pair<String, String>> &r_spatial);
 
 	// The paths of the .svg files a text names (an HTML or CSS source), resolved against p_base_dir; those that exist. Tests call it.
 	static void find_svg_references(const String &p_text, const String &p_base_dir, Vector<String> &r_paths);
