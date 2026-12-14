@@ -10,8 +10,9 @@
 #   never    = 2: what the export held before
 #   always   = 1
 #   auto     = 0, on a project that uses HtmlView (the default)
+#   auto3d   = 0, on a project that names HtmlView3D
 #   control  = 0, on a project that does not
-# and check_packs.py compares their shader packs (the entries always adds are the painter's). Then, in headed system Chrome on the
+# and check_html_bake_packs.py compares their shader packs (the entries always adds are the painter's). Then, in headed system Chrome on the
 # real GPU (the browser-gpu procedure's harness, under xvfb-run), the never and always exports run the page and report the time
 # of their first frames and every "Shader cache miss" line of the engine's verbose log: always must have none for the painter.
 # Environment: EDITOR_BIN, TEMPLATE_ZIP (a WebGPU nothreads web template whose shader toolchain id is the editor's), SCRATCH, PB.
@@ -40,12 +41,15 @@ OUT="${OUT:-$WORK/results}"
 mkdir -p "$WORK" "$OUT"
 export WEBGPU_BAKE_CACHE=0
 
-export_variant() { # <name> <bake_shaders setting> <project: html|plain>
+export_variant() { # <name> <bake_shaders setting> <project: html|html3d|plain>
 	local name="$1" setting="$2" kind="$3" proj="$WORK/p_$1"
 	rm -rf "$proj" "$WORK/web_$name"
 	cp -r "$HERE/project" "$proj"
 	sed -i "s|@TEMPLATE@|$TEMPLATE|g" "$proj/export_presets.cfg"
 	printf '\n[html_ui]\n\nexport/bake_shaders=%s\n' "$setting" >> "$proj/project.godot"
+	if [[ "$kind" == html3d ]]; then
+		printf '\n# HtmlView3D\n' >> "$proj/main.gd"
+	fi
 	if [[ "$kind" == plain ]]; then
 		printf 'extends Control\n\nfunc _ready() -> void:\n\tpass\n' > "$proj/main.gd"
 	fi
@@ -60,11 +64,12 @@ export_variant() { # <name> <bake_shaders setting> <project: html|plain>
 export_variant never 2 html
 export_variant always 1 html
 export_variant auto 0 html
+export_variant auto3d 0 html3d
 export_variant control 0 plain
-python3 "$HERE/check_packs.py" "$WORK/web_never/index.shaders.pck" "$WORK/web_always/index.shaders.pck" "$WORK/web_auto/index.shaders.pck" "$WORK/web_control/index.shaders.pck" | tee "$OUT/packs.txt"
+python3 "$HERE/check_html_bake_packs.py" "$WORK/web_never/index.shaders.pck" "$WORK/web_always/index.shaders.pck" "$WORK/web_auto/index.shaders.pck" "$WORK/web_auto3d/index.shaders.pck" "$WORK/web_control/index.shaders.pck" | tee "$OUT/packs.txt"
 packs_rc=${PIPESTATUS[0]}
 echo "-- the check must be able to fail (MUTATE=1 hands it the never pack as always)"
-if MUTATE=1 python3 "$HERE/check_packs.py" "$WORK/web_never/index.shaders.pck" "$WORK/web_always/index.shaders.pck" "$WORK/web_auto/index.shaders.pck" "$WORK/web_control/index.shaders.pck" > "$OUT/mutated.txt"; then
+if MUTATE=1 python3 "$HERE/check_html_bake_packs.py" "$WORK/web_never/index.shaders.pck" "$WORK/web_always/index.shaders.pck" "$WORK/web_auto/index.shaders.pck" "$WORK/web_auto3d/index.shaders.pck" "$WORK/web_control/index.shaders.pck" > "$OUT/mutated.txt"; then
 	echo "FAIL -- the pack check passed with the painter's shaders left out"
 	exit 1
 fi

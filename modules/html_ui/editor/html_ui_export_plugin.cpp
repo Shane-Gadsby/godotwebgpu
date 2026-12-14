@@ -115,6 +115,7 @@ void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p
 			Ref<Shader> shader;
 			shader.instantiate();
 			shader->set_code(code.second);
+			shader->get_rid(); // a Shader makes its server shader on the first ask for it
 			baked_spatial_shaders.push_back(shader);
 		}
 	}
