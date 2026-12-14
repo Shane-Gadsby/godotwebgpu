@@ -1302,28 +1302,36 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		min_w = layout_engine.min_content_width(layout_tree.root());
 	}
 	float min_h = 0.0f;
-	// In quirks mode the root element and the body fill the viewport (block_layout.cpp), so a layout at the view's own height is at least
-	// that tall: the content's height comes from a layout with no height to fill, never from the main one.
-	const bool quirks = dom.is_quirks_mode();
-	bool derive = !quirks && p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
-	for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {
-		// (The scratch engine has no scrollbars to make room for: a layout with bars is not the one it would make.)
-		const HtmlUI::EdgeSizes &bars = layout_tree.boxes[i].scrollbar;
-		derive = bars.left == 0.0f && bars.right == 0.0f && bars.top == 0.0f && bars.bottom == 0.0f;
-	}
-	if (derive) {
-		// The view is as wide as its content needs: the layout that was just made is the one to measure (a layout at that width and
-		// height gives that tree). The scratch tree falls behind the document, so it is laid out in full the next time.
-		min_h = content_height_of(layout_tree);
-		measure_tree.retained = false;
-		min_size_derived++;
-	} else {
-		// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
-		measure_engine.base_path = _document_path();
-		measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
-		measure_engine.layout(dom, style_result, Vector2(min_w, quirks ? 0.0f : get_size().y), measure_tree);
-		if (measure_tree.root() != INVALID_BOX) {
-			min_h = content_height_of(measure_tree);
+	// The minimum height is the content's height with no height to fill: nothing in it may follow the view's own height, or the minimum
+	// would follow the view and the view would grow every frame (a 100% or 100vh tall page with a margin around it is always that much
+	// taller than the view). A percentage height resolves against the initial containing block at layout, so the content is measured in
+	// a layout 0 px tall; a vh unit or a media query on the height is resolved when the styles are computed, at the view's height, so a
+	// page whose styles read the height has no content height of its own to give: its height is the view's.
+	if (!style_engine.is_viewport_height_dependent()) {
+		// (In quirks mode the root element and the body fill the viewport, block_layout.cpp: the same answer.)
+		bool derive = !dom.is_quirks_mode() && p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
+		for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {
+			// (The scratch engine has no scrollbars to make room for: a layout with bars is not the one it would make.)
+			const HtmlUI::EdgeSizes &bars = layout_tree.boxes[i].scrollbar;
+			derive = bars.left == 0.0f && bars.right == 0.0f && bars.top == 0.0f && bars.bottom == 0.0f;
+		}
+		if (derive) {
+			// The view is as wide as its content needs: the layout that was just made is the one to measure (a layout at that width
+			// gives that tree), unless its content reaches the view's bottom edge, where a height that follows the view's (a percentage
+			// of it) cannot be told from one that does not: those are measured in the scratch layout below.
+			min_h = content_height_of(layout_tree);
+			derive = min_h < get_size().y - 0.5f;
+		}
+		if (derive) {
+			// The scratch tree falls behind the document, so it is laid out in full the next time.
+			measure_tree.retained = false;
+			min_size_derived++;
+		} else {
+			// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
+			measure_engine.base_path = _document_path();
+			measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
+			measure_engine.layout(dom, style_result, Vector2(min_w, 0.0f), measure_tree);
+			min_h = measure_tree.root() != INVALID_BOX ? content_height_of(measure_tree) : 0.0f;
 		}
 	}
 	const Size2 s(Math::ceil(min_w), Math::ceil(min_h));

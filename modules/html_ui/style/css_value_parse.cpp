@@ -49,6 +49,17 @@ void css_note_viewport_read() {
 	viewport_reads.increment();
 }
 
+static SafeNumeric<uint32_t> viewport_height_reads;
+
+uint32_t css_viewport_height_read_count() {
+	return viewport_height_reads.get();
+}
+
+void css_note_viewport_height_read() {
+	viewport_reads.increment();
+	viewport_height_reads.increment();
+}
+
 // ---- Helpers ----
 
 bool css_ascii_eq(const String &p_text, const char *p_lower) {
@@ -858,7 +869,9 @@ bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleCont
 		r_px = (float)(v * root.computed_line_height());
 	} else if (u.begins_with("cq") && (u == "cqw" || u == "cqh" || u == "cqi" || u == "cqb" || u == "cqmin" || u == "cqmax")) {
 		// Container query units: 1% of the query container's content box; an axis without one uses the small viewport.
-		if (p_ctx.cq_width < 0.0f || p_ctx.cq_height < 0.0f) {
+		if (p_ctx.cq_height < 0.0f && u != "cqw" && u != "cqi") {
+			css_note_viewport_height_read(); // (vertical writing modes swap the axes: the block axis counts as the height whatever the mode)
+		} else if (p_ctx.cq_width < 0.0f || p_ctx.cq_height < 0.0f) {
 			css_note_viewport_read();
 		}
 		const float cw = (p_ctx.cq_width >= 0.0f ? p_ctx.cq_width : p_ctx.viewport_w) / 100.0f;
@@ -878,7 +891,11 @@ bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleCont
 		if (w.length() > 2 && (w[0] == 's' || w[0] == 'l' || w[0] == 'd') && w[1] == 'v') {
 			w = w.substr(1);
 		}
-		css_note_viewport_read();
+		if (w == "vw") {
+			css_note_viewport_read();
+		} else {
+			css_note_viewport_height_read(); // vh, vmin, vmax, and vi and vb, which are the height in one writing mode or the other
+		}
 		float vw = p_ctx.viewport_w / 100.0f;
 		float vh = p_ctx.viewport_h / 100.0f;
 		if (w == "vw" || w == "vi") {
