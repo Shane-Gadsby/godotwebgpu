@@ -194,7 +194,7 @@ TEST_CASE("[HtmlUI][Vertical] frame maps: inverse, composition, the sides of a b
 		} else {
 			CHECK(end_of_line.y > start_of_line.y);
 		}
-		CHECK(Math::is_equal_approx(to_page.point(Vector2(0, 40)).x - to_page.point(Vector2(0, 0)).x, frame == FRAME_RL ? -40.0f : 40.0f));
+		CHECK(Math::is_equal_approx(to_page.point(Vector2(0, 40)).x - to_page.point(Vector2(0, 0)).x, (real_t)(frame == FRAME_RL ? -40.0 : 40.0)));
 	}
 	// The sides of the logical frame (top is where blocks start, left where lines start) on the page.
 	CHECK(frame_side(FRAME_RL, 0) == 1); // block start: the right
@@ -289,7 +289,7 @@ TEST_CASE("[HtmlUI][Vertical] an orthogonal flow is as long as it needs, up to t
 	// a long one takes all the height there is (the viewport's) and as many lines as it needs
 	CHECK(l.size.y == doctest::Approx(600.0f));
 	CHECK(l.size.x > 40.0f);
-	CHECK(Math::fmod(l.size.x, 20.0f) == doctest::Approx(0.0f).epsilon(0.01));
+	CHECK(Math::fmod(l.size.x, (real_t)20.0) == doctest::Approx(0.0f).epsilon(0.01));
 	// a height of its own is the length of the lines
 	CHECK(f.size.y == doctest::Approx(100.0f));
 	CHECK(f.size.x > 20.0f);

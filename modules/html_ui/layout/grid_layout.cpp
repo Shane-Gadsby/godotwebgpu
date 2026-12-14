@@ -2100,8 +2100,8 @@ void GridLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 		const GridLine *starts[2] = { &s.grid_column_start, &s.grid_row_start };
 		const GridLine *ends[2] = { &s.grid_column_end, &s.grid_row_end };
 		bool any = false;
-		float lo[2] = { padding_origin.x, padding_origin.y };
-		float hi[2] = { padding_origin.x + padding_size.x, padding_origin.y + padding_size.y };
+		float lo[2] = { (float)padding_origin.x, (float)padding_origin.y };
+		float hi[2] = { (float)(padding_origin.x + padding_size.x), (float)(padding_origin.y + padding_size.y) };
 		for (int ax = 0; ax < 2; ax++) {
 			float edge[2] = { NAN, NAN }; // logical start / end positions in the content box
 			for (int side = 0; side < 2; side++) {

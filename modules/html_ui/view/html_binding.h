@@ -150,7 +150,6 @@ private:
 	bool sample_loaded = false;
 	bool flushing = false;
 	bool settled_warned = false;
-	bool in_poll_pass = false;
 	HtmlBindProxy *proxy = nullptr;
 	Stats stats;
 

@@ -3456,7 +3456,7 @@ bool CanvasPainter::_fill_eligible(const PaintOp &p_op) const {
 	if (r.size.x * r.size.y < FILL_MIN_AREA) {
 		return false;
 	}
-	const float edges[4] = { r.position.x, r.position.y, r.position.x + r.size.x, r.position.y + r.size.y };
+	const float edges[4] = { (float)r.position.x, (float)r.position.y, (float)(r.position.x + r.size.x), (float)(r.position.y + r.size.y) };
 	for (int i = 0; i < 4; i++) {
 		const float d = edges[i] * render_scale;
 		if (Math::abs(d - Math::round(d)) > 0.002f) {

@@ -177,8 +177,8 @@ static void _check_tiling(int p_block, int p_levels, const Vector2 &p_cam) {
 		const Vector2 hole_rel = (hole_lo - outer_lo) / cell;
 		const int hx = int(Math::round(hole_rel.x));
 		const int hz = int(Math::round(hole_rel.y));
-		CHECK(Math::is_equal_approx(hole_rel.x, float(hx)));
-		CHECK(Math::is_equal_approx(hole_rel.y, float(hz)));
+		CHECK(Math::is_equal_approx(hole_rel.x, real_t(hx)));
+		CHECK(Math::is_equal_approx(hole_rel.y, real_t(hz)));
 		int gaps = 0;
 		int overlaps = 0;
 		for (int z = 0; z < side; z++) {

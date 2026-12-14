@@ -49,7 +49,7 @@ struct RoundRect {
 static void rr_fit(RoundRect &r_rr) {
 	float f = 1.0f;
 	const float sums[4] = { r_rr.r[0] + r_rr.r[1], r_rr.r[3] + r_rr.r[2], r_rr.r[0] + r_rr.r[3], r_rr.r[1] + r_rr.r[2] };
-	const float sizes[4] = { r_rr.rect.size.x, r_rr.rect.size.x, r_rr.rect.size.y, r_rr.rect.size.y };
+	const float sizes[4] = { (float)r_rr.rect.size.x, (float)r_rr.rect.size.x, (float)r_rr.rect.size.y, (float)r_rr.rect.size.y };
 	for (int i = 0; i < 4; i++) {
 		if (sums[i] > sizes[i] && sums[i] > 0.0f) {
 			f = MIN(f, MAX(0.0f, sizes[i]) / sums[i]);

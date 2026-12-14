@@ -361,7 +361,7 @@ TEST_CASE("[HtmlUI][OffsetPath] a url(#id) element in a kept layer is repainted 
 		view->update_now();
 		Vector2 after;
 		REQUIRE(painted_origin(view, a, after));
-		CHECK_MESSAGE(Math::is_equal_approx(after.y - before.y, 70.0f), w, ": the element moved from ", String(Variant(before)), " to ", String(Variant(after)), ", the path moved 70 px");
+		CHECK_MESSAGE(Math::is_equal_approx(after.y - before.y, (real_t)70.0), w, ": the element moved from ", String(Variant(before)), " to ", String(Variant(after)), ", the path moved 70 px");
 		memdelete(view);
 	}
 }

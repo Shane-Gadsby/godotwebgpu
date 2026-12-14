@@ -552,8 +552,8 @@ bool html_ui_resolve_clip_path(const Box &p_box, const ComputedStyle &p_style, R
 		case BasicShape::CIRCLE:
 		case BasicShape::ELLIPSE: {
 			const Vector2 c(s.center[0].resolve(R.size.x), s.center[1].resolve(R.size.y));
-			const float dx[2] = { Math::abs(c.x), Math::abs(R.size.x - c.x) };
-			const float dy[2] = { Math::abs(c.y), Math::abs(R.size.y - c.y) };
+			const float dx[2] = { (float)Math::abs(c.x), (float)Math::abs(R.size.x - c.x) };
+			const float dy[2] = { (float)Math::abs(c.y), (float)Math::abs(R.size.y - c.y) };
 			Vector2 r;
 			if (s.kind == BasicShape::CIRCLE) {
 				float rad;

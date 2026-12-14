@@ -32,11 +32,11 @@
 
 TEST_FORCE_LINK(test_audio_hrtf)
 
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "servers/audio/audio_hrtf.h"
 
 #include <cmath>
-#include <cstdio>
 
 namespace TestAudioHRTF {
 
@@ -308,31 +308,31 @@ TEST_SUITE("[AudioHRTF]") {
 		if (!path.is_empty()) {
 			const String write = OS::get_singleton()->get_environment("GODOT_HRTF_REFERENCE_WRITE");
 			if (write == "1") {
-				FILE *f = fopen(path.utf8().get_data(), "wb");
-				REQUIRE(f != nullptr);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+				REQUIRE(f.is_valid());
 				const int32_t header[4] = { 48000, Scenario::BLOCKS, Scenario::FRAMES, Scenario::RUNS };
-				fwrite(header, sizeof(int32_t), 4, f);
+				f->store_buffer((const uint8_t *)header, sizeof(header));
 				for (int b = 0; b < Scenario::BLOCKS; b++) {
-					const float step[4] = { scenario.steps[b].direction.x, scenario.steps[b].direction.y, scenario.steps[b].direction.z, scenario.steps[b].enabled ? 1.0f : 0.0f };
-					fwrite(step, sizeof(float), 4, f);
+					const Vector3 &direction = scenario.steps[b].direction;
+					const float step[4] = { (float)direction.x, (float)direction.y, (float)direction.z, scenario.steps[b].enabled ? 1.0f : 0.0f };
+					f->store_buffer((const uint8_t *)step, sizeof(step));
 				}
-				fwrite(in.ptr(), sizeof(AudioFrame), TOTAL, f);
+				f->store_buffer((const uint8_t *)in.ptr(), sizeof(AudioFrame) * TOTAL);
 				for (int run = 0; run < Scenario::RUNS; run++) {
-					fwrite(out[run].ptr(), sizeof(AudioFrame), TOTAL, f);
+					f->store_buffer((const uint8_t *)out[run].ptr(), sizeof(AudioFrame) * TOTAL);
 				}
-				fclose(f);
 			} else {
-				FILE *f = fopen(path.utf8().get_data(), "rb");
-				REQUIRE(f != nullptr);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+				REQUIRE(f.is_valid());
 				int32_t header[4];
-				REQUIRE(fread(header, sizeof(int32_t), 4, f) == 4);
+				REQUIRE(f->get_buffer((uint8_t *)header, sizeof(header)) == sizeof(header));
 				REQUIRE(header[1] == Scenario::BLOCKS);
 				REQUIRE(header[3] == Scenario::RUNS);
-				fseek(f, sizeof(int32_t) * 4 + sizeof(float) * 4 * Scenario::BLOCKS + sizeof(AudioFrame) * TOTAL, SEEK_SET);
+				f->seek(sizeof(int32_t) * 4 + sizeof(float) * 4 * Scenario::BLOCKS + sizeof(AudioFrame) * TOTAL);
 				for (int run = 0; run < Scenario::RUNS; run++) {
 					LocalVector<AudioFrame> stored;
 					stored.resize(TOTAL);
-					REQUIRE(fread(stored.ptr(), sizeof(AudioFrame), TOTAL, f) == (size_t)TOTAL);
+					REQUIRE(f->get_buffer((uint8_t *)stored.ptr(), sizeof(AudioFrame) * TOTAL) == sizeof(AudioFrame) * TOTAL);
 					float worst = 0;
 					for (int i = 0; i < TOTAL; i++) {
 						worst = MAX(worst, MAX(Math::abs(out[run][i].left - stored[i].left), Math::abs(out[run][i].right - stored[i].right)));
@@ -340,7 +340,6 @@ TEST_SUITE("[AudioHRTF]") {
 					// The stored run came from another build: the same to float rounding.
 					CHECK(worst < 1e-4f);
 				}
-				fclose(f);
 			}
 		}
 		// And the run does something: the filtered blocks are not the dry ones.

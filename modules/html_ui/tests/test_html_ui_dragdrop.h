@@ -427,7 +427,7 @@ TEST_CASE("[HtmlUI][DragDrop] a drag near the edge of a scroll container scrolls
 	view->process_frame_for_test(0.1);
 	CHECK(view->get_layout_tree().boxes[box].scroll_offset.y > 20.0f);
 	// Not near an edge: it rests.
-	const float at = view->get_layout_tree().boxes[box].scroll_offset.y;
+	const real_t at = view->get_layout_tree().boxes[box].scroll_offset.y;
 	view->gui_input(motion(Vector2(50, 90)));
 	view->process_frame_for_test(0.1);
 	CHECK(view->get_layout_tree().boxes[box].scroll_offset.y == at);

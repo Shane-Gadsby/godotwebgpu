@@ -109,7 +109,6 @@ private:
 	bool shift = false, ctrl = false, alt = false, meta = false;
 	int buttons = 0;
 	double since_over = 0.0;
-	uint64_t last_target_frame = 0;
 	Ref<HtmlDataTransfer> transfer;
 	Variant foreign_data; // what the Control dragged, to tell the same drag from another
 

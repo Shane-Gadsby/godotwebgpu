@@ -1705,10 +1705,10 @@ class Builder {
 		for (int i = 0; i < 4 && f < 1.0f; i++) {
 			w[i] *= f;
 		}
-		const float xs[4] = { area.position.x, area.position.x + w[3], area.position.x + area.size.x - w[1], area.position.x + area.size.x };
-		const float ys[4] = { area.position.y, area.position.y + w[0], area.position.y + area.size.y - w[2], area.position.y + area.size.y };
-		const float sxs[4] = { 0.0f, slice[3], isz.x - slice[1], isz.x };
-		const float sys[4] = { 0.0f, slice[0], isz.y - slice[2], isz.y };
+		const float xs[4] = { (float)area.position.x, (float)(area.position.x + w[3]), (float)(area.position.x + area.size.x - w[1]), (float)(area.position.x + area.size.x) };
+		const float ys[4] = { (float)area.position.y, (float)(area.position.y + w[0]), (float)(area.position.y + area.size.y - w[2]), (float)(area.position.y + area.size.y) };
+		const float sxs[4] = { 0.0f, (float)slice[3], (float)(isz.x - slice[1]), (float)isz.x };
+		const float sys[4] = { 0.0f, (float)slice[0], (float)(isz.y - slice[2]), (float)isz.y };
 		// The scale of the edge tiles: an edge of the image is scaled so that it is as thick as its border. The middle follows
 		// the top (or bottom) edge horizontally and the left (or right) vertically.
 		auto scale_of = [&](int a, int b) { return slice[a] > 0.0f && w[a] > 0.0f ? w[a] / slice[a] : (slice[b] > 0.0f && w[b] > 0.0f ? w[b] / slice[b] : 1.0f); };

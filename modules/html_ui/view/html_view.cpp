@@ -836,7 +836,11 @@ void HtmlView::_update(bool p_force) {
 		}
 		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
 		for (int pass = 0; pass < 3; pass++) {
-			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this) | tooltips.sync_side(*this);
+			// Every one runs (no short circuit): each places its own part.
+			bool placed = forms.place_popup(*this);
+			placed |= forms.place_bubble(*this);
+			placed |= forms.place_resizers(*this);
+			placed |= tooltips.sync_side(*this);
 			const bool video_fit = video_controls.fit_parts(*this); // which controls fit the video's width is known once it is laid out
 			if (!forms.fit_parts(*this) && !placed && !video_fit) {
 				break;

@@ -146,7 +146,6 @@ private:
 	HashMap<NodeId, State> states;
 	uint64_t parts_version = UINT64_MAX;
 	double clock = 0.0;
-	bool focus_ring_hidden = false;
 
 	void _build(HtmlView &p_view, NodeId p_video, State &r_state);
 	void _remove(HtmlView &p_view, NodeId p_video, State &r_state);

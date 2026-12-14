@@ -273,6 +273,15 @@ jobs:
           name: ${{ matrix.cache-name }}
           path: ${{ matrix.target == 'editor' && 'dist/godot-webgpu-editor-linux.zip' || 'bin/*' }}
 
+      # The HtmlUI tests measure text in the fonts Chrome's own Linux layout tests use (sans-serif is Arimo, monospace Cousine);
+      # the runner has only DejaVu. modules/html_ui/tests/linux_fonts.conf has the aliases.
+      - name: Install the HtmlUI test fonts
+        run: |
+          sudo apt-get install -y --no-install-recommends fonts-croscore fonts-noto-core fonts-noto-color-emoji
+          sudo cp modules/html_ui/tests/linux_fonts.conf /etc/fonts/conf.d/31-html-ui-test-fonts.conf
+          fc-cache -f
+          fc-match sans-serif
+
       - name: Unit tests
         run: |
           ${{ matrix.bin }} --version

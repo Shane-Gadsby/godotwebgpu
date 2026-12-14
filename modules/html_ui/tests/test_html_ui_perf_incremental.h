@@ -1269,6 +1269,8 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] a new view's first update, HUD page") {
 // A new view's first update clears the registered faces; with none registered that must not start over the fonts, the metrics and the
 // system font lookups of the last view (task 203: it was most of the first layout), and what a face being added does clear must not
 // make the engine's emoji copy again.
+// The chains this compares end in the editor's built-in fallback faces (make_builtin_fallbacks()), which an export template has none of.
+#ifdef TOOLS_ENABLED
 TEST_CASE("[HtmlUI][Perf][FirstFrame] clearing no faces keeps the resolved fonts, adding one keeps the emoji copy") {
 	FontResolver::clear_font_faces(true);
 	ComputedStyle style;
@@ -1303,5 +1305,6 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] clearing no faces keeps the resolved fonts
 	CHECK(shared);
 	FontResolver::clear_font_faces(true);
 }
+#endif // TOOLS_ENABLED
 
 } // namespace TestHtmlUIIncremental

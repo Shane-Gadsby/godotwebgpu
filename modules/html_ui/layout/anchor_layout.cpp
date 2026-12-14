@@ -186,8 +186,8 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 		const float ys[4] = { y0, y1, y2, y3 };
 		resolve_area(pa, cbw, selfw, cell);
 		imcb = Rect2(xs[cell[0]], ys[cell[2]], xs[cell[1] + 1] - xs[cell[0]], ys[cell[3] + 1] - ys[cell[2]]);
-		const float xu[4] = { x0, ar.position.x, ar.position.x + ar.size.x, x3 };
-		const float yu[4] = { y0, ar.position.y, ar.position.y + ar.size.y, y3 };
+		const float xu[4] = { x0, (float)ar.position.x, (float)(ar.position.x + ar.size.x), x3 };
+		const float yu[4] = { y0, (float)ar.position.y, (float)(ar.position.y + ar.size.y), y3 };
 		area_excess_lo[0] = xu[cell[0]] - xs[cell[0]];
 		area_excess_hi[0] = xu[cell[1] + 1] - xs[cell[1] + 1];
 		area_excess_lo[1] = yu[cell[2]] - ys[cell[2]];
