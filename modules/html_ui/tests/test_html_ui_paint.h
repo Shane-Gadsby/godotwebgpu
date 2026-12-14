@@ -975,7 +975,6 @@ TEST_CASE("[HtmlUI][Paint] a run recorded again reuses the canvas item of the ru
 	memdelete(view);
 }
 
-
 // The benchmark's HUD (tests/bench_vs_control/project/screens/hud.gd): three bars, about fifteen values rewritten every frame, a few
 // more that rotate. Once the painter has seen which ops change, a frame records those runs and not the page.
 TEST_CASE("[HtmlUI][Paint] a HUD that rewrites its values every frame records only the runs of those values") {
@@ -1030,7 +1029,6 @@ TEST_CASE("[HtmlUI][Paint] a HUD that rewrites its values every frame records on
 	print_line(vformat("HUD: %d ops, worst frame records %d ops in %d items", total_ops, worst_ops, worst_created));
 	memdelete(view);
 }
-
 
 TEST_CASE("[HtmlUI][Paint] a scissor clip that is resized keeps its item and what is inside it") {
 	const String a = "<div id='c' style='width:100px;height:30px;overflow:hidden;background:#123'><div style='width:300px;height:30px;background:#246;border:2px solid #fff;border-radius:4px'>filling text</div></div><p>after</p>";
