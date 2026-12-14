@@ -1306,6 +1306,7 @@ void LayoutEngine::reposition_anchored(const Dom &p_dom, const StyleResult &p_st
 	if (framed) {
 		ctx.restore_frames();
 	}
+	r_tree.damage.mark_full();
 }
 
 } // namespace HtmlUI

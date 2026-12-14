@@ -1656,6 +1656,7 @@ struct StyleResult {
 	// (TextFx::sync() looks at the boxes with one). Same rules as above.
 	bool may_have_resize = true;
 	bool may_have_text_fx = true;
+	bool may_have_blend = true; // Some style of this result has mix-blend-mode other than normal (Builder::find_isolated_contexts()).
 	void note_style(const ComputedStyle &p_style) {
 		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
 			may_have_content_visibility = true;
@@ -1668,6 +1669,9 @@ struct StyleResult {
 		}
 		if (p_style.text_effect.is_valid() || p_style.typewriter_interval > 0.0f) {
 			may_have_text_fx = true;
+		}
+		if (p_style.mix_blend_mode != BLEND_NORMAL) {
+			may_have_blend = true;
 		}
 	}
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.

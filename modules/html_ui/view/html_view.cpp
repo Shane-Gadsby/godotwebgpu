@@ -667,6 +667,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		flags |= n.dirty;
 		if (p_clear) {
 			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
+			n.dirty_paint_self = false;
 		}
 	}
 	if (p_clear) {
@@ -945,6 +946,7 @@ void HtmlView::_update(bool p_force) {
 			_suspend_update("paint");
 			return;
 		}
+		layout_tree.damage.clear();
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;

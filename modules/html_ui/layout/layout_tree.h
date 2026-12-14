@@ -427,6 +427,62 @@ struct CollapsedGrid {
 	LocalVector<float> row_lines; // nrows + 1
 };
 
+// What layout passes since the last clear() changed (task 397): read by the retained display list so a frame rebuilds
+// only the chunks of boxes that moved, resized, or were rebuilt, rather than the whole page.
+struct LayoutDamage {
+	static constexpr uint32_t MAX_BOXES = 256;
+	bool full = true; // Whole tree must be rebuilt (initial layout, clear(), full layout, vertical flows, or damage cap exceeded).
+	bool structural = false; // Boxes were added, removed, or replaced under an owner.
+	bool positioned_changed = false; // An out-of-flow box was added, removed, or re-placed against an outside containing block.
+	bool document_scroll_changed = false; // LayoutTree::document_scroll_size or boxes[0].scroll_min changed.
+	LocalVector<BoxId> subtree_boxes; // Boxes whose entire subtree may have changed or moved.
+	LocalVector<BoxId> self_boxes; // Boxes whose own geometry, edges, scroll size, or child list changed (unchanged cached children kept).
+
+	void clear() {
+		full = false;
+		structural = false;
+		positioned_changed = false;
+		document_scroll_changed = false;
+		subtree_boxes.clear();
+		self_boxes.clear();
+	}
+	void mark_full() {
+		full = true;
+		structural = true;
+		subtree_boxes.clear();
+		self_boxes.clear();
+	}
+	void mark_subtree(BoxId p_box) {
+		if (full || p_box == INVALID_BOX) {
+			return;
+		}
+		if (subtree_boxes.has(p_box)) {
+			return;
+		}
+		if (subtree_boxes.size() + self_boxes.size() >= MAX_BOXES) {
+			mark_full();
+			return;
+		}
+		subtree_boxes.push_back(p_box);
+	}
+	void mark_self(BoxId p_box) {
+		if (full || p_box == INVALID_BOX) {
+			return;
+		}
+		if (subtree_boxes.has(p_box) || self_boxes.has(p_box)) {
+			return;
+		}
+		if (subtree_boxes.size() + self_boxes.size() >= MAX_BOXES) {
+			mark_full();
+			return;
+		}
+		self_boxes.push_back(p_box);
+	}
+	bool is_empty() const {
+		return !full && !structural && !positioned_changed && !document_scroll_changed && subtree_boxes.is_empty() && self_boxes.is_empty();
+	}
+};
+
 class LayoutTree {
 public:
 	LocalVector<Box> boxes; // boxes[0] is the initial containing block (viewport); its child is the root element's box
@@ -534,6 +590,8 @@ public:
 	// A confined region layout settles the scrollable overflow of the regions and the boxes above them only (FlowCtx::finish_regions());
 	// false: the whole page every time (tests: what the regions must give the same answers as).
 	bool regional_overflow = true;
+	// Boxes changed, moved, resized, or rebuilt since the last display list consumed this damage list.
+	LayoutDamage damage;
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
@@ -608,6 +666,11 @@ public:
 	uint32_t cache_pass = 0;
 	bool block_hit = false;
 	LocalVector<BoxId> summary_boxes; // boxes that answered from cache_prev in this layout (must be asked again with cache_cur's inputs)
+	struct Step5Hit {
+		BoxId box = INVALID_BOX;
+		Vector2 pre_pos;
+	};
+	LocalVector<Step5Hit> step5_hits; // cached subtrees hit during a cached root layout: checked afterwards to see which actually moved
 
 	// Scrollbars that take room (classic and custom ones; overlay bars do not). Null: none do. auto_bars remembers which of the
 	// overflow: auto containers needed a vertical (1) or a horizontal (2) bar when they were last laid out, the document under
@@ -637,7 +700,7 @@ public:
 	// nearest scroll container and bounded by its containing block. The view calls it after layout and whenever a scroll
 	// offset changes; boxes keep their static position plus Box::sticky_shift.
 	void apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
-	void undo_sticky_offsets(LayoutTree &r_tree); // (sticky_layout.cpp) the offsets of the last apply_sticky_offsets() taken off again
+	void undo_sticky_offsets(LayoutTree &r_tree, bool p_record_damage = true); // (sticky_layout.cpp) the offsets of the last apply_sticky_offsets() taken off again
 	bool layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that

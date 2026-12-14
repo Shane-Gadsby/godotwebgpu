@@ -658,7 +658,15 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 				}
 			}
 			{
+				const bool was_skipped = bx.contents_skipped;
 				ContentSkipScope skip(ctx, p_box); // content-visibility: the container lays out no children
+				if (cache_enabled) {
+					if (tree->boxes[p_box].contents_skipped != was_skipped) {
+						tree->damage.mark_subtree(p_box);
+					} else {
+						tree->damage.mark_self(p_box);
+					}
+				}
 				if (bx.type == BOX_FLEX) {
 					layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
 				} else {
@@ -672,11 +680,17 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 			ctx.cache_store(p_box, p_space, p_cb_width, p_cb_height, nullptr);
 		} break;
 		case BOX_REPLACED:
+			if (cache_enabled) {
+				tree->damage.mark_subtree(p_box);
+			}
 			bx.border_rect.position = Vector2();
 			layout_replaced(p_box, p_space, p_cb_width, p_cb_height);
 			move_box(p_box, pos);
 			break;
 		default:
+			if (cache_enabled) {
+				tree->damage.mark_subtree(p_box);
+			}
 			bx.border_rect = Rect2(pos.x, pos.y, 0, 0);
 			break;
 	}
@@ -785,6 +799,9 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 
 void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_margins) {
 	Box &bx = b(p_box);
+	if (eng.cache_enabled && bx.hit_pass != eng.cache_pass && bx.laid_pass != eng.cache_pass) {
+		eng.step5_hits.push_back({ p_box, bx.anchor });
+	}
 	const CacheEntry &e = p_result == CACHE_SUMMARY ? bx.cache_prev : bx.cache_cur;
 	// The geometry sits at the anchor, whatever the caller did to the rectangle; the size and the rest are what this call's
 	// layout gave.
@@ -1020,6 +1037,8 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 		}
 	}
 	Box &bx2 = p_ctx.b(p_box);
+	const Vector2 prev_scroll_min = bx2.scroll_min;
+	const Vector2 prev_scroll_size = bx2.scroll_size;
 	bool clips = bx2.style && bx2.type != BOX_INLINE && bx2.type != BOX_TEXT && bx2.style->clips_contents();
 	if (clips && bx2.style && bx2.style->is_scroll_container()) {
 		Rect2 pr = bx2.scrollport_rect();
@@ -1120,6 +1139,9 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 	} else {
 		bx2.scroll_min = Vector2();
 		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
+	}
+	if (!p_ctx.tree.damage.full && (bx2.scroll_min != prev_scroll_min || bx2.scroll_size != prev_scroll_size)) {
+		p_ctx.tree.damage.mark_self(p_box);
 	}
 	// A box that clips lets nothing of what is inside it be hit outside it, one that does not can be hit where its children are.
 	if ((clips && p_box != 1) || !have_hit_children) { // (a hit test does not clip at the root element: its overflow is the viewport's)
@@ -1301,8 +1323,13 @@ void FlowCtx::settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame,
 		doc_min.x = MIN(0.0f, ink.position.x - tree.boxes[0].scrollbar.left); // a right-to-left page scrolls from its right edge
 		from_right = true;
 	}
+	const Vector2 prev_doc_min = tree.boxes[0].scroll_min;
+	const Vector2 prev_doc_size = tree.document_scroll_size;
 	tree.boxes[0].scroll_min = doc_min;
 	tree.document_scroll_size = Vector2(MAX(physical_icb.x, from_right ? physical_icb.x : ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, from_bottom ? physical_icb.y : ink.position.y + ink.size.y) - doc_min.y);
+	if (tree.boxes[0].scroll_min != prev_doc_min || tree.document_scroll_size != prev_doc_size) {
+		tree.damage.document_scroll_changed = true;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1807,9 +1834,13 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				owner_box.paragraph = RID();
 			}
 			ctx.rebuild_children(ob);
+			r_tree.damage.structural = true;
+			r_tree.damage.mark_subtree(ob);
 		} else {
 			// Only the children the change reaches get new boxes; the others keep theirs (and what the layout cache holds for them).
 			r_tree.child_rebuilds++;
+			r_tree.damage.structural = true;
+			r_tree.damage.mark_self(ob);
 			LocalVector<BoxId> kids;
 			ctx.get_child_boxes(ob, kids);
 			LocalVector<BoxId> olds;
@@ -1837,6 +1868,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				BoxId nb = INVALID_BOX;
 				if (kind != FlowCtx::CHILD_REBUILD_REMOVE) {
 					nb = ctx.rebuild_child(ob, plan.children[k]);
+					r_tree.damage.mark_subtree(nb);
 				}
 				if (kind == FlowCtx::CHILD_REBUILD_REPLACE) {
 					for (uint32_t i = 0; i < kids.size(); i++) {
@@ -1901,6 +1933,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	if (!r_tree.split_groups.is_empty()) {
 		return false;
 	}
+	if (positioned_changed) {
+		r_tree.damage.positioned_changed = true;
+	}
 
 	// Writing modes: the page was turned into its frame at the end of the last layout. Turn it back, and give every box (the new
 	// ones too) its frame and the style it is seen with; what a layout run in a frame left is what the cache holds.
@@ -1949,12 +1984,16 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 	}
 
+	if (had_flows || r_tree.has_flows) {
+		r_tree.damage.mark_full();
+	}
 	if (viewport_changed) {
 		confined = false; // nothing is confined to a region when the page itself got another size
 		r_tree.viewport_width = p_viewport.x;
 		r_tree.viewport_height = p_viewport.y;
 		r_tree.document_scroll_size = p_viewport;
 		phys_viewport = p_viewport;
+		r_tree.damage.mark_self(0);
 	}
 
 	// 4. Lay the confined regions out again.
@@ -2031,6 +2070,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				ctx.b(a).cached_max_content = -1.0f;
 			}
 			layout_box(root, space, cbw, cbh);
+			r_tree.damage.mark_subtree(root);
 			Box &after = ctx.b(root);
 			after.forced_width = -1.0f;
 			after.forced_height = -1.0f;
@@ -2039,6 +2079,8 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				if (a.cb == 0) {
 					ctx.layout_one_positioned(a.box, ctx.positioned_cb_rect(0));
 					ctx.apply_relative_offsets(a.box);
+					r_tree.damage.mark_subtree(a.box);
+					r_tree.damage.positioned_changed = true;
 				}
 			}
 			bool baselines_kept = floats_equal_or_both_nan(after.first_baseline, d.first_baseline) && floats_equal_or_both_nan(after.last_baseline, d.last_baseline);
@@ -2085,10 +2127,18 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		cache_pass++;
 		mark_leaking_boxes(ctx, r_tree, cache_pass);
 		summary_boxes.clear();
+		step5_hits.clear();
 		cache_enabled = true;
 		height_memo.clear();
 		ctx.layout_root(p_viewport);
 		cache_enabled = false;
+		for (const Step5Hit &hit : step5_hits) {
+			const Box &hb = ctx.b(hit.box);
+			if (hb.hit_pass == cache_pass && hb.border_rect.position != hit.pre_pos) {
+				r_tree.damage.mark_subtree(hit.box);
+			}
+		}
+		step5_hits.clear();
 		for (BoxId sb : summary_boxes) {
 			if (ctx.b(sb).summary_state) {
 				return false; // (settle_summaries() lays each of them out again: this is a guard)

@@ -163,6 +163,7 @@ struct IncPage {
 		for (uint32_t i = 0; i < dom.size(); i++) {
 			if (dom.is_alive(i)) {
 				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
+				dom.get_mut(i).dirty_paint_self = false;
 			}
 		}
 	}
@@ -1300,6 +1301,387 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] clearing no faces keeps the resolved fonts
 	}
 	CHECK(shared);
 	FontResolver::clear_font_faces(true);
+}
+
+// ---- Layout damage soundness and precision (task 397 part a) ----
+
+struct BoxPaintSnap {
+	bool live = false;
+	NodeId node = INVALID_NODE;
+	BoxType type = BOX_BLOCK_CONTAINER;
+	BoxId parent = INVALID_BOX;
+	BoxId first_child = INVALID_BOX;
+	BoxId next_sibling = INVALID_BOX;
+	const ComputedStyle *style = nullptr;
+	Rect2 border_rect;
+	EdgeSizes border, padding, scrollbar;
+	Vector2 scroll_size, scroll_min, sticky_shift;
+	bool contents_skipped = false;
+	bool position_hidden = false;
+	bool top_layer = false;
+	uint64_t frags_hash = 0;
+
+	bool operator==(const BoxPaintSnap &p_o) const {
+		return live == p_o.live && node == p_o.node && type == p_o.type && parent == p_o.parent && first_child == p_o.first_child && next_sibling == p_o.next_sibling && style == p_o.style && border_rect == p_o.border_rect && border.top == p_o.border.top && border.right == p_o.border.right && border.bottom == p_o.border.bottom && border.left == p_o.border.left && padding.top == p_o.padding.top && padding.right == p_o.padding.right && padding.bottom == p_o.padding.bottom && padding.left == p_o.padding.left && scrollbar.top == p_o.scrollbar.top && scrollbar.right == p_o.scrollbar.right && scrollbar.bottom == p_o.scrollbar.bottom && scrollbar.left == p_o.scrollbar.left && scroll_size == p_o.scroll_size && scroll_min == p_o.scroll_min && sticky_shift == p_o.sticky_shift && contents_skipped == p_o.contents_skipped && position_hidden == p_o.position_hidden && top_layer == p_o.top_layer && frags_hash == p_o.frags_hash;
+	}
+};
+
+static uint64_t damage_mix(uint64_t p_h, uint64_t p_v) {
+	return (p_h ^ p_v) * 0x9E3779B97F4A7C15ULL;
+}
+
+static uint64_t damage_f32(float p_f) {
+	uint32_t u = 0;
+	memcpy(&u, &p_f, sizeof(u));
+	return u;
+}
+
+static uint64_t snap_box_frags(const Box &p_b) {
+	uint64_t h = damage_mix(0xF2A6ULL, (uint64_t)p_b.text_fragments.size());
+	for (const TextFragment &tf : p_b.text_fragments) {
+		h = damage_mix(h, damage_f32(tf.rect.position.x) | (damage_f32(tf.rect.position.y) << 32));
+		h = damage_mix(h, damage_f32(tf.rect.size.x) | (damage_f32(tf.rect.size.y) << 32));
+		h = damage_mix(h, damage_f32(tf.baseline) | (damage_f32(tf.inset) << 32));
+		h = damage_mix(h, tf.shaped.get_id());
+	}
+	h = damage_mix(h, (uint64_t)p_b.inline_fragments.size());
+	for (const InlineFragment &fr : p_b.inline_fragments) {
+		h = damage_mix(h, damage_f32(fr.border_rect.position.x) | (damage_f32(fr.border_rect.position.y) << 32));
+		h = damage_mix(h, damage_f32(fr.border_rect.size.x) | (damage_f32(fr.border_rect.size.y) << 32));
+	}
+	h = damage_mix(h, (uint64_t)p_b.block_fragments.size());
+	for (const InlineFragment &fr : p_b.block_fragments) {
+		h = damage_mix(h, damage_f32(fr.border_rect.position.x) | (damage_f32(fr.border_rect.position.y) << 32));
+		h = damage_mix(h, damage_f32(fr.border_rect.size.x) | (damage_f32(fr.border_rect.size.y) << 32));
+	}
+	h = damage_mix(h, (uint64_t)p_b.column_rules.size());
+	for (const Rect2 &r : p_b.column_rules) {
+		h = damage_mix(h, damage_f32(r.position.x) | (damage_f32(r.position.y) << 32));
+		h = damage_mix(h, damage_f32(r.size.x) | (damage_f32(r.size.y) << 32));
+	}
+	return h;
+}
+
+static LocalVector<BoxPaintSnap> snapshot_boxes(const LayoutTree &p_tree) {
+	LocalVector<BoxPaintSnap> out;
+	out.resize(p_tree.boxes.size());
+	for (uint32_t i = 0; i < p_tree.boxes.size(); i++) {
+		const Box &b = p_tree.boxes[i];
+		BoxPaintSnap &s = out[i];
+		s.live = i == 0 || b.parent != INVALID_BOX;
+		if (!s.live) {
+			continue;
+		}
+		s.node = b.node;
+		s.type = b.type;
+		s.parent = b.parent;
+		s.first_child = b.first_child;
+		s.next_sibling = b.next_sibling;
+		s.style = b.style;
+		s.border_rect = b.border_rect;
+		s.border = b.border;
+		s.padding = b.padding;
+		s.scrollbar = b.scrollbar;
+		s.scroll_size = b.scroll_size;
+		s.scroll_min = b.scroll_min;
+		s.sticky_shift = b.sticky_shift;
+		s.contents_skipped = b.contents_skipped;
+		s.position_hidden = b.position_hidden;
+		s.top_layer = b.top_layer;
+		s.frags_hash = snap_box_frags(b);
+	}
+	return out;
+}
+
+static bool damage_covers_box(const LayoutTree &p_tree, BoxId p_box) {
+	if (p_tree.damage.full) {
+		return true;
+	}
+	if (p_tree.damage.self_boxes.has(p_box)) {
+		return true;
+	}
+	for (BoxId a = p_box; a != INVALID_BOX; a = p_tree.boxes[a].parent) {
+		if (p_tree.damage.subtree_boxes.has(a)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static String diff_box_snap(const BoxPaintSnap &p_a, const BoxPaintSnap &p_b) {
+	String d;
+	if (p_a.live != p_b.live) {
+		d += "live ";
+	}
+	if (p_a.node != p_b.node) {
+		d += "node ";
+	}
+	if (p_a.type != p_b.type) {
+		d += "type ";
+	}
+	if (p_a.parent != p_b.parent) {
+		d += "parent ";
+	}
+	if (p_a.first_child != p_b.first_child) {
+		d += "first_child ";
+	}
+	if (p_a.next_sibling != p_b.next_sibling) {
+		d += "next_sibling ";
+	}
+	if (p_a.style != p_b.style) {
+		d += "style ";
+	}
+	if (p_a.border_rect != p_b.border_rect) {
+		d += vformat("border_rect(%s->%s) ", String(p_a.border_rect), String(p_b.border_rect));
+	}
+	if (p_a.border.top != p_b.border.top || p_a.border.right != p_b.border.right || p_a.border.bottom != p_b.border.bottom || p_a.border.left != p_b.border.left) {
+		d += "border ";
+	}
+	if (p_a.padding.top != p_b.padding.top || p_a.padding.right != p_b.padding.right || p_a.padding.bottom != p_b.padding.bottom || p_a.padding.left != p_b.padding.left) {
+		d += "padding ";
+	}
+	if (p_a.scrollbar.top != p_b.scrollbar.top || p_a.scrollbar.right != p_b.scrollbar.right || p_a.scrollbar.bottom != p_b.scrollbar.bottom || p_a.scrollbar.left != p_b.scrollbar.left) {
+		d += "scrollbar ";
+	}
+	if (p_a.scroll_size != p_b.scroll_size) {
+		d += "scroll_size ";
+	}
+	if (p_a.scroll_min != p_b.scroll_min) {
+		d += "scroll_min ";
+	}
+	if (p_a.sticky_shift != p_b.sticky_shift) {
+		d += "sticky_shift ";
+	}
+	if (p_a.contents_skipped != p_b.contents_skipped) {
+		d += "contents_skipped ";
+	}
+	if (p_a.position_hidden != p_b.position_hidden) {
+		d += "position_hidden ";
+	}
+	if (p_a.top_layer != p_b.top_layer) {
+		d += "top_layer ";
+	}
+	if (p_a.frags_hash != p_b.frags_hash) {
+		d += "frags ";
+	}
+	return d;
+}
+
+static String verify_damage_covers_changes(const LayoutTree &p_tree, const LocalVector<BoxPaintSnap> &p_before, const Vector2 &p_doc_size_before, const Vector2 &p_doc_min_before) {
+	if (p_tree.damage.full) {
+		return String();
+	}
+	const LocalVector<BoxPaintSnap> after = snapshot_boxes(p_tree);
+	if ((p_tree.document_scroll_size != p_doc_size_before || (!p_tree.boxes.is_empty() && p_tree.boxes[0].scroll_min != p_doc_min_before)) && !p_tree.damage.document_scroll_changed) {
+		return "document scroll changed without damage.document_scroll_changed";
+	}
+	for (uint32_t i = 0; i < after.size(); i++) {
+		if (!after[i].live) {
+			continue;
+		}
+		const bool existed = i < p_before.size() && p_before[i].live;
+		if (!existed || !(after[i] == p_before[i])) {
+			if (!damage_covers_box(p_tree, i)) {
+				// Box::next_sibling is part of the parent's child list: if only next_sibling changed, coverage of the parent suffices.
+				if (existed) {
+					BoxPaintSnap ignore_sib = p_before[i];
+					ignore_sib.next_sibling = after[i].next_sibling;
+					if (ignore_sib == after[i] && after[i].parent != INVALID_BOX && damage_covers_box(p_tree, after[i].parent)) {
+						continue;
+					}
+				}
+				const String fields = existed ? diff_box_snap(p_before[i], after[i]) : String("new");
+				return vformat("box %d (node %d, type %d) changed [%s] without damage coverage", (int)i, (int)after[i].node, (int)after[i].type, fields);
+			}
+		}
+	}
+	return String();
+}
+
+TEST_CASE("[HtmlUI][Perf][Damage] layout damage covers every mutated box and stays small on local edits") {
+	// 1. 500-slot inventory grid: one count edit damages only its slot; class highlight sets dirty_paint_self only on the two slots.
+	{
+		IncPage page(bench_inventory_html(), BENCH_INVENTORY_CSS, Vector2(1920, 1080));
+		page.doc_scroll = Vector2();
+		CHECK_FALSE(page.result.may_have_blend);
+		page.tree.damage.clear();
+		LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+		Vector2 doc_s = page.tree.document_scroll_size;
+		Vector2 doc_m = page.tree.boxes[0].scroll_min;
+
+		const NodeId n10 = page.id("n10");
+		page.dom.set_text(page.dom.get(n10).first_child, "99");
+		page.update();
+		CHECK(page.layout_was_incremental);
+		CHECK_FALSE(page.tree.damage.full);
+		CHECK_MESSAGE(verify_damage_covers_changes(page.tree, before, doc_s, doc_m).is_empty(), verify_damage_covers_changes(page.tree, before, doc_s, doc_m));
+		CHECK_MESSAGE(page.tree.damage.subtree_boxes.size() <= 2, "rebuilt subtree boxes: ", page.tree.damage.subtree_boxes.size());
+		CHECK(page.diff_from_scratch().is_empty());
+
+		// Highlight swap (paint-only): no layout runs, dirty_paint_self is set only on the changed slot, not #grid or body.
+		page.tree.damage.clear();
+		const NodeId s10 = page.id("s10");
+		const NodeId grid = page.id("grid");
+		page.dom.set_attribute(s10, "class", *page.dom.get_attribute(s10, "class") + " sel");
+		page.engine.update(page.dom, page.result, false);
+		CHECK(page.dom.get(s10).dirty_paint_self);
+		CHECK_FALSE(page.dom.get(grid).dirty_paint_self);
+		CHECK_FALSE(page.dom.get(page.dom.get_body()).dirty_paint_self);
+		page.update();
+		CHECK_FALSE(page.relaid_out);
+		CHECK(page.tree.damage.is_empty());
+
+		// A width edit on slot 5 forces Step 5 (cached root layout): damage must cover all shifted boxes and stay valid.
+		page.tree.damage.clear();
+		before = snapshot_boxes(page.tree);
+		doc_s = page.tree.document_scroll_size;
+		doc_m = page.tree.boxes[0].scroll_min;
+		page.engine.set_inline_property(page.dom, page.id("s5"), "height", "64px");
+		page.update();
+		CHECK_MESSAGE(verify_damage_covers_changes(page.tree, before, doc_s, doc_m).is_empty(), verify_damage_covers_changes(page.tree, before, doc_s, doc_m));
+		CHECK(page.diff_from_scratch().is_empty());
+	}
+
+	// 2. Tooltip grid (region path and root-cached path, including escaping abspos and document scroll growth).
+	{
+		IncPage page(tooltip_grid_html("", 24), TIP_CSS);
+		page.doc_scroll = Vector2();
+		const Fixture::Edit edits[] = {
+			{ "tip3", "c", "tip shown" },
+			{ "tip3", "c", "tip" },
+			{ "tip23", "c", "tip shown" },
+			{ "tip23", "s", "margin:300px 0 0 0;height:900px" },
+			{ "tip23", "s", "" },
+			{ "tip23", "c", "tip" },
+		};
+		for (const Fixture::Edit &e : edits) {
+			page.tree.damage.clear();
+			const LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+			const Vector2 doc_s = page.tree.document_scroll_size;
+			const Vector2 doc_m = page.tree.boxes[0].scroll_min;
+			apply_edit(page, e);
+			const String err = verify_damage_covers_changes(page.tree, before, doc_s, doc_m);
+			CHECK_MESSAGE(err.is_empty(), e.id, " ", e.kind, ": ", err);
+			CHECK(page.diff_from_scratch().is_empty());
+		}
+	}
+
+	// 3. Step 5 (cached root layout): flex/block reflow, text width changes, insert/remove, scroll container overflow growth.
+	{
+		const String html = R"(
+			<div id='sc' style='width:240px;height:120px;overflow:auto;border:1px solid #333'>
+				<div id='a' style='height:40px;background:#246'>short</div>
+				<div id='b' style='height:40px;background:#468'>middle</div>
+				<div id='c' style='height:40px;background:#68a'>end</div>
+			</div>
+			<div class='flex wrap' id='fx'>
+				<div class='item' id='f0' style='width:80px'>one</div>
+				<div class='item' id='f1' style='width:80px'>two</div>
+				<div class='item rel' id='f2' style='width:80px;top:6px'>three</div>
+			</div>
+			<div id='below'>after everything</div>
+		)";
+		IncPage page(html, "");
+		page.doc_scroll = Vector2();
+		const Fixture::Edit edits[] = {
+			{ "a", "s", "height:180px;background:#246" }, // grows scroll_size of #sc
+			{ "a", "s", "height:40px;background:#246" }, // shrinks scroll_size of #sc
+			{ "f0", "t", "much longer wrapping text inside flex item" },
+			{ "f1", "s", "width:160px" },
+			{ "fx", "a", "inserted child" },
+			{ "fx", "r", "" },
+			{ "b", "c", "hid" },
+			{ "b", "c", "" },
+		};
+		for (const Fixture::Edit &e : edits) {
+			page.tree.damage.clear();
+			const LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+			const Vector2 doc_s = page.tree.document_scroll_size;
+			const Vector2 doc_m = page.tree.boxes[0].scroll_min;
+			apply_edit(page, e);
+			const String err = verify_damage_covers_changes(page.tree, before, doc_s, doc_m);
+			CHECK_MESSAGE(err.is_empty(), e.id, " ", e.kind, ": ", err);
+			CHECK(page.diff_from_scratch().is_empty());
+		}
+	}
+
+	// 4. Sticky header: scrolling marks sticky subtree only when sticky_shift changes.
+	{
+		const String html = "<div style='height:100px'>top</div><div id='st' style='position:sticky;top:0;height:40px'>sticky</div><div style='height:1500px'>body</div>";
+		IncPage page(html, "");
+		page.doc_scroll = Vector2();
+		page.tree.boxes[0].scroll_offset = Vector2();
+		page.layout.apply_sticky_offsets(page.dom, page.result, page.tree);
+		page.tree.damage.clear();
+
+		// Scroll within top 100px: sticky header hasn't engaged yet, sticky_shift stays (0,0).
+		page.tree.boxes[0].scroll_offset = Vector2(0, 50);
+		page.layout.apply_sticky_offsets(page.dom, page.result, page.tree);
+		CHECK(page.tree.damage.is_empty());
+
+		// Scroll past 100px: sticky header shifts and is marked damaged.
+		LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+		page.tree.boxes[0].scroll_offset = Vector2(0, 250);
+		page.layout.apply_sticky_offsets(page.dom, page.result, page.tree);
+		CHECK_FALSE(page.tree.damage.is_empty());
+		CHECK(verify_damage_covers_changes(page.tree, before, page.tree.document_scroll_size, page.tree.boxes[0].scroll_min).is_empty());
+	}
+
+	// 5. StyleResult::may_have_blend tracks mix-blend-mode.
+	{
+		IncPage page("<div id='m' style='width:40px;height:40px;background:#f00'></div>", "");
+		CHECK_FALSE(page.result.may_have_blend);
+		page.engine.set_inline_property(page.dom, page.id("m"), "mix-blend-mode", "multiply");
+		page.update();
+		CHECK(page.result.may_have_blend);
+		page.engine.set_inline_property(page.dom, page.id("m"), "mix-blend-mode", "normal");
+		page.update(true);
+		CHECK_FALSE(page.result.may_have_blend);
+	}
+
+	// 6. content-visibility: auto relevance toggle covers the newly shown/hidden subtree.
+	{
+		IncPage page("<div id='cv' style='content-visibility:auto;contain-intrinsic-size:200px 40px'><p>inside</p></div><div id='after'>after</div>", "");
+		page.doc_scroll = Vector2();
+		const NodeId cv_node = page.id("cv");
+		page.tree.damage.clear();
+		LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+		Vector2 doc_s = page.tree.document_scroll_size;
+		Vector2 doc_m = page.tree.boxes[0].scroll_min;
+		page.tree.cv_relevant.insert(cv_node);
+		page.dom.mark_dirty(cv_node, DIRTY_LAYOUT);
+		page.update();
+		String err = verify_damage_covers_changes(page.tree, before, doc_s, doc_m);
+		CHECK_MESSAGE(err.is_empty(), "cv relevant on: ", err);
+
+		page.tree.damage.clear();
+		before = snapshot_boxes(page.tree);
+		doc_s = page.tree.document_scroll_size;
+		doc_m = page.tree.boxes[0].scroll_min;
+		page.tree.cv_relevant.erase(cv_node);
+		page.dom.mark_dirty(cv_node, DIRTY_LAYOUT);
+		page.update();
+		err = verify_damage_covers_changes(page.tree, before, doc_s, doc_m);
+		CHECK_MESSAGE(err.is_empty(), "cv relevant off: ", err);
+	}
+
+	// 7. Randomised edits over flex, grid, block, and abspos documents.
+	{
+		Vector<BigDoc> docs = make_big_owner_docs();
+		for (const BigDoc &d : docs) {
+			IncPage page(d.html, "");
+			page.doc_scroll = Vector2();
+			for (const Fixture::Edit &e : d.edits) {
+				page.tree.damage.clear();
+				const LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+				const Vector2 doc_s = page.tree.document_scroll_size;
+				const Vector2 doc_m = page.tree.boxes[0].scroll_min;
+				apply_edit(page, e);
+				const String err = verify_damage_covers_changes(page.tree, before, doc_s, doc_m);
+				REQUIRE_MESSAGE(err.is_empty(), vformat("%s after %s %s '%s': %s", d.name, e.id, e.kind, e.value, err));
+			}
+		}
+	}
 }
 
 } // namespace TestHtmlUIIncremental

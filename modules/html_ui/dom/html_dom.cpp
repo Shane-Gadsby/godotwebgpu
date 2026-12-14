@@ -107,7 +107,7 @@ void Dom::clear() {
 	}
 	nodes[0].type = NODE_DOCUMENT;
 	dirty_nodes.clear();
-	_set_dirty(0, DIRTY_ALL_OWN);
+	_set_dirty(0, DIRTY_ALL_OWN, true);
 	id_index.clear();
 	id_index_dirty = true;
 	if (!top_layer.is_empty()) {
@@ -253,8 +253,8 @@ void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
 	if (!is_alive(p_node)) {
 		return;
 	}
-	// Whoever marks a node layout dirty means the node itself (its ancestors only learn that something below changed).
-	_set_dirty(p_node, p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0));
+	// Whoever marks a node layout or paint dirty means the node itself (its ancestors only learn that something below changed).
+	_set_dirty(p_node, p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), (p_flags & DIRTY_PAINT) != 0);
 
 	// What an ancestor learns: a descendant needs style (DIRTY_CHILD_STYLE), and the geometry or pixels under it changed.
 	uint8_t up = p_flags & (DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
@@ -276,15 +276,16 @@ void Dom::_mark_child_list_dirty(NodeId p_parent) {
 		return;
 	}
 	constexpr uint8_t up = DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE;
-	_set_dirty(p_parent, up | DIRTY_CHILD_LIST);
+	_set_dirty(p_parent, up | DIRTY_CHILD_LIST, true);
 	for (NodeId p = nodes[p_parent].parent; p != INVALID_NODE; p = nodes[p].parent) {
 		_set_dirty(p, up);
 	}
 }
 
 void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
+	const bool paint_self = (p_flags & DIRTY_PAINT) != 0;
 	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
-		_set_dirty(n, p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0));
+		_set_dirty(n, p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), paint_self);
 	}
 }
 
@@ -311,9 +312,10 @@ void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 
 void Dom::mark_all_dirty(uint8_t p_flags) {
 	const uint8_t extra = ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
+	const bool paint_self = (p_flags & DIRTY_PAINT) != 0;
 	for (uint32_t i = 0; i < nodes.size(); i++) {
 		if (nodes[i].type != NODE_FREE) {
-			_set_dirty(i, p_flags | extra);
+			_set_dirty(i, p_flags | extra, paint_self);
 		}
 	}
 }
@@ -325,7 +327,11 @@ void Dom::compact_dirty_nodes() {
 		Node &n = nodes[id];
 		if (n.type == NODE_FREE || !n.dirty) {
 			n.in_dirty_list = false;
+			n.dirty_paint_self = false;
 			continue;
+		}
+		if (!(n.dirty & DIRTY_PAINT)) {
+			n.dirty_paint_self = false;
 		}
 		dirty_nodes[kept++] = id;
 	}
@@ -358,7 +364,7 @@ NodeId Dom::_alloc_node(NodeType p_type) {
 	nodes[id].generation = generation;
 	nodes[id].in_dirty_list = listed;
 	nodes[id].type = p_type;
-	_set_dirty(id, DIRTY_ALL_OWN);
+	_set_dirty(id, DIRTY_ALL_OWN, true);
 	_bump_unlogged();
 	return id;
 }

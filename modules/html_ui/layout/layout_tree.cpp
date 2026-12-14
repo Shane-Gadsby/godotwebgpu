@@ -95,6 +95,7 @@ void LayoutTree::clear() {
 	dead_boxes = 0;
 	counters_author = false;
 	counters_exotic = false;
+	damage.mark_full();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
