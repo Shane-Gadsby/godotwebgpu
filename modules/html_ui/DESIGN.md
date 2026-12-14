@@ -2426,3 +2426,157 @@ no material, and the shader draws only the ring around it.
   the box (`v_ih`, a flat varying from the vertex stage), for boxes that are still drawn whole.
 - Tests: `[HtmlUI][Paint]` "the interior of a rounded or bordered box ..." and "a run of box interiors is recorded as a fresh paint
   records it"; pixel fixture `box_interior_split`; `set_split_boxes(false)` is the control.
+
+### Code shaders in the export bake (task 203)
+
+HtmlView builds its shaders from code (`RenderingServer::shader_set_code`): the painter's ten (full, simple, mask, mask layer,
+blend, picture, the two projections, the two filters), the view transitions' two, and HtmlView3D's four spatial ones. A shader
+made that way is not a project resource, so the shader baker's scan of the project never found them: the first HTML frame of a web
+export compiled each from GLSL in wasm (a stutter, and on WebGPU a synchronous pipeline compile on the GPU process's main thread).
+
+- **One list.** `CanvasPainter::get_shader_codes()`, `ViewTransitions::get_shader_codes()` and `HtmlView3D::get_shader_codes()`
+  list `(name, code)` of every shader the module can create. They read the same code sources the runtime builds from (the painter
+  keeps one table, `SharedShader`, and `shared_shader_code()`, `ViewTransitions` uses `OVER_SHADER_CODE` and `PAIR_SHADER_CODE`,
+  and `HtmlView3D` uses `_shader_code()`), so a list entry and the shader a view uses cannot drift. A new code shader goes in that
+  table or in one of those functions, never inline at its first use.
+- **No baker change.** `HtmlUIExportPlugin::_export_begin()` makes each listed shader in the editor (canvas ones with
+  `shader_create_from_code`, HtmlView3D's as `Shader` resources) and `_export_end()` frees them. The baker's "all-versions sweep"
+  (`ShaderBakerExportPlugin::_begin_customize_resources()`, on for a platform with target capability overrides: WebGPU) bakes every
+  version of every `ShaderRD` it has met, which now includes these. The cache key of a baked shader is its code (`ShaderRD`'s
+  version sha1) and `GODOT_SHADER_TOOLCHAIN_ID`, the code being the one the exported game asks for, so **templates need no rebuild**
+  and the toolchain id does not change (nothing under `editor/export/shader_baker` or the other inputs of `shader_toolchain.py` was
+  touched). Only a web export with `shader_baker/enabled` makes any; native platforms bake what the project's resources reach.
+- **Setting** `html_ui/export/bake_shaders`: Automatic (0, default), Always (1), Never (2). Automatic scans the editor's file system
+  once: a `.html`, `.htm` or `.css` file, or a `.gd`, `.gdb`, `.cs`, `.tscn` or `.tres` (up to 4 MB) that names `Html`,
+  `StyleBoxCss` or `ThemeStylesheet`, makes the canvas shaders; naming `HtmlView3D` also makes the four spatial ones (the scene
+  shader has many variants and is the costly part). Binary `.scn` files (and text files over 4 MB) are not read: a project that
+  builds an HtmlView only in one sets Always.
+- Variant pruning applies as to any shader (the baker's group requirements); the painter's shaders add the canvas shader's
+  variants per version to the export's bake and shader pack.
+- Test: `[HtmlUI][EditorTools][BakeShaders]` (the list), and `webgpu_tests/html_shader_bake/run.sh` (a real web export five ways
+  and a Chrome run; see its header).
+
+### The user-agent index is shared (task 203, wave 2)
+
+Every view used to register the built-in sheet (about 350 rules) into its own rule index in `rebuild_index()`: expand each
+declaration, bucket each selector, give each selector its sharing leaves and invalidation sets. That was 2.6-3.5 ms of every first
+frame and 440-516 KB of every view, whatever the page.
+
+`StyleEngine::Impl::UaIndex` is that work done once per process, per quirks flag (`shared_ua_index()`, built under `ua_index_mutex`,
+freed by `release_shared_sheets()` before the sheets it points into). It holds a `RuleIndex` (sets, selectors, buckets, empty rules,
+the pseudo-element lists) and what registering the sheet leaves in the view's other tables: the `has_*` flags, `next_seq`, the
+sharing leaves (`fp_*`, numbered from 0, so the author's leaves follow them), the invalidation tables, `state_sets`, `has_entries`.
+Immutable once built.
+
+- A view keeps its own `RuleIndex rules` (the author's sheets only). `rebuild_index()` clears it, then `adopt_ua_index()` copies
+  the tables the index carries (small: a few dozen entries each) and the author's sheets register on top, so leaf numbers,
+  `next_seq` and the flags come out exactly as when the sheet was registered per view.
+- `each_match()` visits the shared index and then the view's own, one bucket kind at a time with the shared one first, which is the
+  order of the old single index (the styles inspector lists rules in match order). A `Winner` may point into the shared index
+  (`DeclSet`, `ExpandedDecl`): it lives as long as the process's sheets.
+- Nothing in the sheet depends on the view: no viewport reads (viewport-dependent `@media` queries or viewport units), `@layer`,
+  `@scope`, `@container`, `@keyframes`, `@position-try`, `@font-face`, `@property`, `@counter-style`, `@view-transition`, or `url()`
+  base (its `ExpandedDecl::base_path` is null, so the cascade uses the view's own). `build_ua_index()` registers the sheet into a
+  scratch engine and checks those conditions; if it ever fails (someone adds such an at-rule to `ua_stylesheet.css`) it prints an
+  error and the views register the sheet themselves, which is slower and correct. The test `[HtmlUI][UaIndex]` fails on that too.
+- `StyleEngine::set_user_agent_index_shared_for_test(false)` makes one view register the sheet itself (the old path): the tests
+  compare the two, every computed value, the matched rules in order, the sharing counts, in standard and quirks mode.
+- `expand_declaration()` checks a declaration against one scratch `ComputedStyle` owned by the engine (two: one for shorthand
+  parts) instead of constructing a 6 KB style for each declaration; author sheets, inline style and hints share the saving too.
+
+### Work follows what changed: the dirty list, layout lists and regional overflow (task 203, wave 2, X2)
+
+Stage 1 of the model in the Control study (L1): a frame's cost follows what changed, not the size of the page.
+
+**The dirty list (`dom/html_dom.h`).** Every write of `Node::dirty` goes through `Dom::_set_dirty()` (or the public
+`Dom::add_dirty_bits()` for the style engine's `DIRTY_SUBTREE_STYLE` marks), which appends the node to `Dom::dirty_nodes` the
+first time its byte is not zero (`Node::in_dirty_list` says it is there). The list is a superset: the style stage clears its own
+bits and leaves the node listed; `Dom::compact_dirty_nodes()` drops entries with a zero byte (and freed nodes) and clears the
+flag. A freed slot keeps its flag across `Node()` (its entry is still in the list), so a slot reused before a compaction is
+listed once. The rules for a new writer: never assign `dirty` bits except through `_set_dirty()`/`add_dirty_bits()` (clearing
+bits through `get_mut()` is fine); `Dom::dirty_list_complete()` is what the test asks.
+
+Consumers: `HtmlView::_scan_and_clear_dirty()` (both calls per update; the clearing call compacts the list afterwards) and the
+owner search at the top of `LayoutEngine::layout_incremental()`, which collects the candidates once (sorted by node id, as the
+old scan found them, so boxes are rebuilt in the same order) and reuses them across its demotion rounds.
+
+**Flags made when the tree is built, not found by scanning boxes.** `LayoutTree::has_collapsed_tables` (the old loop over
+every box before an incremental layout; set by `build()`, cleared by `clear()`), `LayoutTree::sticky_boxes` (ascending box
+ids; `build()` fills it, an incremental rebuild appends; `undo_sticky_offsets()` and `apply_sticky_offsets()` walk it, and
+`apply_sticky_offsets()` skips a dropped box, which has no style), `StyleResult::may_have_flows` (like
+`may_have_content_visibility`: set by `note_style()`, cleared by a full restyle; `assign_frames()` scans styles only when it is
+set). `HtmlView::_apply_scroll_offsets()` walks `LayoutTree::scroll_containers`, not every box.
+
+**Whole-box loops that wait for a flag.** `FormControls::place_resizers()`, `TextFx::sync()` and the text-control box search of
+`FormControls::prepare()` each walked every box on every layout. `StyleResult::may_have_resize` / `may_have_text_fx` (set by
+`note_style()`, cleared by a full restyle) and `Dom::has_seen_text_control()` (an `<input>`, `<textarea>` or `<select>` was
+created) say when there is nothing to find; `place_resizers()` still runs while resizers are out, to take them away.
+
+**Regional scrollable overflow (`layout/layout_engine.cpp`).** `compute_overflow()` is split: `overflow_of_box()` settles one
+box (ink, `hit_ink`, scroll size and minimum) from its children's stored `Box::overflow_ink` and `Box::hit_ink`, and the
+recursive `compute_overflow()` calls it children first. A full layout still runs the whole walk (`FlowCtx::finish_page()`).
+After a confined layout (`layout_incremental()` step 4, `done`, a page of one flow: `!has_flows`), `FlowCtx::finish_regions()`
+walks the laid-out region roots only, then goes up each root's ancestors with `overflow_of_box()` and stops at the first box
+whose `overflow_ink` and `hit_ink` are what they were (Control's stop-when-equal rule; a root whose `overflow_ink` and `hit_ink`
+did not change does not start an ancestor walk at all, its border box, `rel_shift` and margins being unchanged by definition of a
+region). All regions are settled before any ancestor, so a box above two of them sees both. `scroll_containers` loses the entries
+inside the regions (and boxes the rebuild dropped) and takes the ones the region walks find, so its order differs from a full
+walk's (it is a set; the content-visibility pass hashes it in order and at worst judges once more). `document_scroll_size` and
+`boxes[0].scroll_min` come from box 0's stored ink (`settle_document_overflow()`). `LayoutTree::regional_overflow = false` makes
+every layout take the full walk.
+
+`collect_content_visibility()` follows the same rule: after a regional last pass (`LayoutTree::last_layout_regional`,
+`last_regions`, reset by every pass) it drops the `cv_boxes` entries inside the regions (and dropped boxes), walks the regions
+again and recomputes `has_skipped` / `has_cv_auto` from the list; any other pass collects in full.
+
+Tests: `[HtmlUI][Parse]` "Dom: the dirty list holds every node with a dirty bit, once, and only what changed";
+`[HtmlUI][Perf][Incremental]` "a region layout settles the overflow a full walk settles" (run from the repository root; compares
+scroll sizes, `scroll_min`, `hit_ink`, `overflow_ink`, the scroll-container and content-visibility sets and the document size with
+a full layout after every edit; includes sticky put back, a clipping slot, a perspective parent, a transform, an inner scroll
+container, content-visibility boxes); "a page with a collapsed table lays out in full". `compare_trees()` of the existing
+incremental tests now compares the same fields. Each gate was shown to fail with a mutant (`finish_regions` not propagating,
+not stopping on `hit_ink` alone, not dropping scroll-container or content-visibility entries, a dirty list that never lists,
+a candidate list that skips nodes, collapsed tables not flagged, `undo_sticky_offsets()` skipped, `may_have_flows` never set).
+
+### Row-only updates, cuts around changing ops and recycled items (task 203, synthesis F)
+
+A painter run used to be keyed by the hash of all its ops, so one changed op freed the run's canvas item and recorded the whole
+run again, texts included. The changes below keep that to what changed.
+
+- **Two keys per run.** `Spec::key` / `Node::key` is the run's canvas commands: the op kinds, the quads' rectangles, texts,
+  textures and the run's flags (`_hash_op_commands()` hashes a shader-run box, outline or focus ring by its snapped rectangle,
+  plus for a hoisted box its interior and `render_scale`, and hashes a shadow by its rectangle, visibility, `inset`, offsets,
+  blur and spread; every other op, and every op of a plain-rectangle run, hashes in full). `Spec::rows` / `Node::rows` is the
+  contents of the op rows (the full hash of those same ops). A node matches on `key`. When `rows` differs, `_rewrite_rows()` runs
+  the box and shadow draw functions with `rows_only` set (`_run()` returns no item, `_draw_quad()` adds nothing), so the rows are
+  written again in place from the node's own row range and the next `_upload()` sends them: no server call, no item touched
+  (`Stats::rows_rewritten`). A different number of rows is a command change: the run is recorded again. A hoisted box's interior
+  rectangle (the companion run) keys on the interior and the colour only, so a change of border colour (or a radius change that
+  keeps the snapped interior) leaves it alone. Content-defined run cuts use the commands hash, so a colour change cannot move a
+  cut.
+- **Cuts around changing ops (`_track_ops()`).** Each replay hashes the ops the display list built anew (`PaintOp::paint_hash == 0`;
+  the others come from the paint cache with their hash) and compares with what the same place of the same box drew last time
+  (`op_track`, keyed by the DOM node of the op's box, op type, text fragment and the ordinal among consecutive ops of those). An
+  op that differs is stamped `PaintOp::paint_hot` with the replay number and counts as hot for `HOT_QUIET` (120) replays; the
+  stamp travels with the op's cached copies. `_build_specs()` gives each group of hot ops a run of its own (consecutive hot ops of
+  one DOM node, such as the lines of a paragraph, are a group; a run ends before and after it, `Frame::hot`), so a text that
+  changes every frame, or one of several that take turns, sits in a run of its own and its neighbours keep theirs. Shader-run
+  boxes, outlines, focus rings and shadows are compared by their commands hash, so a colour-only change (a row rewrite) cuts
+  nothing. Cuts are skipped when there are more than `HOT_OPS_MAX` (48) groups of hot ops (an animation of everything gains
+  nothing from them and would only add items) and come back at half of that or fewer (24), and the first replay of a page tracks
+  nothing. After the quiet period the cuts merge back (one run is recorded again). `CanvasPainter::set_hot_cuts(false)` turns it
+  off, which the tests that compare an edited tree's digest with a fresh one's need (the tree's shape then depends on the edit
+  history).
+- **Recycled items.** The runs a replay would free are kept (their rows are released at once) and the runs it would create take
+  them in order: `_recycle_run()` does `canvas_item_clear()`, resets material and filter if they differ, and records the run
+  (`Stats::recycled`; `created` still counts every run recorded, `freed` only items freed). Spares nobody takes are freed after
+  the loop.
+- **Scissor clips resized in place.** A clip drawn as a scissor (`_clip_is_scissor()`: no rounding, or `square`, no mask or
+  polygon) has `Spec::loose`, its key without the rectangle, and `Spec::params`, the rectangle's hash. `_reconcile()` first
+  matches by exact key as before; the specs left over are then paired, in order, with unmatched old nodes of the same `loose` key,
+  and `_apply_clip()` gives the item the new custom rect (a progress bar's overflow clip keeps its item and its children when its
+  width changes). A rounded clip drawn as a mask is still recorded again on a resize.
+- **MSDF fonts** are resolved once per style per replay (`msdf_resolved`), not once per drawn fragment.
+
+Not done: uploading only the dirty rows of the ops texture. The server only has `texture_2d_update()` for a whole image, so that
+needs an engine API (a partial update) outside this module.

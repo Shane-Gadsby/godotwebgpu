@@ -8365,6 +8365,29 @@ D1 to D5 (native C++, no Rust; fork-only; no GDScript parser changes) are in DES
 | G2 | web template growth, brotli-compressed | **Met for the wasm**: +271 KB (+2.7%), under the suggested +0.5 MiB; not re-measured across all seven template variants |
 | G3 | 1,000 elements restyled and laid out in under 2 ms in a single-threaded wasm export | **Not met as worded for a full pass**: 6.5 ms for 1,219 elements natively, from scratch, and no wasm figure for it yet. **Met for what a game does each frame**: a localised edit is 0.007 to 0.04 ms. Decide whether the gate meant a cold pass; if so the wasm cold pass needs measuring and probably the follow-ups below |
 
+**Shader bake (task 203):**
+
+The shaders HtmlView builds from code (the painter's ten, the view transitions' two, HtmlView3D's four spatial ones) are in a web
+export's shader bake. They were never found because the baker scans the project's resources and these are made with
+`shader_set_code`; the first HTML frame of a web export compiled each from GLSL in wasm.
+
+Fix, editor side only: `HtmlUIExportPlugin::_export_begin()` makes the listed shaders and `_export_end()` frees them; the baker's
+existing all-versions sweep (WebGPU) bakes every version of every `ShaderRD` it has met. The cache key is the shader's code and
+`GODOT_SHADER_TOOLCHAIN_ID`, so **templates need no rebuild**, and nothing in `shader_toolchain.py`'s inputs changed (id
+`3b4794cc...` before and after), so existing templates keep loading every shader. Setting `html_ui/export/bake_shaders`
+(Automatic, Always, Never). Automatic bakes the canvas shaders when the project has an `.html`, `.htm` or `.css` file or a `.gd`,
+`.gdb`, `.cs`, `.tscn` or `.tres` naming `Html`, `StyleBoxCss` or `ThemeStylesheet`, and HtmlView3D's four only when something
+names `HtmlView3D`.
+
+Measured (fixture `webgpu_tests/html_shader_bake`, a page using 8 of the painter's shaders, headed Chrome 158, RTX 4080 SUPER,
+Xvfb, cold bake): first frames of the page without the bake: 2068 and 1943 ms (run 1), 1928 and 303 ms (run 2), 8 "Shader cache
+miss" lines; with it: 177 and 340 ms, 175 and 355 ms, none. The ~350 ms frame that remains (frame 4 after the load) is not shader
+text conversion and was not chased here: it is where Chrome compiles the render pipelines (a pipeline prewarm is the next step if
+wanted). Cost: shader pack +2.25 MB (12.98 -> 15.23 MB) for the canvas shaders; HtmlView3D's four add 3.0 MB to the pack and
+18.6 MB to the extras file (the scene shader's advanced groups, loaded in the background), which is why they are gated on naming
+`HtmlView3D`. Not covered: native (Vulkan, Metal, D3D12) exports, whose baker has no sweep: the plugin only makes shaders for a
+web export.
+
 **Open follow-ups, most useful first:**
 
 1. **Safari and iOS:** never run; the web path (WebGPU, touch, the virtual keyboard) is checked on Chrome and Firefox only.
