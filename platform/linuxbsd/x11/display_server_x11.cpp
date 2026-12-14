@@ -6371,11 +6371,22 @@ ProcessID DisplayServerX11::get_focused_process_id() {
 
 	XGetInputFocus(x11_display, &focused_window, &revert_to);
 
-	if (focused_window == None) {
+	// PointerRoot is no window, and the focused window can be destroyed before its property is read (the embedded game closing):
+	// either is a BadWindow error, printed as an unhandled X error every time the editor polls the focus.
+	if (focused_window == None || focused_window == PointerRoot) {
 		return 0;
 	}
 
-	return get_window_pid(x11_display, focused_window);
+	int (*old_handler)(Display *, XErrorEvent *) = XSetErrorHandler(&bad_window_error_handler);
+	g_bad_window = false;
+	const pid_t pid = get_window_pid(x11_display, focused_window);
+	XSync(x11_display, False);
+	XSetErrorHandler(old_handler);
+	if (g_bad_window) {
+		g_bad_window = false;
+		return 0;
+	}
+	return pid;
 }
 
 Vector<String> DisplayServerX11::get_rendering_drivers_func() {
