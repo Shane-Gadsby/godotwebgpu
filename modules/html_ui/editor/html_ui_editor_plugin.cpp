@@ -2607,8 +2607,18 @@ void HtmlUIEditorPlugin::edit(Object *p_object) {
 	}
 	Resource *res = Object::cast_to<Resource>(p_object);
 	if (res && !editor->is_editing(res)) {
-		// Opened as a file, not through a node: no HtmlView's sheets apply.
-		editor->set_node_sheets(Array());
+		// Opened as a file, not through a node: the sheets of an HtmlView of the edited scene that shows this page apply, as in the
+		// game (none when no view shows it).
+		Array sheets;
+		Node *root = EditorNode::get_singleton()->get_edited_scene();
+		if (root && !res->get_path().is_empty()) {
+			Vector<Node *> views;
+			_collect_html_views(root, res->get_path(), views);
+			if (!views.is_empty()) {
+				sheets = views[0]->get("stylesheets");
+			}
+		}
+		editor->set_node_sheets(sheets);
 		editor->edit_document(Ref<Resource>(res));
 	}
 }
