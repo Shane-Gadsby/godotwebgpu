@@ -6,13 +6,38 @@ visibly colour and visibly this font's); the glue characters (ZWJ, VS16, keycap,
 Needs fontTools:  python3 -m venv v && v/bin/pip install fonttools && v/bin/python make_test_emoji.py
 The font is CC0: it is a handful of rectangles.
 """
+
 import sys
+
+from fontTools.colorLib.builder import buildCOLR, buildCPAL
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.colorLib.builder import buildCOLR, buildCPAL
 
-EMOJI = [0x1F3F9, 0x1F6E1, 0x2764, 0x1F600, 0x1F44D, 0x1F468, 0x1F469, 0x1F466, 0x1F1E6, 0x1F1FA, 0x1F1EF, 0x1F1F5, 0x1F3F4,
-         0x2694, 0x263A, 0x2600, 0x1F52E, 0x1F3F3, 0x1F308, 0x23F0, 0x0031, 0x0023, 0x00A9]
+EMOJI = [
+    0x1F3F9,
+    0x1F6E1,
+    0x2764,
+    0x1F600,
+    0x1F44D,
+    0x1F468,
+    0x1F469,
+    0x1F466,
+    0x1F1E6,
+    0x1F1FA,
+    0x1F1EF,
+    0x1F1F5,
+    0x1F3F4,
+    0x2694,
+    0x263A,
+    0x2600,
+    0x1F52E,
+    0x1F3F3,
+    0x1F308,
+    0x23F0,
+    0x0031,
+    0x0023,
+    0x00A9,
+]
 GLUE = [0x200D, 0xFE0F, 0xFE0E, 0x20E3, 0x1F3FB, 0x1F3FD, 0x1F3FF] + list(range(0xE0061, 0xE007B)) + [0xE007F]
 ADV = 1250
 
@@ -43,7 +68,7 @@ glyphs = {".notdef": rect(100, 0, 900, 800)}
 metrics = {".notdef": (1000, 100)}
 colr = {}
 for cp in EMOJI:
-    base = "emoji_%X" % cp
+    base = f"emoji_{cp:X}"
     sq, dm = base + ".sq", base + ".dm"
     names += [base, sq, dm]
     cmap[cp] = base
@@ -55,7 +80,7 @@ for cp in EMOJI:
     metrics[dm] = (ADV, 200)
     colr[base] = [(sq, 0), (dm, 1)]
 for cp in GLUE:
-    g = "glue_%X" % cp
+    g = f"glue_{cp:X}"
     names.append(g)
     cmap[cp] = g
     glyphs[g] = TTGlyphPen(None).glyph()

@@ -1,6 +1,6 @@
 /**************************************************************************/
-/*  html_binding.h                                                        */
-/*  test_html_ui_scripts.h                                                 */
+/*  test_html_ui_scripts.h                                                */
+/**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
 /*                        https://godotengine.org                         */

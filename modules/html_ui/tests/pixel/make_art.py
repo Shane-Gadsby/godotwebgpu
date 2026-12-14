@@ -36,7 +36,12 @@ def frame():
                     if lx in (0, 15):
                         col = light
                 else:  # corners: a diamond of a different colour in each
-                    palette = {(0, 0): (200, 60, 60), (2, 0): (60, 160, 70), (0, 2): (60, 90, 200), (2, 2): (170, 80, 190)}
+                    palette = {
+                        (0, 0): (200, 60, 60),
+                        (2, 0): (60, 160, 70),
+                        (0, 2): (60, 90, 200),
+                        (2, 2): (170, 80, 190),
+                    }
                     base = palette[(cx, cy)] + (255,)
                     d = abs(lx - 7.5) + abs(ly - 7.5)
                     col = light if d < 3 else (base if d < 9 else dark)

@@ -104,7 +104,7 @@ def fetch(path: str, expected: str) -> bytes:
     url = LICENSE_URL + urllib.parse.quote(path)
     print(f"Downloading {path} ...")
     with urllib.request.urlopen(url) as response:
-        data = response.read()
+        data: bytes = response.read()
     got = hashlib.sha256(data).hexdigest()
     if got != expected:
         raise SystemExit(f"{path}: SHA-256 is {got}, expected {expected}. Refusing to install.")

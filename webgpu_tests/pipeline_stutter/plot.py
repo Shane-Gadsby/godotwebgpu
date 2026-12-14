@@ -1,5 +1,6 @@
 # Frame-time graph with foreground compiles marked. usage: plot.py out.png "title@log.pso.tsv" ... (needs matplotlib)
 import sys
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -42,12 +43,12 @@ for ax, (label, path) in zip(axes, runs):
 
     lp = path.replace(".pso.tsv", ".log")
     start = None
-    for l in open(path):
-        if l.startswith("# start_ticks_usec="):
-            start = int(l.split("=")[1])
+    for line in open(path):
+        if line.startswith("# start_ticks_usec="):
+            start = int(line.split("=")[1])
     if start and os.path.exists(lp):
-        for l in open(lp, errors="ignore"):
-            m = re.match(r"TOGGLE ticks=(\d+) t=[\d.]+ graphics\.(\S+)", l)
+        for line in open(lp, errors="ignore"):
+            m = re.match(r"TOGGLE ticks=(\d+) t=[\d.]+ graphics\.(\S+)", line)
             if m:
                 x = ((int(m.group(1)) - start) / 1000.0 - t0) / 1000
                 ax.axvline(x, color="#2a9d4a", lw=0.8, alpha=0.7)
