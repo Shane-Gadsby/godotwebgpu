@@ -44,22 +44,43 @@ namespace TestHtmlUINewFile {
 
 #ifdef TOOLS_ENABLED
 TEST_CASE("[HtmlUI][EditorTools][NewFile] a new page is a whole document and a new style sheet styles it") {
-	const String page = HtmlUINewFile::starter_text("html", "main <menu>");
-	CHECK(page.begins_with("<!DOCTYPE html>"));
 	const String sheet = HtmlUINewFile::starter_text("css", "menu");
 	CHECK(sheet.contains("body {"));
 
-	HtmlView *view = memnew(HtmlView);
-	view->set_size(Size2(200, 100));
-	view->load_html_string(page.replace("</body>", "<p id='p'>hi</p></body>"));
-	view->update_now();
-	const Ref<HtmlElement> title = view->query_selector("head > title");
-	REQUIRE(title.is_valid());
-	// The name is escaped, so a file called "main <menu>" does not open an element.
-	CHECK(title->get_text_content() == "main <menu>");
-	CHECK(view->query_selector("body > p#p").is_valid());
-	CHECK(view->query_selector("menu").is_null());
-	memdelete(view);
+	SUBCASE("angle brackets in the file name do not open an element") {
+		const String page = HtmlUINewFile::starter_text("html", "main <menu>");
+		CHECK(page.begins_with("<!DOCTYPE html>"));
+		CHECK(page.contains("<title>main &lt;menu&gt;</title>"));
+
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(200, 100));
+		view->load_html_string(page.replace("</body>", "<p id='p'>hi</p></body>"));
+		view->update_now();
+		const Ref<HtmlElement> title = view->query_selector("head > title");
+		REQUIRE(title.is_valid());
+		// <title> is raw text to the parser, so an unescaped "<menu>" would not open an element either: the check on the page's
+		// text above is the one that fails when the name is not escaped.
+		CHECK(title->get_text_content() == "main <menu>");
+		CHECK(view->query_selector("body > p#p").is_valid());
+		CHECK(view->query_selector("menu").is_null());
+		memdelete(view);
+	}
+
+	SUBCASE("an HTML entity in the file name stays literal text") {
+		const String page = HtmlUINewFile::starter_text("html", "tom &amp; jerry");
+		CHECK(page.begins_with("<!DOCTYPE html>"));
+
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(200, 100));
+		view->load_html_string(page.replace("</body>", "<p id='p'>hi</p></body>"));
+		view->update_now();
+		const Ref<HtmlElement> title = view->query_selector("head > title");
+		REQUIRE(title.is_valid());
+		// The name is escaped: a file called "tom &amp; jerry" keeps its name instead of becoming "tom & jerry".
+		CHECK(title->get_text_content() == "tom &amp; jerry");
+		CHECK(view->query_selector("body > p#p").is_valid());
+		memdelete(view);
+	}
 }
 #endif
 
