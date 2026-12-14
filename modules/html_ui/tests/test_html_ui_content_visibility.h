@@ -424,4 +424,21 @@ TEST_CASE("[HtmlUI][ContentVisibility] a long page of auto sections is laid out 
 	CHECK(texts[1] < texts[0]);
 }
 
+TEST_CASE("[HtmlUI][ContentVisibility] a page that asks for none does not look for it, and one that does is found") {
+	HtmlView *plain = make_view("<div id='a'>one</div><div id='b' style='contain-intrinsic-size:10px 20px'>two</div>");
+	CHECK_FALSE(plain->get_style_result().may_have_content_visibility); // (a contain-intrinsic-size that is not auto remembers nothing)
+	CHECK(plain->get_layout_tree().cv_boxes.is_empty());
+	// The page starts asking: the next layout looks.
+	plain->get_element_by_id("a")->set_style("content-visibility", "hidden");
+	plain->update_now();
+	CHECK(plain->get_style_result().may_have_content_visibility);
+	CHECK(plain->get_layout_tree().cv_boxes.size() == 1);
+	memdelete(plain);
+
+	HtmlView *remembers = make_view("<div id='a' style='contain-intrinsic-height:auto 50px'>x</div>");
+	CHECK(remembers->get_style_result().may_have_content_visibility);
+	CHECK(remembers->get_layout_tree().cv_boxes.size() == 1);
+	memdelete(remembers);
+}
+
 } // namespace TestHtmlUIContentVisibility

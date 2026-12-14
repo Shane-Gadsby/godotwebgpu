@@ -1473,6 +1473,7 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	}
 	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
 	if (diff) {
+		r_result.note_style(displayed);
 		r_result.styles.write[slot] = displayed;
 		if (slot < style_class.size()) {
 			style_class.write[slot] = next_style_class++; // No longer what its cascade alone gives.

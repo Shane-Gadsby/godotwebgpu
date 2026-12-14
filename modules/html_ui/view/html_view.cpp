@@ -1191,7 +1191,8 @@ void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
 	media.begin_sync();
-	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+	// (A page that never had a slot or a media element has nothing to walk for: most of them.)
+	for (NodeId n = dom.has_seen_media_or_slot() ? dom.next_in_tree_order(dom.get_document(), dom.get_document()) : INVALID_NODE; n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.type == NODE_ELEMENT && media.wants_sync(n)) {
 			media.sync_node(n);

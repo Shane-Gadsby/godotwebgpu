@@ -413,6 +413,11 @@ NodeId Dom::create_element(const StringName &p_tag) {
 	if (nodes[id].tag == StringName("bdi")) {
 		dir_auto_possible = true;
 	}
+	if (!media_slot_seen) {
+		static const StringName slot_tag("godot-slot"), video_tag("video"), iframe_tag("iframe"), lottie_tag("lottie");
+		const StringName &tag = nodes[id].tag;
+		media_slot_seen = tag == slot_tag || tag == video_tag || tag == iframe_tag || tag == lottie_tag;
+	}
 	return id;
 }
 
@@ -623,12 +628,25 @@ static void _split_classes(const String &p_value, LocalVector<StringName> &r_cla
 	}
 }
 
+void Dom::_note_attribute_name(const StringName &p_name) {
+	if (String(p_name).begins_with("on:") && !on_attributes.has(p_name)) {
+		on_attributes.insert(p_name);
+	}
+}
+
+void Dom::_note_src(const String &p_value) {
+	if (!media_slot_seen && (p_value.containsn(".json") || p_value.containsn(".lottie"))) {
+		media_slot_seen = true; // an <img> that names an animation is played (MediaHost::wants_sync)
+	}
+}
+
 void Dom::refresh_attribute_caches(NodeId p_node) {
 	ERR_FAIL_COND(!is_alive(p_node));
 	Node &n = nodes[p_node];
 	static const StringName id_name("id");
 	static const StringName class_name("class");
 	static const StringName dir_name("dir");
+	static const StringName src_name("src");
 	n.id = StringName();
 	n.classes.clear();
 	for (const Attribute &a : n.attributes) {
@@ -638,6 +656,10 @@ void Dom::refresh_attribute_caches(NodeId p_node) {
 			_split_classes(a.value, n.classes);
 		} else if (a.name == dir_name && a.value.strip_edges().to_lower() == "auto") {
 			dir_auto_possible = true;
+		} else if (a.name == src_name) {
+			_note_src(a.value);
+		} else {
+			_note_attribute_name(a.name);
 		}
 	}
 	id_index_dirty = true;
@@ -703,6 +725,10 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
 		if (name == StringName("dir") && p_value.strip_edges().to_lower() == "auto") {
 			dir_auto_possible = true;
+		} else if (name == StringName("src")) {
+			_note_src(p_value);
+		} else {
+			_note_attribute_name(name);
 		}
 	}
 	_mark_dirty_up(p_node, _attribute_affects_only_style(name) ? (uint8_t)DIRTY_STYLE : DIRTY_ALL_OWN);

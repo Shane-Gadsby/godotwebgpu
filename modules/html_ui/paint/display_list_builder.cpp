@@ -5222,7 +5222,13 @@ public:
 				next_entries[i] = PaintCache::Entry();
 			}
 		}
+		// The list is made again every frame at about the size of the last: take its room at once rather than doubling up to it
+		// (each step copies every 352 B op made so far; 7.7% of an inventory update).
+		const int last_ops = MAX(out.ops.size(), prev_ops.size());
 		out.clear();
+		if (last_ops > 0) {
+			out.ops.reserve(last_ops + (last_ops >> 4) + 16);
+		}
 		if (tree.boxes.size() < 2) {
 			if (pc) {
 				pc->invalidate();

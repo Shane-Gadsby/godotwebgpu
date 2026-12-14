@@ -2062,8 +2062,8 @@ void LayoutEngine::collect_content_visibility(LayoutTree &r_tree) {
 	r_tree.cv_boxes.clear();
 	r_tree.has_skipped = false;
 	r_tree.has_cv_auto = false;
-	if (r_tree.boxes.is_empty()) {
-		return;
+	if (r_tree.boxes.is_empty() || (r_tree.styles && !r_tree.styles->may_have_content_visibility)) {
+		return; // (no style of the page asks for any of it: nothing to find)
 	}
 	LocalVector<BoxId> stack;
 	stack.push_back(0);

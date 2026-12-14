@@ -33,6 +33,7 @@
 #include "core/string/string_name.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
 
@@ -228,12 +229,16 @@ private:
 	uint64_t content_version = 0; // Bumped by every mutation except a change of element state bits (:hover, :active, :focus ...).
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
+	HashSet<StringName> on_attributes; // every `on:<event>` attribute name set on any element since the document was made (lower case): see has_seen_on_attribute()
+	bool media_slot_seen = false; // A <godot-slot>, <video>, <iframe> or <lottie> was created, or a src names a .json or .lottie file: the view places slots and syncs media (HtmlView::_position_slots)
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
 	LocalVector<NodeId> top_layer; // Back to front: the last element is drawn on top (Top Layer, CSS Position 4).
 	uint64_t top_layer_version = 0;
 	HashMap<NodeId, NodeId> implicit_anchors; // popover -> the element that invoked it (position-anchor: auto)
 	void _top_layer_prune(NodeId p_removed_root);
+	void _note_src(const String &p_value);
+	void _note_attribute_name(const StringName &p_name);
 	int32_t max_nodes = INT32_MAX; // Limits (dom/html_limits.h); the parser and script-made nodes stop here.
 	int32_t max_depth = INT32_MAX;
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
@@ -280,6 +285,11 @@ public:
 	// get_version() without the changes of state bits: what the pointer, the focus and the form controls do to the page as they go.
 	uint64_t get_content_version() const { return content_version; }
 	bool has_seen_input_prompt() const { return input_prompt_seen; }
+	// Whether any element has had the `on:<event>` attribute p_name names (lower case, "on:click") set: a page whose elements never had one
+	// has no `on:` handler for that event, so the view does not build the event only to look for it. Sticky: never cleared.
+	bool has_seen_on_attribute(const StringName &p_name) const { return on_attributes.has(p_name); }
+	// Whether the page may hold anything HtmlView::_position_slots() places or syncs. Sticky: never cleared (a page that had one keeps being walked).
+	bool has_seen_media_or_slot() const { return media_slot_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
 	// Limits. The Dom never fails a create_*() call itself (too much of the view assumes they work); the code that makes nodes
