@@ -1353,11 +1353,19 @@ void HtmlUIEditor::_set_preview_sheets() {
 	if (!view) {
 		return;
 	}
-	Array sheets;
-	if (!inline_css_path.is_empty() && document.is_valid()) {
+	Array sheets = node_sheets.duplicate();
+	if (!inline_css_path.is_empty() && document.is_valid() && !sheets.has(document)) {
 		sheets.push_back(document);
 	}
 	view->set("stylesheets", sheets);
+}
+
+void HtmlUIEditor::set_node_sheets(const Array &p_sheets) {
+	if (node_sheets == p_sheets) {
+		return;
+	}
+	node_sheets = p_sheets.duplicate();
+	_set_preview_sheets();
 }
 
 void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
@@ -2599,7 +2607,51 @@ void HtmlUIEditorPlugin::edit(Object *p_object) {
 	}
 	Resource *res = Object::cast_to<Resource>(p_object);
 	if (res && !editor->is_editing(res)) {
+		// Opened as a file, not through a node: the sheets of an HtmlView of the edited scene that shows this page apply, as in the
+		// game (none when no view shows it).
+		Array sheets;
+		Node *root = EditorNode::get_singleton()->get_edited_scene();
+		if (root && !res->get_path().is_empty()) {
+			Vector<Node *> views;
+			_collect_html_views(root, res->get_path(), views);
+			if (!views.is_empty()) {
+				sheets = views[0]->get("stylesheets");
+			}
+		}
+		editor->set_node_sheets(sheets);
 		editor->edit_document(Ref<Resource>(res));
+	}
+}
+
+void HtmlUIEditorPlugin::_connect_selection() {
+	EditorSelection *selection = EditorNode::get_singleton()->get_editor_selection();
+	if (selection && !selection->is_connected("selection_changed", callable_mp(this, &HtmlUIEditorPlugin::_selection_changed))) {
+		selection->connect("selection_changed", callable_mp(this, &HtmlUIEditorPlugin::_selection_changed));
+	}
+}
+
+// Selecting one HtmlView in the Scene dock opens its document in the UI screen (without switching to it), with that view's
+// stylesheets applied in the preview, as the running game shows it.
+void HtmlUIEditorPlugin::_selection_changed() {
+	EditorSelection *selection = EditorNode::get_singleton()->get_editor_selection();
+	if (!selection) {
+		return;
+	}
+	const TypedArray<Node> nodes = selection->get_selected_nodes();
+	if (nodes.size() != 1) {
+		return;
+	}
+	Node *node = Object::cast_to<Node>(nodes[0]);
+	if (!node || !node->is_class("HtmlView")) {
+		return;
+	}
+	const Ref<Resource> doc = node->get("document");
+	if (doc.is_null()) {
+		return;
+	}
+	editor->set_node_sheets(node->get("stylesheets"));
+	if (!editor->is_editing(doc.ptr())) {
+		editor->edit_document(doc);
 	}
 }
 
@@ -2661,6 +2713,8 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	HtmlUI::ThemeVariantPreview::install();
 	// The outline, size handles and pointer reach of an HtmlView3D panel in the 3D viewport.
 	callable_mp(this, &HtmlUIEditorPlugin::_add_panel_gizmo).call_deferred();
+	// Follow the Scene dock: selecting an HtmlView opens its document here.
+	callable_mp(this, &HtmlUIEditorPlugin::_connect_selection).call_deferred();
 }
 
 void HtmlUIEditorPlugin::_add_panel_gizmo() {

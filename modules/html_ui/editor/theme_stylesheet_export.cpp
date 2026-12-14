@@ -32,6 +32,7 @@
 
 #include "theme_to_stylesheet.h"
 
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "editor/editor_node.h"
@@ -141,6 +142,68 @@ void HtmlUIThemeStylesheetExport::start_default(const String &p_folder) {
 	job->_start(theme, p_folder.path_join("default_theme.css"), TTR("Stylesheet from the Default Theme"));
 }
 
+// ---- New files ----
+
+String HtmlUINewFile::starter_text(const String &p_extension, const String &p_name) {
+	if (p_extension == "css") {
+		return "/* " + p_name + ".css: link it from a page with <link rel=\"stylesheet\" href=\"" + p_name + ".css\">, or add it to an HtmlView's stylesheets. */\n\nbody {\n}\n";
+	}
+	return "<!DOCTYPE html>\n<html>\n<head>\n\t<meta charset=\"utf-8\">\n\t<title>" + p_name.xml_escape() + "</title>\n</head>\n<body>\n</body>\n</html>\n";
+}
+
+void HtmlUINewFile::start(const String &p_extension, const String &p_folder) {
+	HtmlUINewFile *job = memnew(HtmlUINewFile);
+	job->extension = p_extension;
+	EditorNode::get_singleton()->add_child(job);
+	job->file_dialog = memnew(EditorFileDialog);
+	job->file_dialog->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
+	job->file_dialog->set_access(EditorFileDialog::ACCESS_RESOURCES);
+	if (p_extension == "css") {
+		job->file_dialog->set_title(TTR("New Stylesheet"));
+		job->file_dialog->add_filter("*.css", TTR("Style Sheet"));
+	} else {
+		job->file_dialog->set_title(TTR("New HTML Page"));
+		job->file_dialog->add_filter("*.html", TTR("HTML Page"));
+	}
+	job->add_child(job->file_dialog);
+	job->file_dialog->connect("file_selected", callable_mp(job, &HtmlUINewFile::_file_selected));
+	job->file_dialog->connect("canceled", callable_mp(job, &HtmlUINewFile::_dialog_closed));
+	job->file_dialog->set_current_path(p_folder.path_join(p_extension == "css" ? "style.css" : "page.html"));
+	job->file_dialog->popup_file_dialog();
+}
+
+void HtmlUINewFile::_file_selected(const String &p_path) {
+	String path = p_path;
+	if (!path.has_extension(extension)) {
+		path += "." + extension;
+	}
+	Error err = OK;
+	{
+		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE, &err);
+		if (file.is_valid()) {
+			file->store_string(starter_text(extension, path.get_file().get_basename()));
+		}
+	}
+	if (err != OK) {
+		EditorNode::get_singleton()->show_warning(vformat(TTR("Could not write %s (error %d)."), path, (int)err));
+		_dialog_closed();
+		return;
+	}
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->update_file(path);
+	}
+	// Loaded as what it is (an HtmlDocument or a CssStyleSheet), so it opens in the UI screen and the pickers take it.
+	const Ref<Resource> res = ResourceLoader::load(path, "", ResourceLoader::CACHE_MODE_REPLACE);
+	if (res.is_valid()) {
+		EditorNode::get_singleton()->edit_resource(res);
+	}
+	_dialog_closed();
+}
+
+void HtmlUINewFile::_dialog_closed() {
+	callable_mp((Node *)this, &Node::queue_free).call_deferred();
+}
+
 // ---- Menus ----
 
 void HtmlUIThemeStylesheetContextMenu::get_options(const OptionsData &p_data) {
@@ -153,8 +216,25 @@ void HtmlUIThemeStylesheetContextMenu::get_options(const OptionsData &p_data) {
 		}
 	}
 	if (p_data.has("base_directory")) {
+		const Ref<Texture2D> page_icon = EditorNode::get_singleton()->get_editor_theme()->get_icon(SNAME("TextFile"), SNAME("EditorIcons"));
+		add_context_menu_item(TTR("HTML Page..."), callable_mp(this, &HtmlUIThemeStylesheetContextMenu::_new_page), page_icon);
+		add_context_menu_item(TTR("Stylesheet..."), callable_mp(this, &HtmlUIThemeStylesheetContextMenu::_new_stylesheet), page_icon);
 		add_context_menu_item(TTR("Stylesheet from the Default Theme..."), callable_mp(this, &HtmlUIThemeStylesheetContextMenu::_from_default), icon);
 	}
+}
+
+static String _create_folder(const Variant &p_data) {
+	const Dictionary data = p_data;
+	const String folder = data.has("base_directory") ? String(data["base_directory"]) : String();
+	return folder.is_empty() ? String("res://") : folder;
+}
+
+void HtmlUIThemeStylesheetContextMenu::_new_page(const Variant &p_data) {
+	HtmlUINewFile::start("html", _create_folder(p_data));
+}
+
+void HtmlUIThemeStylesheetContextMenu::_new_stylesheet(const Variant &p_data) {
+	HtmlUINewFile::start("css", _create_folder(p_data));
 }
 
 void HtmlUIThemeStylesheetContextMenu::_export_selected(const Variant &p_data) {

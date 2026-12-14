@@ -191,6 +191,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
 	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/export/svg_files", PROPERTY_HINT_ENUM, "Referenced by Documents,All,None"), 0);
+	// Whether an export's shader bake includes the shaders HtmlView builds from code (editor/html_ui_export_plugin.h): when the project uses the
+	// module, always, never.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/export/bake_shaders", PROPERTY_HINT_ENUM, "Automatic,Always,Never"), 0);
 	// HDR UI brightness (view/html_view_hdr.cpp): the nits a page's white is shown at on an HDR display; 0 is the window's reference white.
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/hdr/paper_white_nits", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:nits"), 0.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);

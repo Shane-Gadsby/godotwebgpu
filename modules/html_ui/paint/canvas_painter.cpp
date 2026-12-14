@@ -917,8 +917,6 @@ static String mask_layer_shader_code() {
 	return code.substr(0, at) + POLYGON_SHADER_CODE + MASK_LAYER_SHADER_CODE;
 }
 
-static RID shared_mask_layer_shader;
-
 // The simple variant of the painter's shader (task 203): the same text without what PAINTER_SHADER marks //@FULL_BEGIN..//@FULL_END
 // (dashes, dots and the other border styles, shadows, gradients and the op kind switch), with the //@SIMPLE_ONLY lines switched on. A run
 // of boxes whose borders are none or solid, text and images runs it. The full shader is one big fragment program whose register use
@@ -941,97 +939,99 @@ static String simple_shader_code() {
 	return out;
 }
 
-static RID shared_simple_shader;
-static RID shared_shader;
-static RID shared_mask_shader;
-static RID shared_blend_shader;
-static RID shared_projection_shader[2]; // [1] blends with the target behind it (mix-blend-mode); projection_layer.cpp: the quad of a plane under a 3D transform
-static RID shared_picture_shader; // filter_effects.cpp: a viewport's picture drawn into a canvas group
-static RID shared_filter_shader[2]; // filter_effects.cpp: [0] the group variant, [1] the backdrop one
+// Every shader the painter builds, in one table: the code (one function per kind, which is what the baker bakes: see
+// CanvasPainter::get_shader_codes()) and the shared RID made from it on first use.
+enum SharedShader {
+	PS_FULL, // PAINTER_SHADER
+	PS_SIMPLE,
+	PS_MASK, // rounded clips
+	PS_MASK_LAYER, // mask-image
+	PS_BLEND, // filter_effects.cpp: mix-blend-mode of a group
+	PS_PICTURE, // filter_effects.cpp: a viewport's picture drawn into a canvas group
+	PS_PROJECTION, // projection_layer.cpp: the quad of a plane under a 3D transform
+	PS_PROJECTION_BLEND, // ... blending with the target behind it (mix-blend-mode)
+	PS_FILTER, // filter_effects.cpp: the group variant
+	PS_FILTER_BACKDROP, // ... the backdrop one
+	PS_MAX
+};
+
+static const char *const SHARED_SHADER_NAMES[PS_MAX] = {
+	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop"
+};
+
+static String shared_shader_code(SharedShader p_kind) {
+	switch (p_kind) {
+		case PS_FULL:
+			return PAINTER_SHADER;
+		case PS_SIMPLE:
+			return simple_shader_code();
+		case PS_MASK:
+			return mask_shader_code();
+		case PS_MASK_LAYER:
+			return mask_layer_shader_code();
+		case PS_BLEND:
+			return html_ui_blend_shader_code();
+		case PS_PICTURE:
+			return html_ui_picture_shader_code();
+		case PS_PROJECTION:
+			return html_ui_projection_shader_code(false);
+		case PS_PROJECTION_BLEND:
+			return html_ui_projection_shader_code(true);
+		case PS_FILTER:
+			return html_ui_filter_shader_code(false);
+		case PS_FILTER_BACKDROP:
+			return html_ui_filter_shader_code(true);
+		default:
+			break;
+	}
+	return String();
+}
+
+static RID shared_shaders[PS_MAX];
+
+static RID get_shared_shader_rid(SharedShader p_kind) {
+	RID &shader = shared_shaders[p_kind];
+	if (!shader.is_valid() && RenderingServer::get_singleton()) {
+		shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shader, shared_shader_code(p_kind));
+	}
+	return shader;
+}
 
 static RID get_blend_shader() {
-	if (!shared_blend_shader.is_valid() && RenderingServer::get_singleton()) {
-		shared_blend_shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shared_blend_shader, html_ui_blend_shader_code());
-	}
-	return shared_blend_shader;
+	return get_shared_shader_rid(PS_BLEND);
 }
 
 static RID get_picture_shader() {
-	if (!shared_picture_shader.is_valid() && RenderingServer::get_singleton()) {
-		shared_picture_shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shared_picture_shader, html_ui_picture_shader_code());
-	}
-	return shared_picture_shader;
+	return get_shared_shader_rid(PS_PICTURE);
 }
 
 static RID get_projection_shader(bool p_blend = false) {
-	RID &shader = shared_projection_shader[p_blend ? 1 : 0];
-	if (!shader.is_valid() && RenderingServer::get_singleton()) {
-		shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shader, html_ui_projection_shader_code(p_blend));
-	}
-	return shader;
+	return get_shared_shader_rid(p_blend ? PS_PROJECTION_BLEND : PS_PROJECTION);
 }
 
 static RID get_filter_shader(bool p_backdrop) {
-	RID &shader = shared_filter_shader[p_backdrop ? 1 : 0];
-	if (!shader.is_valid() && RenderingServer::get_singleton()) {
-		shader = RenderingServer::get_singleton()->shader_create();
-		const String code = html_ui_filter_shader_code(p_backdrop);
-		RenderingServer::get_singleton()->shader_set_code(shader, code);
-	}
-	return shader;
+	return get_shared_shader_rid(p_backdrop ? PS_FILTER_BACKDROP : PS_FILTER);
 }
 
 static RID get_shared_shader() {
-	if (!shared_shader.is_valid() && RenderingServer::get_singleton()) {
-		shared_shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shared_shader, PAINTER_SHADER);
-	}
-	return shared_shader;
+	return get_shared_shader_rid(PS_FULL);
 }
 
 static RID get_simple_shader() {
-	if (!shared_simple_shader.is_valid() && RenderingServer::get_singleton()) {
-		shared_simple_shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shared_simple_shader, simple_shader_code());
-	}
-	return shared_simple_shader;
+	return get_shared_shader_rid(PS_SIMPLE);
+}
+
+static RID get_mask_layer_shader() {
+	return get_shared_shader_rid(PS_MASK_LAYER);
+}
+
+static RID get_shared_mask_shader() {
+	return get_shared_shader_rid(PS_MASK);
 }
 
 void CanvasPainter::free_shared_shader() {
-	if (shared_simple_shader.is_valid() && RenderingServer::get_singleton()) {
-		RenderingServer::get_singleton()->free_rid(shared_simple_shader);
-	}
-	shared_simple_shader = RID();
-	if (shared_shader.is_valid() && RenderingServer::get_singleton()) {
-		RenderingServer::get_singleton()->free_rid(shared_shader);
-	}
-	shared_shader = RID();
-	if (shared_mask_shader.is_valid() && RenderingServer::get_singleton()) {
-		RenderingServer::get_singleton()->free_rid(shared_mask_shader);
-	}
-	shared_mask_shader = RID();
-	if (shared_mask_layer_shader.is_valid() && RenderingServer::get_singleton()) {
-		RenderingServer::get_singleton()->free_rid(shared_mask_layer_shader);
-	}
-	shared_mask_layer_shader = RID();
-	if (shared_blend_shader.is_valid() && RenderingServer::get_singleton()) {
-		RenderingServer::get_singleton()->free_rid(shared_blend_shader);
-	}
-	shared_blend_shader = RID();
-	for (int i = 0; i < 2; i++) {
-		if (shared_projection_shader[i].is_valid() && RenderingServer::get_singleton()) {
-			RenderingServer::get_singleton()->free_rid(shared_projection_shader[i]);
-		}
-		shared_projection_shader[i] = RID();
-	}
-	if (shared_picture_shader.is_valid() && RenderingServer::get_singleton()) {
-		RenderingServer::get_singleton()->free_rid(shared_picture_shader);
-	}
-	shared_picture_shader = RID();
-	for (RID &shader : shared_filter_shader) {
+	for (RID &shader : shared_shaders) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
 			RenderingServer::get_singleton()->free_rid(shader);
 		}
@@ -1039,20 +1039,10 @@ void CanvasPainter::free_shared_shader() {
 	}
 }
 
-static RID get_mask_layer_shader() {
-	if (!shared_mask_layer_shader.is_valid() && RenderingServer::get_singleton()) {
-		shared_mask_layer_shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shared_mask_layer_shader, mask_layer_shader_code());
+void CanvasPainter::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	for (int i = 0; i < PS_MAX; i++) {
+		r_codes.push_back(Pair<String, String>(String("html_ui_") + SHARED_SHADER_NAMES[i], shared_shader_code(SharedShader(i))));
 	}
-	return shared_mask_layer_shader;
-}
-
-static RID get_shared_mask_shader() {
-	if (!shared_mask_shader.is_valid() && RenderingServer::get_singleton()) {
-		shared_mask_shader = RenderingServer::get_singleton()->shader_create();
-		RenderingServer::get_singleton()->shader_set_code(shared_mask_shader, mask_shader_code());
-	}
-	return shared_mask_shader;
 }
 
 bool CanvasPainter::is_available() const {

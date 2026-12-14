@@ -158,7 +158,9 @@ def generate_ua(css_path, out_path, array_name="css_ua_stylesheet_text"):
     out.append("#pragma once\n\nnamespace HtmlUI {\n\n")
     out.append(f"static const char {array_name}[] = {{\n")
     for i in range(0, len(data), 24):
-        out.append("\t" + ", ".join(str(b - 256 if b > 127 else b) for b in data[i : i + 24]) + ",\n")
+        # Bytes over 127 as character literals: char is signed on x86 but unsigned on ARM (the Switch overlay's
+        # compiler), where a negative int is a narrowing error and a large one is on x86.
+        out.append("\t" + ", ".join(f"'\\x{b:02x}'" if b > 127 else str(b) for b in data[i : i + 24]) + ",\n")
     out.append("\t0\n};\n\n} // namespace HtmlUI\n")
     _write(out_path, "".join(out))
 

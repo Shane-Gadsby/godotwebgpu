@@ -216,7 +216,8 @@ ThemeVariantPreview::ThemeVariantPreview() {
 	set_name("ThemeVariantPreview");
 	connect("about_to_popup", callable_mp(this, &ThemeVariantPreview::_rebuild));
 	connect("id_pressed", callable_mp(this, &ThemeVariantPreview::_id_pressed));
-	_rebuild();
+	// The items are made when the menu opens (about_to_popup), not here: the editor has no theme yet while it starts, and a
+	// PopupMenu shapes each item's text as it is added, which without a font printed one TextLine error per item.
 }
 
 } // namespace HtmlUI

@@ -1252,6 +1252,21 @@ void HtmlView::_position_slots() {
 	}
 }
 
+namespace {
+
+// The height the page's content needs: the lowest margin edge of the boxes under the initial containing block. The initial containing
+// block itself is always as tall as the view, so measuring it made the minimum height follow the view's own height: a view could grow
+// but never shrink back (an editor drag, Reset Size and undo all kept the larger height).
+float content_height_of(const HtmlUI::LayoutTree &p_tree) {
+	float bottom = 0.0f;
+	for (HtmlUI::BoxId c = p_tree.boxes[p_tree.root()].first_child; c != HtmlUI::INVALID_BOX; c = p_tree.boxes[c].next_sibling) {
+		bottom = MAX(bottom, p_tree.boxes[c].margin_rect().get_end().y);
+	}
+	return bottom;
+}
+
+} // namespace
+
 void HtmlView::_update_min_size(bool p_main_layout_current) {
 	if (layout_tree.root() == INVALID_BOX) {
 		return;
@@ -1269,7 +1284,10 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		min_w = layout_engine.min_content_width(layout_tree.root());
 	}
 	float min_h = 0.0f;
-	bool derive = p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
+	// In quirks mode the root element and the body fill the viewport (block_layout.cpp), so a layout at the view's own height is at least
+	// that tall: the content's height comes from a layout with no height to fill, never from the main one.
+	const bool quirks = dom.is_quirks_mode();
+	bool derive = !quirks && p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
 	for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {
 		// (The scratch engine has no scrollbars to make room for: a layout with bars is not the one it would make.)
 		const HtmlUI::EdgeSizes &bars = layout_tree.boxes[i].scrollbar;
@@ -1278,16 +1296,16 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 	if (derive) {
 		// The view is as wide as its content needs: the layout that was just made is the one to measure (a layout at that width and
 		// height gives that tree). The scratch tree falls behind the document, so it is laid out in full the next time.
-		min_h = layout_tree.boxes[layout_tree.root()].border_rect.size.y;
+		min_h = content_height_of(layout_tree);
 		measure_tree.retained = false;
 		min_size_derived++;
 	} else {
 		// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
 		measure_engine.base_path = _document_path();
 		measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
-		measure_engine.layout(dom, style_result, Vector2(min_w, get_size().y), measure_tree);
+		measure_engine.layout(dom, style_result, Vector2(min_w, quirks ? 0.0f : get_size().y), measure_tree);
 		if (measure_tree.root() != INVALID_BOX) {
-			min_h = measure_tree.boxes[measure_tree.root()].border_rect.size.y;
+			min_h = content_height_of(measure_tree);
 		}
 	}
 	const Size2 s(Math::ceil(min_w), Math::ceil(min_h));

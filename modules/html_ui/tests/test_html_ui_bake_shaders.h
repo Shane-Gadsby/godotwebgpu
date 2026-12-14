@@ -1,0 +1,75 @@
+/**************************************************************************/
+/*  test_html_ui_bake_shaders.h                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "tests/test_macros.h"
+
+#ifdef TOOLS_ENABLED
+#include "modules/html_ui/editor/html_ui_export_plugin.h"
+#endif
+
+// Task 203: the shaders HtmlView builds from code are listed for the export's shader bake. The bake itself (the pack of a real WebGPU
+// export holds them) is checked by webgpu_tests/html_shader_bake/run.sh.
+
+namespace TestHtmlUIBakeShaders {
+
+#ifdef TOOLS_ENABLED
+TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader is listed once, with its text") {
+	Vector<Pair<String, String>> canvas, spatial;
+	HtmlUIExportPlugin::get_bakeable_shader_codes(canvas, spatial);
+	// The painter's ten, the transitions' two, and the four of the 3D quad.
+	CHECK(canvas.size() == 12);
+	CHECK(spatial.size() == 4);
+	HashSet<String> names;
+	HashSet<String> texts;
+	for (const Pair<String, String> &entry : canvas) {
+		CHECK(!entry.first.is_empty());
+		CHECK(names.insert(entry.first) != names.end());
+		CHECK(entry.second.strip_edges().begins_with("shader_type canvas_item;"));
+		// Two kinds with the same text would be one shader at run time, and a table with a kind the painter never builds is a bug.
+		CHECK(texts.insert(entry.second) != texts.end());
+	}
+	for (const Pair<String, String> &entry : spatial) {
+		CHECK(names.insert(entry.first) != names.end());
+		CHECK(entry.second.contains("shader_type spatial;"));
+		CHECK(!entry.second.contains("%CULL%"));
+		CHECK(!entry.second.contains("%BLEND%"));
+		CHECK(!entry.second.contains("%ALPHA%"));
+		CHECK(texts.insert(entry.second) != texts.end());
+	}
+	// The four spatial shaders differ in what the template leaves open: double sided and transparent.
+	CHECK(spatial[0].second.contains("cull_back"));
+	CHECK(spatial[1].second.contains("cull_disabled"));
+	CHECK(spatial[3].second.contains("blend_premul_alpha"));
+}
+#endif
+
+} // namespace TestHtmlUIBakeShaders
