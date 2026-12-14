@@ -3247,6 +3247,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	if (full) {
 		r_result.may_have_content_visibility = false;
 		r_result.may_have_flows = false;
+		r_result.may_have_resize = false;
+		r_result.may_have_text_fx = false;
 		r_result.styles.clear();
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();

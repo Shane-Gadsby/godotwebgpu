@@ -2349,7 +2349,7 @@ void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, Layout
 	if (p_layout_fresh || text_boxes_tree != &p_tree) {
 		text_boxes.clear();
 		text_boxes_tree = &p_tree;
-		for (uint32_t b = 1; b < p_tree.boxes.size(); b++) {
+		for (uint32_t b = 1; p_dom.has_seen_text_control() && b < p_tree.boxes.size(); b++) { // (a page that never made a field has none to look for)
 			const Box &box = p_tree.boxes[b];
 			if (box.type != BOX_REPLACED || box.node == INVALID_NODE || box.anonymous || box.pseudo != PSEUDO_ELEMENT_NONE || !p_dom.is_alive(box.node)) {
 				continue;

@@ -439,6 +439,11 @@ NodeId Dom::create_element(const StringName &p_tag) {
 	if (nodes[id].tag == StringName("bdi")) {
 		dir_auto_possible = true;
 	}
+	if (!text_control_seen) {
+		static const StringName input_tag("input"), textarea_tag("textarea"), select_tag("select");
+		const StringName &tag = nodes[id].tag;
+		text_control_seen = tag == input_tag || tag == textarea_tag || tag == select_tag;
+	}
 	if (!media_slot_seen) {
 		static const StringName slot_tag("godot-slot"), video_tag("video"), iframe_tag("iframe"), lottie_tag("lottie");
 		const StringName &tag = nodes[id].tag;

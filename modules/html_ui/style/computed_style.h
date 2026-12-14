@@ -1652,12 +1652,22 @@ struct StyleResult {
 	bool may_have_content_visibility = true;
 	// Some style of this result is not horizontal-tb, or is a ruby: FlowCtx::assign_frames() has frames to give. Same rules as above.
 	bool may_have_flows = true;
+	// Some style of this result has `resize` (FormControls::place_resizers() looks at the boxes of such a host) or a text effect or a typewriter
+	// (TextFx::sync() looks at the boxes with one). Same rules as above.
+	bool may_have_resize = true;
+	bool may_have_text_fx = true;
 	void note_style(const ComputedStyle &p_style) {
 		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
 			may_have_content_visibility = true;
 		}
 		if (p_style.writing_mode != WRITING_MODE_HORIZONTAL_TB || p_style.display == DISPLAY_RUBY) {
 			may_have_flows = true;
+		}
+		if (p_style.resize != 0) {
+			may_have_resize = true;
+		}
+		if (p_style.text_effect.is_valid() || p_style.typewriter_interval > 0.0f) {
+			may_have_text_fx = true;
 		}
 	}
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
