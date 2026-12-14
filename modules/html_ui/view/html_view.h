@@ -347,6 +347,17 @@ private:
 
 	// ---- Events ----
 	HashMap<HtmlUI::NodeId, Vector<Listener>> listeners;
+	HashMap<StringName, int> listener_counts; // how many of `listeners` there are for each event type (kept by add_listener(), remove_listener() and the node and view clean-ups)
+	// The names an event type is looked up by: the type and its `on:<type>` attribute, made once instead of at every dispatch.
+	struct EventNames {
+		StringName type;
+		StringName on_attr; // lower case, as Dom stores attribute names
+	};
+	HashMap<StringName, EventNames> event_names;
+	uint32_t mouse_events_made = 0;
+	const EventNames &_event_names(const StringName &p_type);
+	void _drop_listeners(HtmlUI::NodeId p_node); // the node is gone: its listeners with it
+	bool _event_wanted(const StringName &p_type); // whether anything could see an event of this type: a listener, an on: attribute, a connection to html_event
 	HashMap<HtmlUI::NodeId, HashMap<StringName, OnHandler>> on_handlers;
 
 	NodeRef hovered;
@@ -721,6 +732,22 @@ private:
 	bool _alive(const NodeRef &p_ref) const { return p_ref.id != HtmlUI::INVALID_NODE && dom.is_alive(p_ref.id, p_ref.generation); }
 	NodeRef _ref(HtmlUI::NodeId p_node) const;
 	HtmlUI::NodeId _node_at(const Vector2 &p_pos) const;
+	// One hit test for the several that ask about the same point while one pointer event is routed (the viewport's has_point() and
+	// _gui_find_control, the scrollbars, then the element under it). The last answer is kept while nothing it depends on has changed:
+	// the DOM version, the layout counters, the style stamp, the document scroll, and everything that moves content without any of
+	// them (a scroll, a frame, a queued update) calls _hit_changed().
+	struct HitMemo {
+		bool filled = false;
+		Vector2 pos;
+		HtmlUI::BoxId box = HtmlUI::INVALID_BOX;
+		uint64_t dom_version = 0;
+		uint32_t layouts = 0;
+		uint32_t stamp = 0;
+		Vector2 scroll;
+	};
+	mutable HitMemo hit_memo;
+	void _hit_changed() const { hit_memo.filled = false; }
+	HtmlUI::BoxId _hit_box(const Vector2 &p_pos) const; // LayoutTree::hit_test() through the memo
 	HtmlUI::NodeId _element_of(HtmlUI::NodeId p_node) const; // text nodes -> their parent element
 	HtmlUI::NodeId _root_element() const { return dom.get_document_element(); }
 
@@ -728,7 +755,7 @@ private:
 	Ref<HtmlEvent> _new_event(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable) const;
 	void _call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event);
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
-	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_on_attr, int p_phase);
+	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
@@ -767,7 +794,7 @@ private:
 	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta);
 	Vector2 _scroll_of_ancestors(HtmlUI::BoxId p_box) const;
 
-	bool _fire_mouse(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
+	bool _fire_mouse(const StringName &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
 	Rect2 _rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
 	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
 	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
@@ -1269,6 +1296,7 @@ public:
 		sheets_dirty = true;
 		queue_update();
 	}
+	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);
 		_frame(p_delta);

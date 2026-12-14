@@ -2345,17 +2345,32 @@ void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, Layout
 	if (!TextServerManager::get_singleton() || TextServerManager::get_singleton()->get_primary_interface().is_null()) {
 		return;
 	}
-	for (uint32_t b = 1; b < p_tree.boxes.size(); b++) {
+	// The boxes of the text controls are looked for when the layout made a new tree (or another one); between layouts they are the same.
+	if (p_layout_fresh || text_boxes_tree != &p_tree) {
+		text_boxes.clear();
+		text_boxes_tree = &p_tree;
+		for (uint32_t b = 1; b < p_tree.boxes.size(); b++) {
+			const Box &box = p_tree.boxes[b];
+			if (box.type != BOX_REPLACED || box.node == INVALID_NODE || box.anonymous || box.pseudo != PSEUDO_ELEMENT_NONE || !p_dom.is_alive(box.node)) {
+				continue;
+			}
+			const Kind kind = kind_of(p_dom, box.node);
+			if (kind == KIND_TEXT || kind == KIND_TEXTAREA || kind == KIND_BUTTON || kind == KIND_SELECT) {
+				text_boxes.push_back(b);
+			}
+		}
+	}
+	for (const BoxId b : text_boxes) {
+		if (b >= p_tree.boxes.size()) {
+			continue;
+		}
 		Box &box = p_tree.boxes[b];
-		if (box.type != BOX_REPLACED || box.node == INVALID_NODE || box.anonymous || box.pseudo != PSEUDO_ELEMENT_NONE || !p_dom.is_alive(box.node)) {
+		if (box.type != BOX_REPLACED || box.node == INVALID_NODE || !p_dom.is_alive(box.node)) {
 			continue;
 		}
 		const Kind kind = kind_of(p_dom, box.node);
-		if (kind != KIND_TEXT && kind != KIND_TEXTAREA && kind != KIND_BUTTON && kind != KIND_SELECT) {
-			continue;
-		}
 		State &st = _state(p_dom, box.node);
-		_build_text(p_dom, p_styles, p_tree, b, box.node, kind, st, p_focused, p_layout_fresh);
+		_build_text(p_dom, p_styles, p_tree, b, box.node, kind, st, p_focused);
 	}
 }
 
@@ -2455,7 +2470,7 @@ void FormControls::_apply_ellipsis(Box &p_box, State &p_state, const ComputedSty
 	p_state.ell_active = !p_state.ell_lines.is_empty();
 }
 
-void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh) {
+void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused) {
 	Box &box = p_tree.boxes[p_box];
 	const ComputedStyle *style = box.style;
 	TextServer *ts = TS.ptr();
@@ -2578,8 +2593,19 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 
 	// (Re)shape when the text, the width or the layout changed.
 	const bool mine = st.full.is_valid() && box.paragraph == st.full;
-	const bool rebuild = p_fresh || !mine || shown != st.shown || (multiline && Math::abs(content.size.x - st.built_width) > 0.01f) || !st.shaped_ok;
+	// Not every layout shapes it again: only what shaping reads can (the font, the size, the line height, the writing mode), and a box the
+	// layout made new has no paragraph of ours (!mine). The ellipsis, the scroll and the rectangles below are made again every time.
+	State::ShapeKey key;
+	key.font = FontResolver::resolve(*style);
+	key.font_size = style->font_size;
+	key.line_height = multiline ? style->computed_line_height() : 0.0f;
+	key.writing_mode = (uint8_t)style->writing_mode;
+	key.text_orientation = (uint8_t)style->text_orientation;
+	key.text_wrap_mode = (uint8_t)style->text_wrap_mode;
+	key.nowrap = multiline && attr_of(p_dom, p_node, names().wrap).to_lower() == "off";
+	const bool rebuild = !mine || !(key == st.shape_key) || shown != st.shown || (multiline && Math::abs(content.size.x - st.built_width) > 0.01f) || !st.shaped_ok || box.text_fragments.size() < st.lines.size();
 	if (rebuild) {
+		st.shape_key = key;
 		if (mine) {
 			for (int i = 0; i < box.text_fragments.size(); i++) {
 				if (box.text_fragments[i].shaped.is_valid()) {
@@ -2596,7 +2622,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		st.shown = shown;
 		st.built_width = content.size.x;
 
-		Ref<Font> font = FontResolver::resolve(*style);
+		Ref<Font> font = key.font;
 		if (font.is_null()) {
 			st.selection_rects.clear();
 			st.ime_rects.clear();

@@ -3245,6 +3245,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		full = true; // Compact: slots of destroyed elements are never reused.
 	}
 	if (full) {
+		r_result.may_have_content_visibility = false;
 		r_result.styles.clear();
 		r_result.pseudo_styles.clear();
 		r_result.pseudo_index.clear();
@@ -3550,6 +3551,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				bool only_custom = false;
 				inherits_changed = diff != 0 && (I.has_inherit_keyword || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
 				customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
+				r_result.note_style(ns);
 				r_result.styles.write[slot] = std::move(ns);
 				I.font_keyword.write[slot] = (uint8_t)kw;
 				I.style_class.write[slot] = style_class;
@@ -3557,6 +3559,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			} else {
 				diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
 				slot = r_result.styles.size();
+				r_result.note_style(ns);
 				r_result.styles.push_back(std::move(ns));
 				I.font_keyword.push_back((uint8_t)kw);
 				I.style_class.push_back(style_class);
@@ -3586,11 +3589,13 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 								r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
 								int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
 								diff |= css_diff_styles(r_result.styles[ps_slot], ps);
+								r_result.note_style(ps);
 								r_result.styles.write[ps_slot] = ps;
 								I.style_class.write[ps_slot] = I.next_style_class++;
 								I.style_uses_customs.write[ps_slot] = 0;
 							} else {
 								int32_t ps_slot = r_result.styles.size();
+								r_result.note_style(ps);
 								r_result.styles.push_back(ps);
 								I.font_keyword.push_back((uint8_t)pkw);
 								I.style_class.push_back(I.next_style_class++);

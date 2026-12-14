@@ -441,6 +441,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	style_result.pseudo_styles.clear();
 	dom.clear();
 	listeners.clear();
+	listener_counts.clear();
 	on_handlers.clear();
 	handles.clear();
 	scroll_positions.clear();
@@ -539,6 +540,7 @@ static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
 
 void HtmlView::queue_update() {
 	update_queued = true;
+	_hit_changed();
 }
 
 void HtmlView::note_node_changed(NodeId p_node) {
@@ -678,6 +680,7 @@ void HtmlView::_update(bool p_force) {
 	if (updating) {
 		return;
 	}
+	_hit_changed(); // (the page may move under the pointer)
 	if (_update_blocked(p_force)) {
 		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
 	}
@@ -1031,6 +1034,7 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 }
 
 void HtmlView::_frame(double p_delta) {
+	_hit_changed(); // (animations, scrolling and transforms move content between frames)
 	ui_sound.clock += p_delta;
 	ui_sound.wall_usec = OS::get_singleton()->get_ticks_usec();
 	tooltips.tick(*this, p_delta);
@@ -1096,6 +1100,7 @@ void HtmlView::_frame(double p_delta) {
 }
 
 void HtmlView::_apply_scroll_offsets() {
+	_hit_changed();
 	if (layout_tree.boxes.is_empty()) {
 		return;
 	}
@@ -1153,6 +1158,7 @@ void HtmlView::_set_scroll_quiet(BoxId p_box, const Vector2 &p_offset) {
 		scroll_positions[layout_tree.boxes[p_box].node] = p_offset;
 	}
 	layout_tree.boxes[p_box].scroll_offset = p_offset;
+	_hit_changed();
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	paint_forced = true;
 }
@@ -1176,7 +1182,8 @@ void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
 	media.begin_sync();
-	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+	// (A page that never had a slot or a media element has nothing to walk for: most of them.)
+	for (NodeId n = dom.has_seen_media_or_slot() ? dom.next_in_tree_order(dom.get_document(), dom.get_document()) : INVALID_NODE; n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.type == NODE_ELEMENT && media.wants_sync(n)) {
 			media.sync_node(n);
@@ -1912,6 +1919,7 @@ void HtmlView::set_scrollbar_style(ScrollbarStyle p_style) {
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	update_now();
+	_hit_changed();
 	document_scroll = (p_offset - _scroll_origin(0)).clamp(Vector2(), _max_scroll(0));
 	if (!layout_tree.boxes.is_empty()) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
@@ -1922,11 +1930,30 @@ void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	queue_update();
 }
 
+BoxId HtmlView::_hit_box(const Vector2 &p_pos) const {
+	const uint32_t layouts = layout_tree.full_layouts + layout_tree.incremental_layouts;
+	const uint32_t stamp = style_engine.get_computed_stamp();
+	const Vector2 scroll = layout_tree.boxes.is_empty() ? Vector2() : layout_tree.boxes[0].scroll_position();
+	HitMemo &m = hit_memo;
+	if (m.filled && m.pos == p_pos && m.dom_version == dom.get_version() && m.layouts == layouts && m.stamp == stamp && m.scroll == scroll) {
+		return m.box;
+	}
+	const BoxId b = layout_tree.hit_test(p_pos, stamp);
+	m.filled = true;
+	m.pos = p_pos;
+	m.box = b;
+	m.dom_version = dom.get_version();
+	m.layouts = layouts;
+	m.stamp = stamp;
+	m.scroll = scroll;
+	return b;
+}
+
 NodeId HtmlView::_node_at(const Vector2 &p_pos) const {
 	if (layout_tree.boxes.size() < 2) {
 		return INVALID_NODE;
 	}
-	BoxId b = layout_tree.hit_test(p_pos, style_engine.get_computed_stamp());
+	BoxId b = _hit_box(p_pos);
 	while (b != INVALID_BOX && b < layout_tree.boxes.size()) {
 		const NodeId n = layout_tree.boxes[b].node;
 		if (n != INVALID_NODE && dom.is_alive(n)) {

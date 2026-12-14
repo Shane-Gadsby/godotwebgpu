@@ -1323,7 +1323,7 @@ bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit
 		return false;
 	}
 	LocalVector<BoxId> candidates;
-	const BoxId under = t.hit_test(p_point, p_view.style_engine.get_computed_stamp());
+	const BoxId under = p_view._hit_box(p_point);
 	for (BoxId b = under; b != INVALID_BOX && b < t.boxes.size() && b != 0; b = t.boxes[b].parent) {
 		if (t.boxes[b].style && t.boxes[b].style->is_scroll_container()) {
 			candidates.push_back(b);

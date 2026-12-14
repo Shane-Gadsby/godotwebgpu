@@ -1646,6 +1646,15 @@ struct StyleResult {
 	// The counter styles (the author's @counter-style rules and the predefined ones) markers and counter() are written in; null reads
 	// as the predefined ones alone.
 	const CounterStyles *counter_styles = nullptr;
+	// Some style of this result has content-visibility other than visible, or an auto contain-intrinsic-size (a box that remembers its
+	// size): LayoutEngine::collect_content_visibility() has boxes to find. Set by the style engine as it stores a style, cleared by its
+	// full restyle, so a page without any skips the walk over every box after each layout. True until the engine says otherwise.
+	bool may_have_content_visibility = true;
+	void note_style(const ComputedStyle &p_style) {
+		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
+			may_have_content_visibility = true;
+		}
+	}
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 	// The style whose overflow (and scrollbar properties) the viewport uses: the root's, or the body's when it passed its own up

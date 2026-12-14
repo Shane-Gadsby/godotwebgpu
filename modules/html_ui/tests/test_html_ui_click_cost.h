@@ -55,6 +55,21 @@ struct Mutator : public Object {
 	void on(const Ref<HtmlEvent> &p_event) { target->set_attribute("title", "changed"); }
 };
 
+struct Counter : public Object {
+	int count = 0;
+	HtmlView *view = nullptr;
+	Callable add_on_first; // pointerdown: adds a mousedown listener
+	Callable added;
+	void on(const Ref<HtmlEvent> &p_event) { count++; }
+	void on_add(const Ref<HtmlEvent> &p_event) {
+		count++;
+		if (view && added.is_valid()) {
+			view->get_element_by_id("b")->add_event_listener("mousedown", added);
+			added = Callable();
+		}
+	}
+};
+
 static Ref<InputEventMouseButton> button(const Vector2 &p_pos, bool p_pressed) {
 	Ref<InputEventMouseButton> e;
 	e.instantiate();
@@ -137,6 +152,164 @@ TEST_CASE("[HtmlUI][Input][ClickCost] a change between the press and the release
 	view->gui_input(button(pos, false));
 	CHECK(passes(view) == before + 1); // the release asked for the pass
 	CHECK(clicked.count == 0); // the pointer went up over something else: the click goes to the common ancestor, not the button
+	memdelete(view);
+}
+
+static uint32_t click_events(HtmlView *p_view, const Vector2 &p_pos) {
+	const uint32_t before = p_view->get_mouse_events_made_for_test();
+	p_view->gui_input(button(p_pos, true));
+	p_view->gui_input(button(p_pos, false));
+	return p_view->get_mouse_events_made_for_test() - before;
+}
+
+TEST_CASE("[HtmlUI][Input][ClickEvents] a click nothing listens to builds no event and still does what a click does") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>body{margin:0} #c{position:absolute;left:20px;top:20px;width:30px;height:30px}</style><input id='c' type='checkbox'>");
+	view->update_now();
+	const Vector2 pos(30, 30);
+	move_to(view, pos);
+	const uint32_t first = click_events(view, pos);
+	CHECK(first == 0);
+	CHECK(view->get_element_by_id("c")->is_checked()); // the default action ran
+	CHECK(view->get_focused_node() == view->get_element_by_id("c")->get_node()); // and so did the focus
+	CHECK(click_events(view, pos) == 0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Input][ClickEvents] only the types something listens to are built") {
+	HtmlView *view = make_view();
+	Clicked clicked;
+	const Vector2 pos(60, 40);
+	move_to(view, pos);
+	CHECK(click_events(view, pos) == 0);
+	view->get_element_by_id("b")->add_event_listener("click", callable_mp(&clicked, &Clicked::on));
+	CHECK(click_events(view, pos) == 1); // the click; not the press and release events
+	CHECK(clicked.count == 1);
+	view->get_element_by_id("b")->remove_event_listener("click", callable_mp(&clicked, &Clicked::on));
+	CHECK(click_events(view, pos) == 0);
+	CHECK(clicked.count == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Input][ClickEvents] a listener on an ancestor, capturing or not, counts") {
+	HtmlView *view = make_view();
+	Clicked up, down;
+	const Vector2 pos(60, 40);
+	move_to(view, pos);
+	view->get_element_by_id("o")->add_event_listener("mouseup", callable_mp(&up, &Clicked::on)); // another element: the type is listened to
+	CHECK(click_events(view, pos) == 1);
+	CHECK(up.count == 0); // (it is not on the path)
+	Ref<HtmlElement> body = view->get_element_by_id("b")->get_parent();
+	REQUIRE(body.is_valid());
+	body->add_event_listener("pointerdown", callable_mp(&down, &Clicked::on), true);
+	CHECK(click_events(view, pos) == 2);
+	CHECK(down.count == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Input][ClickEvents] a listener added while the click runs gets the events after it") {
+	HtmlView *view = make_view();
+	Counter first, later;
+	first.view = view;
+	first.added = callable_mp(&later, &Counter::on);
+	view->get_element_by_id("b")->add_event_listener("pointerdown", callable_mp(&first, &Counter::on_add));
+	const Vector2 pos(60, 40);
+	move_to(view, pos);
+	CHECK(click_events(view, pos) == 2); // pointerdown, then the mousedown the listener asked for
+	CHECK(first.count == 1);
+	CHECK(later.count == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Input][ClickEvents] a connection to html_event, an on: attribute and a removed element's listeners") {
+	HtmlView *view = make_view();
+	Clicked seen;
+	const Vector2 pos(60, 40);
+	move_to(view, pos);
+	view->connect("html_event", callable_mp(&seen, &Clicked::on));
+	CHECK(click_events(view, pos) == 5); // pointerdown, mousedown, pointerup, mouseup, click: the signal sees every one
+	view->disconnect("html_event", callable_mp(&seen, &Clicked::on));
+	CHECK(click_events(view, pos) == 0);
+	// An on: attribute names its event: a method that is not there is reported, and the event is built for it.
+	ERR_PRINT_OFF;
+	view->get_element_by_id("b")->set_attribute("on:mouseup", "missing");
+	CHECK(click_events(view, pos) == 1);
+	ERR_PRINT_ON;
+	view->set_script_handlers_enabled(false);
+	CHECK(click_events(view, pos) == 0);
+	view->set_script_handlers_enabled(true);
+	// Listeners go with their element.
+	view->get_element_by_id("b")->remove_attribute("on:mouseup");
+	view->get_element_by_id("o")->add_event_listener("pointerup", callable_mp(&seen, &Clicked::on));
+	CHECK(click_events(view, pos) == 2); // pointerup (listened to on another element), and mouseup: the page has had an on:mouseup, which is not forgotten
+	view->get_element_by_id("o")->remove();
+	view->update_now();
+	CHECK(click_events(view, pos) == 1); // the listener went with its element; only the on:mouseup the page once had is left
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Input][HitMemo] the element under the pointer follows the page, a scroll and a restyle between two questions about one point") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 200));
+	String html = "<style>body{margin:0} #box{width:100px;height:100px;overflow:auto;position:absolute;left:0;top:0} .row{height:40px} #over{position:absolute;left:150px;top:0;width:50px;height:50px}</style><div id='box'>";
+	for (int i = 0; i < 8; i++) {
+		html += vformat("<div class='row' id='r%d'>row</div>", i);
+	}
+	html += "</div><div id='over'>x</div>";
+	view->load_html_string(html);
+	view->update_now();
+	const Vector2 at(10, 10);
+	auto id_at = [&](const Vector2 &p_pos) {
+		Ref<HtmlElement> e = view->get_element_at_point(p_pos);
+		return e.is_valid() ? e->get_id() : String();
+	};
+	CHECK(id_at(at) == "r0");
+	CHECK(id_at(at) == "r0"); // asked again: the same
+	// A wheel turn over the box scrolls it: what is at the point changes without any layout.
+	Ref<InputEventMouseButton> wheel;
+	wheel.instantiate();
+	wheel->set_position(at);
+	wheel->set_global_position(at);
+	wheel->set_button_index(MouseButton::WHEEL_DOWN);
+	wheel->set_pressed(true);
+	view->gui_input(wheel);
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.5);
+	CHECK(id_at(at) != "r0");
+	// Another change of the page moves things under the point.
+	view->get_element_by_id("box")->set_style("top", "60px");
+	CHECK(id_at(at) != "r1");
+	CHECK(id_at(Vector2(160, 10)) == "over");
+	view->get_element_by_id("over")->set_style("display", "none");
+	CHECK(id_at(Vector2(160, 10)) != "over");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Dom][MediaSeen] a page with no slot or media element is not walked for them") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<img id='i' src='a.png'><div id='d'>x</div>");
+	view->update_now();
+	CHECK_FALSE(view->get_dom().has_seen_media_or_slot());
+	view->get_element_by_id("i")->set_attribute("src", "anim.JSON?x=1"); // an <img> that names an animation is played
+	CHECK(view->get_dom().has_seen_media_or_slot());
+	memdelete(view);
+	for (const char *tag : { "video", "iframe", "lottie", "godot-slot" }) {
+		HtmlView *v = memnew(HtmlView);
+		v->set_size(Size2(400, 300));
+		v->load_html_string(vformat("<div>x</div><%s name='a'></%s>", tag, tag));
+		CHECK(v->get_dom().has_seen_media_or_slot());
+		memdelete(v);
+	}
+	view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<div id='d'>x</div>");
+	view->update_now();
+	CHECK_FALSE(view->get_dom().has_seen_media_or_slot());
+	view->get_element_by_id("d")->set_inner_html("<godot-slot name='s'></godot-slot>");
+	CHECK(view->get_dom().has_seen_media_or_slot());
 	memdelete(view);
 }
 

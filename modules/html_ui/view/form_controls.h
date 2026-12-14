@@ -42,6 +42,7 @@
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
+#include "scene/resources/font.h"
 
 class HtmlView;
 
@@ -182,6 +183,21 @@ private:
 		Vector<EllLine> ell_lines;
 		Vector<Line> lines;
 		RID full; // == Box::paragraph while the layout it was built for is alive.
+		// What `full` was shaped with besides the text: the font chain and size, the line height and the writing mode. A layout does not
+		// reshape a control (it is not text of the page); a change of one of these does, and is the only thing a layout can change.
+		struct ShapeKey {
+			Ref<Font> font;
+			float font_size = 0.0f;
+			float line_height = 0.0f;
+			uint8_t writing_mode = 0;
+			uint8_t text_orientation = 0;
+			uint8_t text_wrap_mode = 0;
+			bool nowrap = false;
+			bool operator==(const ShapeKey &p_other) const {
+				return font == p_other.font && font_size == p_other.font_size && line_height == p_other.line_height && writing_mode == p_other.writing_mode && text_orientation == p_other.text_orientation && text_wrap_mode == p_other.text_wrap_mode && nowrap == p_other.nowrap;
+			}
+		};
+		ShapeKey shape_key;
 		Vector<Rect2> selection_rects;
 		Vector<Rect2> ime_rects;
 		Rect2 caret_rect;
@@ -197,6 +213,10 @@ private:
 	};
 
 	HashMap<NodeId, State> states;
+	// prepare(): the boxes of the text controls (text, textarea, button, select) found when the tree last changed, so a frame with no
+	// layout does not look at every box of the page for them.
+	LocalVector<BoxId> text_boxes;
+	const LayoutTree *text_boxes_tree = nullptr;
 	bool caret_blink_enabled = true;
 	// What `reset` puts back: the value, checkedness and selection a control had when it first showed up.
 	struct Defaults {
@@ -362,7 +382,7 @@ private:
 	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops, const FindHighlights *p_find) const;
 
 	void _apply_ellipsis(Box &p_box, State &p_state, const ComputedStyle &p_style, bool p_active);
-	void _build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh);
+	void _build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused);
 
 public:
 	static Kind kind_of(const Dom &p_dom, NodeId p_node);
