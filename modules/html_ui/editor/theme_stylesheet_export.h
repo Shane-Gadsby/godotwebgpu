@@ -69,12 +69,35 @@ public:
 	static String describe(const String &p_path, int p_files, const String &p_summary, int p_notes);
 };
 
+// "HTML Page..." and "Stylesheet..." in the FileSystem dock's Create menu: asks for a name, writes a starter file and opens it. A file
+// made as a TextFile with the extension typed by hand is the same resource, but this says what to make and starts it well formed.
+class HtmlUINewFile : public Node {
+	GDCLASS(HtmlUINewFile, Node);
+
+	EditorFileDialog *file_dialog = nullptr;
+	String extension;
+
+	void _file_selected(const String &p_path);
+	void _dialog_closed();
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	// The text a new file starts with ("html" or "css"); p_name is the file's name without its extension.
+	static String starter_text(const String &p_extension, const String &p_name);
+	// Asks where a new p_extension file goes in p_folder, writes the starter and opens it.
+	static void start(const String &p_extension, const String &p_folder);
+};
+
 // "Export as Stylesheet..." on a Theme file in the FileSystem dock, "Stylesheet from the Default Theme..." in its Create menu.
 class HtmlUIThemeStylesheetContextMenu : public EditorContextMenuPlugin {
 	GDCLASS(HtmlUIThemeStylesheetContextMenu, EditorContextMenuPlugin);
 
 	void _export_selected(const Variant &p_data);
 	void _from_default(const Variant &p_data);
+	void _new_page(const Variant &p_data);
+	void _new_stylesheet(const Variant &p_data);
 
 public:
 	virtual void get_options(const OptionsData &p_data) override;

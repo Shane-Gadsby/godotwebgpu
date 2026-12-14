@@ -2595,9 +2595,11 @@ Ref<TextFile> DocumentEditorContainer::_load_text_file(const String &p_path, Err
 	ERR_FAIL_COND_V_MSG(err != OK, Ref<Resource>(), "Cannot load text file '" + path + "'.");
 
 	text_file->set_file_path(local_path);
-	if (local_path.has_extension("css")) {
-		// A style sheet is also a CssStyleSheet resource loaded from this path, which HtmlViews and Themes read: it keeps the
-		// cache slot, or an edit here would never reach them.
+	const String resource_type = ResourceLoader::get_resource_type(local_path);
+	if (resource_type == "CssStyleSheet" || resource_type == "HtmlDocument") {
+		// A style sheet or an HTML document is also a resource loaded from this path by HtmlViews, Themes and the inspector's
+		// pickers: it keeps the cache slot. Taking it would hand them this TextFile, so a picker refuses the file and an edit
+		// here never reaches them. (Other text files, .json included, keep upstream's behaviour.)
 		text_file->set_path_cache(local_path);
 	} else {
 		text_file->set_path(local_path, true);
