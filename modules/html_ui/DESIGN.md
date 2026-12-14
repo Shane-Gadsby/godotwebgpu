@@ -2348,3 +2348,81 @@ The press of a mouse button set `:active` and `:hover`, and then `_focus_node()`
 ### HtmlInputDevice::actions_for_event() asks only the actions with an input of the event's kind (task 203, CPU side, round 4)
 
 Every key, joypad, touch and mouse button event went through `_route_input_actions()`, which asked `InputEvent::is_action()` of every action of the project (a hash lookup, a cast and a walk over the action's inputs each, about 13 us for the 90 default actions, 11% of a click). It now walks `InputMap::get_action_map()` and asks only the actions that have an input of the event's own class (key, mouse button, joypad button, joypad motion, screen touch); any other event class, such as `InputEventAction`, is asked of every action as before. The result, and its order, are the same. Test: `[HtmlUI][Input][Actions]` in `tests/test_html_ui_actions_for_event.h` (against asking every action; mutating the kind test fails it).
+
+### System environment cache (task 203)
+
+`HtmlUI::SystemEnvironment` (`view/html_system_env.{h,cpp}`) holds what the display server answers about the system for every
+`HtmlView` of the process: the colour scheme, reduced motion, high contrast, reduced transparency, touch-only (`Global`), and per
+window the screen, its scale, safe area, rect and the title bar margins (`WindowEnv`). Views read it in `_make_environment()` and
+`_fill_env_vars()`; a view never asks the display server itself.
+
+- Asked once for the process (the first read), again after `SystemEnvironment::invalidate()` and by `tick()` about every 10 s
+  (`HtmlView`'s internal process calls it, the first view of a frame does the work). Entering a tree asks nothing.
+- `invalidate()` is called on `NOTIFICATION_WM_DPI_CHANGE` and when ThemeDB's `theme_variant_changed` fires (the system's colour scheme
+  is what moves it). NOT on `NOTIFICATION_THEME_CHANGED`: every view gets that on entering the tree.
+- `get_serial()` moves when an answer differs from the one before. A view that sees it move (internal process) queues an update; the
+  env() variable map is keyed on it.
+- A window entry is asked again when the window leaves the screen rect it was last seen in (moving or resizing inside it asks
+  nothing); entries of closed windows are dropped at the next poll. A view in an embedded window uses the main window's entry.
+- Why not the display server's own theme callback: it is a single slot, ThemeDB owns it in a game and the editor in the editor.
+
+`css_motion_styles_differ()` compares the five offset-* longhands by value (initial boxes and a shared box first), taking only what
+the serialisation shows into account (the written coord-box, `percent_unit`).
+
+### Cheap per-update passes, form text and click events (task 203, wave 1, W2)
+
+- **Whole-page passes skipped when the page has nothing for them.**
+  - `StyleResult::may_have_content_visibility` (true by default; cleared by the style engine's full restyle, set by
+    `StyleResult::note_style()` whenever a stored style has `content-visibility` other than visible or an auto
+    `contain-intrinsic-size`, including the animation overlay) gates `LayoutEngine::collect_content_visibility()`. It is sticky until the
+    next full restyle, never cleared by a single change.
+  - `Dom::has_seen_media_or_slot()` (sticky: a `<godot-slot>`, `<video>`, `<iframe>` or `<lottie>` was created, or any `src` mentions
+    `.json` or `.lottie`) gates the tree walk of `HtmlView::_position_slots()`. Everything else the function does still runs.
+  - `Builder::build()` reserves `out.ops` at the size of the last list (plus 1/16) instead of growing it from empty.
+- **Form text is shaped again only when something it is shaped with changed.** `FormControls::State::ShapeKey` (resolved font chain,
+  font size, line height of a textarea, writing mode, text orientation, text wrap mode, `wrap="off"`) is compared in `_build_text()`
+  with the text, the textarea's width and the box's own paragraph; a layout alone no longer reshapes (`p_fresh` is gone). A box the
+  layout made new has no paragraph of the control's (`!mine`) and is shaped as before. `prepare()` keeps `text_boxes`, the boxes of the
+  text controls, and looks for them only when told a layout ran (or the tree is another one).
+- **A pointer event nothing can see is not built.** `HtmlView::_fire_mouse()` asks `_event_wanted(type)`: a connection to
+  `html_event`, a listener of that type on any element (`listener_counts`, kept by `add_listener()`, `remove_listener()` and
+  `_drop_listeners()`), or, with `script_handlers_enabled`, an `on:<type>` attribute that any element has ever had (`Dom::has_seen_on_attribute()`,
+  sticky). Otherwise it returns true (not prevented) after the `<lottie>` pointer hook, which still runs. Checked for every event, so a
+  listener added while a click runs gets the events after it. `_event_names()` caches the `StringName`s of a type and its `on:` attribute
+  (bounded at 256 types); `_fire_mouse()` and `_event_wanted()` take a `StringName` (`SNAME()` at the call sites). Only pointer and mouse events are skipped; `_fire()` and `dispatch_event()` are unchanged.
+- **One hit test per pointer event.** `HtmlView::_hit_box()` memoises `LayoutTree::hit_test()` for the scrollbars' `_bar_hit()` and
+  `_node_at()` inside `_mouse_button()` and `_mouse_motion()` (a `HitMemoScope`), valid while the DOM version, the layout counters, the style
+  stamp and the document scroll are as they were.
+- Tests: `[HtmlUI][Input][ClickEvents]`, `[HtmlUI][Dom][MediaSeen]`, `[HtmlUI][Forms] a layout that moves a text control ...`,
+  `[HtmlUI][ContentVisibility] a page that asks for none ...`; `HtmlView::get_mouse_events_made_for_test()`. The parked micro-benchmark
+  is `[HtmlUI][Perf][Input]` (`tests/test_html_ui_input_cost.h`).
+
+### Box interiors drawn apart from their rings (task 203, synthesis H)
+
+The painter's shader holds every border, dash and corner case, runs at low occupancy and costs about 3.5 times a plain rectangle a
+pixel, so a box that is mostly plain background (a card, a row, a panel, a button) is split: the part inside every corner's curve and
+border, snapped inwards to whole device pixels and a pixel more where a curve or border begins, is a plain rectangle of an item with
+no material, and the shader draws only the ring around it.
+
+- `CanvasPainter::_box_interior(op, rect)`: the interior of a `PAINT_BOX` (layout px, edges on device pixels). Corner insets are
+  `border + 0.2929 * (radius - border)`, the point of an ellipse at 45 degrees, so a circle gets its inscribed square. False when the box
+  has no colour, snaps to nothing, `split_boxes` is off, or the interior is under `INTERIOR_MIN_AREA` (256 device px squared).
+- `_build_specs()` decides per op (`hoisted[i]`): the op is hoisted when `_box_interior()` holds, no unsafe layer is open
+  (`_layer_keeps_pixels()`), and nothing drawn after the span's companion and before the op reaches its interior (`run_ink`, from
+  `_ink_bounds()`: text with no stroke, shadow, effect or vertical flow, boxes, images, gradients, shadows; anything else makes the rest
+  of the span unbounded and nothing more is hoisted). A hoisted op's key mixes `render_scale`, so a change of scale re-records.
+- A span is the runs between two groups (clip, layer, backdrop, shader image). Its first run with a hoisted op gets a companion
+  `Spec` (`fill` and `interiors`, `Stats::interior_runs`) placed before that run, covering `[op_begin, op_end)` of every run of the span
+  from there; its key chains the hoisted ops' keys only, so text changes do not re-record it. `_record_fill_run()` draws each
+  hoisted op's interior with `canvas_item_add_rect`.
+- `_draw_box(op, snap, interior)`: a hoisted box writes its one op row as before, and draws up to four strips (`_ring_strips()`:
+  the box's quad, a pixel bigger than the box, minus the interior, sharing the interior's edges exactly) instead of one quad. Where the
+  interior is the box itself (a plain rectangle on device pixels) there is no ring and no row.
+- `_layer_keeps_pixels()`: a plain layer (no viewport, material, filter, mask, group picture or fade) whose transform is a translation by
+  whole device pixels (a scroll position) no longer stops fill runs and interiors for what it holds; any other layer still does. (A
+  version that also hoisted under layers that scale, turn or fade, with the interior kept off the edges by a margin, was measured on the
+  transitions screen and gained nothing: that screen's GPU time is the canvas groups, not the boxes. The patch is in the task's scratch.)
+- The shader returns the background early for pixels more than the largest radius or border plus one anti-aliasing width inside
+  the box (`v_ih`, a flat varying from the vertex stage), for boxes that are still drawn whole.
+- Tests: `[HtmlUI][Paint]` "the interior of a rounded or bordered box ..." and "a run of box interiors is recorded as a fresh paint
+  records it"; pixel fixture `box_interior_split`; `set_split_boxes(false)` is the control.

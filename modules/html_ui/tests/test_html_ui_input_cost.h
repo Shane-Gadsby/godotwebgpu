@@ -79,7 +79,7 @@ TEST_CASE("[HtmlUI][Perf][Input] a click reaches the page's handler") {
 	Ref<HtmlElement> target = view->get_element_by_id("b10");
 	REQUIRE(target.is_valid());
 	target->add_event_listener("click", callable_mp(&clicked, &Clicked::on));
-	const Vector2 pos(190, 100);
+	const Vector2 pos(190, 80); // inside #b10 (left 180, top 60, 100x40): y 100 is its bottom edge, outside
 	auto one_click = [&]() {
 		Ref<InputEventMouseMotion> mm;
 		mm.instantiate();
