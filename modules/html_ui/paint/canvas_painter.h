@@ -183,6 +183,7 @@ private:
 	uint32_t replay_serial = 0;
 	int hot_runs = 0; // runs of the specs just built that hold hot ops only
 	bool hot_cuts_enabled = true;
+	bool cuts_off = false; // too many ops changing: no cuts (_track_ops())
 	HashSet<const ComputedStyle *> msdf_resolved; // the styles whose MSDF fonts this replay has resolved already
 	bool rows_only = false; // _rewrite_rows(): the draw functions write their rows and add no canvas command
 	LocalVector<uint64_t> op_hashes;
@@ -228,7 +229,7 @@ private:
 	void _track_ops();
 	uint64_t _hash_op_commands(const PaintOp &p_op, uint64_t p_full, const Rect2 *p_interior) const;
 	static constexpr uint32_t HOT_QUIET = 120; // replays an op stays cut out after it last changed
-	static constexpr int HOT_GROUPS_MAX = 64; // more runs of changing ops than this and the replay cuts none
+	static constexpr int HOT_OPS_MAX = 48; // more changing ops than this and the replay cuts none (and not again until under half of it)
 	bool _fill_eligible(const PaintOp &p_op) const;
 	static int _ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips);
 	bool _layer_keeps_pixels(const PaintOp &p_op) const;

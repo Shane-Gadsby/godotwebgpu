@@ -3250,8 +3250,7 @@ void CanvasPainter::_track_ops() {
 	}
 	uint64_t prev_base = 0;
 	int ordinal = 0;
-	int groups = 0;
-	bool in_group = false;
+	int hot_total = 0;
 	for (int i = 0; i < n; i++) {
 		const PaintOp &op = list->ops[i];
 		switch (op.type) {
@@ -3297,17 +3296,12 @@ void CanvasPainter::_track_ops() {
 		}
 		const bool hot = op.paint_hot != 0 && replay_serial - op.paint_hot <= HOT_QUIET;
 		op_hot[i] = hot ? 1 : 0;
-		if (hot) {
-			if (!in_group) {
-				groups++;
-				in_group = true;
-			}
-		} else {
-			in_group = false;
-		}
+		hot_total += hot ? 1 : 0;
 	}
-	if (groups > HOT_GROUPS_MAX) {
-		// Ops that change in too many places (an animation of everything): the cuts would only add items.
+	// Each hot op gets a run of its own, so the bound is on how many there are: ops that change in too many places (an animation of
+	// everything) gain nothing from cuts, which would only add items. Once off, the cuts come back when under half the bound.
+	cuts_off = cuts_off ? hot_total > HOT_OPS_MAX / 2 : hot_total > HOT_OPS_MAX;
+	if (cuts_off) {
 		for (int i = 0; i < n; i++) {
 			op_hot[i] = 0;
 		}
@@ -4825,7 +4819,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				const bool fill = layers_open == 0 && _fill_eligible(op);
 				const bool simple = !fill && _simple_eligible(op);
 				const bool hot_op = op_hot[i] != 0;
-				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple || f.hot != hot_op)) {
+				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple || hot_op)) { // a hot op starts a run, and ends it
 					flush_run();
 				}
 				if (f.count == 0 && run_ink.size() > SPAN_INK_MAX) {
@@ -4870,7 +4864,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 					f.rows = hmix(f.rows, h);
 				}
 				f.key = hmix(f.key, cmd_h);
-				if (f.count >= RUN_MAX || (f.count >= RUN_MIN && (cmd_h >> 7 & RUN_MASK) == 0)) {
+				if (hot_op || f.count >= RUN_MAX || (f.count >= RUN_MIN && (cmd_h >> 7 & RUN_MASK) == 0)) {
 					flush_run();
 				}
 			} break;
