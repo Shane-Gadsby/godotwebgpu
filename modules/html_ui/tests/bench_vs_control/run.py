@@ -5,6 +5,7 @@ Runs project/ in the editor binary natively (a hidden Xvfb display, the real GPU
 Chrome, one or more times, and writes results.json and results.md. With --check it compares HtmlView against baseline.json and
 exits 1 when it regressed; --update-baseline stores the run as the new baseline.
 """
+
 import argparse
 import json
 import os
@@ -37,7 +38,13 @@ ROWS = [
     ("frame time, median (ms)", ("frame", "frame_ms", "median"), "ms", False, False),
     ("frame time, p99 (ms)", ("frame", "frame_ms", "p99"), "ms", False, False),
     ("frame time, 1% low (ms, mean of the slowest 1%)", ("frame", "frame_ms", "low1"), "ms", False, False),
-    ("CPU: update before draw (ms): scripts, containers or HtmlView, canvas item updates", ("frame", "update_ms", "median"), "ms", False, False),
+    (
+        "CPU: update before draw (ms): scripts, containers or HtmlView, canvas item updates",
+        ("frame", "update_ms", "median"),
+        "ms",
+        False,
+        False,
+    ),
     ("CPU: of which the screen's own script (ms)", ("frame", "script_ms", "median"), "ms", False, False),
     ("CPU: render, viewport measure (ms)", ("frame", "render_cpu_ms", "median"), "ms", False, False),
     ("GPU: render, viewport measure (ms)", ("frame", "render_gpu_ms", "median"), "ms", False, False),
@@ -52,7 +59,8 @@ ROWS = [
     ("canvas items alive", ("canvas_items", "median"), "n", False, False),
     ("nodes (engine) added", ("nodes", "median"), "n", False, False),
     ("HTML elements", ("elements", "median"), "n", False, True),
-    ("memory: static, added (KiB)", ("memory_static_kb", "median"), "kb", False, False),
+    ("memory: heap (malloc), added (KiB)", ("memory_malloc_kb", "median"), "kb", False, False),
+    ("memory: static (Godot only), added (KiB)", ("memory_static_kb", "median"), "kb", False, False),
     ("memory: video, added (KiB)", ("video_memory_kb", "median"), "kb", False, False),
     ("click: until the handler ran (ms)", ("click", "handler_ms", "median"), "ms", False, False),
     ("click: until the change was drawn (ms)", ("click", "visible_ms", "median"), "ms", False, False),
@@ -67,6 +75,7 @@ CHECKS = [
     (("frame", "render_cpu_ms", "median"), "ratio"),
     (("frame", "draw_calls", "median"), "abs"),
     (("canvas_items", "median"), "abs"),
+    (("memory_malloc_kb", "median"), "mem"),
     (("memory_static_kb", "median"), "mem"),
     (("video_memory_kb", "median"), "mem"),
 ]
@@ -104,7 +113,13 @@ def prepare_project(work):
 def run_native(args, work, proj, index):
     cmd = [args.editor, "--path", proj, "--rendering-method", args.renderer]
     cmd += ["--rendering-driver", "opengl3" if args.renderer == "gl_compatibility" else "vulkan"]
-    cmd += ["--", f"--frames={args.frames}", f"--warmup={args.warmup}", f"--rounds={args.rounds}", f"--clicks={args.clicks}"]
+    cmd += [
+        "--",
+        f"--frames={args.frames}",
+        f"--warmup={args.warmup}",
+        f"--rounds={args.rounds}",
+        f"--clicks={args.clicks}",
+    ]
     if args.only:
         cmd.append(f"--only={args.only}")
     if args.shots:
@@ -119,7 +134,7 @@ def run_native(args, work, proj, index):
     with open(out, errors="replace") as f:
         for line in f:
             if line.startswith("BENCH_RESULT "):
-                result = json.loads(line[len("BENCH_RESULT "):])
+                result = json.loads(line[len("BENCH_RESULT ") :])
     if result is None:
         log(f"no BENCH_RESULT in {out} (exit {r.returncode}); tail:")
         log("".join(open(out, errors="replace").readlines()[-15:]))
@@ -139,14 +154,29 @@ def run_web(args, work, proj, index):
         open(preset, "w").write(txt)
         shutil.rmtree(web, ignore_errors=True)
         os.makedirs(web)
-        cmd = ["xvfb-run", "-a", args.editor, "--path", proj, "--rendering-driver", "vulkan", "--export-release", "Web", os.path.join(web, "index.html")]
+        cmd = [
+            "xvfb-run",
+            "-a",
+            args.editor,
+            "--path",
+            proj,
+            "--rendering-driver",
+            "vulkan",
+            "--export-release",
+            "Web",
+            os.path.join(web, "index.html"),
+        ]
         sh(cmd, stdout=open(os.path.join(work, "export.log"), "w"), stderr=subprocess.STDOUT)
         if not os.path.isfile(os.path.join(web, "index.html")):
             log(f"export failed, see {work}/export.log")
             sys.exit(2)
     harness = os.path.join(work, "chrome", "chrome-harness.mjs")
     if not os.path.isfile(harness):
-        sh([args.pb, "proc", "browser-gpu", "--files", os.path.join(work, "chrome")], capture_output=True, cwd=os.path.dirname(args.pb))
+        sh(
+            [args.pb, "proc", "browser-gpu", "--files", os.path.join(work, "chrome")],
+            capture_output=True,
+            cwd=os.path.dirname(args.pb),
+        )
     if not os.path.isfile(harness):
         log("cannot fetch the browser harness with pb proc browser-gpu --files")
         sys.exit(2)
@@ -155,7 +185,22 @@ def run_web(args, work, proj, index):
         query += f"&only={args.only}"
     out = os.path.join(work, f"web_{index}.json")
     env = dict(os.environ, HARNESS_HIDDEN_DISPLAY="1")
-    r = sh(["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24", "node", os.path.join(HERE, "run_chrome.mjs"), harness, web, out, query], env=env, stdout=subprocess.DEVNULL)
+    r = sh(
+        [
+            "xvfb-run",
+            "-a",
+            "-s",
+            "-screen 0 1920x1080x24",
+            "node",
+            os.path.join(HERE, "run_chrome.mjs"),
+            harness,
+            web,
+            out,
+            query,
+        ],
+        env=env,
+        stdout=subprocess.DEVNULL,
+    )
     if r.returncode != 0 or not os.path.isfile(out):
         log("the Chrome run failed")
         sys.exit(2)
@@ -177,10 +222,24 @@ def combine(runs):
 def merge_impl(aggs):
     res = {}
     first = aggs[0]
-    for key in ("load_build_ms", "load_ready_ms", "load_first_frame_ms", "memory_static_kb", "video_memory_kb", "nodes", "elements", "canvas_items"):
+    for key in (
+        "load_build_ms",
+        "load_ready_ms",
+        "load_first_frame_ms",
+        "memory_malloc_kb",
+        "memory_static_kb",
+        "video_memory_kb",
+        "nodes",
+        "elements",
+        "canvas_items",
+    ):
         if key in first:
             vals = [a[key]["median"] for a in aggs if key in a]
-            res[key] = {"median": statistics.median(vals), "min": min(a[key]["min"] for a in aggs if key in a), "max": max(a[key]["max"] for a in aggs if key in a)}
+            res[key] = {
+                "median": statistics.median(vals),
+                "min": min(a[key]["min"] for a in aggs if key in a),
+                "max": max(a[key]["max"] for a in aggs if key in a),
+            }
     res["frame"] = {}
     for k in first["frame"]:
         rounds = [x for a in aggs for x in a["frame"][k]["round_medians"]]
@@ -195,7 +254,11 @@ def merge_impl(aggs):
     res["click"] = {}
     for k in ("handler_ms", "visible_ms"):
         rounds = [x for a in aggs for x in a["click"][k]["round_medians"]]
-        res["click"][k] = {"median": statistics.median(a["click"][k]["median"] for a in aggs), "min": min(rounds) if rounds else 0, "max": max(rounds) if rounds else 0}
+        res["click"][k] = {
+            "median": statistics.median(a["click"][k]["median"] for a in aggs),
+            "min": min(rounds) if rounds else 0,
+            "max": max(rounds) if rounds else 0,
+        }
     res["click"]["misses"] = sum(a["click"]["misses"] for a in aggs)
     if "extra" in first:
         res["extra"] = first["extra"]
@@ -228,11 +291,26 @@ def cell(impl, path, unit):
 def write_markdown(res, path, extra_header=""):
     m = res["meta"]
     lines = ["# Control vs HtmlView", ""]
-    lines.append(f"Engine {m['engine']}, {m['os']}, {'web (Chrome)' if m['web'] else 'native'}, renderer {m['renderer']} ({m.get('driver', '')}), adapter {m.get('adapter', '')}.")
-    lines.append(f"Viewport {int(m['viewport'][0])}x{int(m['viewport'][1])}, window {m['window'][0]}x{m['window'][1]}; {m['frames']} frames after {m['warmup']} warm-up, {m['rounds']} rounds per side (order alternating), {m['runs']} process run(s), {m['clicks']} clicks.")
+    lines.append(
+        f"Engine {m['engine']}, {m['os']}, {'web (Chrome)' if m['web'] else 'native'}, renderer {m['renderer']} ({m.get('driver', '')}), adapter {m.get('adapter', '')}."
+    )
+    lines.append(
+        f"Viewport {int(m['viewport'][0])}x{int(m['viewport'][1])}, window {m['window'][0]}x{m['window'][1]}; {m['frames']} frames after {m['warmup']} warm-up, {m['rounds']} rounds per side (order alternating), {m['runs']} process run(s), {m['clicks']} clicks."
+    )
     if extra_header:
         lines.append(extra_header)
-    lines += ["", "Each cell is the median over the rounds; (a-b) is the range of the round medians. Ratio is HtmlView / Control, so below 1 means HtmlView is cheaper.", ""]
+    if not m.get("malloc_memory_tracked", False):
+        if m.get("web"):
+            lines.append("Memory: heap (malloc) is unavailable in web exports (requires Linux glibc mallinfo2()).")
+        else:
+            lines.append(
+                "Memory: heap (malloc) is unavailable on this platform/build (requires Linux glibc mallinfo2())."
+            )
+    lines += [
+        "",
+        "Each cell is the median over the rounds; (a-b) is the range of the round medians. Ratio is HtmlView / Control, so below 1 means HtmlView is cheaper.",
+        "",
+    ]
     for name, impls in res["screens"].items():
         c = impls.get("control")
         h = impls.get("html")
@@ -244,6 +322,8 @@ def write_markdown(res, path, extra_header=""):
             cv, cs = cell(c, mpath, unit) if c else (None, "")
             hv, hs = cell(h, mpath, unit) if h else (None, "")
             if cv is None and hv is None:
+                if mpath in (("memory_malloc_kb", "median"), ("memory_static_kb", "median")):
+                    lines.append(f"| {label} | n/a | n/a |  |")
                 continue
             if html_only:
                 cs = "-"
@@ -340,15 +420,23 @@ def main():
     ap.add_argument("--clicks", type=int, default=20)
     ap.add_argument("--only", default="", help="screens, comma separated")
     ap.add_argument("--shots", default="", help="also save a PNG of each screen and version into this folder")
-    ap.add_argument("--out", default="", help="where to write results.json and results.md (default: the scratch folder)")
-    ap.add_argument("--editor", default=os.environ.get("EDITOR_BIN", os.path.join(ROOT, "bin", "godot.linuxbsd.editor.x86_64")))
+    ap.add_argument(
+        "--out", default="", help="where to write results.json and results.md (default: the scratch folder)"
+    )
+    ap.add_argument(
+        "--editor", default=os.environ.get("EDITOR_BIN", os.path.join(ROOT, "bin", "godot.linuxbsd.editor.x86_64"))
+    )
     ap.add_argument("--template", default=os.environ.get("TEMPLATE_ZIP", ""))
     ap.add_argument("--pb", default=os.environ.get("PB", "/media/media-server-storage/servers/project-boards/bin/pb"))
     ap.add_argument("--no-xvfb", action="store_true", help="use the current display (the machine's own)")
     ap.add_argument("--check", action="store_true", help="fail when HtmlView regressed against baseline.json")
     ap.add_argument("--update-baseline", action="store_true")
-    ap.add_argument("--tolerance", type=float, default=0.30, help="--check: allowed growth of an HtmlView/Control timing ratio")
-    ap.add_argument("--count-tolerance", type=float, default=0.05, help="--check: allowed growth of a count or a memory figure")
+    ap.add_argument(
+        "--tolerance", type=float, default=0.30, help="--check: allowed growth of an HtmlView/Control timing ratio"
+    )
+    ap.add_argument(
+        "--count-tolerance", type=float, default=0.05, help="--check: allowed growth of a count or a memory figure"
+    )
     ap.add_argument("--from-json", default="", help="skip running: use this results.json (for --check and the table)")
     args = ap.parse_args()
 
@@ -363,7 +451,11 @@ def main():
             log(f"no editor at {args.editor}")
             return 2
         proj = prepare_project(work)
-        sh([args.editor, "--headless", "--path", proj, "--import"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sh(
+            [args.editor, "--headless", "--path", proj, "--import"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         runs = []
         loads = [machine_load()]
         for i in range(args.runs):

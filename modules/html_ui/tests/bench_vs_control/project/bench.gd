@@ -84,6 +84,7 @@ func _run() -> void:
 			"viewport": [Base.SIZE.x, Base.SIZE.y],
 			"frames": cfg.frames, "warmup": cfg.warmup, "rounds": cfg.rounds, "clicks": cfg.clicks,
 			"memory_tracked": Performance.get_monitor(Performance.MEMORY_STATIC) > 0,
+			"malloc_memory_tracked": HtmlView.get_malloc_memory_usage() >= 0,
 		},
 		"screens": {},
 	}
@@ -156,6 +157,7 @@ func _run_one(p_name: String, p_impl: String) -> Dictionary:
 	scr.clicked.connect(func(): click_stamp = Time.get_ticks_usec())
 	await _frames(8)
 	var mem0 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var heap0 := HtmlView.get_malloc_memory_usage()
 	var vram0 := _vram()
 	var nodes0 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 	var t0 := Time.get_ticks_usec()
@@ -168,14 +170,19 @@ func _run_one(p_name: String, p_impl: String) -> Dictionary:
 	var t_first := Time.get_ticks_usec() - t0
 	var t_ready := stamp_pre - t0 # Until the frame was ready to draw: build, style, layout, canvas items, without the present.
 	await _frames(5)
+	var mem1 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var heap1 := HtmlView.get_malloc_memory_usage()
 	var out := {
 		"load_build_ms": t_build / 1000.0,
 		"load_first_frame_ms": t_first / 1000.0,
 		"load_ready_ms": t_ready / 1000.0,
-		"memory_static_kb": (int(Performance.get_monitor(Performance.MEMORY_STATIC)) - mem0) / 1024.0,
 		"video_memory_kb": (_vram() - vram0) / 1024.0,
 		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)) - nodes0,
 	}
+	if mem0 > 0 or mem1 > 0:
+		out["memory_static_kb"] = (mem1 - mem0) / 1024.0
+	if heap0 >= 0 and heap1 >= 0:
+		out["memory_malloc_kb"] = (heap1 - heap0) / 1024.0
 	if p_impl == "html":
 		out["elements"] = _count_elements(scr.view.get_document_element())
 		out["canvas_items"] = scr.view.get_paint_stats().items
@@ -301,7 +308,7 @@ static func _stats(p_values: Array) -> Dictionary:
 # pooled statistics of every frame of every round.
 func _aggregate(p_rounds: Array) -> Dictionary:
 	var out := {"rounds": p_rounds.size()}
-	var scalars := ["load_build_ms", "load_ready_ms", "load_first_frame_ms", "memory_static_kb", "video_memory_kb", "nodes", "elements", "canvas_items"]
+	var scalars := ["load_build_ms", "load_ready_ms", "load_first_frame_ms", "memory_malloc_kb", "memory_static_kb", "video_memory_kb", "nodes", "elements", "canvas_items"]
 	for k in scalars:
 		var vals := []
 		for r in p_rounds:

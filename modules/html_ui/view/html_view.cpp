@@ -59,6 +59,11 @@
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
 
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+#include <malloc.h>
+#define HTML_UI_HAVE_MALLINFO2 1
+#endif
+
 using namespace HtmlUI;
 
 static const StringName &tag_slot() {
@@ -654,6 +659,15 @@ Dictionary HtmlView::get_paint_stats() const {
 	}
 	d["viewports"] = rids;
 	return d;
+}
+
+int64_t HtmlView::get_malloc_memory_usage() {
+#ifdef HTML_UI_HAVE_MALLINFO2
+	struct mallinfo2 mi = mallinfo2();
+	return (int64_t)(mi.uordblks + mi.hblkhd);
+#else
+	return -1;
+#endif
 }
 
 void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
@@ -2687,6 +2701,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
 	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at);
 	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("get_malloc_memory_usage"), &HtmlView::get_malloc_memory_usage);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
 	ClassDB::bind_method(D_METHOD("cancel_drag"), &HtmlView::cancel_drag);

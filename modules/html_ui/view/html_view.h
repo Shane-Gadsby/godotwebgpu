@@ -990,6 +990,9 @@ public:
 	// The views in the scene tree, for the inspector.
 	static const LocalVector<HtmlView *> &get_live_views();
 	Dictionary get_paint_stats() const;
+	// Total live bytes allocated through the C heap (glibc mallinfo2(): uordblks + hblkhd), for benchmarking both Control and
+	// HtmlView with third-party library allocations (HarfBuzz, ICU, FreeType, lexbor) included. Returns -1 where unavailable.
+	static int64_t get_malloc_memory_usage();
 	// Viewport::push_text_input() hands the text of a virtual keyboard's own input element to the focused control here.
 	void _set_text(const String &p_text, bool p_emit_signal = false);
 	// Tests (C++ and GDScript): play a composition into the focused field as the display server would report it, then send

@@ -36,6 +36,7 @@
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
+#include "core/os/memory.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
@@ -47,6 +48,9 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_event.h"
 #include "modules/html_ui/view/html_view.h"
+
+#include <cstdlib>
+#include <cstring>
 
 // The view package: handles, events, focus, navigation, hot reload, slots and the display list's op order. Painting itself
 // cannot be seen headless, so the canvas replay is covered by checking what the builder emits.
@@ -628,6 +632,46 @@ TEST_CASE("[HtmlUI][View] resources: html and css are text resources") {
 	doc.instantiate();
 	doc->set_source("<p>x</p>");
 	CHECK(doc->get_source() == "<p>x</p>");
+}
+
+TEST_CASE("[HtmlUI][View] get_malloc_memory_usage tracks plain malloc and large allocations") {
+	CHECK(ClassDB::has_method(StringName("HtmlView"), StringName("get_malloc_memory_usage")));
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+	const int64_t base = HtmlView::get_malloc_memory_usage();
+	REQUIRE(base > 0);
+
+	// Arena allocation via plain malloc (invisible to Memory::get_mem_usage()).
+	constexpr size_t arena_bytes = 64 * 1024;
+	const uint64_t static_before = Memory::get_mem_usage();
+	void *arena_ptr = std::malloc(arena_bytes);
+	REQUIRE(arena_ptr != nullptr);
+	std::memset(arena_ptr, 0x5a, arena_bytes);
+	volatile uint8_t sink = static_cast<uint8_t *>(arena_ptr)[arena_bytes - 1];
+	CHECK(sink == 0x5a);
+	const int64_t after_arena = HtmlView::get_malloc_memory_usage();
+	CHECK(Memory::get_mem_usage() == static_before);
+	CHECK(after_arena - base >= (int64_t)arena_bytes);
+	std::free(arena_ptr);
+	const int64_t after_arena_free = HtmlView::get_malloc_memory_usage();
+	CHECK(after_arena - after_arena_free >= (int64_t)(arena_bytes / 2));
+
+	// Large mmap-backed allocation via plain malloc (above glibc's 32 MiB max mmap threshold, counted in hblkhd, not uordblks).
+	constexpr size_t large_bytes = 40 * 1024 * 1024;
+	const int64_t before_large = HtmlView::get_malloc_memory_usage();
+	void *large_ptr = std::malloc(large_bytes);
+	REQUIRE(large_ptr != nullptr);
+	static_cast<volatile uint8_t *>(large_ptr)[0] = 0x3c;
+	static_cast<volatile uint8_t *>(large_ptr)[large_bytes - 1] = 0x3c;
+	sink = static_cast<volatile uint8_t *>(large_ptr)[large_bytes - 1];
+	CHECK(sink == 0x3c);
+	const int64_t after_large = HtmlView::get_malloc_memory_usage();
+	CHECK(after_large - before_large >= (int64_t)large_bytes);
+	std::free(large_ptr);
+	const int64_t after_large_free = HtmlView::get_malloc_memory_usage();
+	CHECK(after_large - after_large_free >= (int64_t)large_bytes);
+#else
+	CHECK(HtmlView::get_malloc_memory_usage() == -1);
+#endif
 }
 
 } // namespace TestHtmlUIView

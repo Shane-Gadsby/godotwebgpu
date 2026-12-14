@@ -505,6 +505,12 @@
 				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]viewports[/code] (the [RID]s of the offscreen viewports that layers drawn into one use: a blend mode, isolation, a 3D transform; [method RenderingServer.viewport_set_measure_render_time] on them gives their GPU time), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
 			</description>
 		</method>
+		<method name="get_malloc_memory_usage" qualifiers="static" experimental="">
+			<return type="int" />
+			<description>
+				Live bytes allocated through the process C heap ([code]uordblks + hblkhd[/code] from glibc [code]mallinfo2()[/code]), covering both Godot's allocator and plain [code]malloc[/code] allocations inside third-party libraries (HarfBuzz, ICU, FreeType, lexbor). Returns [code]-1[/code] on platforms where [code]mallinfo2()[/code] is unavailable (including web exports).
+			</description>
+		</method>
 		<method name="is_dragging" qualifiers="const" experimental="">
 			<return type="bool" />
 			<description>
