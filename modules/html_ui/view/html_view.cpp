@@ -1495,9 +1495,9 @@ void HtmlView::_notification(int p_what) {
 				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
 				Input::get_singleton()->connect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
-			if (Window *window = get_window()) {
-				if (!window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
-					window->connect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
+			if (Window *parent_window = get_window()) {
+				if (!parent_window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
+					parent_window->connect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
 				}
 			}
 			if (ThemeDB *db = ThemeDB::get_singleton()) {
@@ -1534,9 +1534,9 @@ void HtmlView::_notification(int p_what) {
 					db->disconnect("root_font_scale_changed", callable_mp(this, &HtmlView::_on_root_font_scale_changed));
 				}
 			}
-			if (Window *window = get_window()) {
-				if (window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
-					window->disconnect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
+			if (Window *parent_window = get_window()) {
+				if (parent_window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
+					parent_window->disconnect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
 				}
 			}
 			if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
@@ -1833,12 +1833,19 @@ String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, cons
 	uint32_t state = 0;
 	for (int i = 1; i < pieces.size(); i++) {
 		const String &s = pieces[i];
-		state |= s == "hover" ? SB_STATE_HOVER : s == "active" ? SB_STATE_ACTIVE
-				: s == "vertical"							   ? SB_STATE_VERTICAL
-				: s == "horizontal"							   ? SB_STATE_HORIZONTAL
-				: s == "start" || s == "decrement"			   ? SB_STATE_START
-				: s == "end" || s == "increment"			   ? SB_STATE_END
-															   : 0;
+		if (s == "hover") {
+			state |= SB_STATE_HOVER;
+		} else if (s == "active") {
+			state |= SB_STATE_ACTIVE;
+		} else if (s == "vertical") {
+			state |= SB_STATE_VERTICAL;
+		} else if (s == "horizontal") {
+			state |= SB_STATE_HORIZONTAL;
+		} else if (s == "start" || s == "decrement") {
+			state |= SB_STATE_START;
+		} else if (s == "end" || s == "increment") {
+			state |= SB_STATE_END;
+		}
 	}
 	ComputedStyle st;
 	if (!style_engine.compute_part_style(dom, style_result, p_element->node, part, state, st)) {

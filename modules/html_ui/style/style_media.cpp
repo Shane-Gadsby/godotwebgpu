@@ -558,7 +558,7 @@ void note_problem(MediaEval &me, TokenReader p_inner, bool p_function, const Css
 	const bool numeric = known;
 	if (!known) {
 		bool discrete_known = false;
-		discrete_feature(bare, me, discrete_known);
+		(void)discrete_feature(bare, me, discrete_known);
 		known = discrete_known || bare == "-godot-input" || bare == "input";
 	}
 	pr.name = name;

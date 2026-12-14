@@ -296,7 +296,7 @@ static uint32_t context_bit(const String &p_name) {
 		return TEMPLATE_HTML;
 	}
 	if (p_name == "css-sheet" || p_name == "css") {
-		return TEMPLATE_CSS_SHEET | (p_name == "css" ? TEMPLATE_CSS_BLOCK : 0);
+		return TEMPLATE_CSS_SHEET | (p_name == "css" ? (uint32_t)TEMPLATE_CSS_BLOCK : 0u);
 	}
 	if (p_name == "css-block") {
 		return TEMPLATE_CSS_BLOCK;

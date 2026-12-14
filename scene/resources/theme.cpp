@@ -140,7 +140,7 @@ void Theme::_get_property_list(List<PropertyInfo> *p_list) const {
 
 	// Type variations.
 	for (const KeyValue<StringName, StringName> &E : variation_map) {
-		list.push_back(PropertyInfo(Variant::STRING_NAME, String() + E.key + "/base_type", PROPERTY_HINT_NONE, "", variation_links.has(E.key) ? LINKED_USAGE : PROPERTY_USAGE_DEFAULT));
+		list.push_back(PropertyInfo(Variant::STRING_NAME, String() + E.key + "/base_type", PROPERTY_HINT_NONE, "", variation_links.has(E.key) ? LINKED_USAGE : (uint32_t)PROPERTY_USAGE_DEFAULT));
 	}
 
 	// Icons.
@@ -167,21 +167,21 @@ void Theme::_get_property_list(List<PropertyInfo> *p_list) const {
 	// Font sizes.
 	for (const KeyValue<StringName, ThemeFontSizeMap> &E : font_size_map) {
 		for (const KeyValue<StringName, int> &F : E.value) {
-			list.push_back(PropertyInfo(Variant::INT, String() + E.key + "/font_sizes/" + F.key, PROPERTY_HINT_RANGE, "0,256,1,or_greater,suffix:px", item_links.has(_link_key(DATA_TYPE_FONT_SIZE, E.key, F.key)) ? LINKED_USAGE : PROPERTY_USAGE_DEFAULT));
+			list.push_back(PropertyInfo(Variant::INT, String() + E.key + "/font_sizes/" + F.key, PROPERTY_HINT_RANGE, "0,256,1,or_greater,suffix:px", item_links.has(_link_key(DATA_TYPE_FONT_SIZE, E.key, F.key)) ? LINKED_USAGE : (uint32_t)PROPERTY_USAGE_DEFAULT));
 		}
 	}
 
 	// Colors.
 	for (const KeyValue<StringName, ThemeColorMap> &E : color_map) {
 		for (const KeyValue<StringName, Color> &F : E.value) {
-			list.push_back(PropertyInfo(Variant::COLOR, String() + E.key + "/colors/" + F.key, PROPERTY_HINT_NONE, "", item_links.has(_link_key(DATA_TYPE_COLOR, E.key, F.key)) ? LINKED_USAGE : PROPERTY_USAGE_DEFAULT));
+			list.push_back(PropertyInfo(Variant::COLOR, String() + E.key + "/colors/" + F.key, PROPERTY_HINT_NONE, "", item_links.has(_link_key(DATA_TYPE_COLOR, E.key, F.key)) ? LINKED_USAGE : (uint32_t)PROPERTY_USAGE_DEFAULT));
 		}
 	}
 
 	// Constants.
 	for (const KeyValue<StringName, ThemeConstantMap> &E : constant_map) {
 		for (const KeyValue<StringName, int> &F : E.value) {
-			list.push_back(PropertyInfo(Variant::INT, String() + E.key + "/constants/" + F.key, PROPERTY_HINT_NONE, "", item_links.has(_link_key(DATA_TYPE_CONSTANT, E.key, F.key)) ? LINKED_USAGE : PROPERTY_USAGE_DEFAULT));
+			list.push_back(PropertyInfo(Variant::INT, String() + E.key + "/constants/" + F.key, PROPERTY_HINT_NONE, "", item_links.has(_link_key(DATA_TYPE_CONSTANT, E.key, F.key)) ? LINKED_USAGE : (uint32_t)PROPERTY_USAGE_DEFAULT));
 		}
 	}
 
@@ -2350,57 +2350,57 @@ void Theme::_remove_linked_items() {
 	for (const KeyValue<String, ItemLink> &E : item_links) {
 		const int data_type = E.key.get_slicec('/', 0).to_int();
 		const StringName theme_type = E.key.get_slicec('/', 1);
-		const String name = E.key.substr(E.key.find_char('/', E.key.find_char('/') + 1) + 1);
+		const String item_name = E.key.substr(E.key.find_char('/', E.key.find_char('/') + 1) + 1);
 		switch (data_type) {
 			case DATA_TYPE_COLOR: {
 				if (color_map.has(theme_type)) {
-					color_map[theme_type].erase(name);
+					color_map[theme_type].erase(item_name);
 				}
 			} break;
 			case DATA_TYPE_CONSTANT: {
 				if (constant_map.has(theme_type)) {
-					constant_map[theme_type].erase(name);
+					constant_map[theme_type].erase(item_name);
 				}
 			} break;
 			case DATA_TYPE_FONT: {
-				if (font_map.has(theme_type) && font_map[theme_type].has(name)) {
-					Ref<Font> font = font_map[theme_type][name];
+				if (font_map.has(theme_type) && font_map[theme_type].has(item_name)) {
+					Ref<Font> font = font_map[theme_type][item_name];
 					if (font.is_valid()) {
 						font->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 					}
-					font_map[theme_type].erase(name);
+					font_map[theme_type].erase(item_name);
 				}
 			} break;
 			case DATA_TYPE_FONT_SIZE: {
 				if (font_size_map.has(theme_type)) {
-					font_size_map[theme_type].erase(name);
+					font_size_map[theme_type].erase(item_name);
 				}
 			} break;
 			case DATA_TYPE_ICON: {
-				if (icon_map.has(theme_type) && icon_map[theme_type].has(name)) {
-					Ref<Texture2D> icon = icon_map[theme_type][name];
+				if (icon_map.has(theme_type) && icon_map[theme_type].has(item_name)) {
+					Ref<Texture2D> icon = icon_map[theme_type][item_name];
 					if (icon.is_valid()) {
 						icon->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 					}
-					icon_map[theme_type].erase(name);
+					icon_map[theme_type].erase(item_name);
 				}
 			} break;
 			case DATA_TYPE_STYLEBOX: {
-				if (style_map.has(theme_type) && style_map[theme_type].has(name)) {
-					Ref<StyleBox> style = style_map[theme_type][name];
+				if (style_map.has(theme_type) && style_map[theme_type].has(item_name)) {
+					Ref<StyleBox> style = style_map[theme_type][item_name];
 					if (style.is_valid()) {
 						style->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 					}
-					style_map[theme_type].erase(name);
+					style_map[theme_type].erase(item_name);
 				}
 			} break;
 			case DATA_TYPE_SOUND: {
-				if (sound_map.has(theme_type) && sound_map[theme_type].has(name)) {
-					Ref<AudioStream> sound = sound_map[theme_type][name];
+				if (sound_map.has(theme_type) && sound_map[theme_type].has(item_name)) {
+					Ref<AudioStream> sound = sound_map[theme_type][item_name];
 					if (sound.is_valid()) {
 						sound->disconnect_changed(callable_mp(this, &Theme::_emit_theme_changed));
 					}
-					sound_map[theme_type].erase(name);
+					sound_map[theme_type].erase(item_name);
 				}
 			} break;
 			default:
@@ -2655,11 +2655,11 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 			}
 		}
 		changed.sort();
-		for (const String &name : changed) {
+		for (const String &changed_name : changed) {
 			if (p_collect) {
-				p_collect->insert(name);
+				p_collect->insert(changed_name);
 			} else {
-				ThemeDB::get_singleton()->emit_signal(SNAME("style_variable_changed"), name, Ref<Theme>(this));
+				ThemeDB::get_singleton()->emit_signal(SNAME("style_variable_changed"), changed_name, Ref<Theme>(this));
 			}
 		}
 	}
@@ -2736,8 +2736,8 @@ PackedStringArray Theme::get_stylesheet_variable_names() const {
 
 PackedStringArray Theme::get_stylesheet_variants() const {
 	PackedStringArray out;
-	for (const String &name : stylesheet_variants) {
-		out.push_back(name);
+	for (const String &variant_name : stylesheet_variants) {
+		out.push_back(variant_name);
 	}
 	return out;
 }

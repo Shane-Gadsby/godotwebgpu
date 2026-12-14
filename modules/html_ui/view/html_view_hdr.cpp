@@ -119,11 +119,11 @@ void HtmlView::_hdr_frame(double p_delta) {
 		reference = hdr_test.reference_nits;
 	} else if (is_inside_tree()) {
 		Viewport *vp = get_viewport();
-		Window *window = get_window();
+		Window *own_window = get_window();
 		DisplayServer *ds = DisplayServer::get_singleton();
-		if (vp && vp->is_using_hdr_2d() && window && ds && ds->window_is_hdr_output_enabled(window->get_window_id())) {
+		if (vp && vp->is_using_hdr_2d() && own_window && ds && ds->window_is_hdr_output_enabled(own_window->get_window_id())) {
 			hdr_output = true;
-			reference = ds->window_get_hdr_output_current_reference_luminance(window->get_window_id());
+			reference = ds->window_get_hdr_output_current_reference_luminance(own_window->get_window_id());
 		}
 	}
 	_hdr_apply(compute_hdr_multiplier(paper_white, reference, hdr_output));

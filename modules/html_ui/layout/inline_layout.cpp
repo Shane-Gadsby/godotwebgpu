@@ -659,8 +659,8 @@ struct InlineBuilder {
 					ctx.b(c).text = t;
 					if (!first_line && ifc.upright_ok && cb.style->text_combine_upright != 0 && it.end > it.start) {
 						// text-combine-upright: all of the text is one cell; `digits N` combines each run of up to N ASCII digits.
-						const int mode = cb.style->text_combine_upright;
-						if (mode == 1) {
+						const int combine_mode = cb.style->text_combine_upright;
+						if (combine_mode == 1) {
 							it.combine = true;
 							ifc.items.push_back(it);
 						} else {
@@ -676,7 +676,7 @@ struct InlineBuilder {
 								part.start = it.start + i;
 								part.end = it.start + j;
 								part.box_offset = it.box_offset + i;
-								part.combine = digit && j - i <= mode;
+								part.combine = digit && j - i <= combine_mode;
 								ifc.items.push_back(part);
 								i = j;
 							}
@@ -1201,9 +1201,9 @@ struct InlineBuilder {
 				const RID one = ts->create_shaped_text();
 				ts->shaped_text_add_string(one, ifc.text.substr(p_o - 1, 1), hfm.font->get_rids(), hfm.size, parse_features(hs), String(hs.lang).replace("_", "-"));
 				const Glyph *g = ts->shaped_text_get_glyphs(one);
-				const int gc = ts->shaped_text_get_glyph_count(one);
+				const int glyph_count = ts->shaped_text_get_glyph_count(one);
 				float alone = 0.0f;
-				for (int gi = 0; gi < gc; gi++) {
+				for (int gi = 0; gi < glyph_count; gi++) {
 					alone += g[gi].advance * g[gi].repeat;
 				}
 				ts->free_rid(one);
@@ -1329,11 +1329,9 @@ struct InlineBuilder {
 			}
 			// Its matching close is the next CLOSE of the same box after it.
 			int close_at = -1;
-			float close_edge = 0.0f;
 			for (const Item &c : ifc.items) {
 				if (c.kind == ITEM_CLOSE && c.box == it.box && &c > &it) {
 					close_at = c.start;
-					close_edge = c.edge;
 					break;
 				}
 			}
@@ -3538,17 +3536,17 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			HashMap<BoxId, Ext> ext;
 			auto extend = [&](BoxId p_from, float p_x0, float p_x1, int p_edge) {
 				for (BoxId a = p_from; a != INVALID_BOX && a != p_root; a = b(a).parent) {
-					Ext *e = ext.getptr(a);
-					if (!e) {
+					Ext *ex = ext.getptr(a);
+					if (!ex) {
 						order.push_back(a);
-						e = &ext.insert(a, Ext())->value;
+						ex = &ext.insert(a, Ext())->value;
 					}
-					e->x0 = MIN(e->x0, p_x0);
-					e->x1 = MAX(e->x1, p_x1);
+					ex->x0 = MIN(ex->x0, p_x0);
+					ex->x1 = MAX(ex->x1, p_x1);
 					if (a == p_from && p_edge == 1) {
-						e->has_open = true;
+						ex->has_open = true;
 					} else if (a == p_from && p_edge == 2) {
-						e->has_close = true;
+						ex->has_close = true;
 					}
 				}
 			};
@@ -3562,11 +3560,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				}
 			}
 			for (BoxId a : order) {
-				const Ext &e = ext[a];
-				LineFragmentRec fr = { a, e.x0, e.x1, e.has_open, e.has_close };
+				const Ext &ex = ext[a];
+				LineFragmentRec fr = { a, ex.x0, ex.x1, ex.has_open, ex.has_close };
 				const bool ltr = st(a).direction != DIRECTION_RTL;
-				fr.left_edge = ltr ? (e.has_open && !b(a).no_start_edge) : (e.has_close && !b(a).no_end_edge);
-				fr.right_edge = ltr ? (e.has_close && !b(a).no_end_edge) : (e.has_open && !b(a).no_start_edge);
+				fr.left_edge = ltr ? (ex.has_open && !b(a).no_start_edge) : (ex.has_close && !b(a).no_end_edge);
+				fr.right_edge = ltr ? (ex.has_close && !b(a).no_end_edge) : (ex.has_open && !b(a).no_start_edge);
 				frag_recs.push_back(fr);
 			}
 		}
@@ -3659,15 +3657,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						return ts->is_valid_letter(c) ? 2 : 0; // left to right, or neutral
 					};
 					auto shaped_end = [&](int p_lo, int p_hi) {
-						int e = p_hi;
-						while (e > p_lo && ifc.text[e - 1] == 0x20) {
-							e--;
+						int end_at = p_hi;
+						while (end_at > p_lo && ifc.text[end_at - 1] == 0x20) {
+							end_at--;
 						}
-						if (e == p_hi || e == p_lo || ifc.plaintext) {
+						if (end_at == p_hi || end_at == p_lo || ifc.plaintext) {
 							return p_hi;
 						}
 						int before = 0;
-						for (int i = e - 1; i >= 0 && before == 0; i--) {
+						for (int i = end_at - 1; i >= 0 && before == 0; i--) {
 							before = strong_dir(ifc.text[i]);
 						}
 						int after = 0;
@@ -3675,7 +3673,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							after = strong_dir(ifc.text[i]);
 						}
 						const int para = ifc.rtl ? 1 : 2;
-						return (before != 0 && before == after && before != para) ? e : p_hi;
+						return (before != 0 && before == after && before != para) ? end_at : p_hi;
 					};
 					auto emit = [&](int p_lo, int p_hi, float p_x, float p_w, bool p_ellipsis) {
 						TextFragment f;

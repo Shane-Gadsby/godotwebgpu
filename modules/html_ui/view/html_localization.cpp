@@ -508,7 +508,7 @@ void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &
 			r_orders[p_container] = shown_order;
 		}
 	}
-	for (int i = 1; i < elements.size(); i++) {
+	for (int i = 1; i < (int)elements.size(); i++) {
 		const int *idx = nullptr;
 		for (const KeyValue<int, int> &kv : position_of) {
 			if (kv.value == i) {
@@ -519,7 +519,7 @@ void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &
 			_hide_texts(p_dom, elements[i], r_texts); // the translation left the element out
 		}
 	}
-	for (int i = 0; i < slot_node.size(); i++) {
+	for (int i = 0; i < (int)slot_node.size(); i++) {
 		if (slot_node[i] != INVALID_NODE) {
 			r_texts[slot_node[i]] = slot_text[i];
 			continue;
@@ -535,7 +535,7 @@ void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &
 			}
 		}
 		const bool before = target >= 0;
-		for (int j = i + 1; j < slot_node.size() && target < 0; j++) {
+		for (int j = i + 1; j < (int)slot_node.size() && target < 0; j++) {
 			if (slot_node[j] != INVALID_NODE) {
 				target = j;
 			}

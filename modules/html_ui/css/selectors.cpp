@@ -1742,6 +1742,19 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_DIR: {
 			return (_resolved_direction_is_rtl(p_dom, p_element) ? String("rtl") : String("ltr")) == p_simple.value;
 		}
+		case PSEUDO_SB_HORIZONTAL:
+		case PSEUDO_SB_VERTICAL:
+		case PSEUDO_SB_START:
+		case PSEUDO_SB_END:
+		case PSEUDO_SB_DECREMENT:
+		case PSEUDO_SB_INCREMENT:
+		case PSEUDO_SB_NO_BUTTON:
+		case PSEUDO_SB_SINGLE_BUTTON:
+		case PSEUDO_SB_DOUBLE_BUTTON:
+		case PSEUDO_SB_CORNER_PRESENT:
+		case PSEUDO_SB_WINDOW_INACTIVE:
+			// Scrollbar states are matched by _match_scrollbar_state(); on an element they never match.
+			return false;
 	}
 	return false;
 }
@@ -1797,10 +1810,10 @@ static bool _match_scrollbar_state(const SimpleSelector &p_simple, bool p_in_scr
 	uint32_t bit = 0;
 	switch (p_simple.pseudo) {
 		case PSEUDO_HOVER:
-			bit = p_in_scrollbar ? SB_STATE_HOVER : 0;
+			bit = p_in_scrollbar ? (uint32_t)SB_STATE_HOVER : 0;
 			break;
 		case PSEUDO_ACTIVE:
-			bit = p_in_scrollbar ? SB_STATE_ACTIVE : 0;
+			bit = p_in_scrollbar ? (uint32_t)SB_STATE_ACTIVE : 0;
 			break;
 		case PSEUDO_SB_HORIZONTAL:
 			bit = SB_STATE_HORIZONTAL;

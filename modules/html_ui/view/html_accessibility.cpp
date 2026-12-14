@@ -1336,8 +1336,8 @@ public:
 		}
 		if (role == "list") {
 			int count = 0;
-			for (NodeId c = dom.get(e).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-				if (is_element(c) && (tag_of(c) == "li" || attr_str(c, "role") == "listitem") && !own_hidden(c)) {
+			for (NodeId child = dom.get(e).first_child; child != INVALID_NODE; child = dom.get(child).next_sibling) {
+				if (is_element(child) && (tag_of(child) == "li" || attr_str(child, "role") == "listitem") && !own_hidden(child)) {
 					count++;
 				}
 			}

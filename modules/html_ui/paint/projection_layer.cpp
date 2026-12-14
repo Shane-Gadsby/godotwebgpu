@@ -120,12 +120,12 @@ ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect,
 		const Vector2 n1 = sign > 0 ? Vector2(e1.y, -e1.x) : Vector2(-e1.y, e1.x);
 		const Vector2 n2 = sign > 0 ? Vector2(e2.y, -e2.x) : Vector2(-e2.y, e2.x);
 		Vector2 miter;
-		const real_t det = n1.x * n2.y - n1.y * n2.x;
+		const real_t miter_det = n1.x * n2.y - n1.y * n2.x;
 		if (g1 == g2) {
 			miter = (n1 + n2) / MAX(1.0f + n1.dot(n2), 0.25f) * g1;
-		} else if (Math::abs(det) > 0.2f) {
+		} else if (Math::abs(miter_det) > 0.2f) {
 			// n1 . o = g1 and n2 . o = g2.
-			miter = Vector2(g1 * n2.y - g2 * n1.y, g2 * n1.x - g1 * n2.x) / det;
+			miter = Vector2(g1 * n2.y - g2 * n1.y, g2 * n1.x - g1 * n2.x) / miter_det;
 		} else {
 			miter = g1 > g2 ? n1 * g1 : n2 * g2;
 		}

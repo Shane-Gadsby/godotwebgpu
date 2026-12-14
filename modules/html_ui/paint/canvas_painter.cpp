@@ -2625,7 +2625,6 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 			const float mid = along + dir * adv * 0.5f;
 			const Vector2 c = vertical ? Vector2(across, mid) : Vector2(mid, across);
 			const float filled = p_style->text_emphasis_filled ? 1.0f : 0.0f;
-			const float line = MAX(1.0f, em * 0.06f);
 			switch (p_style->text_emphasis_shape) {
 				case 1: { // dot: the sizes are the glyphs' (U+2022 and U+25E6 at half the font size), measured against Chrome
 					const float r = em * 0.079f;

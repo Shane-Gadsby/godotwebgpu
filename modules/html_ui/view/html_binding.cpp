@@ -1237,7 +1237,6 @@ static bool split_interpolation(const String &p_text, Vector<String> &r_literals
 // evaluates every expression and writes the result only when it differs. The result is text (a text node's data, or the value
 // of the attribute), never markup.
 void ViewBindings::_register_interpolation(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, int p_source_offset, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created) {
-	Dom &dom = p_view.get_dom();
 	const bool is_attr = !p_attr.is_empty();
 	const StringName key(is_attr ? "{{" + String(p_attr) + "}}" : String("{{text}}"));
 	if (HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(p_node)) {

@@ -141,7 +141,7 @@ TEST_CASE("[HtmlUI][LanguageServer] semantic tokens: the legend, the delta encod
 	talk.seen.clear();
 	const String uri = LangServer::path_to_uri(root.path_join("s.css"));
 	const String text = ".card { color: red; /* a\nb */ }\n--x";
-	open_text(talk, uri, ".card { color: red; /* a\nb */ }\n", 2);
+	(void)open_text(talk, uri, ".card { color: red; /* a\nb */ }\n", 2);
 	Dictionary r = talk.request("textDocument/semanticTokens/full", vformat("{\"textDocument\":{\"uri\":\"%s\"}}", uri));
 	REQUIRE(talk.error_code(r) == 0);
 	const Array data = Dictionary(talk.result(r))["data"];

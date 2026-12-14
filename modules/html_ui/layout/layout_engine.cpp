@@ -1139,7 +1139,7 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls) {
 	if (!p_ctx.b(p_box).contents_skipped) { // (content-visibility: the contents were not laid out, and paint containment clips them anyway)
 		for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
-			compute_overflow(p_ctx, c, r_scrolls);
+			(void)compute_overflow(p_ctx, c, r_scrolls);
 		}
 	}
 	return overflow_of_box(p_ctx, p_box, r_scrolls);
@@ -1261,7 +1261,7 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 	}
 	tree.scroll_containers.resize(kept);
 	for (BoxId t : p_tops) {
-		compute_overflow(*this, t, &tree.scroll_containers);
+		(void)compute_overflow(*this, t, &tree.scroll_containers);
 	}
 	// Then the boxes above them, each from its children's (the ones that did not change are what they were), until one's own ink and hit ink
 	// are what they were: nothing higher reads anything else of it. All regions are done first, so a box above two of them sees both.
@@ -1271,7 +1271,7 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 		bool changed = !(was.ink == tb.overflow_ink && was.hit_ink == tb.hit_ink);
 		for (BoxId a = tb.parent; changed && a != INVALID_BOX; a = b(a).parent) {
 			const Rect2 old_ink = b(a).overflow_ink, old_hit = b(a).hit_ink;
-			overflow_of_box(*this, a, nullptr);
+			(void)overflow_of_box(*this, a, nullptr);
 			changed = !(old_ink == b(a).overflow_ink && old_hit == b(a).hit_ink);
 		}
 	}

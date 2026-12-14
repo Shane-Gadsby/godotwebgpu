@@ -137,20 +137,20 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 	if (p_sheet.is_null()) {
 		return;
 	}
-	const CssStyleSheetData &data = p_sheet->get_data();
-	if (limits.max_stylesheet_bytes > 0 && data.source.length() > limits.max_stylesheet_bytes) {
-		gate.warn_once("sheet_bytes:" + data.source_path, vformat("HtmlView: a stylesheet%s is larger than max_stylesheet_bytes (%d); it is not used.", data.source_path.is_empty() ? String() : " ('" + data.source_path + "')", limits.max_stylesheet_bytes));
+	const CssStyleSheetData &sheet_data = p_sheet->get_data();
+	if (limits.max_stylesheet_bytes > 0 && sheet_data.source.length() > limits.max_stylesheet_bytes) {
+		gate.warn_once("sheet_bytes:" + sheet_data.source_path, vformat("HtmlView: a stylesheet%s is larger than max_stylesheet_bytes (%d); it is not used.", sheet_data.source_path.is_empty() ? String() : " ('" + sheet_data.source_path + "')", limits.max_stylesheet_bytes));
 		return;
 	}
-	if (limits.max_style_rules > 0 && data.rules.size() > limits.max_style_rules) {
-		gate.warn_once("sheet_rules:" + data.source_path, vformat("HtmlView: a stylesheet%s has more than max_style_rules (%d) rules; it is not used.", data.source_path.is_empty() ? String() : " ('" + data.source_path + "')", limits.max_style_rules));
+	if (limits.max_style_rules > 0 && sheet_data.rules.size() > limits.max_style_rules) {
+		gate.warn_once("sheet_rules:" + sheet_data.source_path, vformat("HtmlView: a stylesheet%s has more than max_style_rules (%d) rules; it is not used.", sheet_data.source_path.is_empty() ? String() : " ('" + sheet_data.source_path + "')", limits.max_style_rules));
 		return;
 	}
 	const uint32_t first_entry = sheet_entries.size();
 	Vector<String> declared;
 	bool seen_import = false;
-	for (const int top : data.top_level) {
-		const CssRule &rule = data.rules[top];
+	for (const int top : sheet_data.top_level) {
+		const CssRule &rule = sheet_data.rules[top];
 		if (rule.type == CSS_RULE_IMPORT) {
 			seen_import = true;
 		} else if (rule.type == CSS_RULE_LAYER && !rule.layer_names.is_empty() && !seen_import) {
@@ -159,8 +159,8 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			}
 		}
 	}
-	for (const int top : data.top_level) {
-		const CssRule &rule = data.rules[top];
+	for (const int top : sheet_data.top_level) {
+		const CssRule &rule = sheet_data.rules[top];
 		if (rule.type != CSS_RULE_IMPORT || rule.name.strip_edges().is_empty() || _is_remote_href(rule.name)) {
 			continue;
 		}
@@ -168,7 +168,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			gate.warn_once("import_depth", vformat("HtmlView: @import goes more than max_import_depth (%d) levels deep; '%s' and the imports below it are skipped.", limits.max_import_depth, rule.name));
 			continue;
 		}
-		const String path = _resolve_sheet_path(rule.name.strip_edges(), data.source_path);
+		const String path = _resolve_sheet_path(rule.name.strip_edges(), sheet_data.source_path);
 		if (!gate.allows_path(path)) {
 			gate.warn_once("path:" + path, vformat("HtmlView: @import '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
 			continue;
@@ -197,7 +197,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 		r_import_stack.resize(r_import_stack.size() - 1);
 	}
 	StyleSheetEntry e;
-	e.sheet = &data;
+	e.sheet = &sheet_data;
 	e.origin = ORIGIN_AUTHOR;
 	e.order = r_order++;
 	e.in_layer = p_in_layer;

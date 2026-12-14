@@ -183,22 +183,6 @@ void pop_clip_op(Vector<PaintOp> &r_ops) {
 	r_ops.push_back(op);
 }
 
-// A line segment with round caps, drawn as a rotated capsule in its own layer (strokes of check marks and chevrons).
-void add_segment(Vector<PaintOp> &r_ops, BoxId p_box, const Vector2 &p_from, const Vector2 &p_to, float p_width, const Color &p_color) {
-	const Vector2 d = p_to - p_from;
-	const float len = d.length();
-	PaintOp layer;
-	layer.type = PAINT_PUSH_LAYER;
-	layer.box = p_box;
-	layer.opacity = 1.0f;
-	layer.transform = Transform2D(d.angle(), (p_from + p_to) * 0.5f);
-	r_ops.push_back(layer);
-	r_ops.push_back(make_box(p_box, Rect2(-len * 0.5f - p_width * 0.5f, -p_width * 0.5f, len + p_width, p_width), p_width * 0.5f, p_color));
-	PaintOp pop;
-	pop.type = PAINT_POP_LAYER;
-	r_ops.push_back(pop);
-}
-
 // The OS clipboard through the DisplayServer; where the platform has none (headless), a process-wide stand-in so copy and
 // paste still work between fields.
 String &fallback_clipboard() {

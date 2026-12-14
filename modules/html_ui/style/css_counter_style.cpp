@@ -857,7 +857,7 @@ bool CounterStyles::resolve(const String &p_name, CounterStyleDef &r_out, Vector
 	bool cycle = false;
 	{
 		String at = d.extends_name;
-		for (int steps = 0; steps <= defs.size(); steps++) {
+		for (int steps = 0; steps <= (int)defs.size(); steps++) {
 			if (at == p_name) {
 				cycle = true;
 				break;

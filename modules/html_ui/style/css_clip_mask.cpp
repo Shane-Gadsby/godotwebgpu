@@ -94,7 +94,7 @@ bool read_box(TokenReader &r, uint8_t &r_box) {
 }
 
 bool parse_lp(TokenReader &r, const StyleContext &p_ctx, Length &r_out, bool p_non_negative = false) {
-	return css_parse_length_percentage(r, p_ctx, r_out, p_non_negative ? LP_NON_NEGATIVE : 0);
+	return css_parse_length_percentage(r, p_ctx, r_out, p_non_negative ? (uint32_t)LP_NON_NEGATIVE : 0u);
 }
 
 // One to four <length-percentage>, expanded as a margin is (top right bottom left).
@@ -339,10 +339,6 @@ bool css_parse_clip_path(TokenReader &r_reader, const StyleContext &p_ctx, ClipP
 
 namespace {
 
-String corner_text(const Length &p_h, const Length &p_v) {
-	return p_h == p_v ? css_serialize_length(p_h) : css_serialize_length(p_h) + " " + css_serialize_length(p_v);
-}
-
 String four_text(const Length p_v[4]) {
 	if (p_v[0] == p_v[1] && p_v[1] == p_v[2] && p_v[2] == p_v[3]) {
 		return css_serialize_length(p_v[0]);
@@ -437,14 +433,6 @@ String css_serialize_clip_path(const ClipPath &p_c) {
 	}
 	return String();
 }
-
-namespace {
-
-float lerp_f(float a, float b, double t) {
-	return a + (b - a) * (float)t;
-}
-
-} // namespace
 
 // Basic shapes interpolate when they are of the same kind (a circle with an ellipse too), and polygons with the same number of
 // points and fill rule. A shape and none, or two shapes that do not match, flip halfway.
@@ -557,7 +545,7 @@ bool box_image_edges(TokenReader &r, const StyleContext &p_ctx, bool p_width, Bo
 			r.next();
 		} else {
 			e.kind = BorderImageEdge::LENGTH;
-			if (!css_parse_length_percentage(r, p_ctx, e.length, LP_NON_NEGATIVE | (p_width ? 0 : LP_NO_PERCENT))) {
+			if (!css_parse_length_percentage(r, p_ctx, e.length, LP_NON_NEGATIVE | (p_width ? 0u : (uint32_t)LP_NO_PERCENT))) {
 				return false;
 			}
 		}

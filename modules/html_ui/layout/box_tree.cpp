@@ -1596,8 +1596,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	p_ctx.tree.node_to_box[p_node] = id;
 	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;
 	if (tag == StringName("input") && !replaced) {
-		const String type = attr_or_empty(dom, p_node, "type").to_lower();
-		p_ctx.b(id).border_edge_baseline = type == "checkbox" || type == "radio" || type == "range";
+		const String input_type = attr_or_empty(dom, p_node, "type").to_lower();
+		p_ctx.b(id).border_edge_baseline = input_type == "checkbox" || input_type == "radio" || input_type == "range";
 	}
 	append_child_box(p_ctx, p_parent, id);
 	if (!p_parent_flex_or_grid && p_style->float_side != 0 && p_style->position != POSITION_ABSOLUTE && p_style->position != POSITION_FIXED) {
@@ -2231,7 +2231,7 @@ bool is_first_in_flow_child(FlowCtx &p_ctx, BoxId p_box) {
 const ComputedStyle *first_part_style(FlowCtx &p_ctx, BoxId p_root, PseudoElement p_which) {
 	for (BoxId a = p_root; a != INVALID_BOX && a != 0;) {
 		const Box &ab = p_ctx.b(a);
-		if (ab.type != BOX_BLOCK_CONTAINER || !ab.style || ab.pseudo != PSEUDO_ELEMENT_NONE || p_ctx.is_float(a) == false && ab.style->display == DISPLAY_NONE) {
+		if (ab.type != BOX_BLOCK_CONTAINER || !ab.style || ab.pseudo != PSEUDO_ELEMENT_NONE || (p_ctx.is_float(a) == false && ab.style->display == DISPLAY_NONE)) {
 			break;
 		}
 		if (!ab.anonymous && ab.node != INVALID_NODE) {

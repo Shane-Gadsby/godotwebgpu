@@ -357,7 +357,7 @@ struct Flattener {
 bool flatten_with(const String &p_data, const Vector2 &p_origin, float p_tolerance, LocalVector<Vector2> &r_points) {
 	r_points.clear();
 	PathScanner sc(p_data);
-	Flattener f{ r_points, p_origin, p_tolerance };
+	Flattener f{ r_points, p_origin, p_tolerance, Vector2(), Vector2() };
 	char32_t cmd = 0;
 	Vector2 last_c; // the last control point, for the smooth commands
 	char32_t last_cmd = 0;

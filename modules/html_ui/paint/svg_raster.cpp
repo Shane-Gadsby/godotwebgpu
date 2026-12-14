@@ -838,7 +838,7 @@ String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, co
 	if (target == INVALID_NODE || !p_dom.is_alive(target) || String(p_dom.get(target).tag).to_lower() != (p_mask ? "mask" : "clippath")) {
 		return String();
 	}
-	Serializer s{ p_dom, p_styles };
+	Serializer s{ p_dom, p_styles, 0, String(), INVALID_NODE, String(), 0, HashSet<String>() };
 	const String w = css_format_number(p_size.x), h = css_format_number(p_size.y);
 	const String root = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"" + w + "\" height=\"" + h + "\" viewBox=\"0 0 " + w + " " + h + "\">";
 	if (p_mask) {
@@ -962,7 +962,7 @@ String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &
 	if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {
 		return String();
 	}
-	Serializer s{ p_dom, p_styles };
+	Serializer s{ p_dom, p_styles, 0, String(), INVALID_NODE, String(), 0, HashSet<String>() };
 	s.root = p_node;
 	s.element(p_node, nullptr, true);
 	if (!s.external.is_empty()) {
