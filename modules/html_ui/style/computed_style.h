@@ -1650,9 +1650,14 @@ struct StyleResult {
 	// size): LayoutEngine::collect_content_visibility() has boxes to find. Set by the style engine as it stores a style, cleared by its
 	// full restyle, so a page without any skips the walk over every box after each layout. True until the engine says otherwise.
 	bool may_have_content_visibility = true;
+	// Some style of this result is not horizontal-tb, or is a ruby: FlowCtx::assign_frames() has frames to give. Same rules as above.
+	bool may_have_flows = true;
 	void note_style(const ComputedStyle &p_style) {
 		if (p_style.content_visibility != CONTENT_VISIBILITY_VISIBLE || p_style.contain_intrinsic[0].is_auto || p_style.contain_intrinsic[1].is_auto) {
 			may_have_content_visibility = true;
+		}
+		if (p_style.writing_mode != WRITING_MODE_HORIZONTAL_TB || p_style.display == DISPLAY_RUBY) {
+			may_have_flows = true;
 		}
 	}
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.

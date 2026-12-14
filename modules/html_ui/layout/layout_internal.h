@@ -265,6 +265,10 @@ public:
 	void layout_everything(const Vector2 &p_viewport);
 	// The end of a page's layout, once its boxes are in the page's frame: overflow, scroll containers and the document's scroll size.
 	void finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical);
+	// finish_page() after a layout that laid out only the regions p_tops (boxes that nothing outside them reads, in a page of one flow): the
+	// overflow of the boxes inside them is settled again, then the boxes above them, up to where one's does not change.
+	void finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical);
+	void settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	void layout_root(const Vector2 &p_viewport); // layout_everything() without the box tree build: the layout from the ICB down
 	// The layout cache. cache_lookup() says whether the subtree below p_box is still what laying it out with these inputs would
 	// give (CACHE_HIT), or at least what the box's other recent call gave, size and baselines (CACHE_SUMMARY, the geometry stays

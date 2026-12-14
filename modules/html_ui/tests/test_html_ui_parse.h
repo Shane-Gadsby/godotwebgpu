@@ -401,6 +401,84 @@ TEST_CASE("[HtmlUI][Parse] Dom: text content") {
 	CHECK(dom.get(comment).text == "d");
 }
 
+TEST_CASE("[HtmlUI][Parse] Dom: the dirty list holds every node with a dirty bit, once, and only what changed") {
+	Dom dom;
+	const NodeId html = dom.create_element("html");
+	const NodeId body = dom.create_element("body");
+	dom.append_child(0, html);
+	dom.append_child(html, body);
+	NodeId kids[40];
+	for (int i = 0; i < 40; i++) {
+		kids[i] = dom.create_element("div");
+		dom.append_child(body, kids[i]);
+	}
+	auto clean = [&]() {
+		for (uint32_t i = 0; i < dom.size(); i++) {
+			dom.get_mut(i).dirty = 0;
+		}
+		dom.compact_dirty_nodes();
+	};
+	auto check = [&](const char *p_what) {
+		CHECK_MESSAGE(dom.dirty_list_complete(), p_what);
+		const LocalVector<NodeId> &list = dom.get_dirty_nodes();
+		HashSet<NodeId> seen;
+		for (const NodeId id : list) {
+			CHECK_MESSAGE(!seen.has(id), p_what, ": a node is listed twice");
+			seen.insert(id);
+		}
+	};
+	check("a new tree");
+	clean();
+	CHECK(dom.get_dirty_nodes().is_empty());
+
+	// One change lists the node and its ancestors, not the page.
+	dom.set_attribute(kids[7], "class", "x");
+	check("a class");
+	CHECK(dom.get_dirty_nodes().size() == 4); // the div, body, html and the document
+	CHECK(dom.get_dirty_nodes().size() < dom.size() / 4);
+	clean();
+	dom.set_state(kids[3], STATE_HOVER, true);
+	check("a state");
+	CHECK(dom.get_dirty_nodes().size() <= 4);
+	clean();
+
+	// The stages that mark nodes on their own, and the ones that clear them.
+	dom.add_dirty_bits(kids[9], DIRTY_SUBTREE_STYLE);
+	check("add_dirty_bits");
+	CHECK(dom.get(kids[9]).dirty == DIRTY_SUBTREE_STYLE);
+	dom.get_mut(kids[9]).dirty = 0; // a stage clears its bits and leaves the node listed
+	check("a cleared node stays listed");
+	dom.add_dirty_bits(kids[9], DIRTY_PAINT);
+	check("a cleared node marked again");
+	CHECK(dom.get_dirty_nodes().size() == 1);
+	dom.compact_dirty_nodes();
+	CHECK(dom.get_dirty_nodes().size() == 1); // still dirty
+	clean();
+	CHECK(dom.get_dirty_nodes().is_empty());
+
+	// Tree changes, a slot given back and taken again while the old entry is still listed.
+	const NodeId extra = dom.create_element("span");
+	dom.append_child(kids[1], extra);
+	check("insert");
+	dom.remove_child(extra);
+	check("remove");
+	dom.destroy_subtree(extra);
+	check("destroy");
+	const NodeId reused = dom.create_element("em"); // takes the freed slot
+	CHECK(reused == extra);
+	dom.append_child(kids[2], reused);
+	check("a freed slot used again");
+	dom.compact_dirty_nodes();
+	check("compacted");
+	dom.mark_all_dirty(DIRTY_PAINT);
+	check("mark_all_dirty");
+	CHECK(dom.get_dirty_nodes().size() >= 40);
+	clean();
+	dom.clear();
+	check("a cleared document");
+	CHECK(dom.get_dirty_nodes().size() == 1); // the document node
+}
+
 TEST_CASE("[HtmlUI][Parse] Dom: mutation marks dirty bits and bumps the version") {
 	Dom dom;
 	const NodeId html = dom.create_element("html");

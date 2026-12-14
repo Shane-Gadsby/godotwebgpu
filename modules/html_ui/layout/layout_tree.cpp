@@ -78,6 +78,8 @@ void LayoutTree::clear() {
 	anchor_index.clear();
 	has_anchored = false;
 	has_flows = false;
+	sticky_boxes.clear();
+	has_collapsed_tables = false;
 	frame_views.clear();
 	split_groups.clear();
 	mc_undo.clear();

@@ -966,8 +966,11 @@ Rect2 transformed_overflow(const LayoutTree &p_tree, BoxId p_child, const Rect2 
 	return out;
 }
 
-// Ink/scrollable overflow of a subtree in view space, and the scroll sizes of scroll containers.
-Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
+// Ink/scrollable overflow of one box in view space (of the box and what is inside it, from what the children's own calls left in
+// Box::overflow_ink and Box::hit_ink), the scroll size of a scroll container, and the box's hit_ink. The children are done before it:
+// compute_overflow() below walks a subtree that way, and a region layout calls this alone along the ancestors of what it laid out again.
+// r_scrolls takes the box when it is a scroll container (null: the caller keeps that list).
+Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls) {
 	Box &bx = p_ctx.b(p_box);
 	Rect2 ink = bx.border_rect;
 	for (int i = 0; i < bx.text_fragments.size(); i++) {
@@ -999,7 +1002,7 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	bool have_hit_children = false;
 	// content-visibility: the contents were not laid out (they have no geometry), and paint containment clips them anyway.
 	for (BoxId c = (bx.contents_skipped ? INVALID_BOX : p_ctx.b(p_box).first_child); c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
-		Rect2 ci = compute_overflow(p_ctx, c);
+		Rect2 ci = p_ctx.b(c).overflow_ink;
 		if (p_ctx.b(c).top_layer) {
 			continue; // an element in the top layer adds nothing to the scrollable overflow of what it is inside
 		}
@@ -1111,7 +1114,9 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		const float far_x = to_left ? pr.size.x : all.position.x + all.size.x - pr.position.x;
 		const float far_y = to_top ? pr.size.y : all.position.y + all.size.y - pr.position.y;
 		bx2.scroll_size = Vector2(MAX(pr.size.x, far_x) - bx2.scroll_min.x, MAX(pr.size.y, far_y) - bx2.scroll_min.y);
-		p_ctx.tree.scroll_containers.push_back(p_box);
+		if (r_scrolls) {
+			r_scrolls->push_back(p_box);
+		}
 	} else {
 		bx2.scroll_min = Vector2();
 		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
@@ -1126,10 +1131,18 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		bx2.hit_ink = bx2.hit_ink.grow(0.5f); // so that rounding in a merged edge never turns a hit away
 	}
 	bx2.hit_ink_valid = true;
-	if (clips) {
-		return ink;
+	bx2.overflow_ink = clips ? ink : (have_children ? ink.merge(children_ink) : ink);
+	return bx2.overflow_ink;
+}
+
+// overflow_of_box() for a subtree, the children first.
+Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls) {
+	if (!p_ctx.b(p_box).contents_skipped) { // (content-visibility: the contents were not laid out, and paint containment clips them anyway)
+		for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			compute_overflow(p_ctx, c, r_scrolls);
+		}
 	}
-	return have_children ? ink.merge(children_ink) : ink;
+	return overflow_of_box(p_ctx, p_box, r_scrolls);
 }
 
 } // namespace
@@ -1218,11 +1231,58 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 
 void FlowCtx::finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
 	const uint8_t root_frame = p_root_frame;
-	const EdgeSizes &doc_bars = tree.boxes[0].scrollbar; // in the page's frame by now
-	const Vector2 physical_icb(MAX(0.0f, p_viewport_physical.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport_physical.y - doc_bars.top - doc_bars.bottom));
 	tree.scroll_containers.clear();
 	tree.layout_stamp++;
-	Rect2 ink = compute_overflow(*this, 0);
+	settle_document_overflow(compute_overflow(*this, 0, &tree.scroll_containers), root_frame, p_viewport_physical);
+}
+
+void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
+	tree.layout_stamp++;
+	// What the boxes above a region read of it that this changes (compute_overflow()): its ink and where it can be hit. (Its border box,
+	// relative offset and margins are what they were: a region keeps its size, and its place is its parent's to give.)
+	struct Seen {
+		Rect2 ink, hit_ink;
+	};
+	LocalVector<Seen> before;
+	for (BoxId t : p_tops) {
+		before.push_back({ b(t).overflow_ink, b(t).hit_ink });
+	}
+	// The scroll containers inside the regions (and the boxes the rebuild dropped) go from the list: the walk of each region brings its own.
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i < tree.scroll_containers.size(); i++) {
+		const BoxId id = tree.scroll_containers[i];
+		bool keep = tree.boxes[id].style && tree.boxes[id].parent != INVALID_BOX;
+		for (BoxId a = id; a != INVALID_BOX && keep; a = tree.boxes[a].parent) {
+			keep = !p_tops.has(a);
+		}
+		if (keep) {
+			tree.scroll_containers[kept++] = id;
+		}
+	}
+	tree.scroll_containers.resize(kept);
+	for (BoxId t : p_tops) {
+		compute_overflow(*this, t, &tree.scroll_containers);
+	}
+	// Then the boxes above them, each from its children's (the ones that did not change are what they were), until one's own ink and hit ink
+	// are what they were: nothing higher reads anything else of it. All regions are done first, so a box above two of them sees both.
+	for (uint32_t i = 0; i < p_tops.size(); i++) {
+		const Box &tb = b(p_tops[i]);
+		const Seen &was = before[i];
+		bool changed = !(was.ink == tb.overflow_ink && was.hit_ink == tb.hit_ink);
+		for (BoxId a = tb.parent; changed && a != INVALID_BOX; a = b(a).parent) {
+			const Rect2 old_ink = b(a).overflow_ink, old_hit = b(a).hit_ink;
+			overflow_of_box(*this, a, nullptr);
+			changed = !(old_ink == b(a).overflow_ink && old_hit == b(a).hit_ink);
+		}
+	}
+	settle_document_overflow(tree.boxes[0].overflow_ink, p_root_frame, p_viewport_physical);
+}
+
+void FlowCtx::settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
+	const uint8_t root_frame = p_root_frame;
+	const EdgeSizes &doc_bars = tree.boxes[0].scrollbar; // in the page's frame by now
+	const Vector2 physical_icb(MAX(0.0f, p_viewport_physical.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport_physical.y - doc_bars.top - doc_bars.bottom));
+	const Rect2 &ink = p_ink;
 	// A vertical root's page grows towards where its lines come from (leftwards for vertical-rl): the document scrolls that way too.
 	const bool root_rtl = root_style_rtl(*this);
 	Vector2 doc_min;
@@ -1479,12 +1539,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	if (!r_tree.split_groups.is_empty()) {
 		return false;
 	}
-	for (uint32_t i = 0; i < r_tree.boxes.size(); i++) {
-		// Collapsed table borders are resolved for a whole table from the cells' styles, and a cell's border is part of what its cached layout holds.
-		const ComputedStyle *bs = r_tree.boxes[i].style;
-		if (bs && r_tree.boxes[i].type != BOX_TEXT && bs->border_collapse && (bs->display == DISPLAY_TABLE || bs->display == DISPLAY_INLINE_TABLE)) {
-			return false;
-		}
+	// Collapsed table borders are resolved for a whole table from the cells' styles, and a cell's border is part of what its cached layout holds.
+	if (r_tree.has_collapsed_tables) {
+		return false;
 	}
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();
@@ -1507,14 +1564,21 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	LocalVector<OwnerPlan> plans;
 	// Nodes whose change of child list could not be taken child by child: they are owned by their parent, as a change of their own box is.
 	LocalVector<NodeId> demoted;
+	// The nodes the DOM listed as dirty (not every node of the document), in node order: the owners are found in that order, and the boxes
+	// are rebuilt in it.
+	LocalVector<NodeId> changed;
+	for (const NodeId id : p_dom.get_dirty_nodes()) {
+		const Node &n = p_dom.get(id);
+		if (id != 0 && n.type != NODE_FREE && (n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
+			changed.push_back(id);
+		}
+	}
+	changed.sort();
 	for (bool again = true; again;) {
 		again = false;
 		plans.clear();
-		for (uint32_t i = 1; i < p_dom.size(); i++) {
+		for (const NodeId i : changed) {
 			const Node &n = p_dom.get(i);
-			if (n.type == NODE_FREE || !(n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
-				continue;
-			}
 			// A node whose child list changed (and nothing else about its own box) is the owner of what came and went; one that needs its own
 			// box rebuilt has its parent as the owner.
 			const bool child_list_only = !(n.dirty & DIRTY_LAYOUT_SELF) && !demoted.has((NodeId)i);
@@ -1828,6 +1892,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 		if (nb.style->position == POSITION_STICKY) {
 			r_tree.has_sticky = true;
+			r_tree.sticky_boxes.push_back(i);
 		}
 		if (nb.style->border_collapse && (nb.style->display == DISPLAY_TABLE || nb.style->display == DISPLAY_INLINE_TABLE)) {
 			return false;
@@ -2038,7 +2103,13 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		r_tree.viewport_height = p_viewport.y;
 		ctx.restore_frames();
 	}
-	ctx.finish_page(root_frame, p_viewport);
+	if (r_tree.has_flows || !r_tree.regional_overflow) {
+		ctx.finish_page(root_frame, p_viewport);
+	} else {
+		ctx.finish_regions(tops, root_frame, p_viewport);
+		r_tree.last_layout_regional = true;
+		r_tree.last_regions = tops;
+	}
 	return true;
 }
 
@@ -2053,20 +2124,48 @@ void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const V
 		}
 		r_tree.retained = false;
 	}
-	collect_content_visibility(r_tree);
+	// A last pass that laid out regions only left the page around them as it was: the boxes to look at are the ones in the regions.
+	collect_content_visibility(r_tree, r_tree.last_layout_regional ? &r_tree.last_regions : nullptr);
 }
 
-void LayoutEngine::collect_content_visibility(LayoutTree &r_tree) {
+void LayoutEngine::collect_content_visibility(LayoutTree &r_tree, const LocalVector<BoxId> *p_regions) {
 	// The boxes the view's content-visibility pass looks at, and the sizes `contain-intrinsic-size: auto` remembers (what a box had
-	// while its contents were shown). Boxes under a skipped one were not laid out and are not visited.
-	r_tree.cv_boxes.clear();
-	r_tree.has_skipped = false;
-	r_tree.has_cv_auto = false;
+	// while its contents were shown). Boxes under a skipped one were not laid out and are not visited. After a layout of regions only
+	// (p_regions), the entries of the boxes in them are dropped and the regions are walked again; the rest of the list is what it was.
+	if (!p_regions || r_tree.boxes.is_empty() || (r_tree.styles && !r_tree.styles->may_have_content_visibility)) {
+		p_regions = nullptr;
+		r_tree.cv_boxes.clear();
+		r_tree.has_skipped = false;
+		r_tree.has_cv_auto = false;
+	}
 	if (r_tree.boxes.is_empty() || (r_tree.styles && !r_tree.styles->may_have_content_visibility)) {
 		return; // (no style of the page asks for any of it: nothing to find)
 	}
 	LocalVector<BoxId> stack;
-	stack.push_back(0);
+	if (p_regions) {
+		uint32_t kept = 0;
+		r_tree.has_skipped = false;
+		r_tree.has_cv_auto = false;
+		for (uint32_t i = 0; i < r_tree.cv_boxes.size(); i++) {
+			const BoxId id = r_tree.cv_boxes[i];
+			const Box &cb = r_tree.boxes[id];
+			bool keep = cb.style && cb.parent != INVALID_BOX; // (a box the rebuild dropped has neither)
+			for (BoxId a = id; a != INVALID_BOX && keep; a = r_tree.boxes[a].parent) {
+				keep = !p_regions->has(a);
+			}
+			if (keep) {
+				r_tree.cv_boxes[kept++] = id;
+				r_tree.has_skipped = r_tree.has_skipped || cb.contents_skipped;
+				r_tree.has_cv_auto = r_tree.has_cv_auto || cb.style->used_content_visibility() == CONTENT_VISIBILITY_AUTO;
+			}
+		}
+		r_tree.cv_boxes.resize(kept);
+		for (BoxId r : *p_regions) {
+			stack.push_back(r);
+		}
+	} else {
+		stack.push_back(0);
+	}
 	while (!stack.is_empty()) {
 		const BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
@@ -2096,6 +2195,7 @@ void LayoutEngine::collect_content_visibility(LayoutTree &r_tree) {
 
 void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	cache_pass++; // names this layout, whichever way it goes
+	r_tree.last_layout_regional = false;
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;
 		r_tree.retained_viewport = p_viewport;

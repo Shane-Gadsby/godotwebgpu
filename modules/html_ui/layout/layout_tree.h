@@ -278,6 +278,10 @@ struct Box {
 	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
 	Rect2 hit_ink;
 	bool hit_ink_valid = false;
+	// The ink of this box and of what is inside it, as compute_overflow() last settled it (what the box adds to its parent's scrollable
+	// overflow, before the parent applies the box's transform): kept so a layout of a region can recompute the boxes above it from their
+	// children's, and stop where one's did not change.
+	Rect2 overflow_ink;
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -499,6 +503,12 @@ public:
 	HashMap<BoxId, McNested> mc_nested;
 	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
 	bool has_sticky = false;
+	// The position: sticky boxes (ascending box ids), made by the full build and added to by an incremental rebuild: the passes that move them
+	// look at this list, not at every box. An entry may name a box the rebuild dropped (a dropped box has no style): check before use.
+	LocalVector<BoxId> sticky_boxes;
+	// Some box is a border-collapse table (made by the last full build): an incremental layout is not taken then, since the collapsed borders
+	// are resolved for a whole table from its cells. An incremental rebuild that brings such a table in lays out in full, which sets this again.
+	bool has_collapsed_tables = false;
 	// content-visibility: auto boxes. An element with it has its contents laid out (and painted) only while it is relevant to the user:
 	// HtmlView decides after each layout and scroll (view/html_view_content_visibility.cpp) and lists the nodes here; layout reads the set.
 	// Both outlive clear() (a full layout rebuilds the boxes, not what the user has seen) and go with reset_content_visibility().
@@ -517,6 +527,13 @@ public:
 	}
 	// The boxes that are scroll containers (what overflow clips and scrolls), found by the last layout, the document's box 0 not among them.
 	LocalVector<BoxId> scroll_containers;
+	// The last layout pass laid out the regions in last_regions and nothing else (the page around them is what the pass before left): what
+	// follows a layout (the content-visibility boxes) looks at the regions only. Reset by every pass.
+	bool last_layout_regional = false;
+	LocalVector<BoxId> last_regions;
+	// A confined region layout settles the scrollable overflow of the regions and the boxes above them only (FlowCtx::finish_regions());
+	// false: the whole page every time (tests: what the regions must give the same answers as).
+	bool regional_overflow = true;
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
@@ -684,7 +701,7 @@ public:
 	// geometry query (getBoundingClientRect, scrolling to something inside): the box itself keeps the size it has, and its descendants
 	// get real geometry, still not painted (Box::contents_forced). False when there is nothing to do (the box did not skip, or already did
 	// this). The next layout of the box drops the result.
-	void collect_content_visibility(LayoutTree &r_tree); // after a layout: LayoutTree::cv_boxes, cv_remembered, has_skipped
+	void collect_content_visibility(LayoutTree &r_tree, const LocalVector<BoxId> *p_regions = nullptr); // after a layout: LayoutTree::cv_boxes, cv_remembered, has_skipped (p_regions: only the boxes in those regions were laid out)
 	bool layout_skipped_contents(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree, BoxId p_box);
 };
 

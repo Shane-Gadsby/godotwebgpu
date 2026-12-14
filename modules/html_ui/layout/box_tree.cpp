@@ -2478,15 +2478,26 @@ void FlowCtx::build() {
 	build_top_layer(*this, icb);
 
 	tree.has_sticky = false;
+	tree.sticky_boxes.clear();
+	tree.has_collapsed_tables = false;
 	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
-		if (b(i).style && b(i).type != BOX_TEXT && b(i).style->position == POSITION_STICKY) {
-			tree.has_sticky = true;
+		const Box &bx = b(i);
+		if (bx.style && bx.type != BOX_TEXT) {
+			if (bx.style->position == POSITION_STICKY) {
+				tree.has_sticky = true;
+				tree.sticky_boxes.push_back(i);
+			}
+			if (bx.style->border_collapse && (bx.style->display == DISPLAY_TABLE || bx.style->display == DISPLAY_INLINE_TABLE)) {
+				tree.has_collapsed_tables = true;
+			}
 		}
 	}
 	// Border-collapse tables: the grid lines' widths, from the styles alone.
-	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
-		if (is_table_box(i) && b(i).style->border_collapse) {
-			resolve_collapsed_borders(i);
+	if (tree.has_collapsed_tables) {
+		for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+			if (is_table_box(i) && b(i).style->border_collapse) {
+				resolve_collapsed_borders(i);
+			}
 		}
 	}
 
