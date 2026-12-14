@@ -860,7 +860,6 @@ TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to 
 	memdelete(view);
 }
 
-
 // ---- Row-only updates and cuts around changing ops (task 203, synthesis F)
 
 static HtmlView *make_row_view(const String &p_html, bool p_split_boxes, bool p_hot_cuts = true) {

@@ -33,9 +33,9 @@
 #include "display_list.h"
 
 #include "core/io/image.h"
-#include "core/templates/local_vector.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
 
 namespace HtmlUI {
 
