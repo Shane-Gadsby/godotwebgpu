@@ -3,8 +3,9 @@ extends "res://screens/base.gd"
 # Tween (position, scale, modulate and the colour: 4 tweeners per card) in the Control version. The fade is a group fade on
 # both sides: CSS `opacity` composites the card (box, border and text) as one picture and then fades it, so each Control card is
 # a CanvasGroup (at the card's centre, so that scaling it is scaling about the centre, as `transform` does) faded through its
-# own modulate. Fading each node with its own modulate instead draws the border, background and text blended one by one: a
-# different picture, and cheaper.
+# self_modulate. Its modulate would also be passed down to every node inside the group, fading each one before the group is
+# faded again; fading each node with its own modulate draws the border, background and text blended one by one: a different
+# picture, and cheaper.
 
 const CARDS := 60
 const COLS := 10
@@ -96,5 +97,5 @@ func step(p_impl: String, _frame: int, p_delta: float) -> void:
 		var to_pos := _pos(i) + Vector2(70, 55) + (Vector2(0, 60) if state else Vector2.ZERO)
 		tween.tween_property(c, "position", to_pos, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		tween.tween_property(c, "scale", Vector2(0.8, 0.8) if state else Vector2.ONE, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		tween.tween_property(c, "modulate:a", 0.4 if state else 1.0, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		tween.tween_property(c, "self_modulate:a", 0.4 if state else 1.0, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		tween.tween_property(styles[i], "bg_color", COLOR_B if state else COLOR_A, DURATION).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)

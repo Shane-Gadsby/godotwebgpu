@@ -36,8 +36,6 @@ func build_control(p_root: Control) -> void:
 		var s := Panel.new()
 		s.custom_minimum_size = Vector2(48, 48)
 		s.add_theme_stylebox_override("panel", styles[i % 5])
-		if i % 17 == 0:
-			s.modulate.a = 0.4
 		var icon := ColorRect.new()
 		icon.color = _icon_color(i)
 		icon.position = Vector2(6, 6)
@@ -50,7 +48,20 @@ func build_control(p_root: Control) -> void:
 		c.position = Vector2(26, 28)
 		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		s.add_child(c)
-		grid.add_child(s)
+		if i % 17 == 0:
+			# A locked slot fades as one picture, like CSS `opacity` on the HtmlView side: the panel inside a CanvasGroup
+			# faded through its self_modulate (a GridContainer only lays out Controls, so a plain Control holds the group).
+			var holder := Control.new()
+			holder.custom_minimum_size = s.custom_minimum_size
+			holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var g := CanvasGroup.new()
+			g.self_modulate.a = 0.4
+			s.size = s.custom_minimum_size
+			g.add_child(s)
+			holder.add_child(g)
+			grid.add_child(holder)
+		else:
+			grid.add_child(s)
 		slots.append(s)
 		counts.append(c)
 		if i == 10:

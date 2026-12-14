@@ -11,7 +11,7 @@ by side in one process. `project/bench.gd` is the harness, `run.py` (through `ru
 | `inventory` | 500 slots (border by rarity, icon, count); five counts change and the highlight moves |
 | `list` | 5,000 rows in a 1000x940 scroll area (rank, name, score); one mouse wheel notch per frame |
 | `settings` | about 45 widgets (sliders, check boxes, drop-downs, text fields, key buttons); three sliders move |
-| `transitions` | 60 cards that move, shrink, fade and change colour every 0.7 s: CSS transitions against one parallel `Tween`. Both sides fade each card as a group: CSS `opacity` composites the card (box, border, text) as one picture and then fades it, so each Control card is a `CanvasGroup` (positioned at the card's centre, so scaling it scales about the centre like `transform`) whose `modulate` is tweened. Fading every node with its own `modulate` draws a different picture (each part blended on its own) and is cheaper, so it is not what this compares |
+| `transitions` | 60 cards that move, shrink, fade and change colour every 0.7 s: CSS transitions against one parallel `Tween`. Both sides fade each card as a group: CSS `opacity` composites the card (box, border, text) as one picture and then fades it, so each Control card is a `CanvasGroup` (positioned at the card's centre, so scaling it scales about the centre like `transform`) whose `self_modulate` is tweened (its `modulate` would also fade every node inside the group). Fading every node with its own `modulate` draws a different picture (each part blended on its own) and is cheaper, so it is not what this compares |
 | `tooltips` | 300 cells and a pointer that moves one cell per frame: `:hover .tip { display: block }` against `mouse_entered`/`mouse_exited` signals driving one shared tooltip panel |
 
 ## Running it
@@ -79,11 +79,11 @@ uses the DOM API the same way (`text_content`, `set_style`, `add_class`) and CSS
 One caveat on the list: a mouse wheel notch scrolls the Control side further than the HtmlView side, so the rows moving
 through differ; every frame still scrolls and both draw about 36 rows.
 
-Where the two sides still draw something different (known, not fixed): the inventory's 30 locked slots fade with `opacity: 0.4` on
-the HtmlView side, a group fade of the slot and what is in it, and with `modulate.a = 0.4` on the slot Panel on the Control side,
-which blends each node separately (the icon and the slot's background show through each other); a Control slot cannot be a
-`CanvasGroup` inside a `GridContainer`, so the two pictures differ a little and the Control side is the cheaper. The other
-screens' effects (rounded boxes, borders, clips, hover colours) are drawn alike on both sides.
+Effects are drawn alike on both sides. The inventory's 30 locked slots fade with `opacity: 0.4` on the HtmlView side, a group
+fade of the slot and what is in it; on the Control side the slot Panel sits in a `CanvasGroup` faded through its `self_modulate`
+(inside a plain Control, since a `GridContainer` lays out only Controls). A group is faded through `self_modulate`, never
+`modulate`, which Godot also passes down to every node inside the group. Rounded boxes, borders, clips and hover colours match
+without any of this.
 
 ## Current results
 
