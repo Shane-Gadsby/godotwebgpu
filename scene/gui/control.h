@@ -219,6 +219,8 @@ private:
 		Control *parent_control = nullptr;
 		Window *parent_window = nullptr;
 		CanvasItem *parent_canvas_item = nullptr;
+		// The viewport's size_changed is followed for a parent without a rect (_stretch_anchors_fill_viewport_without_parent_rect()).
+		bool follows_viewport_size = false;
 		Callable forward_drag;
 		Callable forward_can_drop;
 		Callable forward_drop;
@@ -436,6 +438,13 @@ private:
 	static int root_layout_direction;
 
 protected:
+	// A Control whose parent is a CanvasItem with no size of its own (a Node2D) resolves its anchors against an empty rect, so
+	// anchors that stretch on an axis collapse it to its minimum size, centred on the parent's origin. A class that returns true
+	// here stretches against the viewport's size instead on such an axis (HtmlView, so a full-rect page under a Node2D fills the
+	// window in game as it does in the 2D view). Centred and corner anchors are unaffected.
+	virtual bool _stretch_anchors_fill_viewport_without_parent_rect() const { return false; }
+	Rect2 _get_viewport_anchorable_rect() const;
+
 	// Dynamic properties.
 
 	bool _set(const StringName &p_name, const Variant &p_value);

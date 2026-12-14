@@ -815,6 +815,9 @@ private:
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
+	// A full-rect page under a Node2D fills the viewport, as it does in the 2D view, instead of collapsing to its minimum size
+	// around the Node2D's origin (Control::_stretch_anchors_fill_viewport_without_parent_rect()).
+	virtual bool _stretch_anchors_fill_viewport_without_parent_rect() const override { return true; }
 	// css/<selector>/<property>: the CSS properties of elements as Object properties, for Tween and AnimationPlayer (view/html_css.cpp).
 	bool _css_target(const String &p_path, Ref<HtmlElement> &r_element, String &r_property) const;
 	bool _get(const StringName &p_name, Variant &r_ret) const;

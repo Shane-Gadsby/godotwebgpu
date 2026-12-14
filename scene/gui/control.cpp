@@ -798,6 +798,23 @@ Control *Control::get_root_parent_control() const {
 	return const_cast<Control *>(root);
 }
 
+Rect2 Control::_get_viewport_anchorable_rect() const {
+	Rect2 viewport_rect;
+#ifdef TOOLS_ENABLED
+	Node *edited_scene_root = get_tree()->get_edited_scene_root();
+	Node *scene_root_parent = edited_scene_root ? edited_scene_root->get_parent() : nullptr;
+
+	if (scene_root_parent && get_viewport() == scene_root_parent->get_viewport()) {
+		viewport_rect.size = Size2(GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_width"), GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_height"));
+	} else {
+		viewport_rect = get_viewport()->get_visible_rect();
+	}
+#else
+	viewport_rect = get_viewport()->get_visible_rect();
+#endif // TOOLS_ENABLED
+	return viewport_rect;
+}
+
 Rect2 Control::get_parent_anchorable_rect() const {
 	ERR_READ_THREAD_GUARD_V(Rect2());
 	if (!is_inside_tree()) {
@@ -807,20 +824,18 @@ Rect2 Control::get_parent_anchorable_rect() const {
 	Rect2 parent_rect;
 	if (data.parent_canvas_item) {
 		parent_rect = data.parent_canvas_item->get_anchorable_rect();
-	} else {
-#ifdef TOOLS_ENABLED
-		Node *edited_scene_root = get_tree()->get_edited_scene_root();
-		Node *scene_root_parent = edited_scene_root ? edited_scene_root->get_parent() : nullptr;
-
-		if (scene_root_parent && get_viewport() == scene_root_parent->get_viewport()) {
-			parent_rect.size = Size2(GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_width"), GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_height"));
-		} else {
-			parent_rect = get_viewport()->get_visible_rect();
+		if (data.follows_viewport_size) {
+			// A parent without a size (a Node2D): stretched anchors take the viewport's size on that axis, from the parent's origin.
+			const Size2 viewport_size = _get_viewport_anchorable_rect().size;
+			if (parent_rect.size.x == 0 && data.anchor[SIDE_LEFT] != data.anchor[SIDE_RIGHT]) {
+				parent_rect.size.x = viewport_size.x;
+			}
+			if (parent_rect.size.y == 0 && data.anchor[SIDE_TOP] != data.anchor[SIDE_BOTTOM]) {
+				parent_rect.size.y = viewport_size.y;
+			}
 		}
-
-#else
-		parent_rect = get_viewport()->get_visible_rect();
-#endif // TOOLS_ENABLED
+	} else {
+		parent_rect = _get_viewport_anchorable_rect();
 	}
 
 	return parent_rect;
@@ -5009,6 +5024,10 @@ void Control::_notification(int p_notification) {
 
 			if (data.parent_canvas_item) {
 				data.parent_canvas_item->connect(SceneStringName(item_rect_changed), callable_mp(this, &Control::_size_changed));
+				if (!Object::cast_to<Control>(data.parent_canvas_item) && _stretch_anchors_fill_viewport_without_parent_rect()) {
+					get_viewport()->connect("size_changed", callable_mp(this, &Control::_size_changed));
+					data.follows_viewport_size = true;
+				}
 			} else {
 				// Connect viewport.
 				Viewport *viewport = get_viewport();
@@ -5021,6 +5040,10 @@ void Control::_notification(int p_notification) {
 			if (data.parent_canvas_item) {
 				data.parent_canvas_item->disconnect(SceneStringName(item_rect_changed), callable_mp(this, &Control::_size_changed));
 				data.parent_canvas_item = nullptr;
+				if (data.follows_viewport_size) {
+					get_viewport()->disconnect("size_changed", callable_mp(this, &Control::_size_changed));
+					data.follows_viewport_size = false;
+				}
 			} else {
 				// Disconnect viewport.
 				Viewport *viewport = get_viewport();
