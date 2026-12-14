@@ -68,6 +68,7 @@ void HtmlView::add_listener(NodeId p_node, const StringName &p_type, const Calla
 	l.callable = p_callable;
 	l.capture = p_capture;
 	list.push_back(l);
+	listener_counts[p_type]++;
 }
 
 void HtmlView::remove_listener(NodeId p_node, const StringName &p_type, const Callable &p_callable, bool p_capture) {
@@ -79,6 +80,10 @@ void HtmlView::remove_listener(NodeId p_node, const StringName &p_type, const Ca
 	for (int i = 0; i < list.size(); i++) {
 		if (list[i].type == p_type && list[i].capture == p_capture && list[i].callable == p_callable) {
 			list.remove_at(i);
+			int *count = listener_counts.getptr(p_type);
+			if (count && --(*count) <= 0) {
+				listener_counts.erase(p_type);
+			}
 			return;
 		}
 	}
@@ -95,6 +100,45 @@ bool HtmlView::_has_listener(NodeId p_node, const Listener &p_listener) const {
 		}
 	}
 	return false;
+}
+
+const HtmlView::EventNames &HtmlView::_event_names(const StringName &p_type) {
+	HashMap<StringName, EventNames>::Iterator it = event_names.find(p_type);
+	if (!it) {
+		if (event_names.size() >= 256) {
+			event_names.clear(); // (script-made types are the only ones that can grow it)
+		}
+		EventNames names;
+		names.type = p_type;
+		names.on_attr = StringName("on:" + String(p_type).to_lower());
+		it = event_names.insert(p_type, names);
+	}
+	return it->value;
+}
+
+void HtmlView::_drop_listeners(NodeId p_node) {
+	HashMap<NodeId, Vector<Listener>>::Iterator it = listeners.find(p_node);
+	if (!it) {
+		return;
+	}
+	for (const Listener &l : it->value) {
+		int *count = listener_counts.getptr(l.type);
+		if (count && --(*count) <= 0) {
+			listener_counts.erase(l.type);
+		}
+	}
+	listeners.erase(p_node);
+}
+
+bool HtmlView::_event_wanted(const StringName &p_type) {
+	if (has_connections(SNAME("html_event"))) {
+		return true;
+	}
+	const EventNames &names = _event_names(p_type);
+	if (listener_counts.has(names.type)) {
+		return true; // a listener on any element, capturing or not
+	}
+	return script_handlers_enabled && dom.has_seen_on_attribute(names.on_attr);
 }
 
 Ref<HtmlEvent> HtmlView::_new_event(const String &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable) const {
@@ -304,13 +348,13 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	}
 }
 
-void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_on_attr, int p_phase) {
+void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase) {
 	if (!dom.is_alive(p_node)) {
 		return;
 	}
 	p_event->current_target = p_node;
 	p_event->current_target_generation = dom.get(p_node).generation;
-	const StringName type(p_event->type);
+	const StringName &type = p_type;
 
 	// p_phase: 1 = capture listeners only, 2 = at target (capture, then the rest), 3 = bubble (the rest).
 	for (int pass = 0; pass < 2; pass++) {
@@ -390,23 +434,25 @@ bool HtmlView::dispatch_event(const Ref<HtmlEvent> &p_event, NodeId p_target) {
 	for (NodeId n = p_target; n != INVALID_NODE; n = dom.get(n).parent) {
 		path.push_back(n);
 	}
-	const StringName on_attr("on:" + ev.type);
+	const EventNames &names = _event_names(StringName(ev.type));
+	const StringName type = names.type;
+	const StringName on_attr = names.on_attr;
 
 	// Capture: from the document down to the target's parent.
 	ev.event_phase = HtmlEvent::PHASE_CAPTURING;
 	for (int i = (int)path.size() - 1; i >= 1 && !ev.propagation_stopped; i--) {
-		_invoke_node_listeners(path[i], p_event, on_attr, 1);
+		_invoke_node_listeners(path[i], p_event, type, on_attr, 1);
 	}
 	// At the target: capture listeners first, then the others.
 	if (!ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_AT_TARGET;
-		_invoke_node_listeners(path[0], p_event, on_attr, 2);
+		_invoke_node_listeners(path[0], p_event, type, on_attr, 2);
 	}
 	// Bubble.
 	if (ev.bubbles && !ev.propagation_stopped) {
 		ev.event_phase = HtmlEvent::PHASE_BUBBLING;
 		for (uint32_t i = 1; i < path.size() && !ev.propagation_stopped; i++) {
-			_invoke_node_listeners(path[i], p_event, on_attr, 3);
+			_invoke_node_listeners(path[i], p_event, type, on_attr, 3);
 		}
 	}
 	const bool stopped = ev.propagation_stopped;
@@ -469,11 +515,20 @@ void HtmlView::_fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMo
 	pointers.fill_mouse(p_event, p_mouse); // pointer_id, pointer_type, pressure
 }
 
-bool HtmlView::_fire_mouse(const String &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, NodeId p_related, int p_detail) {
+bool HtmlView::_fire_mouse(const StringName &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, NodeId p_related, int p_detail) {
 	if (p_target == INVALID_NODE || !dom.is_alive(p_target)) {
 		return true;
 	}
-	Ref<HtmlEvent> ev = _new_event(p_type, p_target, p_bubbles, p_cancelable);
+	if (!_event_wanted(p_type)) {
+		// Nothing listens (no listener, no on: attribute, no connection to html_event): the event would reach no one and cannot be
+		// prevented, so it is not made. What the caller does by default is the same.
+		if (p_mouse.is_valid() && media.has_machines()) {
+			media.lottie_pointer(String(p_type), p_target, p_mouse->get_position());
+		}
+		return true;
+	}
+	mouse_events_made++;
+	Ref<HtmlEvent> ev = _new_event(String(p_type), p_target, p_bubbles, p_cancelable);
 	_fill_mouse(ev, p_mouse, p_button);
 	ev->detail = p_detail;
 	if (p_related != INVALID_NODE && dom.is_alive(p_related)) {
@@ -482,7 +537,7 @@ bool HtmlView::_fire_mouse(const String &p_type, NodeId p_target, bool p_bubbles
 	}
 	const bool ok = dispatch_event(ev, p_target);
 	if (p_mouse.is_valid() && media.has_machines()) {
-		media.lottie_pointer(p_type, p_target, p_mouse->get_position()); // a <lottie>'s state machine reads the pointer
+		media.lottie_pointer(String(p_type), p_target, p_mouse->get_position()); // a <lottie>'s state machine reads the pointer
 	}
 	return ok;
 }
@@ -529,18 +584,18 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 	queue_update();
 	_sound_hover(p_new, p_mouse);
 	if (old != INVALID_NODE) {
-		_fire_mouse("mouseout", old, true, true, p_mouse, 0, p_new);
+		_fire_mouse(SNAME("mouseout"), old, true, true, p_mouse, 0, p_new);
 		for (NodeId n : old_chain) {
 			if (!chain_has(new_chain, n) && dom.is_alive(n)) {
-				_fire_mouse("mouseleave", n, false, false, p_mouse, 0, p_new);
+				_fire_mouse(SNAME("mouseleave"), n, false, false, p_mouse, 0, p_new);
 			}
 		}
 	}
 	if (p_new != INVALID_NODE && dom.is_alive(p_new)) {
-		_fire_mouse("mouseover", p_new, true, true, p_mouse, 0, old);
+		_fire_mouse(SNAME("mouseover"), p_new, true, true, p_mouse, 0, old);
 		for (int i = (int)new_chain.size() - 1; i >= 0; i--) {
 			if (!chain_has(old_chain, new_chain[i]) && dom.is_alive(new_chain[i])) {
-				_fire_mouse("mouseenter", new_chain[i], false, false, p_mouse, 0, old);
+				_fire_mouse(SNAME("mouseenter"), new_chain[i], false, false, p_mouse, 0, old);
 			}
 		}
 	}
@@ -585,9 +640,9 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
-		_fire_mouse("pointermove", target, true, false, p_event, 0);
+		_fire_mouse(SNAME("pointermove"), target, true, false, p_event, 0);
 	}
-	_fire_mouse("mousemove", target, true, false, p_event, 0);
+	_fire_mouse(SNAME("mousemove"), target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
 	video_controls.pointer_over(*this, node);
 	video_controls.mouse_motion(*this, p_event); // <video controls>: the timeline and volume are dragged
@@ -608,11 +663,11 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		_update_if_pending();
 	}
 	const uint64_t content_before = dom.get_content_version(); // what the press itself changes (:hover, :active) is not content
+	const int button = dom_button(mb);
 	if (scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one
 		accept_event();
 		return;
 	}
-	const int button = dom_button(mb);
 	NodeId node = _node_at(p_event->get_position());
 	if (node != INVALID_NODE && _is_inert(node)) {
 		accept_event(); // events on inert content are dropped, and nothing under it gets them either
@@ -646,11 +701,11 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		if (!emulated) {
 			pointers.mouse_pressed();
 		}
-		const bool pointer_ok = emulated || _fire_mouse("pointerdown", node, true, true, p_event, button);
+		const bool pointer_ok = emulated || _fire_mouse(SNAME("pointerdown"), node, true, true, p_event, button);
 		if (!emulated) {
 			pointers.mouse_down(*this); // pointer capture asked for in a pointerdown listener
 		}
-		const bool ok = _fire_mouse("mousedown", node, true, true, p_event, button) && pointer_ok;
+		const bool ok = _fire_mouse(SNAME("mousedown"), node, true, true, p_event, button) && pointer_ok;
 		if (button < 3) {
 			pressed_target[button] = _ref(node);
 		}
@@ -690,7 +745,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			_haptic_for(node);
 		}
 		if (button == 2) {
-			_fire_mouse("contextmenu", node, true, true, p_event, button);
+			_fire_mouse(SNAME("contextmenu"), node, true, true, p_event, button);
 		}
 		press_settled_version = dom.get_version();
 		accept_event();
@@ -701,9 +756,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		node = pointers.retarget(*this, 1, node); // pointer capture: the release goes to the capturing element
 		if (!Pointers::is_emulated(p_event)) {
-			_fire_mouse("pointerup", node, true, true, p_event, button);
+			_fire_mouse(SNAME("pointerup"), node, true, true, p_event, button);
 		}
-		_fire_mouse("mouseup", node, true, true, p_event, button);
+		_fire_mouse(SNAME("mouseup"), node, true, true, p_event, button);
 		if (!Pointers::is_emulated(p_event)) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
@@ -734,11 +789,11 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 			if (target != INVALID_NODE) {
 				const bool dbl = last_press_double;
-				if (_fire_mouse("click", target, true, true, p_event, 0, INVALID_NODE, dbl ? 2 : 1)) {
+				if (_fire_mouse(SNAME("click"), target, true, true, p_event, 0, INVALID_NODE, dbl ? 2 : 1)) {
 					_default_click_action(target);
 				}
 				if (dbl) {
-					_fire_mouse("dblclick", target, true, true, p_event, 0, INVALID_NODE, 2);
+					_fire_mouse(SNAME("dblclick"), target, true, true, p_event, 0, INVALID_NODE, 2);
 				}
 			}
 		}
@@ -813,6 +868,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 		}
 	}
 	layout_tree.boxes[p_box].scroll_offset = target;
+	_hit_changed();
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	_position_slots();
 	paint_forced = true;
@@ -1632,7 +1688,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		dialog_return_values.erase(n);
 		dialog_previous_focus.erase(n);
 		prompt_states.erase(n);
-		listeners.erase(n);
+		_drop_listeners(n);
 		on_handlers.erase(n);
 		drag_drop.node_removed(*this, n);
 		pointers.node_removed(*this, n);

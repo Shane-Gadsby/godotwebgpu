@@ -699,7 +699,8 @@ bool HtmlView::_route_input_actions(const Ref<InputEvent> &p_event) {
 	if (!map) {
 		return false;
 	}
-	const bool relevant = p_event->is_class("InputEventKey") || p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion") || p_event->is_class("InputEventMouseButton") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventAction");
+	const InputEvent *raw = p_event.ptr(); // (a class test by cast: is_class() with a name makes a StringName for each)
+	const bool relevant = Object::cast_to<InputEventKey>(raw) || Object::cast_to<InputEventJoypadButton>(raw) || Object::cast_to<InputEventJoypadMotion>(raw) || Object::cast_to<InputEventMouseButton>(raw) || Object::cast_to<InputEventScreenTouch>(raw) || Object::cast_to<InputEventAction>(raw);
 	if (!relevant) {
 		return false;
 	}

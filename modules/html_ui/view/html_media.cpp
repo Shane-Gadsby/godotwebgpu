@@ -206,10 +206,16 @@ void MediaHost::node_changed(NodeId p_node) {
 	if (!view->dom.is_alive(p_node)) {
 		return;
 	}
+	static const StringName src_name("src"), canvas_tag("canvas");
 	const StringName &tag = view->dom.get(p_node).tag;
-	if (tag == tag_video() || tag == tag_iframe() || tag == tag_lottie() || (tag == tag_img() && (lotties.has(p_node) || LottiePlayer::is_lottie_path(view->dom.get_attribute(p_node, StringName("src")) ? *view->dom.get_attribute(p_node, StringName("src")) : String())))) {
+	bool media = tag == tag_video() || tag == tag_iframe() || tag == tag_lottie();
+	if (!media && tag == tag_img()) {
+		const String *src = view->dom.get_attribute(p_node, src_name);
+		media = lotties.has(p_node) || (src && LottiePlayer::is_lottie_path(*src));
+	}
+	if (media) {
 		view->slots_dirty = true; // the next update syncs the element again
-	} else if (tag == StringName("canvas")) {
+	} else if (tag == canvas_tag) {
 		_request_layout(); // width and height are the box's natural size
 	}
 }
