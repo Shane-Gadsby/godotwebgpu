@@ -1592,13 +1592,17 @@ void StyleEngine::Impl::fp_add_leaf(const SimpleSelector &p_simple, const Compou
 	}
 	// Every text field is length-prefixed, so that no two different leaves can spell the same key.
 	auto field = [](const String &p_text) { return itos(p_text.length()) + ":" + p_text; };
-	String key = vformat("%d/%d/%d/%d/%d/%d/", (int)p_simple.type, (int)p_simple.attr_op, (int)p_simple.case_insensitive, (int)p_simple.pseudo, p_simple.nth_a, p_simple.nth_b);
+	String key;
+	for (const int64_t number : { (int64_t)p_simple.type, (int64_t)p_simple.attr_op, (int64_t)p_simple.case_insensitive, (int64_t)p_simple.pseudo, (int64_t)p_simple.nth_a, (int64_t)p_simple.nth_b }) {
+		key += String::num_int64(number);
+		key += '/';
+	}
 	key += field(String(p_simple.name)) + field(p_simple.value) + field(String(leaf.tag)) + field(String(leaf.id));
 	for (const StringName &c : leaf.classes) {
 		key += field(String(c));
 	}
 	if (p_simple.argument) {
-		key += vformat("@%d", (int64_t)(uintptr_t)p_simple.argument);
+		key += "@" + String::num_int64((int64_t)(uintptr_t)p_simple.argument);
 	}
 	if (fp_leaf_index.has(key)) {
 		return;
