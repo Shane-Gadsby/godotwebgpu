@@ -268,6 +268,7 @@ private:
 	::Node *test_scene_root = nullptr; // The tests' scene instead of the edited one.
 	Vector<String> _inline_sheet_users(); // The pages of the scene's HtmlViews that use the sheet being edited (fills inline_files).
 	void _set_preview_sheets();
+	Array node_sheets; // The stylesheets array of the HtmlView whose document this is, when it was opened by selecting that node.
 	HtmlUILayoutOverlay *layout_overlay = nullptr;
 	Array style_sections; // What the Styles pane was last given (StyleModel::build_sections()): the Computed pane's declarations come from it.
 	Button *pick_button = nullptr;
@@ -503,6 +504,8 @@ public:
 	void test_set_picking(bool p_on);
 	Control *get_preview() const { return view; }
 	void edit_document(const Ref<Resource> &p_document);
+	// The preview applies these as the selected HtmlView does (its `stylesheets`), before the page's own sheets.
+	void set_node_sheets(const Array &p_sheets);
 	void clear_document();
 	bool is_editing(const Object *p_object) const;
 
@@ -515,6 +518,8 @@ class HtmlUIEditorPlugin : public EditorPlugin {
 	HtmlUIEditor *editor = nullptr;
 	Ref<EditorNode3DGizmoPlugin> panel_gizmo; // the gizmo of HtmlView3D panels (html_view_3d_gizmo_plugin.h)
 	void _add_panel_gizmo();
+	void _connect_selection();
+	void _selection_changed();
 
 public:
 	virtual String get_plugin_name() const override { return "UI"; }
