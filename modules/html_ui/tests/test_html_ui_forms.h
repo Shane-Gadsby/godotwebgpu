@@ -796,4 +796,48 @@ TEST_CASE("[HtmlUI][Forms] value survives layout and is exposed on the handle") 
 	memdelete(view);
 }
 
+static RID paragraph_of(HtmlView *p_view, const String &p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	const LayoutTree &tree = p_view->get_layout_tree();
+	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(e->get_node());
+	return it ? tree.boxes[it->value].paragraph : RID();
+}
+
+TEST_CASE("[HtmlUI][Forms] a layout that moves a text control does not shape it again, one that changes its font does") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>body{margin:0} input{font-size:16px}</style><div id='pad' style='height:10px'></div><input id='i' value='hello'><button id='b'>Go</button>");
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	if (!has_shaped_text(view, "i")) {
+		memdelete(view);
+		return; // no font to shape with
+	}
+	const RID input_before = paragraph_of(view, "i");
+	const RID button_before = paragraph_of(view, "b");
+	const uint32_t layouts = view->get_layout_tree().full_layouts + view->get_layout_tree().incremental_layouts;
+	// Both controls move (a layout runs); neither is shaped again.
+	view->get_element_by_id("pad")->set_style("height", "40px");
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	CHECK(view->get_layout_tree().full_layouts + view->get_layout_tree().incremental_layouts > layouts);
+	CHECK(paragraph_of(view, "i") == input_before);
+	CHECK(paragraph_of(view, "b") == button_before);
+	// A bigger font is shaped again, and the text is wider.
+	const float width_before = view->get_layout_tree().boxes[view->get_layout_tree().node_to_box[view->get_element_by_id("i")->get_node()]].text_fragments[0].rect.size.x;
+	view->get_element_by_id("i")->set_style("font-size", "32px");
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	CHECK(paragraph_of(view, "i") != input_before);
+	const float width_after = view->get_layout_tree().boxes[view->get_layout_tree().node_to_box[view->get_element_by_id("i")->get_node()]].text_fragments[0].rect.size.x;
+	CHECK(width_after > width_before * 1.5f);
+	// The text typed into it is shaped again too.
+	const RID before_typing = paragraph_of(view, "i");
+	view->get_element_by_id("i")->set_value("hello world");
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	CHECK(paragraph_of(view, "i") != before_typing);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIForms
