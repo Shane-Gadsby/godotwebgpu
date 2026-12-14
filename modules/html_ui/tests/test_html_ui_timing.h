@@ -43,7 +43,7 @@
 
 namespace TestHtmlUITiming {
 
-static double median(Vector<double> p_values) {
+inline double median(Vector<double> p_values) {
 	if (p_values.is_empty()) {
 		return 0.0;
 	}
@@ -51,7 +51,7 @@ static double median(Vector<double> p_values) {
 	return p_values[p_values.size() / 2];
 }
 
-static double smallest(const Vector<double> &p_values) {
+inline double smallest(const Vector<double> &p_values) {
 	double best = p_values.is_empty() ? 0.0 : p_values[0];
 	for (const double v : p_values) {
 		best = MIN(best, v);
@@ -59,7 +59,7 @@ static double smallest(const Vector<double> &p_values) {
 	return best;
 }
 
-static double largest(const Vector<double> &p_values) {
+inline double largest(const Vector<double> &p_values) {
 	double worst = p_values.is_empty() ? 0.0 : p_values[0];
 	for (const double v : p_values) {
 		worst = MAX(worst, v);

@@ -30,6 +30,9 @@
 
 #pragma once
 
+// Editor tooling (modules/html_ui/editor, language/): not in an export template, whose tests (dev_mode) would not link.
+#ifdef TOOLS_ENABLED
+
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
@@ -180,3 +183,5 @@ TEST_CASE("[HtmlUI][EditorTools] a double sided panel draws an arrow on each sid
 }
 
 } // namespace TestHtmlUIPanelGizmo
+
+#endif // TOOLS_ENABLED
