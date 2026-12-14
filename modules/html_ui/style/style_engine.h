@@ -281,6 +281,13 @@ public:
 	static void release_shared_sheets();
 	// The built-in sheet (or the quirks sheet) the engines share; tests read it.
 	static const CssStyleSheetData *get_user_agent_sheet_for_test(bool p_quirks);
+	// The user-agent sheet is indexed once per process and flag (quirks or not) and every view reads that index beside its own, which
+	// holds the author's rules only. Tests: the index this view reads (null when the user-agent sheet is off or not shared, and the
+	// same pointer for every view that reads the same one), how many rules the view's own index holds, and a switch that makes this
+	// view register the user-agent sheet into its own index instead, as every view did before the index was shared.
+	const void *get_user_agent_index_for_test();
+	uint32_t get_own_rule_count_for_test();
+	void set_user_agent_index_shared_for_test(bool p_shared);
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);

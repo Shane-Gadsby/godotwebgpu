@@ -203,9 +203,12 @@ struct CustomResolver : VarLookup {
 template <typename F>
 void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, F p_fn) {
 	const Node &n = p_dom.get(p_node);
-	auto try_list = [&](const LocalVector<int> &p_list) {
+	// The user-agent index the views share and the view's own (its author rules), one bucket of each in turn, the user-agent one first:
+	// the order of the old single index, where the user-agent rules were registered before the author's.
+	const StyleEngine::Impl::RuleIndex *indexes[2] = { I.ua_index ? &I.ua_index->rules : nullptr, &I.rules };
+	auto try_list = [&](const StyleEngine::Impl::RuleIndex &R, const LocalVector<int> &p_list) {
 		for (int si : p_list) {
-			const IndexedSelector &s = I.selectors[si];
+			const IndexedSelector &s = R.selectors[si];
 			if (s.pseudo != p_pseudo) {
 				continue;
 			}
@@ -221,7 +224,7 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 					continue;
 				}
 			}
-			const DeclSet &matched = I.sets[s.set];
+			const DeclSet &matched = R.sets[s.set];
 			uint32_t distance = UINT32_MAX;
 			if (matched.scope_conds.is_empty()) {
 				if (!css_selector_matches(*s.selector, p_dom, p_node)) {
@@ -237,36 +240,54 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 		}
 	};
 	if (p_pseudo != PSEUDO_ELEMENT_NONE) {
-		try_list(I.pseudo_selectors[p_pseudo]);
+		for (const StyleEngine::Impl::RuleIndex *R : indexes) {
+			if (R) {
+				try_list(*R, R->pseudo_selectors[p_pseudo]);
+			}
+		}
 		return;
 	}
 	if (n.internal) {
 		// A part of a form control answers only to the rules that name it.
-		const LocalVector<int> *l = I.by_tag.getptr(n.tag);
-		if (l) {
-			try_list(*l);
+		for (const StyleEngine::Impl::RuleIndex *R : indexes) {
+			const LocalVector<int> *l = R ? R->by_tag.getptr(n.tag) : nullptr;
+			if (l) {
+				try_list(*R, *l);
+			}
 		}
 		return;
 	}
 	if (n.id != StringName()) {
-		const LocalVector<int> *l = I.by_id.getptr(I.quirk_name(n.id));
-		if (l) {
-			try_list(*l);
+		const StringName id = I.quirk_name(n.id);
+		for (const StyleEngine::Impl::RuleIndex *R : indexes) {
+			const LocalVector<int> *l = R ? R->by_id.getptr(id) : nullptr;
+			if (l) {
+				try_list(*R, *l);
+			}
 		}
 	}
 	for (const StringName &c : n.classes) {
-		const LocalVector<int> *l = I.by_class.getptr(I.quirk_name(c));
-		if (l) {
-			try_list(*l);
+		const StringName name = I.quirk_name(c);
+		for (const StyleEngine::Impl::RuleIndex *R : indexes) {
+			const LocalVector<int> *l = R ? R->by_class.getptr(name) : nullptr;
+			if (l) {
+				try_list(*R, *l);
+			}
 		}
 	}
 	if (n.tag != StringName()) {
-		const LocalVector<int> *l = I.by_tag.getptr(n.tag);
-		if (l) {
-			try_list(*l);
+		for (const StyleEngine::Impl::RuleIndex *R : indexes) {
+			const LocalVector<int> *l = R ? R->by_tag.getptr(n.tag) : nullptr;
+			if (l) {
+				try_list(*R, *l);
+			}
 		}
 	}
-	try_list(I.universal);
+	for (const StyleEngine::Impl::RuleIndex *R : indexes) {
+		if (R) {
+			try_list(*R, R->universal);
+		}
+	}
 }
 
 bool selector_is_structural(const Selector &s);
@@ -554,6 +575,11 @@ namespace {
 Mutex ua_sheet_mutex;
 CssStyleSheetData *ua_sheet_shared[2] = { nullptr, nullptr };
 
+// The same sheets indexed, once each (StyleEngine::Impl::UaIndex). Locked before ua_sheet_mutex, never after it.
+Mutex ua_index_mutex;
+StyleEngine::Impl::UaIndex *ua_index_shared[2] = { nullptr, nullptr };
+bool ua_index_built[2] = { false, false };
+
 const CssStyleSheetData *shared_ua_sheet(bool p_quirks) {
 	MutexLock lock(ua_sheet_mutex);
 	CssStyleSheetData *&sheet = ua_sheet_shared[p_quirks ? 1 : 0];
@@ -583,6 +609,14 @@ const CssStyleSheetData *StyleEngine::get_user_agent_sheet_for_test(bool p_quirk
 }
 
 void StyleEngine::release_shared_sheets() {
+	MutexLock index_lock(ua_index_mutex); // (the indexes point into the sheets: they go first)
+	for (int i = 0; i < 2; i++) {
+		if (ua_index_shared[i]) {
+			memdelete(ua_index_shared[i]);
+			ua_index_shared[i] = nullptr;
+		}
+		ua_index_built[i] = false;
+	}
 	MutexLock lock(ua_sheet_mutex);
 	for (int i = 0; i < 2; i++) {
 		if (ua_sheet_shared[i]) {
@@ -632,7 +666,9 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		r_out.push_back(e);
 		return;
 	}
-	ComputedStyle scratch;
+	// (One style for every declaration: a fresh 6 KB one each cost more than the check. What a value is checked against does not
+	// depend on what an earlier declaration left in it.)
+	ComputedStyle &scratch = expand_scratch;
 	StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
 	ctx.base_path = p_base;
 	if (!css_is_shorthand(p)) {
@@ -673,8 +709,7 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		if (p_validated) {
 			break;
 		}
-		ComputedStyle s2;
-		ctx.style = &s2;
+		ctx.style = &expand_scratch_part;
 		if (!is_css_wide(lv.value.ptr(), lv.value.size()) && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), ctx)) {
 			return;
 		}
@@ -701,7 +736,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	set.scope_conds = scope_stack;
 	set.starting = starting_depth > 0;
 	has_starting_rules = has_starting_rules || set.starting;
-	const String *base = p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path;
+	const String *base = building_ua_index ? nullptr : (p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path); // (the shared user-agent index outlives the view whose address it would hold)
 	const bool ua_checked = is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
 	for (int i = 0; i < rule.declarations.size(); i++) {
 		expand_declaration(rule.declarations[i], i, base, set.decls, ua_checked);
@@ -709,8 +744,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	if (set.decls.is_empty()) {
 		// Nothing to cascade, but the styles inspector still lists the rule on the elements it matches.
 		if (!set.starting) {
-			const int empty_index = empty_sets.size();
-			empty_sets.push_back(set);
+			const int empty_index = rules.empty_sets.size();
+			rules.empty_sets.push_back(set);
 			for (const Selector &sel : rule.selectors.selectors) {
 				if (sel.compounds.is_empty()) {
 					continue;
@@ -720,7 +755,7 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 				is.set = empty_index;
 				is.specificity = sel.specificity;
 				is.pseudo = sel.pseudo_element;
-				empty_selectors.push_back(is);
+				rules.empty_selectors.push_back(is);
 			}
 		}
 		return;
@@ -746,8 +781,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 			}
 		}
 	}
-	int set_index = sets.size();
-	sets.push_back(set);
+	int set_index = rules.sets.size();
+	rules.sets.push_back(set);
 	for (const Selector &sel : rule.selectors.selectors) {
 		if (sel.compounds.is_empty()) {
 			continue;
@@ -824,8 +859,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		register_invalidation(sel);
 		register_has_selector(sel, 0);
 		// Bucket by the subject's most selective simple selector.
-		int idx = selectors.size();
-		selectors.push_back(is);
+		int idx = rules.selectors.size();
+		rules.selectors.push_back(is);
 		const SimpleSelector *key_id = nullptr, *key_class = nullptr, *key_tag = nullptr;
 		for (const SimpleSelector &ss : subject.simple) {
 			if (ss.type == SEL_ID && !key_id) {
@@ -837,17 +872,17 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 			}
 		}
 		if (is.pseudo != PSEUDO_ELEMENT_NONE) {
-			pseudo_selectors[is.pseudo].push_back(idx);
+			rules.pseudo_selectors[is.pseudo].push_back(idx);
 		} else if (key_tag && String(key_tag->name).begins_with("-godot-pe-")) {
-			by_tag[key_tag->name].push_back(idx); // a part of a control (Node::internal) is looked up by its tag only, whatever else the selector says of it
+			rules.by_tag[key_tag->name].push_back(idx); // a part of a control (Node::internal) is looked up by its tag only, whatever else the selector says of it
 		} else if (key_id) {
-			by_id[quirk_name(key_id->name)].push_back(idx);
+			rules.by_id[quirk_name(key_id->name)].push_back(idx);
 		} else if (key_class) {
-			by_class[quirk_name(key_class->name)].push_back(idx);
+			rules.by_class[quirk_name(key_class->name)].push_back(idx);
 		} else if (key_tag) {
-			by_tag[key_tag->name].push_back(idx);
+			rules.by_tag[key_tag->name].push_back(idx);
 		} else {
-			universal.push_back(idx);
+			rules.universal.push_back(idx);
 		}
 	}
 }
@@ -1557,13 +1592,17 @@ void StyleEngine::Impl::fp_add_leaf(const SimpleSelector &p_simple, const Compou
 	}
 	// Every text field is length-prefixed, so that no two different leaves can spell the same key.
 	auto field = [](const String &p_text) { return itos(p_text.length()) + ":" + p_text; };
-	String key = vformat("%d/%d/%d/%d/%d/%d/", (int)p_simple.type, (int)p_simple.attr_op, (int)p_simple.case_insensitive, (int)p_simple.pseudo, p_simple.nth_a, p_simple.nth_b);
+	String key;
+	for (const int64_t number : { (int64_t)p_simple.type, (int64_t)p_simple.attr_op, (int64_t)p_simple.case_insensitive, (int64_t)p_simple.pseudo, (int64_t)p_simple.nth_a, (int64_t)p_simple.nth_b }) {
+		key += String::num_int64(number);
+		key += '/';
+	}
 	key += field(String(p_simple.name)) + field(p_simple.value) + field(String(leaf.tag)) + field(String(leaf.id));
 	for (const StringName &c : leaf.classes) {
 		key += field(String(c));
 	}
 	if (p_simple.argument) {
-		key += vformat("@%d", (int64_t)(uintptr_t)p_simple.argument);
+		key += "@" + String::num_int64((int64_t)(uintptr_t)p_simple.argument);
 	}
 	if (fp_leaf_index.has(key)) {
 		return;
@@ -2230,17 +2269,8 @@ struct ViewportReadWatch {
 
 void StyleEngine::Impl::rebuild_index() {
 	ViewportReadWatch<Impl> watch(*this);
-	sets.clear();
-	selectors.clear();
-	empty_sets.clear();
-	empty_selectors.clear();
-	by_id.clear();
-	by_class.clear();
-	by_tag.clear();
-	universal.clear();
-	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
-		pseudo_selectors[i].clear();
-	}
+	rules.clear();
+	ua_index = nullptr;
 	keyframes.clear();
 	position_try.clear();
 	font_faces.clear();
@@ -2287,9 +2317,16 @@ void StyleEngine::Impl::rebuild_index() {
 	hint_cache.clear();
 	shared_styles.clear();
 	if (ua_enabled) {
-		register_sheet(shared_ua_sheet(false), ORIGIN_USER_AGENT, false, String(), nullptr);
-		if (quirks_mode) {
-			register_sheet(shared_ua_sheet(true), ORIGIN_USER_AGENT, false, String(), nullptr);
+		if (share_ua_index) {
+			ua_index = shared_ua_index(quirks_mode);
+		}
+		if (ua_index) {
+			adopt_ua_index(*ua_index);
+		} else {
+			register_sheet(shared_ua_sheet(false), ORIGIN_USER_AGENT, false, String(), nullptr);
+			if (quirks_mode) {
+				register_sheet(shared_ua_sheet(true), ORIGIN_USER_AGENT, false, String(), nullptr);
+			}
 		}
 	}
 	for (const StyleSheetEntry &e : sheets) {
@@ -2300,6 +2337,116 @@ void StyleEngine::Impl::rebuild_index() {
 		registered[kv.key] = kv.value;
 	}
 	index_valid = true;
+}
+
+// The state the user-agent rules leave in the view's tables, taken over from the shared index instead of registering them again
+// (the order is rebuild_index()'s: every table was cleared, the author's sheets come next and add to them).
+void StyleEngine::Impl::adopt_ua_index(const UaIndex &p_index) {
+	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
+		has_pseudo_rules[i] = p_index.has_pseudo_rules[i];
+	}
+	has_ancestor_deps = p_index.has_ancestor_deps;
+	has_structural_from_end = p_index.has_structural_from_end;
+	has_structural_nonsubject = p_index.has_structural_nonsubject;
+	has_inherit_keyword = p_index.has_inherit_keyword;
+	has_attr_function = p_index.has_attr_function;
+	has_starting_rules = p_index.has_starting_rules;
+	has_cq_units = p_index.has_cq_units;
+	custom_cq = p_index.custom_cq;
+	next_seq = p_index.next_seq;
+	fp_ok = p_index.fp_ok;
+	fp_classes = p_index.fp_classes;
+	fp_ids = p_index.fp_ids;
+	fp_state_mask = p_index.fp_state_mask;
+	fp_leaves = p_index.fp_leaves;
+	fp_leaf_index = p_index.fp_leaf_index;
+	fp_leaves_by_tag = p_index.fp_leaves_by_tag;
+	fp_leaves_any = p_index.fp_leaves_any;
+	fp_leaves_by_attribute = p_index.fp_leaves_by_attribute;
+	inv_class = p_index.inv_class;
+	inv_id = p_index.inv_id;
+	inv_attr = p_index.inv_attr;
+	inv_class_any = p_index.inv_class_any;
+	inv_id_any = p_index.inv_id_any;
+	inv_attr_any = p_index.inv_attr_any;
+	inv_class_union = p_index.inv_class_union;
+	inv_id_union = p_index.inv_id_union;
+	inv_state_descendants = p_index.inv_state_descendants;
+	inv_state_siblings = p_index.inv_state_siblings;
+	state_sets = p_index.state_sets;
+	has_entries = p_index.has_entries;
+	has_has_selectors = p_index.has_has_selectors;
+}
+
+// Registers the user-agent sheet (and the quirks sheet) into a scratch engine, as rebuild_index() does for a view, and keeps what that
+// made. Null when the sheet does anything the scratch engine cannot stand for the views (see UaIndex): the views then register it
+// themselves.
+StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index(bool p_quirks) {
+	Impl *scratch = memnew(Impl);
+	scratch->building_ua_index = true;
+	scratch->quirks_mode = p_quirks;
+	scratch->layer_nodes.push_back(LayerNode());
+	scratch->next_seq = 256;
+	scratch->fp_reset();
+	const uint32_t viewport_reads = css_viewport_read_count();
+	scratch->register_sheet(shared_ua_sheet(false), ORIGIN_USER_AGENT, false, String(), nullptr);
+	if (p_quirks) {
+		scratch->register_sheet(shared_ua_sheet(true), ORIGIN_USER_AGENT, false, String(), nullptr);
+	}
+	const bool independent = css_viewport_read_count() == viewport_reads && scratch->layer_nodes.size() == 1 && scratch->scopes.is_empty() && scratch->container_conditions.is_empty() && !scratch->has_container_rules && !scratch->has_container_pseudo_rules && scratch->keyframes.is_empty() && scratch->position_try.is_empty() && scratch->font_faces.is_empty() && scratch->registered.is_empty() && scratch->counter_styles.is_empty() && scratch->view_transition_types.is_empty() && !scratch->view_transition_navigation;
+	if (!independent) {
+		ERR_PRINT("The user-agent style sheet depends on its view: it is not shared.");
+		memdelete(scratch);
+		return nullptr;
+	}
+	UaIndex *u = memnew(UaIndex);
+	u->rules = scratch->rules;
+	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
+		u->has_pseudo_rules[i] = scratch->has_pseudo_rules[i];
+	}
+	u->has_ancestor_deps = scratch->has_ancestor_deps;
+	u->has_structural_from_end = scratch->has_structural_from_end;
+	u->has_structural_nonsubject = scratch->has_structural_nonsubject;
+	u->has_inherit_keyword = scratch->has_inherit_keyword;
+	u->has_attr_function = scratch->has_attr_function;
+	u->has_starting_rules = scratch->has_starting_rules;
+	u->has_cq_units = scratch->has_cq_units;
+	u->custom_cq = scratch->custom_cq;
+	u->next_seq = scratch->next_seq;
+	u->fp_ok = scratch->fp_ok;
+	u->fp_classes = scratch->fp_classes;
+	u->fp_ids = scratch->fp_ids;
+	u->fp_state_mask = scratch->fp_state_mask;
+	u->fp_leaves = scratch->fp_leaves;
+	u->fp_leaf_index = scratch->fp_leaf_index;
+	u->fp_leaves_by_tag = scratch->fp_leaves_by_tag;
+	u->fp_leaves_any = scratch->fp_leaves_any;
+	u->fp_leaves_by_attribute = scratch->fp_leaves_by_attribute;
+	u->inv_class = scratch->inv_class;
+	u->inv_id = scratch->inv_id;
+	u->inv_attr = scratch->inv_attr;
+	u->inv_class_any = scratch->inv_class_any;
+	u->inv_id_any = scratch->inv_id_any;
+	u->inv_attr_any = scratch->inv_attr_any;
+	u->inv_class_union = scratch->inv_class_union;
+	u->inv_id_union = scratch->inv_id_union;
+	u->inv_state_descendants = scratch->inv_state_descendants;
+	u->inv_state_siblings = scratch->inv_state_siblings;
+	u->state_sets = scratch->state_sets;
+	u->has_entries = scratch->has_entries;
+	u->has_has_selectors = scratch->has_has_selectors;
+	memdelete(scratch);
+	return u;
+}
+
+const StyleEngine::Impl::UaIndex *StyleEngine::Impl::shared_ua_index(bool p_quirks) {
+	MutexLock lock(ua_index_mutex);
+	const int slot = p_quirks ? 1 : 0;
+	if (!ua_index_built[slot]) {
+		ua_index_built[slot] = true; // (a sheet that cannot be shared is not tried again)
+		ua_index_shared[slot] = build_ua_index(p_quirks);
+	}
+	return ua_index_shared[slot];
 }
 
 void StyleEngine::Impl::ensure_index() {
@@ -2530,6 +2677,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 	// rules and the author can say: they go first, the native ones after.
 	struct NativeMatch {
 		const IndexedSelector *selector;
+		const DeclSet *set;
 		uint32_t distance;
 	};
 	LocalVector<NativeMatch> native;
@@ -2539,7 +2687,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 			return;
 		}
 		if (s.native_mask) {
-			native.push_back({ &s, p_distance });
+			native.push_back({ &s, &set, p_distance });
 			return;
 		}
 		for (const ExpandedDecl &d : set.decls) {
@@ -2600,8 +2748,8 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 2 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0 && appearance != 3) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
 			}
-			for (const ExpandedDecl &d : sets[s->set].decls) {
-				consider(r_out, d, &sets[s->set], s->specificity, false, nm.distance);
+			for (const ExpandedDecl &d : nm.set->decls) {
+				consider(r_out, d, nm.set, s->specificity, false, nm.distance);
 			}
 		}
 	}
@@ -2903,6 +3051,24 @@ StyleEngine::StyleEngine() {
 
 StyleEngine::~StyleEngine() {
 	memdelete(impl);
+}
+
+const void *StyleEngine::get_user_agent_index_for_test() {
+	impl->ensure_index();
+	return impl->ua_index;
+}
+
+uint32_t StyleEngine::get_own_rule_count_for_test() {
+	impl->ensure_index();
+	return impl->rules.sets.size() + impl->rules.empty_sets.size();
+}
+
+void StyleEngine::set_user_agent_index_shared_for_test(bool p_shared) {
+	if (impl->share_ua_index != p_shared) {
+		impl->share_ua_index = p_shared;
+		impl->index_valid = false;
+		impl->style_serial++;
+	}
 }
 
 void StyleEngine::set_user_agent_sheet_enabled(bool p_enabled) {
@@ -3994,23 +4160,29 @@ Vector<MatchedRule> StyleEngine::get_matched_rules(const Dom &p_dom, NodeId p_no
 	});
 	// The rules with no declarations are in no bucket: test their selectors one by one (there are few).
 	const Node &n = p_dom.get(p_node);
-	for (const IndexedSelector &s : I.empty_selectors) {
-		if (s.pseudo != PSEUDO_ELEMENT_NONE || n.internal) {
+	const Impl::RuleIndex *indexes[2] = { I.ua_index ? &I.ua_index->rules : nullptr, &I.rules };
+	for (const Impl::RuleIndex *R : indexes) {
+		if (!R) {
 			continue;
 		}
-		const DeclSet &set = I.empty_sets[s.set];
-		uint32_t distance = UINT32_MAX;
-		if (set.scope_conds.is_empty()) {
-			if (!css_selector_matches(*s.selector, p_dom, p_node)) {
+		for (const IndexedSelector &s : R->empty_selectors) {
+			if (s.pseudo != PSEUDO_ELEMENT_NONE || n.internal) {
 				continue;
 			}
-		} else if (!I.scoped_match(p_dom, p_node, *s.selector, set, distance)) {
-			continue;
+			const DeclSet &set = R->empty_sets[s.set];
+			uint32_t distance = UINT32_MAX;
+			if (set.scope_conds.is_empty()) {
+				if (!css_selector_matches(*s.selector, p_dom, p_node)) {
+					continue;
+				}
+			} else if (!I.scoped_match(p_dom, p_node, *s.selector, set, distance)) {
+				continue;
+			}
+			if (!set.container_conds.is_empty() && !I.container_conditions_match(p_dom, p_node, PSEUDO_ELEMENT_NONE, set)) {
+				continue;
+			}
+			add(set, s.specificity);
 		}
-		if (!set.container_conds.is_empty() && !I.container_conditions_match(p_dom, p_node, PSEUDO_ELEMENT_NONE, set)) {
-			continue;
-		}
-		add(set, s.specificity);
 	}
 	return out;
 }
