@@ -1,4 +1,7 @@
 def can_build(env, platform):
+    # <lottie> calls modules/svg's LottieRenderer and dotLottie reads zip archives: list them so their libraries link after
+    # this one, which a single-pass linker (GNU ld for the Switch, mingw) needs.
+    env.module_add_dependencies("html_ui", ["svg", "zip"], True)
     return True
 
 

@@ -34,6 +34,7 @@
 
 #include "core/io/image.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/pair.h"
 
 namespace HtmlUI {
 
@@ -302,6 +303,11 @@ public:
 	}
 
 	static void free_shared_shader();
+
+	// The name and GLSL-like code of every shader the painter can create (full, simple, mask, mask layer, blend, picture, the two
+	// projections and the two filters), exactly the text each is made from. The export baker bakes these (task 203): a shader built
+	// from code at run time is not a resource, so the project scan never finds it.
+	static void get_shader_codes(Vector<Pair<String, String>> &r_codes);
 
 private:
 	void free_resources();
