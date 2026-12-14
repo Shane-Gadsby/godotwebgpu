@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>HUD</title>
+	<link rel="stylesheet" href="../css/theme.css">
+	<link rel="stylesheet" href="hud.css">
+</head>
+<body>
+	<div class="hud">
+		<header class="top">
+			<div class="vitals">
+				<div class="bar" id="health-bar">
+					<div class="fill" id="health-fill"></div>
+					<span class="bar-text" id="health-text">100 / 100</span>
+				</div>
+				<div class="bar small">
+					<div class="fill stamina"></div>
+				</div>
+			</div>
+
+			<div class="score">
+				<span class="label">Score</span>
+				<span class="value" id="score">000000</span>
+			</div>
+
+			<!-- A normal Godot Control, a child of the HtmlView named "minimap", is sized and placed over this box. -->
+			<godot-slot name="minimap" class="minimap"></godot-slot>
+		</header>
+
+		<p class="toast" id="toast"></p>
+
+		<footer class="keys">
+			<span><kbd>H</kbd> take a hit</span>
+			<span><kbd>J</kbd> heal</span>
+			<span><kbd>I</kbd> inventory</span>
+			<span><kbd>Esc</kbd> menu</span>
+		</footer>
+	</div>
+</body>
+</html>

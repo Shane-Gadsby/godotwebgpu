@@ -10,8 +10,8 @@ NOT renamed (see SUMMARY, question 1), so references to them stay as they are.
 
 ## CLAUDE.md
 
-- l.31-35 Build Commands: "`bin/wgsl_convert_cli` — the standalone host tool that does build-time SPIR-V→WGSL
-  precompilation (our passes + SPIRV-Cross's WGSL backend) — is a **separate native build** ..."; commands
+- l.31-35 Build Commands: "`bin/wgsl_convert_cli` (the standalone host tool that does build-time SPIR-V→WGSL
+  precompilation (our passes + SPIRV-Cross's WGSL backend)) is a **separate native build** ..."; commands
   `./drivers/webgpu/wgsl_cli/build.sh` / `--clean`.
 - l.38: `bin/wgsl_convert_cli.exe`; "runs `wgsl_convert_cli` from its own executable's directory".
 - l.40: "when iterating on `drivers/webgpu/spirv_preprocess.cpp`, `spirv_cross_wrapper.cpp`, or anything under
@@ -95,7 +95,7 @@ NOT renamed (see SUMMARY, question 1), so references to them stay as they are.
   SPIRV-Tools (DebugInfo, OpenCL, NonSemantic headers), not only Tint, so it stays; whether `spirv.hpp11` can return to
   the vulkan-sdk pin now that Tint is gone was not tested (SUMMARY).
 - l.1191-1194 (spirv-tools): "Required by the WebGPU backend's SPIR-V preprocessing passes (`spirv_preprocess.cpp`,
-  `spirv_opt_passes.cpp`: validation, the optimizer passes such as `CreateInlineOpaquePass()` ...). Originally vendored
+  `spirv_opt_passes.cpp`: validation, the optimiser passes such as `CreateInlineOpaquePass()` ...). Originally vendored
   for Tint's SPIR-V reader. Version was pinned by Dawn DEPS; it now has no Dawn tie."
 
 ## webgpu_site/*

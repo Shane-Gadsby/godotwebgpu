@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_logical_properties</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:ParityHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Parity,ParityHe;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.w{width:300px;margin-bottom:10px;border:1px solid #000;height:60px;position:relative}
+.k{width:50px;height:10px;background:#ccc}
+#a .k{margin-inline-start:20px}
+#b .k{margin-inline-start:20px}
+#c .k{margin-inline:10px 30px}
+#d .k{padding-inline-start:12px;padding-inline-end:4px;width:40px;box-sizing:content-box}
+#e .k{margin-left:5px;margin-inline-start:25px}
+#f .k{margin-inline-start:25px;margin-left:5px}
+#g .k{border-inline-start:6px solid #000;border-inline-end:2px solid #f00}
+#h .k{position:absolute;inset-inline-start:7px;top:30px}
+#i .k{position:absolute;inset-inline:9px 11px;top:30px;width:auto}
+#j .k{float:inline-start}
+#k .k{float:inline-end}
+#l .k{margin-inline-start:20px;direction:rtl}
+#m p{margin:0;text-align:start}
+#n p{margin:0;text-align:end}
+#o p{margin:0;text-align:match-parent}
+</style>
+</head>
+<body>
+<div class="w" id="a"><div class="k" id="a1"></div></div>
+<div class="w" id="b" dir="rtl"><div class="k" id="b1"></div></div>
+<div class="w" id="c" dir="rtl"><div class="k" id="c1"></div></div>
+<div class="w" id="d" dir="rtl"><div class="k" id="d1"></div></div>
+<div class="w" id="e" dir="rtl"><div class="k" id="e1"></div></div>
+<div class="w" id="f" dir="rtl"><div class="k" id="f1"></div></div>
+<div class="w" id="g" dir="rtl"><div class="k" id="g1"></div></div>
+<div class="w" id="h" dir="rtl"><div class="k" id="h1"></div></div>
+<div class="w" id="i" dir="rtl"><div class="k" id="i1"></div></div>
+<div class="w" id="j" dir="rtl"><div class="k" id="j1"></div></div>
+<div class="w" id="k" dir="rtl"><div class="k" id="k1"></div></div>
+<div class="w" id="l" dir="ltr"><div class="k" id="l1"></div></div>
+<div class="w" id="m" dir="rtl"><p id="m1"><span id="m2">start</span></p></div>
+<div class="w" id="n" dir="rtl"><p id="n1"><span id="n2">end</span></p></div>
+<div class="w" id="o" dir="rtl" style="text-align:end"><p id="o1"><span id="o2">match</span></p></div>
+</body>
+</html>

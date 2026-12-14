@@ -47,6 +47,7 @@
 #include "core/io/zip_io.h"
 #include "core/math/random_pcg.h"
 #include "core/object/class_db.h"
+#include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
 #include "core/string/translation.h"
@@ -595,23 +596,109 @@ Ref<Texture2D> EditorExportPlatform::get_option_icon(int p_index) const {
 	return theme->get_icon(SNAME("Play"), EditorStringName(EditorIcons));
 }
 
-String EditorExportPlatform::find_export_template(const String &template_file_name, String *err) const {
+String EditorExportPlatform::get_official_debugsymbols_file_name(const String &p_template_file_name) const {
+	return vformat("Godot_v%s-%s_debugsymbols_%s%s", GODOT_VERSION_NUMBER, GODOT_VERSION_STATUS, p_template_file_name, ".zip");
+}
+
+String EditorExportPlatform::find_export_template(const String &p_template_file_name, String *r_err) const {
 	String current_version = GODOT_VERSION_FULL_CONFIG;
-	String template_path = EditorPaths::get_singleton()->get_export_templates_dir().path_join(current_version).path_join(template_file_name);
+	String template_path = EditorPaths::get_singleton()->get_export_templates_dir().path_join(current_version).path_join(p_template_file_name);
 
 	if (FileAccess::exists(template_path)) {
 		return template_path;
 	}
 
-	// Not found
-	if (err) {
-		*err += TTR("No export template found at the expected path:") + "\n" + template_path + "\n";
+	// Not found.
+	if (r_err) {
+		*r_err += TTR("No export template found at the expected path:") + "\n" + template_path + "\n";
 	}
 	return String();
 }
 
-bool EditorExportPlatform::exists_export_template(const String &template_file_name, String *err) const {
-	return find_export_template(template_file_name, err) != "";
+String EditorExportPlatform::find_shader_toolchain_id(const Vector<uint8_t> &p_binary) {
+	static const char prefix[] = GODOT_SHADER_TOOLCHAIN_PREFIX;
+	const int64_t prefix_length = sizeof(prefix) - 1;
+	const int64_t id_length = prefix_length + GODOT_SHADER_TOOLCHAIN_HASH_LENGTH;
+	const uint8_t *bytes = p_binary.ptr();
+	const int64_t last = int64_t(p_binary.size()) - id_length;
+	for (int64_t i = 0; i <= last; i++) {
+		if (bytes[i] != uint8_t(prefix[0]) || memcmp(bytes + i, prefix, prefix_length) != 0) {
+			continue;
+		}
+		// The prefix alone (in an editor's own code, say) is not an id: it must be followed by the full hash.
+		bool hex = true;
+		for (int64_t k = i + prefix_length; k < i + id_length && hex; k++) {
+			hex = is_hex_digit(bytes[k]);
+		}
+		if (hex) {
+			return String::ascii(Span<char>((const char *)bytes + i, id_length));
+		}
+	}
+	return String();
+}
+
+EditorExportPlatform::TemplateBakeMatch EditorExportPlatform::get_template_bake_match(const String &p_template, const Vector<String> &p_members, const String &p_toolchain_id) {
+	Ref<FileAccess> stat = FileAccess::open(p_template, FileAccess::READ);
+	if (stat.is_null()) {
+		return TEMPLATE_BAKE_MATCH_UNKNOWN;
+	}
+	const String cache_key = vformat("%s|%s|%s|%d|%d", p_template, String(",").join(p_members), p_toolchain_id, stat->get_length(), FileAccess::get_modified_time(p_template));
+
+	static Mutex cache_mutex;
+	static HashMap<String, TemplateBakeMatch> cache;
+	{
+		MutexLock lock(cache_mutex);
+		if (const TemplateBakeMatch *cached = cache.getptr(cache_key)) {
+			return *cached;
+		}
+	}
+
+	bool read_any = false;
+	String found_id;
+	if (p_members.is_empty()) {
+		Vector<uint8_t> data = stat->get_buffer(stat->get_length());
+		read_any = data.size() == int64_t(stat->get_length());
+		found_id = find_shader_toolchain_id(data);
+	} else {
+		Ref<FileAccess> io_fa;
+		zlib_filefunc_def io = zipio_create_io(&io_fa);
+		unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
+		if (pkg) {
+			for (const String &member : p_members) {
+				if (unzLocateFile(pkg, member.utf8().get_data(), 1) != UNZ_OK) {
+					continue;
+				}
+				unz_file_info info;
+				if (unzGetCurrentFileInfo(pkg, &info, nullptr, 0, nullptr, 0, nullptr, 0) != UNZ_OK || info.uncompressed_size == 0 || unzOpenCurrentFile(pkg) != UNZ_OK) {
+					continue;
+				}
+				Vector<uint8_t> data;
+				data.resize(info.uncompressed_size);
+				const int read = unzReadCurrentFile(pkg, data.ptrw(), data.size());
+				unzCloseCurrentFile(pkg);
+				if (read == data.size()) {
+					read_any = true;
+					found_id = find_shader_toolchain_id(data);
+					break;
+				}
+			}
+			unzClose(pkg);
+		}
+	}
+	stat.unref();
+
+	TemplateBakeMatch result = TEMPLATE_BAKE_MATCH_UNKNOWN;
+	if (read_any) {
+		result = found_id == p_toolchain_id ? TEMPLATE_BAKE_MATCH : TEMPLATE_BAKE_MISMATCH;
+	}
+
+	MutexLock lock(cache_mutex);
+	cache[cache_key] = result;
+	return result;
+}
+
+bool EditorExportPlatform::exists_export_template(const String &p_template_file_name, String *r_err) const {
+	return find_export_template(p_template_file_name, r_err) != "";
 }
 
 Ref<EditorExportPreset> EditorExportPlatform::create_preset() {
@@ -1410,7 +1497,7 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 				autoload_path = autoload_path.substr(1);
 			}
 
-			_export_find_dependencies(autoload_path, paths);
+			_export_find_dependencies(ResourceUID::ensure_path(autoload_path), paths);
 		}
 	}
 

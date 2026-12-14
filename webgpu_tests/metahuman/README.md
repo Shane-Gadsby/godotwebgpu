@@ -16,7 +16,7 @@ that bending the left elbow moves the body rig's corrective joints, and that the
 on its groomed shape, moves it on a head turn and brings it to rest.
 
 `nan_check.gd` (always run, offscreen on lavapipe under Xvfb) renders the brows and lashes with every strand's coverage
-forced to -1e-9 and counts non-finite pixels in the scene color with a read-only `CompositorEffect` (`nan_probe.gd`):
+forced to -1e-9 and counts non-finite pixels in the scene colour with a read-only `CompositorEffect` (`nan_probe.gd`):
 there must be none. Ava's lashes taper to a width of exactly 0, so their coverage really does interpolate to about
 -1e-9 beside the tips; `pow()` of that was NaN, and the bokeh DOF spread it into a black hexagon over the face. A
 control copy with the old unclamped `pow()` must produce NaN, or the check prints SKIP instead of passing.

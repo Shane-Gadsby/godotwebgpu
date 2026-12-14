@@ -8,6 +8,8 @@
 # Needs: a built native editor and an export. The runner serves it itself.
 # Override the export with RTC_DIR. See webgpu_notes/TASKS.md §4.20
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 TEST="${1:-loopback}"
 RTC_DIR="${RTC_DIR:-}"

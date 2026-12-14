@@ -38,7 +38,7 @@ staging block went back into the download ring while still mapping. Now:
 
 **Docs** (`doc/classes`): `Texture2D.get_image_async` (new, with the await pattern), `RenderingServer.texture_2d_get_async`
 (new), web notes on `Texture2D.get_image`, `RenderingServer.texture_2d_get`, `Viewport.get_texture`,
-`RenderingDevice.texture_get_data` / `buffer_get_data` (first-read behavior) and both `*_get_data_async` (can be a
+`RenderingDevice.texture_get_data` / `buffer_get_data` (first-read behaviour) and both `*_get_data_async` (can be a
 frame or more later on WebGPU, always the real data). No debug-only warning added (for-tasks.md, question 2).
 
 **Test tier** `webgpu_tests/async_readback/`: `project/` (one GDScript scene, 49 checks), `run_native.sh` (xvfb, Vulkan),

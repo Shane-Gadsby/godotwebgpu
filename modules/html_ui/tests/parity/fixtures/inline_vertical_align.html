@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_vertical_align</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{width:500px;margin-bottom:10px}
+.ib{display:inline-block;width:30px;height:30px;background:#ddd}
+.t{height:10px;width:20px}
+#a .ib{vertical-align:baseline}
+#b .ib{vertical-align:top}
+#c .ib{vertical-align:bottom}
+#d .ib{vertical-align:middle}
+#e .ib{vertical-align:text-top}
+#f .ib{vertical-align:text-bottom}
+#g .ib{vertical-align:10px}
+#h .ib{vertical-align:-8px}
+#i .ib{vertical-align:50%}
+#j span{vertical-align:sub}
+#k span{vertical-align:super}
+</style>
+</head>
+<body>
+<div id="a">x<span class="ib" id="a1"></span>y<span class="ib t" id="a2"></span></div><div id="b">x<span class="ib" id="b1"></span>y<span class="ib t" id="b2"></span></div><div id="c">x<span class="ib" id="c1"></span>y<span class="ib t" id="c2"></span></div><div id="d">x<span class="ib" id="d1"></span>y<span class="ib t" id="d2"></span></div><div id="e">x<span class="ib" id="e1"></span>y<span class="ib t" id="e2"></span></div><div id="f">x<span class="ib" id="f1"></span>y<span class="ib t" id="f2"></span></div><div id="g">x<span class="ib" id="g1"></span>y</div><div id="h">x<span class="ib" id="h1"></span>y</div><div id="i">x<span class="ib" id="i1"></span>y</div><div id="j">normal <span id="j1">sub</span> text</div><div id="k">normal <span id="k1">super</span> text</div>
+</body>
+</html>

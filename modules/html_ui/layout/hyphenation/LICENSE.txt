@@ -1,0 +1,37 @@
+Hyphenation patterns for hyphens: auto
+======================================
+
+The *.pat.txt files here are the Liang patterns of the TeX hyph-utf8 project
+(https://github.com/hyphenation/tex-hyphen, hyph-utf8/tex/generic/hyph-utf8/patterns/txt/), unmodified. They are
+compiled into the module (layout/hyphenation.cpp reads them through the generated hyphenation_data.gen.h).
+
+en-us.pat.txt and en-us.hyp.txt are the files of Chromium's American English dictionary, not hyph-utf8's current ones, so that
+hyphens: auto breaks the words Chrome 159 breaks, where it does (Chromium's third_party/hyphenation-patterns/src/en-US/,
+from Android's external/hyphenation-patterns, built into Chrome's hyphen-data component, revision 06ce8d34 of 2023-01-24). The
+patterns are Kuiken's 2005 set; hyph-utf8 has since folded about 500 of the exceptions into them. The exceptions are
+the 1454 whole words of ushyphex.tex (Chrome's dictionary lists them besides the patterns), read as words that break at their
+hyphens and nowhere else.
+
+en-us.pat.txt: Hyphenation patterns for American English.
+  Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken
+  Copying and distribution of this file, with or without modification, are permitted in any medium without royalty provided
+  the copyright notice and this notice are preserved.
+
+en-us.hyp.txt: Hyphenation exceptions for American English (ushyphex.tex).
+  Copyright 2008 TeX Users Group. You may freely use, modify and/or distribute this file.
+
+en-gb.pat.txt: Hyphenation patterns for British English.
+  Copyright (C) 1992, 1996, 2005, 2016 Dominik Wujastyk, Graham Toal
+  MIT licence:
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation
+  files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy,
+  modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software
+  is furnished to do so, subject to the following conditions:
+  The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+  OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+  LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+  IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Other languages: HtmlView.set_hyphenation_dictionary() and the project setting html_ui/text/hyphenation_dictionaries load
+patterns of the same format (any hyph-utf8 *.pat.txt) at run time.

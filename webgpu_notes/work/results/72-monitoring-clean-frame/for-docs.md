@@ -7,7 +7,7 @@ Add as a new section after "Reading the histogram from a script" (task 62).
 ## Saving the picture without the overlays
 
 The monitoring overlays are drawn into the camera's image, so a screenshot of the viewport shows the zebras, false
-color, focus peaking and histogram. To save or show the picture the camera *records* while its monitor shows the
+colour, focus peaking and histogram. To save or show the picture the camera *records* while its monitor shows the
 overlays, ask the camera for its **clean frame**:
 
 | Camera3D | Default | What it does |
@@ -31,7 +31,7 @@ Turning it on and reading it in the same function works: the read happens after 
 `TextureRect` for example, as a clean feed beside the monitor.
 
 **What is in it.** The finished 3D image: exposure, depth of field, white balance, grain, tonemapping, and the
-CameraAttributes noise reduction and sharpening. **Not** in it: zebras, false color, focus peaking, the drawn histogram,
+CameraAttributes noise reduction and sharpening. **Not** in it: zebras, false colour, focus peaking, the drawn histogram,
 and any 2D drawn over the viewport. It is exactly what the viewport's own texture shows with the overlays off, at the
 same size and in the same format.
 

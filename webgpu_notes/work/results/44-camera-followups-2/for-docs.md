@@ -6,19 +6,19 @@
 
 | Longitudinal chromatic aberration | `CameraAttributes`, Longitudinal Chromatic Aberration group | yes | yes⁴ | no (no depth of field) | yes |
 
-### Replace footnote ¹ (Mobile now honors the physical focus model, work task 44)
+### Replace footnote ¹ (Mobile now honours the physical focus model, work task 44)
 
 ¹ Works with both `CameraAttributesPractical` and `CameraAttributesPhysical`. (Before 2026-10-28, Mobile's depth of field ignored `CameraAttributesPhysical`, so a physical camera had no blur at all on Mobile; it now matches Forward+.)
 
 ### New footnote
 
-⁴ Mobile blends the sharp and the blurred image with one amount for all three colors, so with `CameraAttributesPhysical` the in-focus area is blended very slightly toward the half-resolution blur.
+⁴ Mobile blends the sharp and the blurred image with one amount for all three colours, so with `CameraAttributesPhysical` the in-focus area is blended very slightly toward the half-resolution blur.
 
 ### New section, after "Tilt-shift"
 
 ## Longitudinal chromatic aberration (bokeh fringing)
 
-A lens focuses each color at a slightly different distance. In a normal (achromatic) camera lens red and blue focus together a little behind green, so out-of-focus edges get colored fringes: **green behind the plane of focus, magenta ("purple") in front of it**, the bokeh fringing fast lenses are known for. It is drawn by the depth of field, so it only appears where the image is out of focus, and it shrinks as you stop down.
+A lens focuses each colour at a slightly different distance. In a normal (achromatic) camera lens red and blue focus together a little behind green, so out-of-focus edges get coloured fringes: **green behind the plane of focus, magenta ("purple") in front of it**, the bokeh fringing fast lenses are known for. It is drawn by the depth of field, so it only appears where the image is out of focus, and it shrinks as you stop down.
 
 | Property | Default | Effect |
 |---|---|---|
@@ -45,7 +45,7 @@ The fringe is exactly the model's: red and blue blur as much as green would at t
 
 ## Engine-Additions-Camera-Lens.md, after the chromatic aberration paragraph
 
-This is lateral chromatic aberration (colors imaged at different sizes). Its focus-dependent sibling, longitudinal chromatic aberration (colored fringes on out-of-focus edges), is on the [Bokeh and Glare](Engine-Additions-Camera-Bokeh-and-Glare) page.
+This is lateral chromatic aberration (colours imaged at different sizes). Its focus-dependent sibling, longitudinal chromatic aberration (coloured fringes on out-of-focus edges), is on the [Bokeh and Glare](Engine-Additions-Camera-Bokeh-and-Glare) page.
 
 ## Engine-Additions-Notable-Fixes.md
 

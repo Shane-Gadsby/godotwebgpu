@@ -1,0 +1,284 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 706,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 694,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>select:nth-child(1)",
+   "id": "a",
+   "tag": "select",
+   "x": 0,
+   "y": 0,
+   "w": 100,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 142,
+   "w": 800,
+   "h": 70,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(1)",
+   "id": "b",
+   "tag": "select",
+   "x": 0,
+   "y": 142,
+   "w": 140,
+   "h": 70,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(1)>option:nth-child(2)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 224,
+   "w": 800,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(1)",
+   "id": "c",
+   "tag": "select",
+   "x": 0,
+   "y": 224,
+   "w": 100,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 276,
+   "w": 800,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(1)",
+   "id": "d",
+   "tag": "select",
+   "x": 0,
+   "y": 276,
+   "w": 100,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 318,
+   "w": 800,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>select:nth-child(1)",
+   "id": "e",
+   "tag": "select",
+   "x": 0,
+   "y": 318,
+   "w": 100,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 460,
+   "w": 800,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(6)>select:nth-child(1)",
+   "id": "f",
+   "tag": "select",
+   "x": 0,
+   "y": 460,
+   "w": 100,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(6)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(7)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 502,
+   "w": 800,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(7)>select:nth-child(1)",
+   "id": "g",
+   "tag": "select",
+   "x": 0,
+   "y": 502,
+   "w": 100,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(7)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(8)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 644,
+   "w": 200,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(8)>select:nth-child(1)",
+   "id": "h",
+   "tag": "select",
+   "x": 0,
+   "y": 644,
+   "w": 200,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(8)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  }
+ ],
+ "fixture": "form_select_base_wrap",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

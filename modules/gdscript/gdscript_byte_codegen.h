@@ -142,15 +142,19 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 	List<Address> for_range_from_variables;
 	List<Address> for_range_to_variables;
 	List<Address> for_range_step_variables;
-	List<int> while_jmp_addrs;
 	List<int> continue_addrs;
 
 	// Used to patch jumps with `and` and `or` operators with short-circuit.
 	List<int> logic_op_jump_pos1;
 	List<int> logic_op_jump_pos2;
 
+	// Used to patch jumps for conditional statements with `and` and `or` operators with short-circuit.
+	// These jump directly to the conditional success/fail branches.
+	List<int> expr_cond_jumps[2] = {};
+	List<int> expr_cond_buffer_restore_point[2] = {};
+	List<int> expr_cond_end_jumps;
+
 	List<Address> ternary_result;
-	List<int> ternary_jump_fail_pos;
 	List<int> ternary_jump_skip_pos;
 
 	List<List<int>> current_breaks_to_patch;
@@ -469,6 +473,15 @@ public:
 	virtual void write_start(GDScript *p_script, const StringName &p_function_name, bool p_static, Variant p_rpc_config, const GDScriptDataType &p_return_type) override;
 	virtual GDScriptFunction *write_end() override;
 
+	virtual void start_expr_cond_buffer(BranchType p_type) override;
+	virtual void flush_expr_cond_buffer(BranchType p_type) override;
+	virtual void write_expr_cond_jump_if(BranchType p_type, const Address &p_condition, bool p_inverted = false) override;
+	virtual bool can_write_expr_cond_jump_if_compare(Variant::Operator p_operator, const Address &p_left, const Address &p_right) const override;
+	virtual void write_expr_cond_jump_if_compare(BranchType p_type, Variant::Operator p_operator, const Address &p_left, const Address &p_right, bool p_inverted) override;
+	virtual void write_expr_cond_jump(BranchType p_type) override;
+	virtual void write_expr_cond_jump_end() override;
+	virtual void write_expr_cond_end() override;
+
 #ifdef DEBUG_ENABLED
 	virtual void set_signature(const String &p_signature) override;
 #endif
@@ -485,7 +498,6 @@ public:
 	virtual void write_or_right_operand(const Address &p_right_operand) override;
 	virtual void write_end_or(const Address &p_target) override;
 	virtual void write_start_ternary(const Address &p_target) override;
-	virtual void write_ternary_condition(const Address &p_condition) override;
 	virtual void write_ternary_true_expr(const Address &p_expr) override;
 	virtual void write_ternary_false_expr(const Address &p_expr) override;
 	virtual void write_end_ternary() override;
@@ -538,7 +550,7 @@ public:
 	virtual void write_for(const Address &p_variable, bool p_use_conversion, bool p_is_range) override;
 	virtual void write_endfor(bool p_is_range) override;
 	virtual void start_while_condition() override;
-	virtual void write_while(const Address &p_condition) override;
+	virtual void write_while() override;
 	virtual void write_endwhile() override;
 	virtual void write_break() override;
 	virtual void write_continue() override;

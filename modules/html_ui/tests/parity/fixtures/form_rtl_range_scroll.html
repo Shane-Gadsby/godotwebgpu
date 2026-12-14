@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>form_rtl_range_scroll</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:10px}
+#sc{width:200px;height:60px;overflow:auto;border:1px solid #000;margin-bottom:10px}
+#in{width:500px;height:20px}
+#sc2{width:200px;height:60px;overflow:auto;border:1px solid #000;margin-bottom:10px;direction:ltr}
+input[type=range]{display:block;width:200px;margin:0 0 10px}
+progress,meter{display:block;width:200px;margin:0 0 10px}
+</style>
+</head>
+<body>
+<div id="sc"><div id="in"><span id="w">wide content</span></div></div>
+<div id="sc2"><div style="width:500px;height:20px"><span id="w2">wide content</span></div></div>
+<input id="r1" type="range" min="0" max="100" value="25">
+<input id="r2" type="range" min="0" max="100" value="25" style="direction:ltr">
+<progress id="p" value="25" max="100"></progress>
+<meter id="m" value="25" min="0" max="100"></meter>
+</body>
+</html>

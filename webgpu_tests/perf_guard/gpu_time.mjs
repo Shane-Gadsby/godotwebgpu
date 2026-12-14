@@ -1,6 +1,6 @@
 // How long does a WebGPU export's work take *on the GPU*? (TASKS.md 2.30)
 //
-//   node gpu_time.mjs --dir <export dir> [--browser chrome|firefox] [--uncapped] [--passes [--top 30] [--dims]] [--rounds N] [--settle 12000] [--size 1280x720]
+//   node gpu_time.mjs --dir <export dir> [--query "name=value" (a leading ? is optional)] [--browser chrome|firefox] [--uncapped] [--passes [--top 30] [--dims]] [--rounds N] [--settle 12000] [--size 1280x720]
 //
 // api_profile.mjs says where the main thread's time goes, but uncapped, a main thread that is "100% busy" can be
 // blocked in getCurrentTexture()/submit() waiting for the GPU or the compositor, which reads exactly like CPU cost.
@@ -14,7 +14,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { FIREFOX_WEBGPU_PREFS } from '../scene_smoketest/firefox_prefs.mjs';
+import { launchBrowser } from '../lib/launch.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
 const DIR = resolve(arg('dir'));
@@ -29,16 +29,9 @@ const server = createServer((q, r) => {
 	r.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }); r.end(readFileSync(f));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const { chromium, firefox } = await import(join(HERE, '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
 // --browser firefox: Firefox exposes 'timestamp-query' too (work task 11); uncapped there is layout.frame_rate=0 (ASAP mode).
 const BROWSER = arg('browser', 'chrome');
-const browser = BROWSER === 'firefox' ? await firefox.launch({
-	headless: false, firefoxUserPrefs: { ...FIREFOX_WEBGPU_PREFS, ...(UNCAPPED ? { 'layout.frame_rate': 0 } : {}) },
-}) : await chromium.launch({
-	headless: false, executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist', '--enable-webgpu-developer-features',
-		...(UNCAPPED ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])],
-});
+const browser = await launchBrowser(BROWSER, { mode: 'real', headless: false, uncapped: UNCAPPED, devFeatures: true });
 const page = await browser.newPage(SIZE ? { viewport: { width: +SIZE.split('x')[0], height: +SIZE.split('x')[1] } } : {});
 page.on('console', (m) => { if (m.text().startsWith('[gpu_time]')) console.log(m.text()); });
 const PASSES = process.argv.includes('--passes');
@@ -153,7 +146,7 @@ await page.addInitScript((PASSES) => {
 	const raf = window.requestAnimationFrame.bind(window);
 	window.requestAnimationFrame = (cb) => raf((t) => { if (G.on && !full()) G.frames++; cb(t); });
 }, PASSES);
-await page.goto(`http://127.0.0.1:${server.address().port}/`);
+await page.goto(`http://127.0.0.1:${server.address().port}/${((q) => (q && !q.startsWith('?') ? '?' + q : q))(arg('query', ''))}`);
 await new Promise((r) => setTimeout(r, SETTLE));
 // --rounds N: repeat the measurement window N times and pool the results (one window of --passes is ~18 frames, and
 // passes whose work varies by frame -- SDFGI, probe updates -- need more than that to compare two builds).

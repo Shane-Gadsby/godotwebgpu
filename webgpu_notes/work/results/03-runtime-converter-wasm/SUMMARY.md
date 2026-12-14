@@ -41,7 +41,7 @@ conversion, never per frame; a real-GPU timing was left because the GPU was rese
 | SPIRV-Cross | 42,925,644 | 11,962,537 |
 | Tint (webgpu_wgsl_backend=tint) | 43,614,945 | 12,204,107 |
 | delta | -689,301 (-1.6%) | -241,570 (-2.0%) |
-brotli is not installed here; not measured. Tint saves less than expected because the SPIRV-Tools optimizer
+brotli is not installed here; not measured. Tint saves less than expected because the SPIRV-Tools optimiser
 (needed by the preprocessing passes) stays linked for both. The 51.7 MB wasm in the lead's bin/ is older and not a
 fair baseline.
 Build time: SPIRV-Cross 102 s for a no-change relink after an object build (full first build of the tree incl. 7

@@ -263,6 +263,10 @@ GDScriptTokenizer::Token GDScriptTokenizerText::_brace_close() {
 		brace_queue.push_back(_brace_make_synthetic(Token::NEWLINE, start_line, start_column));
 	}
 	brace_queue.push_back(_brace_make_synthetic(Token::DEDENT, start_line, start_column));
+	// A block's "}" ends a statement, as a line break does: what follows starts a new one, so `-1` after it is one
+	// number (a match pattern), as on a line of its own. Without this, `r = 1 }` left the literal as the last token and
+	// `-1` read as a minus and a number, so the same code tokenized differently depending on where its braces were.
+	last_token = brace_queue.back()->get();
 
 	if (paren_error.type == Token::ERROR) {
 		return paren_error;

@@ -3,13 +3,13 @@
 What a Godot WebGPU export actually does on a real phone: fps and frame-time percentiles per export variant, GPU
 time per pass from timestamp queries, and the WGSL dump/substitute loop for bisecting a slow shader on the device.
 First used 2026-10-17 on a Motorola Razr 60 (MediaTek MT6878, Mali-G615 MC2, Android 16, Chrome 154); the results
-and the conclusions drawn from them are in `webgpu_notes/TASKS.md` §2.9 (and summarized in
+and the conclusions drawn from them are in `webgpu_notes/TASKS.md` §2.9 (and summarised in
 `webgpu_site/PERFORMANCE_AND_OPTIMIZATION.md`, "The First Phone").
 
 ## Requirements
 
 - Node 22+ (global `WebSocket` and `fetch`; nothing to `npm install`).
-- `adb` with the phone authorized for USB debugging (`adb devices` must say `device`, not `unauthorized`).
+- `adb` with the phone authorised for USB debugging (`adb devices` must say `device`, not `unauthorized`).
 - Chrome on the phone. WebGPU is on by default in current Chrome for Android; no flags.
 - A web export to profile. Export it with **`variant/separate_render_thread=false`** (see *Limits* below).
 
@@ -22,7 +22,7 @@ adb reverse tcp:8099 tcp:8099
 The scripts serve the export on `127.0.0.1:8099` with COOP/COEP headers; through the reverse tunnel the phone loads
 `http://localhost:8099/`, which is a secure context, so WebGPU works without HTTPS or certificates. The scripts also
 run `adb forward tcp:9222 localabstract:chrome_devtools_remote` themselves (and re-run it after every Chrome restart,
-because the abstract socket dies with the process) and talk raw CDP over it — `cdp.mjs` is a 90-line client; Playwright
+because the abstract socket dies with the process) and talk raw CDP over it: `cdp.mjs` is a 90-line client; Playwright
 is not involved.
 
 Every measuring script does the same preamble: force-stop Chrome, open a blank page at `/__blank`, **close every
@@ -66,7 +66,7 @@ GPU-bound scene reads as 41.5/83 (5 and 10 ticks) rather than a smooth distribut
 
 1. Find the pass with `--passes`; its row names the pipeline, e.g. `SceneForwardClusteredShaderRD:18` (for the
    Forward+ scene shader, indices 0-17 are the depth variants ×{normal, ubershader}; the colour pass starts at 18,
-   so `:18` is the plain specialized colour pass).
+   so `:18` is the plain specialised colour pass).
 2. Dump the modules: `--dump-wgsl 'mod:SceneForwardClusteredShaderRD:18' --dump-only`. Module labels are
    `mod:<shader>:<variant>:stg<stage>` (fragment = `stg1`); **one label covers every material version** of the
    shader, so the dump writes every distinct module as `#0`, `#1`, ... (lit materials are ~180 KB, unshaded ones
@@ -92,13 +92,13 @@ it was a null result (47.9 vs 48.7 ms); it is kept for Apple GPUs.
 ## Limits
 
 - **Separate render thread**: a thread-enabled export with `variant/separate_render_thread=true` makes all its
-  WebGPU calls in a pthread worker. The page then shows ~12% main-thread busy and *zero* GPU calls — that is the
-  worker rendering, not an idle page — and `Emulation.setDeviceMetricsOverride` cannot resize its OffscreenCanvas.
+  WebGPU calls in a pthread worker. The page then shows ~12% main-thread busy and *zero* GPU calls (that is the
+  worker rendering, not an idle page) and `Emulation.setDeviceMetricsOverride` cannot resize its OffscreenCanvas.
   The worker never returns to its event loop long enough to answer `Runtime.evaluate` (idle pool workers sit in
   `Atomics.wait`), so neither can the instrumentation be driven from outside. `worker_gpu.mjs` injects the
   instrumentation before the workers run (`Target.setAutoAttach` with `waitForDebuggerOnStart`) and tries to make it
-  self-driving and report over the console; it is unfinished. Export with `separate_render_thread=false` to measure
-  — on the Razr it makes no fps difference.
+  self-driving and report over the console; it is unfinished. Export with `separate_render_thread=false` to measure:
+  on the Razr it makes no fps difference.
 - Screenshots on a foldable: `adb exec-out screencap -d <display id> -p` (`dumpsys SurfaceFlinger --display-id`);
   without `-d` the output is a text warning, not a PNG.
 - Unbaked exports translate shaders at runtime; give them enough settle (the Forward Mobile export needed more than

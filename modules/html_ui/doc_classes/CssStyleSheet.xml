@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="CssStyleSheet" inherits="Resource" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A [code].css[/code] file loaded as text.
+	</brief_description>
+	<description>
+		A CSS style sheet stored as a text resource. The source is parsed whenever it changes, and [signal Resource.changed] is emitted so every [HtmlView] using it re-applies it. Add sheets to [member HtmlView.stylesheets] or reference them from the document with [code]&lt;link rel="stylesheet" href="..."&gt;[/code].
+		The same sheet can style the native Controls: set it as [member Theme.stylesheet] of a [Theme] (the project theme, [code]gui/theme/custom[/code], for the whole project) and its type selectors, classes and states become theme items, so a page and the Controls around it share one source of style. In the other direction a page reads the theme's items as [code]var(--theme-Button-font_color)[/code] ([code]--theme-&lt;Type&gt;-&lt;item&gt;[/code]). In the editor a sheet opens as text in the script editor, and saving it updates every Theme and HtmlView that uses it, in the editor and in a running game.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_errors">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the parse errors of the current source as [code]"line:col: message"[/code] strings.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="source" type="String" setter="set_source" getter="get_source" default="&quot;&quot;">
+			The CSS text.
+		</member>
+	</members>
+</class>

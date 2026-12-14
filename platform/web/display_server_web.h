@@ -87,7 +87,6 @@ private:
 	static void _render_thread_on_push(void *p_userdata);
 	static void _render_thread_on_draw_done();
 	static void _render_thread_yield();
-	static void _render_thread_main_resume(void *p_userdata);
 	static void _render_thread_shutdown(void *p_userdata);
 	static void _render_thread_exit(void *p_userdata);
 	void _render_thread_set_window_size(int p_width, int p_height);
@@ -100,10 +99,6 @@ public:
 	static void render_thread_prestart();
 	// 0 = still starting, 1 = device ready, -1 = failed (continue: errors will name the cause).
 	static int render_thread_prestart_status();
-	// The main loop calls this before each iteration. False: the previous frame has been rendered, go
-	// ahead. True: it has not, skip this iteration; p_resume runs (once) when the frame is done, from
-	// an Atomics.waitAsync callback, so the main thread waits on its event loop instead of spinning.
-	static bool render_thread_wait_for_draw(void (*p_resume)());
 
 private:
 #endif
@@ -264,6 +259,10 @@ public:
 	virtual void clipboard_set(const String &p_text) override;
 	virtual String clipboard_get() const override;
 
+	// theme: the browser's prefers-color-scheme (there is no change callback: ThemeDB polls)
+	virtual bool is_dark_mode_supported() const override;
+	virtual bool is_dark_mode() const override;
+
 	// screen
 	virtual int get_screen_count() const override;
 	virtual int get_primary_screen() const override;
@@ -280,6 +279,7 @@ public:
 
 	virtual void virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect = Rect2(), DisplayServerEnums::VirtualKeyboardType p_type = DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, int p_max_input_length = -1, int p_cursor_start = -1, int p_cursor_end = -1) override;
 	virtual void virtual_keyboard_hide() override;
+	virtual int virtual_keyboard_get_height() const override;
 
 	// windows
 	virtual Vector<DisplayServerEnums::WindowID> get_window_list() const override;

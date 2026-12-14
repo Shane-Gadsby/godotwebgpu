@@ -2,6 +2,8 @@
 # Exports fixture_project to exports/nothreads and exports/threads with the editor and web templates in bin/.
 # EDITOR_BIN overrides the editor. The threaded export is skipped when its template is absent.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TIER="$ROOT/webgpu_tests/web_audio"

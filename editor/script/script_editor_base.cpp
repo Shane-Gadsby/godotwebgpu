@@ -46,6 +46,53 @@
 #include "scene/resources/shader_include.h"
 #include "servers/display/display_server.h"
 
+// HTML UI (task 285): the outline panel's structure providers.
+
+void DocumentOutlineProvider::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_ENTER_TREE: {
+			notify_outline(EVENT_CHANGED); // A provider is made after its editor was shown: the panel must look again.
+		} break;
+		case NOTIFICATION_EXIT_TREE: {
+			notify_outline(EVENT_CHANGED);
+		} break;
+	}
+}
+
+void DocumentOutlineProvider::add_listener(const Callable &p_listener) {
+	listeners.push_back(p_listener);
+}
+
+void DocumentOutlineProvider::remove_listener(const Callable &p_listener) {
+	listeners.erase(p_listener);
+}
+
+void DocumentOutlineProvider::notify_outline(Event p_event) {
+	const Vector<Callable> copy = listeners;
+	for (const Callable &listener : copy) {
+		listener.call(int64_t(get_instance_id()), int(p_event));
+	}
+}
+
+DocumentOutlineProvider *ScriptEditorBase::get_outline_provider() const {
+	Control *base = get_base_editor();
+	if (!base) {
+		return nullptr;
+	}
+	for (int i = 0; i < base->get_child_count(true); i++) {
+		DocumentOutlineProvider *provider = Object::cast_to<DocumentOutlineProvider>(base->get_child(i, true));
+		if (provider) {
+			return provider;
+		}
+	}
+	return nullptr;
+}
+
+bool ScriptEditorBase::show_members_overview() {
+	DocumentOutlineProvider *provider = get_outline_provider();
+	return provider && provider->is_outline_active();
+}
+
 void ScriptEditorBase::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("name_changed"));
 
@@ -100,6 +147,68 @@ void ScriptEditorBase::tag_saved_version() {
 
 //// TextEditorBase
 
+// HTML UI (task 315): the name commands.
+
+bool TextEditorBase::has_text_command(const StringName &p_meta) const {
+	const Variant command = code_editor->get_text_editor()->get_meta(p_meta, Variant());
+	return command.get_type() == Variant::CALLABLE && Callable(command).is_valid();
+}
+
+void TextEditorBase::run_text_command(const StringName &p_meta) {
+	if (has_text_command(p_meta)) {
+		Callable(code_editor->get_text_editor()->get_meta(p_meta)).call();
+	}
+}
+
+void TextEditorBase::update_name_command_items(PopupMenu *p_menu, const TextEditorBase *p_editor, bool p_go_to) {
+	struct Entry {
+		int id;
+		const char *meta;
+		const char *shortcut;
+		const char *label;
+		bool go_to;
+	};
+	static const Entry entries[] = {
+		{ NAME_GO_TO_DECLARATION, "go_to_declaration", "html_ui/go_to_declaration", "Go to Declaration (HTML and CSS)", true },
+		{ NAME_FIND_USAGES, "find_usages", "html_ui/find_usages", "Find Usages (HTML and CSS)", true },
+		{ NAME_RENAME, "rename", "html_ui/rename", "Rename (HTML and CSS)", false },
+	};
+	// The separator this function added last time goes with its entries.
+	const Variant marker = p_go_to ? "html_ui_go_to_separator" : "html_ui_rename_separator";
+	for (int i = p_menu->get_item_count() - 1; i >= 0; i--) {
+		if (p_menu->is_item_separator(i) && p_menu->get_item_metadata(i) == marker) {
+			p_menu->remove_item(i);
+		}
+	}
+	bool first = true;
+	for (const Entry &e : entries) {
+		if (e.go_to != p_go_to) {
+			continue;
+		}
+		const int existing = p_menu->get_item_index(e.id);
+		if (existing >= 0) {
+			p_menu->remove_item(existing);
+		}
+		if (!p_editor || !p_editor->has_text_command(e.meta)) {
+			continue;
+		}
+		if (first && p_menu->get_item_count() > 0) {
+			p_menu->add_separator();
+			p_menu->set_item_metadata(-1, marker);
+		}
+		first = false;
+		if (EditorSettings::get_singleton()->has_shortcut(e.shortcut)) {
+			p_menu->add_shortcut(ED_GET_SHORTCUT(e.shortcut), e.id);
+		} else {
+			p_menu->add_item(TTR(e.label), e.id);
+		}
+	}
+}
+
+void TextEditorBase::EditMenus::_prepare_goto_menu() {
+	update_name_command_items(goto_menu->get_popup(), _get_active_editor(), true);
+}
+
 TextEditorBase *TextEditorBase::EditMenus::_get_active_editor() {
 	if (document_editor_container) {
 		return Object::cast_to<TextEditorBase>(document_editor_container->get_current_editor());
@@ -120,6 +229,7 @@ void TextEditorBase::EditMenus::_prepare_edit_menu() {
 	PopupMenu *popup = edit_menu->get_popup();
 	popup->set_item_disabled(popup->get_item_index(EDIT_UNDO), !tx->has_undo());
 	popup->set_item_disabled(popup->get_item_index(EDIT_REDO), !tx->has_redo());
+	update_name_command_items(popup, script_text_editor, false);
 }
 
 void TextEditorBase::EditMenus::_update_highlighter_menu() {
@@ -299,6 +409,7 @@ TextEditorBase::EditMenus::EditMenus(DocumentEditorContainer *p_document_editor_
 	bookmarks_menu->connect("index_pressed", callable_mp(this, &EditMenus::_bookmark_item_pressed));
 
 	goto_menu->get_popup()->connect(SceneStringName(id_pressed), callable_mp(this, &EditMenus::_edit_option));
+	goto_menu->connect("about_to_popup", callable_mp(this, &EditMenus::_prepare_goto_menu));
 
 	// Update immediately for shortcuts.
 	_update_bookmark_list();
@@ -332,6 +443,10 @@ void TextEditorBase::_make_context_menu(bool p_selection, bool p_foldable, const
 	if (p_foldable) {
 		context_menu->add_shortcut(ED_GET_SHORTCUT("script_text_editor/toggle_fold_line"), EDIT_TOGGLE_FOLD_LINE);
 	}
+
+	// HTML UI (task 315): the name commands of a language service.
+	update_name_command_items(context_menu, this, true);
+	update_name_command_items(context_menu, this, false);
 
 	if (p_show) {
 		_show_context_menu(p_position);
@@ -560,6 +675,15 @@ bool TextEditorBase::_edit_option(int p_op) {
 		} break;
 		case EDIT_UNFOLD_ALL_LINES: {
 			tx->unfold_all_lines();
+		} break;
+		case NAME_GO_TO_DECLARATION: {
+			run_text_command(SNAME("go_to_declaration"));
+		} break;
+		case NAME_FIND_USAGES: {
+			run_text_command(SNAME("find_usages"));
+		} break;
+		case NAME_RENAME: {
+			run_text_command(SNAME("rename"));
 		} break;
 		default: {
 			return false;
@@ -955,6 +1079,19 @@ bool CodeEditorBase::_edit_option(int p_option) {
 		}
 	}
 	return true;
+}
+
+void CodeEditorBase::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_READY: {
+			for (const Ref<EditorSyntaxHighlighter> &highlighter : highlighters) {
+				if (Object::cast_to<EditorStandardSyntaxHighlighter>(highlighter.ptr())) {
+					set_syntax_highlighter(highlighter);
+					break;
+				}
+			}
+		} break;
+	}
 }
 
 CodeEditorBase::CodeEditorBase() {

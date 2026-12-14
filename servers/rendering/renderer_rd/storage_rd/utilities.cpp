@@ -30,6 +30,13 @@
 
 #include "utilities.h"
 
+#include "core/os/os.h"
+
+#ifdef DLSS_ENABLED
+#include "drivers/vulkan/dlss_vulkan.h"
+#endif
+
+#include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -262,6 +269,43 @@ void Utilities::update_dirty_resources() {
 bool Utilities::has_os_feature(const String &p_feature) const {
 	if (!RD::get_singleton()) {
 		return false;
+	}
+
+	if (p_feature == "fsr3_frame_generation") {
+		// The FSR 3 upscaler's needs, and the Vulkan driver's frame presenting (fsr3_frame_generation.h).
+		return RendererRD::FSR3FrameGeneration::is_supported();
+	}
+
+	if (p_feature == "dlss_frame_generation") {
+		// Only the Vulkan driver builds with DLSS (DLSS_ENABLED), and RD::SUPPORTS_DLSS says this device is one.
+#ifdef DLSS_ENABLED
+		return DLSSVulkan::is_frame_generation_available() && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#else
+		return false;
+#endif
+	}
+
+	if (p_feature == "dlss_ray_reconstruction") {
+		// Ray Reconstruction denoises what the hardware ray tracing effects leave noisy, so it needs ray queries too.
+#ifdef DLSS_ENABLED
+		return DLSSVulkan::is_ray_reconstruction_available() && RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#else
+		return false;
+#endif
+	}
+
+	if (p_feature == "dlss") {
+		return RD::get_singleton()->has_feature(RD::SUPPORTS_DLSS) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+	}
+
+	if (p_feature == "fsr3") {
+		// FSR 3's passes need 32 bit image atomics (the luminance pyramid's counter, the reconstructed previous depth) and
+		// formatless storage image reads, which WebGPU lacks. Forward+ only.
+#ifdef WEB_ENABLED
+		return false;
+#else
+		return RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT) && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#endif
 	}
 
 	if (p_feature == "rgtc" && RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_BC5_UNORM_BLOCK, RD::TEXTURE_USAGE_SAMPLING_BIT)) {

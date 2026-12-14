@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>cm_title</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:14px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden;background:#0d1230}
+.bg{position:absolute;inset:0;background:radial-gradient(circle at 20% 10%,#3a2f8f,transparent 55%),radial-gradient(circle at 85% 90%,#0b6b6f,transparent 55%),#0d1230}
+.title{position:absolute;left:0;width:800px;text-align:center;font-weight:700;white-space:nowrap}
+.a{top:50px;font-size:96px;line-height:110px;color:#ffd166;-webkit-text-stroke:6px #1b1340;letter-spacing:2px}
+.b{top:190px;font-size:72px;line-height:84px;color:#fff;-webkit-text-stroke:10px #ff5d6c;paint-order:stroke fill}
+.c{top:300px;font-size:72px;line-height:84px;-webkit-text-fill-color:transparent;-webkit-text-stroke:2px #4cc9f0}
+.d{top:410px;font-size:56px;line-height:64px;color:#06d6a0;-webkit-text-stroke:1px #fff;-webkit-box-reflect:below 0 linear-gradient(transparent 45%,rgba(255,255,255,.5))}
+.cap{position:absolute;left:24px;top:560px;color:#cfd8ff;font-size:12px;line-height:17px}
+</style></head><body><div class=bg></div>
+<div class="title a">SKY HARBOUR</div>
+<div class="title b">Paint order</div>
+<div class="title c">Hollow outline</div>
+<div class="title d">With a reflection</div>
+<div class=cap>-webkit-text-stroke 6px over the fill, 10px with paint-order: stroke (the fill covers the inner half), text-fill-color: transparent, and a reflection.</div>
+</body></html>

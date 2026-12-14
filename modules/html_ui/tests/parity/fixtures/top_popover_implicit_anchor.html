@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>top_popover_implicit_anchor</title>
+<meta name="parity-open" content="popover:#p1@#b1; popover:#p2@#b2; popover:#p3@#b3; popover:#p4@#b4; popover:#p5@#b4; popover:#p6@#b4">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+button{position:absolute;width:90px;height:30px;padding:0;border:0;margin:0}
+#b1{left:100px;top:100px}
+#b2{left:600px;top:540px}
+#b3{left:300px;top:300px}
+#b4{left:650px;top:200px}
+[popover]{margin:0;inset:auto;width:120px;height:50px;padding:0;border:0}
+#p1{position-area:bottom}
+#p2{position-area:top;position-try-fallbacks:flip-block}
+#p3{position-anchor:auto;top:anchor(bottom);left:anchor(left);position-try-fallbacks:flip-inline}
+#p4{top:anchor(bottom);left:anchor(left)}
+#p5{position-anchor:auto;top:0;left:0;right:0;width:60px;justify-self:anchor-center;margin-top:60px}
+#p6{top:100px;left:0;right:0;width:60px;justify-self:anchor-center}
+</style>
+</head>
+<body>
+<button id="b1">1</button><button id="b2">2</button><button id="b3">3</button><button id="b4">4</button>
+<div id="p1" popover=manual>one</div><div id="p2" popover=manual>two</div><div id="p3" popover=manual>three</div><div id="p4" popover=manual>four</div><div id="p5" popover=manual>five</div><div id="p6" popover=manual>six</div>
+</body>
+</html>

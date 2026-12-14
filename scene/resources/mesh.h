@@ -42,6 +42,7 @@
 #include "scene/resources/3d/shape_3d.h"
 
 class ConcavePolygonShape3D;
+class FileAccess;
 class ConvexPolygonShape3D;
 class Shape3D;
 #endif // PHYSICS_3D_DISABLED
@@ -306,6 +307,7 @@ class ArrayMesh : public Mesh {
 	void _set_blend_shape_names(const PackedStringArray &p_names);
 
 	Array _get_surfaces() const;
+	Array _build_surfaces(bool p_allow_external, bool p_virtual_geometry) const;
 	void _set_surfaces(const Array &p_data);
 	Ref<ArrayMesh> shadow_mesh;
 
@@ -320,6 +322,9 @@ private:
 		AABB aabb;
 		Ref<Material> material;
 		bool is_2d = false;
+		// The surface is saved without its arrays and its virtual geometry data's payload: they are in the page file the
+		// data names (see save_virtual_geometry_pages()).
+		bool virtual_geometry_external = false;
 	};
 	Vector<Surface> surfaces;
 	mutable RID mesh;
@@ -338,6 +343,7 @@ protected:
 	bool _get(const StringName &p_name, Variant &r_ret) const;
 	void _get_property_list(List<PropertyInfo> *p_list) const;
 	bool surface_index_0 = false;
+	bool _surface_is_deformed(int p_surface) const;
 
 	virtual void reset_state() override;
 
@@ -371,6 +377,30 @@ public:
 	void clear_surfaces();
 
 	void surface_set_custom_aabb(int p_idx, const AABB &p_aabb); //only recognized by driver
+
+	// Virtualized geometry: a cluster DAG built from the surface's triangles, drawn by the Forward+ renderer with a
+	// triangle count that follows the screen (see servers/rendering/virtual_geometry_data.h). The builder is installed
+	// by the meshoptimizer module; without it nothing can be generated.
+	typedef Vector<uint8_t> (*BuildVirtualGeometryFunc)(const Vector3 *p_positions, uint32_t p_vertex_count, const Vector3 *p_normals, const Vector2 *p_uvs, const uint32_t *p_indices, uint32_t p_index_count);
+	static BuildVirtualGeometryFunc build_virtual_geometry_func;
+	static Vector<uint8_t> build_virtual_geometry_from_arrays(const Array &p_arrays);
+	Error generate_virtual_geometry();
+	void clear_virtual_geometry();
+	bool surface_has_virtual_geometry(int p_surface) const;
+	Dictionary surface_get_virtual_geometry_info(int p_surface) const;
+	// Writes the pages of every surface that has virtual geometry data, with the vertices they use and the surface's arrays, to
+	// a page file, and makes the data name it (see servers/rendering/virtual_geometry_data.h). The file is read by the
+	// renderer when a mesh saved with this data loads. The overload takes an open file and appends the sections (an
+	// importer writes the meshes of a scene into one file); p_path is what the data names. r_surfaces counts the sections.
+	// With p_external the mesh is then saved without the arrays and the payload that are in the file (a mesh that needs its
+	// file, and loads without them in memory); only a surface with nothing the file lacks (no skin, no blend shapes) is.
+	Error write_virtual_geometry_pages(const Ref<FileAccess> &p_file, const String &p_path, int *r_surfaces = nullptr, bool p_external = false);
+	Error save_virtual_geometry_pages(const String &p_path, bool p_external = false);
+	// Whether the mesh is saved without arrays that a page file holds (see p_external above).
+	bool has_virtual_geometry_page_file() const;
+	// A copy with every array in the resource and no virtual geometry data, for a platform that cannot draw it and so has no
+	// use for the page file either (the web export).
+	Ref<ArrayMesh> duplicate_without_virtual_geometry() const;
 
 	int surface_get_array_len(int p_idx) const override;
 	int surface_get_array_index_len(int p_idx) const override;

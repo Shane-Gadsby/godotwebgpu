@@ -12,7 +12,7 @@ In the inspector, under **Autofocus**:
 - **Mode**: *Manual* (off), *Single* (AF-S: focuses each time you call `autofocus_trigger()`, then holds), or
   *Continuous* (AF-C: keeps the subject in focus every frame).
 - **Target**: a Node3D to track. Its distance along the camera's view axis is the focus distance.
-- **Points**: when there is no target, screen points (0 to 1, `(0.5, 0.5)` = center) where the camera measures
+- **Points**: when there is no target, screen points (0 to 1, `(0.5, 0.5)` = centre) where the camera measures
   distance with a physics ray. With several points, the nearest hit wins. **Collision Mask** picks the layers the rays see.
 - **Time Constant**: how fast focus moves. The remaining error drops to 37 % each time constant (95 % after three),
   at any frame rate. Focus moves evenly in diopters (1 / distance), so 1 m -> 2 m takes as long as 2 m -> infinity.

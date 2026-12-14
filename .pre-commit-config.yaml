@@ -18,7 +18,7 @@ repos:
         exclude: (SConstruct|SCsub)$ # SCons files use shebangs for syntax highlighting only.
 
   - repo: https://github.com/pre-commit/mirrors-clang-format
-    rev: v22.1.5
+    rev: v23.1.5
     hooks:
       - id: clang-format
         files: \.(c|h|cpp|hpp|cc|hh|cxx|hxx|m|mm|inc|java)$
@@ -49,7 +49,7 @@ repos:
             # TODO: `inc` ignored for now, because they don't include their parent header.
             "--allow-extensions=c,h,cpp,hpp,cc,hh,cxx,hxx,m,mm",
           ]
-        additional_dependencies: [clangd, clang-tidy==22.1.7]
+        additional_dependencies: [clangd, clang-tidy==23.1.4]
         stages: [manual]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -184,6 +184,8 @@ repos:
         language: node
         entry: svgo
         files: \.svg$
+        # A mask or pattern only another file refers to (mask-image: url(x.svg#id)) looks unused to svgo.
+        exclude: ^modules/html_ui/tests/pixel/art/mask_defs\.svg$
         args: [--quiet, --config, misc/utility/svgo.config.mjs]
         additional_dependencies: [svgo@4.0.1]
 
@@ -221,7 +223,8 @@ repos:
             modules/gdscript/tests/scripts/parser/features/mixed_indentation_on_blank_lines\.gd|
             modules/gdscript/tests/scripts/parser/warnings/empty_file_newline_comment\.norun\.gd|
             modules/gdscript/tests/scripts/parser/warnings/empty_file_newline\.norun\.gd|
-            tests/data/.*\.bin
+            tests/data/.*\.bin|
+            modules/html_ui/tests/fuzz/corpus/.*
           )$
 
       - id: dotnet-format
@@ -247,3 +250,9 @@ repos:
         language: python
         entry: python misc/scripts/em_asm_check.py
         types_or: [c++, c]
+
+      - id: browser-launch-check
+        name: browser-launch-check
+        language: python
+        entry: python webgpu_tests/lib/check_launches.py
+        files: \.(mjs|cjs|js|ts)$

@@ -35,11 +35,9 @@
 #include "core/variant/typed_array.h"
 #include "core/variant/variant.h"
 #include "servers/display/display_server_enums.h"
+#include "servers/rendering/rendering_device_enums.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
-#ifdef RD_ENABLED
-#include "servers/rendering/rendering_device_enums.h"
-#endif
 
 namespace Geometry3D {
 struct MeshData;
@@ -62,11 +60,27 @@ struct MeshData;
 #endif
 
 class RenderingDevice;
+class RenderingStreamingBudget;
+class RenderingLowLatency;
 
 class RenderingServer : public Object {
 	GDCLASS(RenderingServer, Object);
 
 	static RenderingServer *singleton;
+	RenderingStreamingBudget *streaming_budget = nullptr;
+	mutable int terrain_quality = -1; // -1: not read from `rendering/terrain/quality` yet.
+	RenderingLowLatency *low_latency = nullptr;
+	bool water_enabled = true;
+	RSE::WaterQuality water_quality = RSE::WATER_QUALITY_MEDIUM;
+	// The weather's surface term (webgpu_notes/TASKS.md section 2.88). Plain values written on the main thread and read
+	// by the renderer when it sets up a frame, like the water's.
+	bool weather_enabled = false;
+	bool weather_allowed = true; // `rendering/environment/weather/enabled`.
+	RSE::WeatherQuality weather_quality = RSE::WEATHER_QUALITY_MEDIUM;
+	float weather_parameters[RSE::WEATHER_PARAM_MAX] = { 0.0f, 0.0f, 0.0f, 1.0f, 3.0f };
+	RID weather_puddle_mask;
+	Rect2 weather_puddle_mask_rect;
+	uint32_t weather_dry_layers = 0;
 
 	int mm_policy = 0;
 	bool render_loop_enabled = true;
@@ -232,6 +246,17 @@ public:
 	virtual RSE::BlendShapeMode mesh_get_blend_shape_mode(RID p_mesh) const = 0;
 
 	virtual void mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
+	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) = 0;
+	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const = 0;
+	virtual bool mesh_surface_has_virtual_geometry(RID p_mesh, int p_surface) const = 0; // Cheap: does not copy the data.
+	virtual bool is_virtual_geometry_supported() const = 0; // Native Vulkan Forward+ only.
+	virtual bool virtual_geometry_uses_page_files() const = 0; // Whether surfaces can be loaded without their arrays (they are read from a page file).
+	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) = 0;
+	virtual double virtual_geometry_get_streaming_budget() const = 0;
+	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) = 0;
+	virtual double virtual_geometry_get_streaming_upload_rate() const = 0;
+	virtual Dictionary virtual_geometry_get_streaming_info() const = 0;
+	virtual bool is_gpu_driven_supported() const = 0; // Native Vulkan Forward+ only.
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
@@ -311,6 +336,8 @@ public:
 	virtual void skeleton_allocate_data(RID p_skeleton, int p_bones, bool p_2d_skeleton = false) = 0;
 	virtual int skeleton_get_bone_count(RID p_skeleton) const = 0;
 	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+	// 12 floats per bone (3x4, row-major: basis row 0, origin.x, basis row 1, origin.y, ...), starting at bone 0.
+	virtual void skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) = 0;
 	virtual Transform3D skeleton_bone_get_transform(RID p_skeleton, int p_bone) const = 0;
 	virtual void skeleton_bone_set_transform_2d(RID p_skeleton, int p_bone, const Transform2D &p_transform) = 0;
 	virtual Transform2D skeleton_bone_get_transform_2d(RID p_skeleton, int p_bone) const = 0;
@@ -503,6 +530,13 @@ public:
 	virtual void particles_set_emission_transform(RID p_particles, const Transform3D &p_transform) = 0; // This is only used for 2D, in 3D it's automatic.
 	virtual void particles_set_emitter_velocity(RID p_particles, const Vector3 &p_velocity) = 0;
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp) = 0;
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) = 0;
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) = 0;
+	virtual void particles_set_raytracing_enabled(RID p_particles, bool p_enabled) = 0;
+
+	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) = 0;
+	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const = 0;
+	virtual bool is_particle_lights_supported() const = 0;
 
 	/* PARTICLES COLLISION API */
 
@@ -596,6 +630,12 @@ public:
 	virtual RSE::ViewportScaling3DDynamicState viewport_get_scaling_3d_dynamic_state(RID p_viewport) const = 0;
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const = 0;
 	virtual void viewport_set_fsr_sharpness(RID p_viewport, float p_fsr_sharpness) = 0;
+	virtual void viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality) = 0;
+	virtual void viewport_set_fsr3_quality(RID p_viewport, RSE::ViewportFSR3Quality p_quality) = 0;
+	virtual void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled) = 0;
+	virtual void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode) = 0;
+	virtual void viewport_set_fsr3_frame_generation(RID p_viewport, RSE::ViewportFSR3FrameGeneration p_mode) = 0;
+	virtual void viewport_reset_temporal_history(RID p_viewport) = 0;
 	virtual void viewport_set_texture_mipmap_bias(RID p_viewport, float p_texture_mipmap_bias) = 0;
 	virtual void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level) = 0;
 
@@ -617,6 +657,7 @@ public:
 	virtual void viewport_remove_canvas(RID p_viewport, RID p_canvas) = 0;
 	virtual void viewport_set_canvas_transform(RID p_viewport, RID p_canvas, const Transform2D &p_offset) = 0;
 	virtual void viewport_set_transparent_background(RID p_viewport, bool p_enabled) = 0;
+	virtual void viewport_set_keep_back_buffer_alpha(RID p_viewport, bool p_enabled) = 0;
 	virtual void viewport_set_use_hdr_2d(RID p_viewport, bool p_use_hdr) = 0;
 	virtual bool viewport_is_using_hdr_2d(RID p_viewport) const = 0;
 	virtual void viewport_set_snap_2d_transforms_to_pixel(RID p_viewport, bool p_enabled) = 0;
@@ -640,11 +681,20 @@ public:
 
 	virtual void viewport_set_use_taa(RID p_viewport, bool p_use_taa) = 0;
 
+	virtual void viewport_set_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature, RSE::ViewportRaytracingQuality p_quality) = 0;
+
+	virtual void viewport_set_shadow_clipmap_quality(RID p_viewport, RSE::ViewportShadowClipmapQuality p_quality) = 0;
+	// What the viewport's shadow clipmaps did last frame (empty when they are off): levels, resolution, per level texel
+	// size and window size, pages rendered this frame, pages invalid, passes.
+	virtual Dictionary viewport_get_shadow_clipmap_info(RID p_viewport) = 0;
+
 	virtual void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding) = 0;
 
 	virtual void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors) = 0;
 
 	virtual void viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels) = 0;
+	virtual void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold = 2.0) = 0;
+	virtual void viewport_set_gpu_driven(RID p_viewport, bool p_enabled, RSE::ViewportGPUDrivenQuality p_quality) = 0;
 
 	virtual void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling) = 0;
 	virtual void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread) = 0;
@@ -711,6 +761,19 @@ public:
 	// Light shafts (screen-space god rays from the DirectionalLight3D that opts in).
 	virtual void environment_set_light_shafts(RID p_env, bool p_enable, float p_intensity, float p_threshold, float p_decay, const Color &p_tint) = 0;
 	virtual void environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality p_quality) = 0;
+
+	virtual void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) = 0;
+	virtual void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) = 0;
+	virtual void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) = 0;
+	virtual void environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) = 0;
+	virtual void environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) = 0;
+	virtual void environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) = 0;
+
+	virtual void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type) = 0;
+	virtual void environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance) = 0;
+	virtual void environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy) = 0;
+	virtual void environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) = 0;
+	virtual void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) = 0;
 
 	virtual void environment_set_tonemap(RID p_env, RSE::EnvironmentToneMapper p_tone_mapper, float p_exposure, float p_white) = 0;
 	virtual void environment_set_tonemap_agx_contrast(RID p_env, float p_agx_contrast) = 0;
@@ -1079,9 +1142,7 @@ public:
 	virtual uint64_t get_rendering_info(RSE::RenderingInfo p_info) = 0;
 	virtual String get_video_adapter_name() const = 0;
 	virtual String get_video_adapter_vendor() const = 0;
-#ifdef RD_ENABLED
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const = 0;
-#endif // RD_ENABLED
 	virtual String get_video_adapter_api_version() const = 0;
 
 	virtual void set_frame_profiling_enabled(bool p_enable) = 0;
@@ -1129,6 +1190,98 @@ public:
 	virtual void call_set_vsync_mode(DisplayServerEnums::VSyncMode p_mode, DisplayServerEnums::WindowID p_window) = 0;
 
 	virtual bool is_low_end() const = 0;
+
+	// Whether precompile_pipelines() does anything: the renderer is Forward+ on a driver that compiles pipelines on worker threads.
+	virtual bool is_pipeline_precompile_supported() const = 0;
+	// Starts compiling, in the background, the pipelines every existing and future material needs once the given features are in use.
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) = 0;
+	// Whether DLSS Super Resolution can run: this build has NVIDIA's SDK, its runtime library was found, and the GPU and driver offer it (Vulkan, Forward+).
+	virtual bool is_dlss_supported() const = 0;
+	// Whether FSR 3 upscaling can run: Forward+ on a device with 32 bit image atomics (Vulkan, Direct3D 12 or Metal; not WebGPU).
+	virtual bool is_fsr3_supported() const = 0;
+	// Whether DLSS Frame Generation can run: DLSS is supported and the frame generation library was found.
+	virtual bool is_dlss_frame_generation_supported() const = 0;
+	// Whether DLSS Ray Reconstruction can run: DLSS is supported, the GPU has ray queries and the Ray Reconstruction library was found.
+	virtual bool is_dlss_ray_reconstruction_supported() const = 0;
+	// What the last second of presenting looked like: "presented_fps", "real_fps" (frames the engine rendered) and
+	// "latency_ms" (the engine starting a frame until its real image is presented). Empty when frame generation is off.
+	virtual Dictionary get_dlss_frame_generation_statistics() const = 0;
+	// Whether FSR 3 frame generation can run: Forward+ on the Vulkan driver, with 32 bit image atomics (not WebGPU).
+	virtual bool is_fsr3_frame_generation_supported() const = 0;
+	// As get_dlss_frame_generation_statistics(), for FSR 3 frame generation (both present through the same driver code).
+	virtual Dictionary get_fsr3_frame_generation_statistics() const = 0;
+	// True when the device has hardware ray tracing (ray queries) and the active renderer is Forward+, i.e. when
+	// viewport_set_raytracing_quality() can have an effect.
+	virtual bool is_raytracing_supported() const = 0;
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when
+	// viewport_set_shadow_clipmap_quality() can have an effect.
+	virtual bool is_shadow_clipmap_supported() const = 0;
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when an Environment's atmosphere can
+	// draw. When it returns false the sky and fog the Environment already has are used instead.
+	virtual bool is_atmosphere_supported() const = 0;
+	// True when volumetric clouds can draw: the same native Forward+ requirement as the atmosphere, which they need.
+	virtual bool is_volumetric_clouds_supported() const = 0;
+
+	// Terrain: the quality HeightmapTerrain3D nodes read. Not virtual: the terrain draws through ordinary meshes and a
+	// spatial shader, so the only server state is this value (the project setting `rendering/terrain/quality` at start).
+	void terrain_set_quality(RSE::TerrainQuality p_quality);
+	RSE::TerrainQuality terrain_get_quality() const;
+	// True unless the renderer is the dummy one (headless, no drawing). The terrain then keeps its collision and queries.
+	bool is_terrain_supported() const;
+
+	// Streaming: per-frame budgets that keep loading a world in the background from hitching the frame. Not virtual:
+	// the state lives in RenderingStreamingBudget, which RenderingDevice, SectionStreamer and the other pagers read.
+	// Low latency (RenderingLowLatency): keeps input fresh by not letting the CPU run ahead of the GPU and the display.
+	bool is_low_latency_supported() const;
+	bool is_reflex_supported() const;
+	void set_low_latency_mode(RSE::LowLatencyMode p_mode);
+	RSE::LowLatencyMode get_low_latency_mode() const;
+	RSE::LowLatencyBackend get_low_latency_backend() const;
+	Dictionary get_low_latency_statistics() const;
+	// Async compute (webgpu_notes/TASKS.md section 2.86): independent compute passes on a queue of their own, beside the
+	// main queue's shadow work. Not virtual: RenderingDevice holds the state. Supported only on native Vulkan with the
+	// project setting on at startup; every other driver answers false and ignores the setter.
+	bool is_async_compute_supported() const;
+	void set_async_compute_enabled(bool p_enabled);
+	bool is_async_compute_enabled() const;
+	Dictionary get_async_compute_statistics() const;
+	// Water: the global switch and quality of every WaterSurface3D (modules/water). Not virtual: the module reads them
+	// each frame and rebuilds its simulation when they change. See webgpu_notes/TASKS.md section 2.79.
+	// True when the active renderer is Forward+ on a native desktop driver, i.e. when a WaterSurface3D can run its
+	// FFT ocean. When it returns false (Mobile, Compatibility, the web) a WaterSurface3D draws a flat, simply shaded plane.
+	bool is_water_supported() const;
+	void water_set_enabled(bool p_enabled);
+	bool water_is_enabled() const;
+	void water_set_quality(RSE::WaterQuality p_quality);
+	RSE::WaterQuality water_get_quality() const;
+
+	// Weather: wet surfaces on every lit material (webgpu_notes/TASKS.md section 2.88). Not virtual, like the water's:
+	// the Forward+ renderer reads this state each frame. Weather3D (modules/weather) is the usual way to drive it.
+	// True when the active renderer is Forward+ on a native desktop driver. When it returns false (Mobile, Compatibility,
+	// the web) the setters still store their values and surfaces stay dry.
+	bool is_weather_supported() const;
+	void weather_set_enabled(bool p_enabled);
+	bool weather_is_enabled() const;
+	void weather_set_quality(RSE::WeatherQuality p_quality);
+	RSE::WeatherQuality weather_get_quality() const;
+	void weather_set_parameter(RSE::WeatherParameter p_parameter, float p_value);
+	float weather_get_parameter(RSE::WeatherParameter p_parameter) const;
+	void weather_set_puddle_mask(RID p_texture, const Rect2 &p_world_rect);
+	RID weather_get_puddle_mask() const;
+	Rect2 weather_get_puddle_mask_rect() const;
+	void weather_set_dry_layers(uint32_t p_layers);
+	uint32_t weather_get_dry_layers() const;
+
+	bool streaming_is_supported() const;
+	void streaming_set_quality(RSE::StreamingQuality p_quality);
+	RSE::StreamingQuality streaming_get_quality() const;
+	void streaming_set_upload_budget_mb(float p_megabytes);
+	float streaming_get_upload_budget_mb() const;
+	void streaming_set_free_budget_ms(float p_milliseconds);
+	float streaming_get_free_budget_ms() const;
+	void streaming_set_attach_budget_ms(float p_milliseconds);
+	float streaming_get_attach_budget_ms() const;
+	Dictionary streaming_get_stats() const;
 
 	virtual void set_print_gpu_profile(bool p_enable) = 0;
 
@@ -1192,6 +1345,7 @@ VARIANT_ENUM_CAST_EXT(RSE::TextureLayeredType, RenderingServer::TextureLayeredTy
 VARIANT_ENUM_CAST_EXT(RSE::CubeMapLayer, RenderingServer::CubeMapLayer);
 VARIANT_ENUM_CAST_EXT(RSE::TextureDrawableFormat, RenderingServer::TextureDrawableFormat);
 VARIANT_ENUM_CAST_EXT(RSE::PipelineSource, RenderingServer::PipelineSource);
+VARIANT_BITFIELD_CAST_EXT(RSE::PipelineFeature, RenderingServer::PipelineFeature);
 VARIANT_ENUM_CAST_EXT(RSE::ShaderMode, RenderingServer::ShaderMode);
 VARIANT_ENUM_CAST_EXT(RSE::ArrayType, RenderingServer::ArrayType);
 VARIANT_BITFIELD_CAST_EXT(RSE::ArrayFormat, RenderingServer::ArrayFormat);
@@ -1222,6 +1376,16 @@ VARIANT_ENUM_CAST_EXT(RSE::ParticlesCollisionType, RenderingServer::ParticlesCol
 VARIANT_ENUM_CAST_EXT(RSE::ParticlesCollisionHeightfieldResolution, RenderingServer::ParticlesCollisionHeightfieldResolution);
 VARIANT_ENUM_CAST_EXT(RSE::FogVolumeShape, RenderingServer::FogVolumeShape);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DMode, RenderingServer::ViewportScaling3DMode);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSQuality, RenderingServer::ViewportDLSSQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportFSR3Quality, RenderingServer::ViewportFSR3Quality);
+VARIANT_ENUM_CAST_EXT(RSE::StreamingQuality, RenderingServer::StreamingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::LowLatencyMode, RenderingServer::LowLatencyMode);
+VARIANT_ENUM_CAST_EXT(RSE::LowLatencyBackend, RenderingServer::LowLatencyBackend);
+VARIANT_ENUM_CAST_EXT(RSE::WaterQuality, RenderingServer::WaterQuality);
+VARIANT_ENUM_CAST_EXT(RSE::WeatherQuality, RenderingServer::WeatherQuality);
+VARIANT_ENUM_CAST_EXT(RSE::WeatherParameter, RenderingServer::WeatherParameter);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportDLSSFrameGeneration, RenderingServer::ViewportDLSSFrameGeneration);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportFSR3FrameGeneration, RenderingServer::ViewportFSR3FrameGeneration);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicState, RenderingServer::ViewportScaling3DDynamicState);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScaling3DDynamicSource, RenderingServer::ViewportScaling3DDynamicSource);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportUpdateMode, RenderingServer::ViewportUpdateMode);
@@ -1230,6 +1394,10 @@ VARIANT_ENUM_CAST_EXT(RSE::ViewportEnvironmentMode, RenderingServer::ViewportEnv
 VARIANT_ENUM_CAST_EXT(RSE::ViewportMSAA, RenderingServer::ViewportMSAA);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportAnisotropicFiltering, RenderingServer::ViewportAnisotropicFiltering);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportScreenSpaceAA, RenderingServer::ViewportScreenSpaceAA);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingFeature, RenderingServer::ViewportRaytracingFeature);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportRaytracingQuality, RenderingServer::ViewportRaytracingQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportShadowClipmapQuality, RenderingServer::ViewportShadowClipmapQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ViewportGPUDrivenQuality, RenderingServer::ViewportGPUDrivenQuality);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfo, RenderingServer::ViewportRenderInfo);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportRenderInfoType, RenderingServer::ViewportRenderInfoType);
 VARIANT_ENUM_CAST_EXT(RSE::ViewportDebugDraw, RenderingServer::ViewportDebugDraw);
@@ -1265,6 +1433,11 @@ VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesGrainType, RenderingServer::CameraAtt
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesLUTInput, RenderingServer::CameraAttributesLUTInput);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMotionBlurQuality, RenderingServer::CameraAttributesMotionBlurQuality);
 VARIANT_ENUM_CAST_EXT(RSE::EnvironmentLightShaftsQuality, RenderingServer::EnvironmentLightShaftsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentAtmosphereQuality, RenderingServer::EnvironmentAtmosphereQuality);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentVolumetricCloudsAmbientSource, RenderingServer::EnvironmentVolumetricCloudsAmbientSource);
+VARIANT_ENUM_CAST_EXT(RSE::EnvironmentVolumetricCloudsQuality, RenderingServer::EnvironmentVolumetricCloudsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::ParticleLightsQuality, RenderingServer::ParticleLightsQuality);
+VARIANT_ENUM_CAST_EXT(RSE::TerrainQuality, RenderingServer::TerrainQuality);
 VARIANT_ENUM_CAST_EXT(RSE::CameraAttributesMeteringMode, RenderingServer::CameraAttributesMeteringMode);
 VARIANT_ENUM_CAST_EXT(RSE::ShadowQuality, RenderingServer::ShadowQuality);
 VARIANT_ENUM_CAST_EXT(RSE::InstanceType, RenderingServer::InstanceType);

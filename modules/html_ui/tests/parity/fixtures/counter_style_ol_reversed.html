@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>counter_style_ol_reversed</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+ol,ul{margin:0;padding-left:0;list-style-position:inside}
+.big{list-style-type:decimal}.rr{list-style-type:lower-roman}
+</style>
+</head>
+<body>
+<ol id="o1" reversed><li id="a1">item</li><li id="a2">item</li><li id="a3">item</li><li id="a4">item</li><li id="a5">item</li><li id="a6">item</li><li id="a7">item</li><li id="a8">item</li><li id="a9">item</li><li id="a10">item</li><li id="a11">item</li></ol>
+<ol id="o2" reversed start="12"><li id="b1">item</li><li id="b2">item</li><li id="b3">item</li><li id="b4">item</li></ol>
+<ol id="o3" reversed class="rr"><li id="c1">item</li><li id="c2">item</li><li id="c3">item</li><li id="c4">item</li></ol>
+<ol id="o4" reversed><li id="d1">a</li><li id="d2" value="30">b</li><li id="d3">c</li><li id="d4">d</li></ol>
+<ol id="o5" reversed><li id="e1">a</li><li id="e2" style="display:none">h</li><li id="e3">c</li><li id="e4">d</li></ol>
+<ol id="o6" reversed><li id="f1">a</li><li id="f2"><ol id="o7"><li id="f3">x</li><li id="f4">y</li></ol></li><li id="f5">c</li></ol>
+<ol id="o8" reversed start="0"><li id="g1">item</li><li id="g2">item</li><li id="g3">item</li></ol>
+<ol id="o9" reversed start="-8" class="rr"><li id="h1">item</li><li id="h2">item</li><li id="h3">item</li></ol>
+<ol id="o10" reversed><li id="w1">a</li><div id="w2"><li id="w3">b</li><li id="w4">c</li></div><li id="w5">d</li></ol>
+</body>
+</html>

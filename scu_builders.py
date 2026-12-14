@@ -435,6 +435,7 @@ def generate_scu_files(max_includes_per_scu):
             "/core/variant",
             "/editor/import",
             "/editor/project_manager",
+            "/editor/web_export",
             "/scene",
             "/servers",
             "/servers/rendering",

@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Weather3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Rain that follows the camera, drops on the lens and wet surfaces, blended between [WeatherPreset]s from script.
+	</brief_description>
+	<description>
+		[Weather3D] puts a whole kind of weather into a scene. Give it a [WeatherPreset], or move between presets with [method transition_to].
+		[b]Rain.[/b] The rain is one draw of streak quads that the GPU places as a pure function of the drop's index, the time and the camera, so the rain volume is always centered on the camera. A camera doing 250 m/s has no gap in front of it and no drops that pop, and the streaks lengthen with the camera's speed. It works with any renderer.
+		[b]Wet surfaces.[/b] The node drives [method RenderingServer.weather_set_parameter]. Every lit material darkens and gets smoother, with no per-material edits, and flat ground collects puddles that reflect through the screen-space or ray traced reflections and show ripples under rain. Only the Forward+ renderer on a native Vulkan driver has them; see [method RenderingServer.is_weather_supported]. Where it is not supported the rain and the lens still draw and the surfaces stay dry.
+		[b]The lens.[/b] Drops that grow, sit and run on the camera lens, streaked by the camera's speed.
+		The node also publishes [code]weather_wind[/code], [code]weather_rain[/code] and [code]weather_wetness[/code] as global shader parameters, for the game's own shaders. Add a [VehicleSpray3D] to each wheel of a fast vehicle for spray.
+		[codeblock]
+		@onready var weather = $Weather3D
+		@export var storm: WeatherPreset
+
+		func _ready():
+		    weather.transition_to(storm, 30.0)
+		[/codeblock]
+		[b]Note:[/b] Rain and drops are drawn by the camera of the node's viewport (or [member camera]). The node does nothing in the editor.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_lens_drops" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how many drops are on the lens right now, from [code]0[/code] to [code]1[/code].
+			</description>
+		</method>
+		<method name="get_puddles" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how much of the flat ground holds water right now, from [code]0[/code] to [code]1[/code].
+			</description>
+		</method>
+		<method name="get_rain_drop_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of rain streaks drawn at the full intensity, which [member rain_quality] and [member rain_volume_size] decide.
+			</description>
+		</method>
+		<method name="get_rain_intensity" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the rain intensity right now, from [code]0[/code] to [code]1[/code].
+			</description>
+		</method>
+		<method name="get_transition_progress" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how far the current transition has got, from [code]0[/code] to [code]1[/code], or [code]1[/code] when there is none.
+			</description>
+		</method>
+		<method name="get_wetness" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how wet the ground is right now, from [code]0[/code] to [code]1[/code]. It follows the rain slowly, at the rates of [member wetting_time] and [member drying_time].
+			</description>
+		</method>
+		<method name="get_wind" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Returns the wind right now, in meters per second.
+			</description>
+		</method>
+		<method name="is_surface_wetness_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer can draw wet surfaces. Same as [method RenderingServer.is_weather_supported]. When it returns [code]false[/code] the rain and the lens work and the surfaces stay dry.
+			</description>
+		</method>
+		<method name="is_transitioning" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a transition started by [method transition_to] is running.
+			</description>
+		</method>
+		<method name="set_surface_state">
+			<return type="void" />
+			<param index="0" name="wetness" type="float" />
+			<param index="1" name="puddles" type="float" />
+			<description>
+				Sets how wet the ground is and how much of it holds water, at once, without waiting for [member wetting_time]. Use it at the start of a race on a wet track.
+			</description>
+		</method>
+		<method name="transition_to">
+			<return type="void" />
+			<param index="0" name="preset" type="WeatherPreset" />
+			<param index="1" name="duration" type="float" />
+			<description>
+				Blends every value of the current preset into those of [param preset] over [param duration] seconds, with an ease in and out. The rain, the wind and the lens follow the blend; the wetness and the puddles follow it at their own rates, so the ground dries after the rain has stopped. A transition begun during another one starts from where that one has got to. With a [param duration] of [code]0[/code] or less, the preset is applied at once. Emits [signal transition_finished].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="camera" type="NodePath" setter="set_camera_path" getter="get_camera_path" default="NodePath(&quot;&quot;)">
+			The camera the rain and the lens follow. When empty, the current camera of the node's viewport.
+		</member>
+		<member name="dry_layers" type="int" setter="set_dry_layers" getter="get_dry_layers" default="0">
+			Instances on any of these render layers stay dry: wetness does not touch them. Use it for an interior or a material that should never look wet. A material can also opt out by itself with [code]render_mode no_wetness;[/code].
+		</member>
+		<member name="drying_time" type="float" setter="set_drying_time" getter="get_drying_time" default="600.0">
+			How many seconds the ground takes to dry from fully wet. Puddles drain a little faster.
+		</member>
+		<member name="lens_drop_scale" type="float" setter="set_lens_drop_scale" getter="get_lens_drop_scale" default="1.0">
+			The size of the drops on the lens. Larger is fewer and bigger.
+		</member>
+		<member name="lens_drops_enabled" type="bool" setter="set_lens_drops_enabled" getter="is_lens_drops_enabled" default="true">
+			If [code]true[/code], drops appear on the camera lens when the preset asks for them.
+		</member>
+		<member name="lens_drying_time" type="float" setter="set_lens_drying_time" getter="get_lens_drying_time" default="8.0">
+			How many seconds the lens takes to dry from fully covered.
+		</member>
+		<member name="lens_flow_direction" type="Vector2" setter="set_lens_flow_direction" getter="get_lens_flow_direction" default="Vector2(0, -1)">
+			The way the water runs on the screen when the camera moves fast, as a direction in screen space (y points down). At rest the drops run down.
+		</member>
+		<member name="preset" type="WeatherPreset" setter="set_preset" getter="get_preset">
+			The preset that is in effect. Setting it applies it at once. See [method transition_to] for a blend.
+		</member>
+		<member name="puddle_mask" type="Texture2D" setter="set_puddle_mask" getter="get_puddle_mask">
+			A texture whose red channel says where water collects, covering [member puddle_mask_rect] in the world. Only read at [constant RenderingServer.WEATHER_QUALITY_HIGH]. Outside the rectangle, and when there is no texture, the puddles come from noise.
+		</member>
+		<member name="puddle_mask_rect" type="Rect2" setter="set_puddle_mask_rect" getter="get_puddle_mask_rect" default="Rect2(-512, -512, 1024, 1024)">
+			The part of the ground in the world's X and Z, in meters, that [member puddle_mask] covers.
+		</member>
+		<member name="puddle_size" type="float" setter="set_puddle_size" getter="get_puddle_size" default="3.0">
+			The size of the puddle pattern, in meters. Larger is bigger and fewer puddles.
+		</member>
+		<member name="rain_color" type="Color" setter="set_rain_color" getter="get_rain_color" default="Color(0.75, 0.82, 0.9, 1)">
+			The color of the rain.
+		</member>
+		<member name="rain_drop_width" type="float" setter="set_rain_drop_width" getter="get_rain_drop_width" default="0.012">
+			The width of a streak, in meters. A streak is never thinner than a pixel; thinner ones fade instead.
+		</member>
+		<member name="rain_enabled" type="bool" setter="set_rain_enabled" getter="is_rain_enabled" default="true">
+			If [code]true[/code], the rain is drawn.
+		</member>
+		<member name="rain_fall_speed" type="float" setter="set_rain_fall_speed" getter="get_rain_fall_speed" default="9.0">
+			How fast the drops fall, in meters per second. The streaks are as long as the drops move relative to the camera.
+		</member>
+		<member name="rain_max_streak" type="float" setter="set_rain_max_streak" getter="get_rain_max_streak" default="6.0">
+			The longest a streak gets, in meters, at high camera speed.
+		</member>
+		<member name="rain_opacity" type="float" setter="set_rain_opacity" getter="get_rain_opacity" default="0.35">
+			The opacity of a streak at full intensity.
+		</member>
+		<member name="rain_quality" type="int" setter="set_rain_quality" getter="get_rain_quality" enum="Weather3D.RainQuality" default="1">
+			How many drops the rain volume holds for its size.
+		</member>
+		<member name="rain_shutter" type="float" setter="set_rain_shutter" getter="get_rain_shutter" default="0.016666668">
+			The exposure time the streaks are drawn for. At 1/60 second a camera doing 250 m/s draws streaks of 4 meters.
+		</member>
+		<member name="rain_volume_size" type="Vector3" setter="set_rain_volume_size" getter="get_rain_volume_size" default="Vector3(48, 30, 48)">
+			The size of the box of rain around the camera, in meters. A drop fades out at the faces of the box.
+		</member>
+		<member name="surface_quality" type="int" setter="set_surface_quality" getter="get_surface_quality" default="1">
+			How much the wet surfaces spend: [constant RenderingServer.WEATHER_QUALITY_LOW] darkens and smooths every surface, Medium adds puddles, High adds ripples and the [member puddle_mask]. [code]-1[/code] uses [member ProjectSettings.rendering/environment/weather/quality].
+		</member>
+		<member name="surface_wetness_enabled" type="bool" setter="set_surface_wetness_enabled" getter="is_surface_wetness_enabled" default="true">
+			If [code]true[/code], this node makes the surfaces wet.
+		</member>
+		<member name="weather_enabled" type="bool" setter="set_weather_enabled" getter="is_weather_enabled" default="true">
+			If [code]false[/code], the node draws and changes nothing.
+		</member>
+		<member name="wetness_darkening" type="float" setter="set_wetness_darkening" getter="get_wetness_darkening" default="1.0">
+			How strongly a wet surface darkens. [code]1[/code] is a damp asphalt; [code]0[/code] leaves the color and only smooths the surface.
+		</member>
+		<member name="wetting_time" type="float" setter="set_wetting_time" getter="get_wetting_time" default="90.0">
+			How many seconds the ground takes to wet from dry when the preset says wet. Puddles fill a little more slowly.
+		</member>
+	</members>
+	<signals>
+		<signal name="transition_finished">
+			<description>
+				Emitted when a transition started by [method transition_to] reaches its preset.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="RAIN_QUALITY_LOW" value="0" enum="RainQuality">
+			About 0.25 drops per cubic meter of the rain volume.
+		</constant>
+		<constant name="RAIN_QUALITY_MEDIUM" value="1" enum="RainQuality">
+			About 0.6 drops per cubic meter.
+		</constant>
+		<constant name="RAIN_QUALITY_HIGH" value="2" enum="RainQuality">
+			About 1.2 drops per cubic meter.
+		</constant>
+	</constants>
+</class>

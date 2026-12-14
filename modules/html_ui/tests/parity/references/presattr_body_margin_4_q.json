@@ -1,0 +1,50 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 12,
+   "y": 8,
+   "w": 776,
+   "h": 584,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(1)",
+   "id": "p1",
+   "tag": "p",
+   "x": 12,
+   "y": 8,
+   "w": 776,
+   "h": 20,
+   "text": [
+    [
+     12,
+     8,
+     292.438,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "presattr_body_margin_4_q",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

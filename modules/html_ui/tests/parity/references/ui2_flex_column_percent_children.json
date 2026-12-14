@@ -1,0 +1,148 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 408,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 408,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 200,
+   "h": 300,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 200,
+   "h": 60,
+   "text": [
+    [
+     0,
+     0,
+     35.563,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 60,
+   "w": 200,
+   "h": 190,
+   "text": [
+    [
+     0,
+     60,
+     27.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 250,
+   "w": 200,
+   "h": 50,
+   "text": [
+    [
+     0,
+     250,
+     37.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "o",
+   "tag": "div",
+   "x": 0,
+   "y": 308,
+   "w": 200,
+   "h": 100,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 308,
+   "w": 200,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)>div:nth-child(1)",
+   "id": "e1",
+   "tag": "div",
+   "x": 0,
+   "y": 308,
+   "w": 100,
+   "h": 50,
+   "text": [
+    [
+     0,
+     308,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)>div:nth-child(2)",
+   "id": "e2",
+   "tag": "div",
+   "x": 100,
+   "y": 308,
+   "w": 100,
+   "h": 50,
+   "text": [
+    [
+     100,
+     308,
+     9,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui2_flex_column_percent_children",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

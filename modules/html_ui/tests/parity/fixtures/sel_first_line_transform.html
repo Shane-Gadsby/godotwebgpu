@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_first_line</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+p{width:260px;margin:6px 0}
+.a::first-line{text-transform:uppercase}
+.b::first-line{text-transform:uppercase;font-weight:700}
+.c::first-line{text-transform:capitalize}
+.d{text-transform:uppercase}
+.d::first-line{text-transform:none}
+.e::first-line{text-transform:lowercase}
+.f::first-line{text-transform:uppercase}
+.f{width:150px}
+.h{text-transform:uppercase} .h::first-line{text-transform:lowercase}
+.i{text-transform:uppercase} .i::first-line{text-transform:capitalize}
+.j{text-transform:lowercase} .j::first-line{text-transform:capitalize}
+.k{text-transform:capitalize} .k::first-line{text-transform:none}
+.l{text-transform:capitalize} .l::first-line{text-transform:uppercase}
+.m{text-transform:uppercase} .m span{text-transform:none} .m::first-line{text-transform:lowercase}
+</style>
+</head>
+<body>
+<p class="a" id="a">Gro&szlig;e Stra&szlig;e und fu&szlig;ball spielen die Mei&szlig;ner Stra&szlig;enkinder, stra&szlig;auf und stra&szlig;ab.</p>
+<p class="b" id="b">Mass of stra&szlig;e stra&szlig;e stra&szlig;e stra&szlig;e stra&szlig;e stra&szlig;e stra&szlig;e stra&szlig;e stra&szlig;e.</p>
+<p class="c" id="c">each word capital stra&szlig;e after stra&szlig;e after stra&szlig;e after more words here and there.</p>
+<p class="d" id="d">Gro&szlig;e Stra&szlig;e und fu&szlig;ball spielen die Mei&szlig;ner Stra&szlig;enkinder, stra&szlig;auf und stra&szlig;ab.</p>
+<p class="e" id="e">&#304;STANBUL &#304;&#304;&#304; &#304;&#304;&#304; &#304;&#304;&#304; &#304;STANBUL IS A BIG CITY WITH MANY PEOPLE LIVING.</p>
+<p class="f" id="f">fu&szlig;ball fu&szlig;ball fu&szlig;ball fu&szlig;ball fu&szlig;ball fu&szlig;ball fu&szlig;ball</p>
+<p class="h" id="h">Mixed Case Words here and there and more words follow in this paragraph to make lines.</p>
+<p class="i" id="i">mixed case words here and there and more words follow in this paragraph to make lines.</p>
+<p class="j" id="j">Mixed Case Words here and there and more words follow in this paragraph to make lines.</p>
+<p class="k" id="k">mixed case words here and there and more words follow in this paragraph to make lines.</p>
+<p class="l" id="l">mixed case words here and there and more words follow in this paragraph to make lines.</p>
+<p class="m" id="m">Mixed Case <span>Words Here</span> and there and more words follow in this paragraph to make lines.</p>
+</body>
+</html>

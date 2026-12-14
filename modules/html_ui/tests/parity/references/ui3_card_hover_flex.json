@@ -1,0 +1,203 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 278,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 278,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 182,
+   "h": 210,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>img:nth-child(1)",
+   "id": "i1",
+   "tag": "img",
+   "x": 1,
+   "y": 1,
+   "w": 180,
+   "h": 135,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b1",
+   "tag": "div",
+   "x": 1,
+   "y": 136,
+   "w": 180,
+   "h": 36,
+   "text": [
+    [
+     9,
+     144,
+     40.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "f1",
+   "tag": "div",
+   "x": 1,
+   "y": 172,
+   "w": 180,
+   "h": 37,
+   "text": [
+    [
+     9,
+     181,
+     48.438,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 190,
+   "y": 0,
+   "w": 182,
+   "h": 270,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>img:nth-child(1)",
+   "id": "i2",
+   "tag": "img",
+   "x": 191,
+   "y": 1,
+   "w": 180,
+   "h": 135,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "b2",
+   "tag": "div",
+   "x": 191,
+   "y": 136,
+   "w": 180,
+   "h": 96,
+   "text": [
+    [
+     199,
+     144,
+     152.844,
+     20
+    ],
+    [
+     199,
+     164,
+     132.766,
+     20
+    ],
+    [
+     199,
+     184,
+     151.109,
+     20
+    ],
+    [
+     199,
+     204,
+     38.266,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "f2",
+   "tag": "div",
+   "x": 191,
+   "y": 232,
+   "w": 180,
+   "h": 37,
+   "text": [
+    [
+     199,
+     241,
+     48.438,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 380,
+   "y": 0,
+   "w": 182,
+   "h": 75,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "b3",
+   "tag": "div",
+   "x": 381,
+   "y": 1,
+   "w": 180,
+   "h": 36,
+   "text": [
+    [
+     389,
+     9,
+     72.172,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(2)",
+   "id": "f3",
+   "tag": "div",
+   "x": 381,
+   "y": 37,
+   "w": 180,
+   "h": 37,
+   "text": [
+    [
+     389,
+     46,
+     48.438,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui3_card_hover_flex",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

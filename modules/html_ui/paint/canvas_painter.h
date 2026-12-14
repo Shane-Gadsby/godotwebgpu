@@ -1,0 +1,355 @@
+/**************************************************************************/
+/*  canvas_painter.h                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "display_list.h"
+
+#include "core/io/image.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/pair.h"
+
+namespace HtmlUI {
+
+// Replays a DisplayList into RenderingServer canvas items under one parent item (the HtmlView's own).
+//
+// (There are now two: the full shader below and a simple variant of the same text for runs of plain boxes, text and images, see
+// simple_shader_code() in canvas_painter.cpp. Both read the same data texture; a run takes one or the other.)
+// Why the shader is "one for everything" (read this before adding another): WebGPU pipeline creation stalls the page, and a
+// Godot canvas item can carry only one material. So every box, border, shadow and gradient goes through ONE canvas_item
+// shader (shared by all views; one material per painter) and the per-draw parameters travel in a data texture, not in
+// material parameters or per-draw materials: each op writes a row of floats (as RGBA8 texels holding the IEEE bits, so the
+// texture is filterable on every backend, WebGPU included) and the quad's UV, which the engine derives from the
+// *source rectangle in pixels of the draw texture*, carries the row address. Plain draws through the same material (glyphs
+// from TextServer, images, decoration rectangles) have UV below 2.0 and fall straight through the shader. A stacking
+// context therefore needs one canvas item per run of ops, not one per material switch.
+//
+// Incremental replay: the display list is cut into a tree of nodes, and a node is only recorded again when its content
+// changed. A node is either a run of consecutive draw ops (cut at content-defined boundaries, so an insertion does not
+// shift every later cut, and capped in length) with a canvas item of its own, or a clip / layer group whose children are
+// nodes in turn. Each node has a 64 bit key made from everything its ops draw (never from positions in the list or box
+// ids), the new tree is matched against the previous one by key, matched nodes keep their canvas item and their rows of the
+// data texture, and only the others are recorded and uploaded. The rows are handed out by a first-fit allocator over the
+// texture, so a kept node's rows stay valid while others come and go. When the texture is too small (or full of holes) the
+// painter falls back to the old way: free everything and record the whole list.
+class CanvasPainter {
+public:
+	struct Level {
+		RID item; // The item children attach to.
+		RID run; // Item currently receiving draw commands (a child of `item`, or `item` itself for a clip mask).
+		bool draws_on_item = false; // clip masks draw their own shape on `item`.
+	};
+
+	struct Stats {
+		int created = 0; // canvas items recorded by the last replay
+		int kept = 0; // nodes of the last replay that were matched and not touched
+		int freed = 0; // canvas items freed by the last replay
+		int simple_runs = 0; // of the nodes recorded by the last replay, the runs drawn by the simple variant of the painter's shader (_simple_eligible())
+		int square_clips = 0; // of the nodes recorded by the last replay, the rounded clips drawn as a scissor because their content never reaches a corner (_find_square_clips())
+		int fill_runs = 0; // of the nodes recorded by the last replay, the runs of plain rectangles drawn without the painter's shader (_fill_eligible())
+		int interior_runs = 0; // of the nodes recorded by the last replay, the runs of box interiors drawn as plain rectangles beside the shader run that draws their rings (_box_interior())
+		int rows_rewritten = 0; // runs whose op rows were rewritten in place (same canvas commands, other numbers): no item touched, no server call
+		int recycled = 0; // of the nodes recorded by the last replay, the ones that took the item of a node the replay would have freed (canvas_item_clear() and record again)
+		int hot_cuts = 0; // runs of the last replay that hold only ops seen changing, cut out of their neighbours (_track_ops())
+		int rows = 0; // rows of the data texture in use
+		bool full = false; // the last replay recorded everything
+		bool uploaded = false; // the last replay uploaded the data texture
+		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
+		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
+		Vector<int> repainted_ops; // the display list op each `repainted` entry belongs to: its rect is in that op's space (paint_map_to_view() takes it to the view)
+	};
+
+private:
+	struct Node {
+		enum Kind : uint8_t {
+			ROOT,
+			RUN,
+			CLIP,
+			LAYER,
+			BACKDROP, // backdrop-filter: a leaf of two items (copy the back buffer, then draw the filtered copy over it)
+			SHADER, // a shader() image: a leaf whose item draws one rect with the user's shader (DisplayList::materials)
+			VIEWPORT, // mix-blend-mode, isolation: its children draw into a viewport of their own, composited by the blend shader
+		};
+		Kind kind = RUN;
+		RID item;
+		uint64_t key = 0; // what this node itself draws (a run: its canvas commands; a group: the push op)
+		uint64_t loose = 0; // CLIP drawn as a scissor: what it is made of apart from its rectangle (Spec::loose)
+		uint64_t rows = 0; // RUN: what its op rows hold (the numbers the quads' UV address), apart from the commands in `key`: a change rewrites the rows in place
+		uint64_t cmd_digest = 0; // only with record_digest: the digest of what was recorded apart from the rows
+		RID run_material; // RUN: the material its item has now (none for a run of plain rectangles)
+		bool nearest = false; // RUN: its item samples with nearest filtering
+		uint64_t content = 0; // key and the keys of everything below (and, for a layer, its params)
+		uint64_t params = 0; // LAYER: the transform and the exact opacity, which a match updates in place instead of recording again
+		uint64_t kids = 0; // VIEWPORT: what is drawn into its viewport (the keys of everything below), apart from the node's own spec
+		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
+		int vp_height = 0;
+		bool vp_static = false; // its viewport renders once per change (UPDATE_ONCE), not every frame
+		uint64_t digest = 0; // only with record_digest: what was recorded
+		uint64_t rows_digest = 0; // only with record_digest: the contents of its rows when it was recorded
+		int row_start = 0;
+		int row_count = 0;
+		int index = -1; // draw index among its siblings
+		bool in_viewport = false; // somewhere below a VIEWPORT node: what it draws is drawn into that viewport
+		RID viewport; // VIEWPORT: the offscreen viewport, the canvas it draws and the item (under that canvas) its children attach to
+		RID canvas;
+		RID anchor;
+		bool shared_user = false; // VIEWPORT, a piece of a cut plane that draws another piece's picture (ViewportSpec::share_user): it has no viewport
+		uint64_t share_id = 0; // VIEWPORT, a piece of a cut plane (ViewportSpec::share_id)
+		RID applied_picture; // a shared_user's: the texture its material samples now
+		RID extra_item; // BACKDROP: the item that draws the filtered backdrop (the node's own item copies the back buffer)
+		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
+		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
+		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
+		LocalVector<StringName> material_params; // the uniforms last set on it
+		LocalVector<Node *> children;
+		LocalVector<Node *> chain; // VIEWPORT with stages: the viewports of every step but the last (each with the group of its step in it)
+	};
+
+	// One node of the new tree, before it is matched against the old one.
+	struct Spec {
+		Node::Kind kind = Node::RUN;
+		uint64_t key = 0;
+		uint64_t rows = 0; // RUN: see Node::rows
+		uint64_t loose = 0; // CLIP drawn as a scissor: a key without its rectangle, by which a node whose rectangle alone changed is matched (the rectangle is `params`)
+		uint64_t content = 0;
+		uint64_t params = 0; // LAYER: see Node::params
+		uint64_t kids = 0; // groups: the content of what is inside, alone
+		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
+		bool nearest = false; // RUN: its images sample with nearest filtering
+		bool square = false; // CLIP: a rounded clip whose content stays out of its corners, drawn as a scissor (_find_square_clips())
+		bool simple = false; // RUN: drawn by the simple variant of the shader (_simple_eligible())
+		bool fill = false; // RUN: plain rectangles drawn by the default canvas shader, no op rows (_fill_eligible())
+		bool interiors = false; // RUN, with fill: the interiors _build_specs() hoisted out of the shader runs in [op_begin, op_end) (the runs of one span), drawn before the first of them
+		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
+		int op_end = 0;
+		int first_child = -1;
+		int last_child = -1;
+		int next = -1;
+	};
+
+	RID ops_texture;
+	RID material;
+	RID simple_material; // the same data texture, the simple variant of the shader (made with the first run that takes it)
+	RID mask_material; // rounded clips only: see mask_shader_code()
+	int tex_pages = 0;
+	int tex_rows = 0; // rows per page
+	Vector<uint8_t> ops_bytes; // RGBA8 image data of the whole data texture.
+	LocalVector<uint8_t> row_used; // one flag per row of the texture
+	int row_hint = 0; // no free row below this one
+	int next_row = 0; // rows handed out to the node being recorded (page-major: page = row / tex_rows)
+	int row_limit = 0;
+	bool rows_dirty = false; // rows were written since the last upload
+	bool alloc_failed = false;
+
+	Node *root = nullptr;
+	LocalVector<Spec> specs;
+	LocalVector<uint8_t> square_clips; // per op of the display list: a PUSH_CLIP drawn as a scissor
+	LocalVector<uint8_t> hoisted; // per op of the display list: a PAINT_BOX whose interior is drawn by the run of interiors before its run (_box_interior())
+	bool split_boxes = true;
+	// What the painter has seen change, by op (_track_ops()): the runs are cut around ops that changed lately so that one changing text
+	// does not record its neighbours again. The key is the op's box, type, fragment and place among the ops of the same three.
+	struct OpTrack {
+		uint64_t hash = 0;
+		uint32_t changed = 0; // the replay number at which the hash last differed
+	};
+	HashMap<uint64_t, OpTrack> op_track;
+	LocalVector<uint32_t> op_hot; // per op of the display list: 0, or the group (the DOM node) of an op that changed in the last HOT_QUIET replays
+	uint32_t replay_serial = 0;
+	int hot_runs = 0; // runs of the specs just built that hold hot ops only
+	bool hot_cuts_enabled = true;
+	bool cuts_off = false; // too many ops changing: no cuts (_track_ops())
+	HashSet<const ComputedStyle *> msdf_resolved; // the styles whose MSDF fonts this replay has resolved already
+	bool rows_only = false; // _rewrite_rows(): the draw functions write their rows and add no canvas command
+	LocalVector<uint64_t> op_hashes;
+	LocalVector<Level> stack;
+	RID parent_item;
+	RID parent_viewport; // the viewport the page is drawn into: the layers' viewports are rendered before it
+	float render_scale = 1.0f; // device pixels per layout pixel, for the resolution of the layers' viewports
+	const LayoutTree *tree = nullptr;
+	const DisplayList *list = nullptr;
+	Stats stats;
+
+	bool record_digest = false;
+	bool track_repaints = false;
+	float brightness = 1.0f;
+	uint64_t cur_digest = 0;
+
+	RID _new_item(RID p_parent);
+	RID _run();
+	float *_alloc_rows(int p_count, int &r_row);
+	void _ensure_capacity(int p_rows);
+	void _upload();
+	void _draw_quad(RID p_item, const Rect2 &p_rect, int p_row);
+
+	int _alloc_range(int p_count);
+	void _free_range(int p_start, int p_count);
+	void _begin_record(RID p_item, int p_start, int p_count);
+	void _end_record(Node *p_node);
+	uint64_t _rows_digest(int p_start, int p_count) const;
+	int _count_rows_used() const;
+
+	void _find_square_clips();
+	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
+	int _add_spec(int p_parent, const Spec &p_spec);
+	uint64_t _hash_op(const PaintOp &p_op) const;
+	uint64_t _hash_op_compute(const PaintOp &p_op) const;
+	int _run_rows(int p_begin, int p_end) const;
+	void _reconcile(Node *p_node, int p_spec);
+	Node *_create_node(Node *p_parent, int p_spec);
+	void _record_run(Node *p_node, const Spec &p_spec);
+	void _setup_run(Node *p_node, const Spec &p_spec);
+	bool _rewrite_rows(Node *p_node, const Spec &p_spec);
+	Node *_recycle_run(Node *p_node, const Spec &p_spec);
+	void _track_ops();
+	uint64_t _hash_op_commands(const PaintOp &p_op, uint64_t p_full, const Rect2 *p_interior) const;
+	static constexpr uint32_t HOT_QUIET = 120; // replays an op stays cut out after it last changed
+	static constexpr int HOT_OPS_MAX = 48; // more changing ops than this and the replay cuts none (and not again until under half of it)
+	bool _fill_eligible(const PaintOp &p_op) const;
+	static int _ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips);
+	bool _layer_keeps_pixels(const PaintOp &p_op) const;
+	bool _box_interior(const PaintOp &p_op, Rect2 &r_interior) const;
+	bool _ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const;
+	bool _simple_eligible(const PaintOp &p_op) const;
+	void _record_fill_run(Node *p_node, const Spec &p_spec);
+	static constexpr float FILL_MIN_AREA = 16384.0f; // px^2 of layout: 128 x 128
+	static constexpr float INTERIOR_MIN_AREA = 256.0f; // px^2 of layout: the least interior worth a rectangle of its own and four strips
+	void _record_group(Node *p_node, const Spec &p_spec);
+	void _apply_layer(Node *p_node, const PaintOp &p_op);
+	bool _clip_is_scissor(const PaintOp &p_op, bool p_square) const;
+	void _apply_clip(Node *p_node, const PaintOp &p_op);
+	uint64_t _layer_params(const PaintOp &p_op) const;
+	void _free_node(Node *p_node);
+	void _clear_tree();
+	uint64_t _fold_digest(const Node *p_node) const;
+	bool _check_node(const Node *p_node, LocalVector<int> &r_owner, int p_depth, String &r_error) const;
+
+	void _draw_box(const PaintOp &p_op, bool p_snap = true, const Rect2 *p_interior = nullptr);
+	void _draw_shadow(const PaintOp &p_op);
+	void _draw_polygon(const PaintOp &p_op);
+	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0), const Vector2 &p_period = Vector2());
+	int _mask_rows(const MaskSpec &p_mask) const;
+	int _mask_layer_rows(const MaskLayerSpec &p_layer) const;
+	void _write_polygon(float *f, const PolygonSpec &p_poly);
+	int _layer_rows(const Spec &p_spec) const;
+	uint64_t _mask_digest(const PaintOp &p_op, const MaskSpec &p_mask) const;
+	void _write_mask(Node *p_node, const MaskSpec &p_mask);
+	void _apply_mask(Node *p_node, const PaintOp &p_push, const MaskSpec &p_mask);
+	int _clip_rows(const PaintOp &p_op) const;
+	void _draw_gradient(const PaintOp &p_op);
+	void _draw_image(const PaintOp &p_op);
+	void _draw_stylebox(const PaintOp &p_op);
+	void _apply_material(Node *p_node, const MaterialSpec &p_spec);
+	void _record_shared_plane(Node *p_node, const ViewportSpec &p_spec);
+	void _link_shared(Node *p_node);
+	void _relink_shared();
+	HashMap<uint64_t, Node *> share_owners; // the node with the picture of a cut plane, by ViewportSpec::share_id
+	LocalVector<Node *> share_users; // the nodes that draw one of those pictures
+	void _apply_filter(Node *p_node, const FilterSpec &p_spec);
+	void _set_group_opacity(RID p_item, const PaintOp &p_op);
+	void _record_viewport(Node *p_node, const Spec &p_spec);
+	void _record_stages(Node *p_node, const ViewportSpec &p_spec);
+	void _apply_stages(Node *p_node, const ViewportSpec &p_spec);
+	void _apply_viewport(Node *p_node, const ViewportSpec &p_spec);
+	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
+	void _record_backdrop(Node *p_node, const Spec &p_spec);
+	void _record_shader(Node *p_node, const Spec &p_spec);
+	void _draw_text(const PaintOp &p_op);
+	// The text of a fragment laid out in a vertical frame (layout/layout_frame.h): glyphs set sideways are drawn turned a quarter, the
+	// ones that stand upright are drawn as they are, each in its cell along the line. p_offset moves the whole of it (a text-shadow).
+	void _draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf, const GlyphFx *p_fx = nullptr, bool p_alpha_only = false);
+	// text-emphasis: a mark over (or under, right of, left of) every glyph that is not a space, along the fragment p_frag.
+	void _draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color, const GlyphFx *p_fx = nullptr);
+	HashMap<uint64_t, Vector2> upright_origins; // (font, size, glyph) -> where a glyph that stands upright has its origin from the middle of its cell's start
+	// What a text with a typewriter or effects is drawn with, glyph by glyph: the GlyphFx of each glyph of the shaped text, and the
+	// transform the run is under (a glyph's own turn and scale go on top of it).
+	struct GlyphFxDraw {
+		const GlyphFx *states = nullptr;
+		int count = 0;
+		Transform2D base;
+		bool alpha_only = false; // a text-shadow takes the effects' opacity, not their colour
+		bool all_visible = true; // the whole fragment is shown: its ellipsis and hyphen are too
+	};
+	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr, bool p_union = false, int p_glyph_from = 0, int p_glyph_to = -1);
+
+public:
+	// Brings the canvas items under p_parent (Control::get_canvas_item()) in line with the list: records what changed, keeps
+	// the rest. p_full records the whole list again (fonts, sheets or the like changed in ways the keys cannot see).
+	void replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent, bool p_full = false);
+	void clear();
+	// Where the page is drawn: the viewport (so the viewports of blend layers are rendered first) and its scale to the screen.
+	void set_environment(RID p_parent_viewport, float p_scale);
+	// Scales the colour of everything the page draws (HDR UI brightness, view/html_view_hdr.cpp): the root item's modulate.
+	// 1 is the page as authored, and is what an SDR display always gets.
+	void set_brightness(float p_brightness);
+	float get_brightness() const { return brightness; }
+	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
+	int get_item_count() const { return stats.created; }
+	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
+	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
+	void set_hot_cuts(bool p_enabled) { hot_cuts_enabled = p_enabled; } // cut runs around ops that change (_track_ops()); the tests turn it off to compare
+	void set_split_boxes(bool p_enabled) { split_boxes = p_enabled; } // draw box interiors as plain rectangles (_box_interior()); the tests turn it off to compare
+	const Stats &get_stats() const { return stats; }
+	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
+	int count_items() const;
+	// The offscreen viewports of the layers drawn into one (a blend mode, isolation, a projected plane), for profiling: a caller that
+	// wants their GPU time asks the server to measure them.
+	void get_viewport_rids(LocalVector<RID> &r_rids) const;
+	bool is_available() const;
+
+	// Tests: with this on, every recorded node keeps a digest of what was recorded (rects, colours, data rows, glyphs) that
+	// does not depend on where the rows or items ended up, so an incrementally kept tree can be compared with a fresh one.
+	void set_record_digest(bool p_enabled) { record_digest = p_enabled; }
+	uint64_t get_recorded_digest() const;
+	// Checks the row ownership (no two nodes share a row, every row inside the texture, a node's rows unchanged since it
+	// was recorded). Returns false and fills r_error on the first problem.
+	bool check_integrity(String &r_error) const;
+
+	~CanvasPainter() {
+		clear();
+		free_resources();
+	}
+
+	static void free_shared_shader();
+
+	// The name and GLSL-like code of every shader the painter can create (full, simple, mask, mask layer, blend, picture, the two
+	// projections and the two filters), exactly the text each is made from. The export baker bakes these (task 203): a shader built
+	// from code at run time is not a resource, so the project scan never finds it.
+	static void get_shader_codes(Vector<Pair<String, String>> &r_codes);
+
+private:
+	void free_resources();
+};
+
+// A gradient laid over a box of p_size as a p_px picture (RGBA8, not premultiplied), computed on the CPU; null when it has nothing to draw.
+Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 &p_size, const Vector2i &p_px);
+
+} // namespace HtmlUI

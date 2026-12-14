@@ -906,6 +906,10 @@ RenderingDeviceDriverWebGPU::~RenderingDeviceDriverWebGPU() {
 	}
 
 	// Release fallback textures and views.
+	if (fallback_float_array_view) {
+		wgpuTextureViewRelease(fallback_float_array_view);
+		fallback_float_array_view = nullptr;
+	}
 	if (fallback_float_texture_view) {
 		wgpuTextureViewRelease(fallback_float_texture_view);
 		fallback_float_texture_view = nullptr;
@@ -1096,6 +1100,8 @@ Error RenderingDeviceDriverWebGPU::initialize(uint32_t p_device_index, uint32_t 
 			vd.arrayLayerCount = 1;
 			vd.aspect = WGPUTextureAspect_All;
 			fallback_float_texture_view = wgpuTextureCreateView(fallback_float_texture, &vd);
+			vd.dimension = WGPUTextureViewDimension_2DArray;
+			fallback_float_array_view = wgpuTextureCreateView(fallback_float_texture, &vd);
 		}
 	}
 
@@ -5953,6 +5959,8 @@ WGPUTextureView RenderingDeviceDriverWebGPU::_sampled_texture_view(WGUniformSet 
 		// Also check if we need cube dimension for the depth fallback.
 		if (p_expected_dim == WGPUTextureViewDimension_Cube && fallback_cube_texture_view != nullptr) {
 			view = fallback_cube_texture_view;
+		} else if (p_expected_dim == WGPUTextureViewDimension_2DArray && fallback_float_array_view != nullptr) {
+			view = fallback_float_array_view;
 		} else {
 			view = fallback_float_texture_view;
 		}
@@ -6272,6 +6280,8 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 							// directly below, since it's already the correct type.)
 							if (swt_expected_dim == WGPUTextureViewDimension_Cube && fallback_cube_texture_view != nullptr) {
 								te.textureView = fallback_cube_texture_view;
+							} else if (swt_expected_dim == WGPUTextureViewDimension_2DArray && fallback_float_array_view != nullptr) {
+								te.textureView = fallback_float_array_view;
 							} else {
 								te.textureView = fallback_float_texture_view;
 							}
@@ -6782,6 +6792,14 @@ WGPUBindGroup RenderingDeviceDriverWebGPU::_get_compatible_bind_group(WGUniformS
 						target_tex_sample == WGPUTextureSampleType_Float &&
 						fallback_float_texture_view != nullptr) {
 					entry.textureView = fallback_float_texture_view;
+					// An array layout entry takes an array view: the clipmap's depth array, which the depth passes'
+					// layout still types as Float where they never read it.
+					for (const auto &bge : p_target_shader->bind_group_infos[p_set_idx].entries) {
+						if (bge.layout_entry.binding == entry.binding && bge.layout_entry.texture.viewDimension == WGPUTextureViewDimension_2DArray && fallback_float_array_view != nullptr) {
+							entry.textureView = fallback_float_array_view;
+							break;
+						}
+					}
 				}
 
 				// --- Texture view dimension adaptation ---

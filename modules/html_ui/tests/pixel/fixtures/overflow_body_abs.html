@@ -1,0 +1,11 @@
+<!doctype html><html><head><style>
+/* body's overflow propagates to the viewport (html is visible), so nothing here is clipped by body itself */
+body{margin:0;overflow:hidden;width:150px;height:100px;background:#eee}
+.p{position:absolute;left:20px;top:20px;width:60px;height:60px;background:#555}
+.c{position:absolute;left:100px;top:10px;width:80px;height:40px;background:#0a0}
+.s{position:absolute;left:200px;top:10px;width:80px;height:40px;background:#08c}
+</style></head><body>
+<div class=p><div class=c></div></div>
+<div class=s></div>
+<div style="position:absolute;left:20px;top:150px;width:60px;height:60px;background:#555"><div class=c style="background:#c0c"></div></div>
+</body></html>

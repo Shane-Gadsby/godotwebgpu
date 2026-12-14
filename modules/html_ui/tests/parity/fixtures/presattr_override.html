@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_override</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#t1{border-width:1px;border-spacing:2px;width:200px;height:auto;margin:0;float:none}
+#r1{height:auto}
+#a1{padding:1px;width:auto;height:auto;white-space:normal;text-align:left;vertical-align:top}
+#b1{padding:10px}
+#d1{text-align:left}
+#i1{vertical-align:top;width:20px;height:auto;margin:0;border-width:0;float:none}
+#h1{height:3px;width:100px;margin-left:50px;margin-right:0;border-width:2px}
+#f1{font-size:20px;font-family:Parity}
+
+</style>
+</head>
+<body>
+<table id="t1" border="5" cellspacing="9" cellpadding="7" width="300" height="100" align="center" bgcolor="red"><tr id="r1" valign="top" height="30"><td id="a1" width="50" height="20" align="right" valign="bottom" nowrap bgcolor="blue">One two three</td><td id="b1">Two</td></tr></table>
+<div id="d1" align="center">text</div>
+<div id="d4"><img id="i1" src="img_40x30.png" width="80" height="60" hspace="9" vspace="9" border="4" align="right"></div>
+<div id="d2"><hr id="h1" size="12" width="200" align="left" color="red"></div>
+<div id="d3"><font id="f1" size="6" face="monospace">Font</font></div>
+</body>
+</html>

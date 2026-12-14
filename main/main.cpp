@@ -77,7 +77,9 @@
 #include "servers/display/display_server.h"
 #include "servers/movie_writer/movie_writer.h"
 #include "servers/register_server_types.h"
+#include "servers/rendering/rd_hitch_stats.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_low_latency.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/text/text_server.h"
@@ -158,6 +160,11 @@
 #include "modules/gdscript/language_server/gdscript_language_server.h"
 #endif // TOOLS_ENABLED && !GDSCRIPT_NO_LSP
 #endif // MODULE_GDSCRIPT_ENABLED
+#if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
+#include "modules/html_ui/editor/theme_to_stylesheet.h"
+#include "modules/html_ui/language/lang_cli.h"
+#include "modules/html_ui/language/lang_server.h"
+#endif
 
 /* Static members */
 
@@ -673,6 +680,12 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--gdscript-format-server", "Format and convert GDScript requests from standard input until it closes, for editors that format often (see GDScriptFormatter::run_server()).\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--gdscript-braces-version", "Print the version of the braced GDScript (.gdb) syntax, for editor plugins that mirror it.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--gdscript-format <paths>", "Format the GDScript (.gd) and braced GDScript (.gdb) files and directories in <paths> in place. Add --check to only report what would change (--diff to show it), --preset godot|js to override .editorconfig, or --stdin [--stdin-path <path>] [--range <first>:<last>] to format standard input (or only those lines of it) to standard output.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+#endif
+#if defined(MODULE_HTML_UI_ENABLED)
+	print_help_option("--html-ui-web-types <file>", HtmlUI::LangCli::get_web_types_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--html-format <paths>", HtmlUI::LangCli::get_format_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--html-language-server", HtmlUI::LangServer::get_help(), CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--theme-to-css <theme.tres|default> <out.css>", HtmlUI::ThemeToStylesheet::get_cli_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 	print_help_option("--build-solutions", "Build the scripting solutions (e.g. for C# projects). Implies --editor and requires a valid project to edit.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--dump-gdextension-interface", "Generate a GDExtension header file \"gdextension_interface.h\" in the current folder. This file is the base file required to implement a GDExtension.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1742,6 +1755,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			Engine::get_singleton()->_print_header = false;
 			main_args.push_back(arg);
 #endif // MODULE_GDSCRIPT_ENABLED
+#ifdef MODULE_HTML_UI_ENABLED
+		} else if (arg == "--html-ui-web-types" || arg == "--html-format" || arg == "--html-language-server" || arg == "--theme-to-css") {
+			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
+			cmdline_tool = true;
+			audio_driver = NULL_AUDIO_DRIVER;
+			display_driver = NULL_DISPLAY_DRIVER;
+			Engine::get_singleton()->_print_header = false;
+			main_args.push_back(arg);
+#endif // MODULE_HTML_UI_ENABLED
 #endif // TOOLS_ENABLED
 
 		} else if (arg == "--path") { // set path of project to start or edit
@@ -3591,8 +3613,8 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 	if (OS::get_singleton()->_separate_thread_render) {
 #ifdef WEB_ENABLED
-		// The web's render thread is this fork's own (DisplayServerWeb, webgpu_notes/TASKS.md 2.5), on by
-		// default for thread-enabled exports (the "variant/separate_render_thread" export option).
+		// The web's render thread is this fork's own (DisplayServerWeb, webgpu_notes/TASKS.md 2.5), opt-in for
+		// thread-enabled exports (the "variant/separate_render_thread" export option, off by default since 2.91).
 		print_verbose("Rendering on a separate thread.");
 #else
 		WARN_PRINT("The separate rendering thread feature is experimental. Feel free to try it since it will eventually become a stable feature.\n"
@@ -4140,6 +4162,21 @@ int Main::start() {
 		return EXIT_SUCCESS;
 	}
 #endif // TOOLS_ENABLED && MODULE_GDSCRIPT_ENABLED
+
+#if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
+	if (args.find("--html-ui-web-types")) {
+		return HtmlUI::LangCli::run_web_types(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--html-format")) {
+		return HtmlUI::LangCli::run_format(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--html-language-server")) {
+		return HtmlUI::LangServer::run_stdio() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (args.find("--theme-to-css")) {
+		return HtmlUI::ThemeToStylesheet::run_cli(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+#endif // TOOLS_ENABLED && MODULE_HTML_UI_ENABLED
 
 	for (List<String>::Element *E = args.front(); E; E = E->next()) {
 		// First check parameters that do not have an argument to the right.
@@ -5017,13 +5054,30 @@ static uint64_t navigation_process_max = 0;
 // Return false means iterating further, returning true means `OS::run`
 // will terminate the program. In case of failure, the OS exit code needs
 // to be set explicitly here (defaults to EXIT_SUCCESS).
+#ifdef __linux__
+static uint64_t hitch_thread_cpu_usec() {
+	struct timespec ts;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+	return uint64_t(ts.tv_sec) * 1000000ull + uint64_t(ts.tv_nsec) / 1000ull;
+}
+#else
+static uint64_t hitch_thread_cpu_usec() {
+	return 0;
+}
+#endif
+
 bool Main::iteration() {
+	const uint64_t hitch_cpu_begin = hitch_thread_cpu_usec();
 	GodotProfileZone("Main::iteration");
 	GodotProfileZoneGroupedFirst(_profile_zone, "prepare");
 	iterating++;
 
 	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
 	Engine::get_singleton()->_frame_ticks = ticks;
+	RenderingLowLatency *low_latency = RenderingLowLatency::get_singleton();
+	if (low_latency) {
+		low_latency->frame_begin();
+	}
 	main_timer_sync.set_cpu_ticks_usec(ticks);
 	main_timer_sync.set_fixed_fps(fixed_fps);
 
@@ -5162,6 +5216,7 @@ bool Main::iteration() {
 		exit = true;
 	}
 	message_queue->flush();
+	const uint64_t hitch_t_process = OS::get_singleton()->get_ticks_usec();
 
 #ifndef NAVIGATION_2D_DISABLED
 	GodotProfileZoneGrouped(_profile_zone, "process 2D navigation");
@@ -5172,8 +5227,13 @@ bool Main::iteration() {
 	NavigationServer3D::get_singleton()->process(process_step * time_scale);
 #endif // NAVIGATION_3D_DISABLED
 
+	if (low_latency) {
+		low_latency->simulation_end();
+	}
+
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	RenderingServer::get_singleton()->sync_previous_draw(); //sync if still drawing from previous frames.
+	const uint64_t hitch_t_sync = OS::get_singleton()->get_ticks_usec();
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
 #ifdef RD_ENABLED
@@ -5185,6 +5245,9 @@ bool Main::iteration() {
 								 DisplayServer::get_singleton()->has_additional_outputs()) &&
 			RenderingServer::get_singleton()->is_render_loop_enabled();
 
+	if (low_latency) {
+		low_latency->render_submit_begin();
+	}
 	if (wants_present || has_pending_resources_for_processing) {
 		wants_present |= force_redraw_requested;
 		if ((!force_redraw_requested) && OS::get_singleton()->is_in_low_processor_usage_mode()) {
@@ -5198,10 +5261,35 @@ bool Main::iteration() {
 			force_redraw_requested = false;
 		}
 	}
+	if (low_latency) {
+		low_latency->render_submit_end();
+	}
 
 	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
 	process_max = MAX(process_ticks, process_max);
 	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
+	{
+		static int64_t hitch_log_ms = -2;
+		if (hitch_log_ms == -2) {
+			hitch_log_ms = OS::get_singleton()->has_environment("GODOT_HITCH_LOG") ? OS::get_singleton()->get_environment("GODOT_HITCH_LOG").to_int() : -1;
+		}
+		static uint64_t hitch_last_end = 0;
+		if (hitch_log_ms >= 0 && hitch_last_end && ticks - hitch_last_end > (uint64_t)hitch_log_ms * 1000) {
+			print_line(vformat("[gap] t=%.3f %.2f ms outside Main::iteration (events, frame delay, audio)", ticks / 1e6, (ticks - hitch_last_end) / 1000.0));
+		}
+		hitch_last_end = OS::get_singleton()->get_ticks_usec();
+		if (hitch_log_ms >= 0 && frame_time > (uint64_t)hitch_log_ms * 1000) {
+			const uint64_t now = OS::get_singleton()->get_ticks_usec();
+			String rd_text;
+			for (int i = 0; i < RDHitchStats::SLOT_MAX; i++) {
+				if (RDHitchStats::usec[i] > 200) {
+					rd_text += vformat(" %s=%.2f(x%d)", RDHitchStats::name(i), RDHitchStats::usec[i] / 1000.0, RDHitchStats::count[i]);
+				}
+			}
+			print_line(vformat("[hitch] t=%.3f frame %.2f ms: physics %.2f process %.2f rs_sync %.2f rs_draw %.2f cpu %.2f |%s", now / 1e6, frame_time / 1000.0, (process_begin - ticks) / 1000.0, (hitch_t_process - process_begin) / 1000.0, (hitch_t_sync - hitch_t_process) / 1000.0, (now - hitch_t_sync) / 1000.0, (hitch_thread_cpu_usec() - hitch_cpu_begin) / 1000.0, rd_text));
+		}
+		RDHitchStats::reset();
+	}
 
 	GodotProfileZoneGrouped(_profile_zone, "GDExtensionManager::frame");
 	GDExtensionManager::get_singleton()->frame();
@@ -5277,8 +5365,15 @@ bool Main::iteration() {
 	SceneTree *scene_tree = SceneTree::get_singleton();
 	bool wake_for_events = scene_tree && scene_tree->is_accessibility_enabled();
 
+	if (low_latency) {
+		low_latency->work_end();
+	}
 	GodotProfileZoneGrouped(_profile_zone, "OS::add_frame_delay");
 	OS::get_singleton()->add_frame_delay(DisplayServer::get_singleton()->window_can_draw(), wake_for_events);
+	if (low_latency) {
+		// The last thing before the next frame's input is polled.
+		low_latency->frame_wait();
+	}
 
 #ifdef TOOLS_ENABLED
 	if (auto_build_solutions) {

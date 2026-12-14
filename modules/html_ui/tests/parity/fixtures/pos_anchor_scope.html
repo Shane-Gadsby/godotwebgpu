@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_scope</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.c{position:absolute;width:180px;height:90px;background:#eee}
+.a{position:absolute;width:20px;height:10px;background:#ccc}
+.t{position:absolute;width:20px;height:10px;background:#aaa;position-anchor:--a;left:anchor(left);top:anchor(bottom)}
+.tb{position-anchor:--b}
+/* anchors sit at fixed places inside their container: A at 10, B at 60, C at 110 (x), y 20 */
+.a1{left:10px;top:20px}.a2{left:60px;top:20px}.a3{left:110px;top:20px}
+.n{anchor-name:--a}
+</style>
+</head>
+<body>
+<div class="c" id="c0" style="left:8px;top:8px"><div class="a a1 n" id="x0a"></div><div class="a a3 n" id="x0b"></div><div class="t" id="t0"></div></div>
+<div class="c" id="c1" style="left:204px;top:8px"><div style="anchor-scope:none"><div class="a a1 n" id="x1a"></div><div class="a a3 n" id="x1b"></div></div><div class="t" id="t1"></div></div>
+<div class="c" id="c2" style="left:400px;top:8px"><div style="anchor-scope:--a"><div class="a a1 n" id="x2a"></div></div><div class="t" id="t2"></div></div>
+<div class="c" id="c3" style="left:596px;top:8px"><div class="a a1 n" id="x3a"></div><div style="anchor-scope:--a"><div class="t" id="t3"></div><div class="a a3 n" id="x3b"></div></div></div>
+<div class="c" id="c4" style="left:8px;top:108px"><div style="anchor-scope:--a"><div class="a a1 n" id="x4a"></div><div style="anchor-scope:--a"><div class="a a3 n" id="x4b"></div><div class="t" id="t4i"></div></div><div class="t" style="top:anchor(top)" id="t4o"></div></div></div>
+<div class="c" id="c5" style="left:204px;top:108px"><div style="anchor-scope:all"><div class="a a1 n" id="x5a"></div></div><div class="t" id="t5"></div><div style="anchor-scope:all"><div class="t" id="t5b"></div></div></div>
+<div class="c" id="c6" style="left:400px;top:108px"><div style="anchor-scope:--b, --a"><div class="a a1 n" id="x6a"></div><div class="a a2" id="x6b" style="anchor-name:--b"></div></div><div class="a a3" id="x6c" style="anchor-name:--b"></div><div class="t tb" id="t6"></div><div class="t" style="top:anchor(top);left:anchor(right)" id="t6b"></div></div>
+<div class="c" id="c7" style="left:596px;top:108px"><div class="a a1 n" id="x7a" style="anchor-scope:--a"><div class="t" id="t7"></div></div><div class="t" id="t7o" style="left:anchor(right)"></div></div>
+<div class="c" id="c8" style="left:8px;top:208px"><div style="anchor-scope:--zzz"><div class="a a1 n" id="x8a"></div><div class="t" id="t8"></div></div></div>
+<div class="c" id="c9" style="left:204px;top:208px"><div style="anchor-scope:--a"><div class="a a1 n" id="x9a"></div></div><div style="anchor-scope:--a"><div class="a a3 n" id="x9b"></div><div class="t" id="t9"></div></div></div>
+<div class="c" id="c10" style="left:400px;top:208px"><div style="anchor-scope:--a"><div class="a a1 n" id="x10a" style="width:40px"></div></div><div class="a a3 n" id="x10b" style="width:30px"></div><div class="t" id="t10" style="width:anchor-size(--a width)"></div><div style="anchor-scope:--a"><div class="t" id="t10b" style="top:60px;width:anchor-size(--a width)"></div></div></div>
+<div class="c" id="c11" style="left:596px;top:208px"><div style="anchor-scope:--a"><div class="a a2 n" id="x11a"></div><div class="t" id="t11" style="left:auto;top:auto;width:auto;height:auto;justify-self:stretch;align-self:stretch;position-area:right"></div></div></div>
+<div class="a n" id="x13" style="left:410px;top:420px;width:20px"></div>
+<div class="c" id="c12" style="left:8px;top:308px"><div class="t" id="t12"></div><div class="a a1 n" id="x12a" style="position:relative;left:60px;top:20px"></div></div>
+<div class="c" id="c13" style="left:204px;top:308px"><div class="t" id="t13"></div></div>
+<div class="c" id="c14" style="left:400px;top:308px"><div style="anchor-scope:--a"><div class="a a1 n" id="x14a"></div><div class="t" id="t14" style="position-area:right;left:auto;top:auto;width:auto;height:auto;justify-self:stretch;align-self:stretch;position-anchor:--a"></div></div><div class="a a3 n" id="x14b"></div></div>
+</body></html>

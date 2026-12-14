@@ -178,7 +178,8 @@ bool TextureLayeredRD::has_mipmaps() const {
 RID TextureLayeredRD::get_rid() const {
 	if (texture_rid.is_null()) {
 		// We are in trouble, create something temporary.
-		texture_rid = RenderingServer::get_singleton()->texture_2d_placeholder_create();
+		// A layered placeholder, so a shader that samples an array does not get a 2D texture bound to it.
+		texture_rid = RenderingServer::get_singleton()->texture_2d_layered_placeholder_create(RSE::TextureLayeredType(layer_type));
 	}
 
 	return texture_rid;

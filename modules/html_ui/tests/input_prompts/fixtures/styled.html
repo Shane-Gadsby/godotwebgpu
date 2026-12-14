@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>size follows font-size, colour follows color</title>
+<style>
+	body { margin: 0; padding: 14px 18px; background: #1b2130; color: #eef1f7; font: 15px sans-serif }
+	.row { display: flex; align-items: center; height: 44px; border-bottom: 1px solid #2c3550 }
+	.name { width: 96px; flex: none; color: #8fa0c2; font-size: 13px }
+	.cell { display: inline-flex; align-items: center; margin-right: 18px }
+	.cell godot-input { font-size: 18px }
+	.s { display: flex; align-items: center; gap: 22px; min-height: 62px; padding: 4px 0; border-bottom: 1px solid #2c3550 }
+	.s godot-input { margin-right: 6px }
+	#a godot-input { font-size: 12px }
+	#b godot-input { font-size: 18px }
+	#c godot-input { font-size: 28px; margin-right: 0 }
+	#d godot-input { font-size: 42px }
+	#e godot-input { font-size: 28px; color: #ffcf5a }
+	#f godot-input { font-size: 28px; color: #6fd3ff }
+	#g godot-input { font-size: 28px; color: #ff7a90 }
+	#h godot-input { font-size: 28px; color: #7be0a0 }
+</style>
+<div class="s" id="a"><span class="name">12 px</span><godot-input action="jump" device="gamepad" family="playstation"></godot-input><godot-input action="interact" device="gamepad" family="playstation"></godot-input><godot-input action="pause" device="gamepad" family="playstation"></godot-input><godot-input action="map" device="gamepad" family="playstation"></godot-input><godot-input action="fire" device="gamepad" family="playstation"></godot-input><godot-input action="move_up" device="gamepad" family="playstation"></godot-input><godot-input action="next" device="gamepad" family="playstation"></godot-input><godot-input action="save" device="gamepad" family="playstation"></godot-input></div>
+<div class="s" id="b"><span class="name">18 px</span><godot-input action="jump" device="gamepad" family="xbox"></godot-input><godot-input action="interact" device="gamepad" family="xbox"></godot-input><godot-input action="pause" device="gamepad" family="xbox"></godot-input><godot-input action="map" device="gamepad" family="xbox"></godot-input><godot-input action="fire" device="gamepad" family="xbox"></godot-input><godot-input action="move_up" device="gamepad" family="xbox"></godot-input><godot-input action="next" device="gamepad" family="xbox"></godot-input><godot-input action="save" device="gamepad" family="xbox"></godot-input></div>
+<div class="s" id="c"><span class="name">28 px</span><godot-input action="jump" device="keyboard"></godot-input><godot-input action="interact" device="keyboard"></godot-input><godot-input action="pause" device="keyboard"></godot-input><godot-input action="map" device="keyboard"></godot-input><godot-input action="fire" device="keyboard"></godot-input><godot-input action="move_up" device="keyboard"></godot-input><godot-input action="next" device="keyboard"></godot-input></div>
+<div class="s" id="d"><span class="name">42 px</span><godot-input action="jump" device="gamepad" family="switch"></godot-input><godot-input action="interact" device="gamepad" family="switch"></godot-input><godot-input action="pause" device="gamepad" family="switch"></godot-input><godot-input action="move_up" device="gamepad" family="switch"></godot-input></div>
+<div class="s" id="e"><span class="name">#ffcf5a</span><godot-input action="jump" device="gamepad" family="xbox"></godot-input><godot-input action="interact" device="gamepad" family="xbox"></godot-input><godot-input action="pause" device="gamepad" family="xbox"></godot-input><godot-input action="map" device="gamepad" family="xbox"></godot-input><godot-input action="next" device="gamepad" family="xbox"></godot-input></div>
+<div class="s" id="f"><span class="name">#6fd3ff</span><godot-input action="jump" device="gamepad" family="playstation"></godot-input><godot-input action="interact" device="gamepad" family="playstation"></godot-input><godot-input action="pause" device="gamepad" family="playstation"></godot-input><godot-input action="map" device="gamepad" family="playstation"></godot-input><godot-input action="next" device="gamepad" family="playstation"></godot-input></div>
+<div class="s" id="g"><span class="name">#ff7a90</span><godot-input action="jump" device="gamepad" family="playstation"></godot-input><godot-input action="interact" device="gamepad" family="playstation"></godot-input><godot-input action="pause" device="gamepad" family="playstation"></godot-input><godot-input action="map" device="gamepad" family="playstation"></godot-input><godot-input action="next" device="gamepad" family="playstation"></godot-input></div>
+<div class="s" id="h"><span class="name">#7be0a0</span><godot-input action="jump" device="gamepad" family="playstation"></godot-input><godot-input action="interact" device="gamepad" family="playstation"></godot-input><godot-input action="pause" device="gamepad" family="playstation"></godot-input><godot-input action="map" device="gamepad" family="playstation"></godot-input><godot-input action="next" device="gamepad" family="playstation"></godot-input></div>

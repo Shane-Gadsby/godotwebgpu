@@ -1,0 +1,74 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 74,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 74,
+   "text": []
+  },
+  {
+   "path": "html>body>select:nth-child(1)",
+   "id": "a",
+   "tag": "select",
+   "x": 0,
+   "y": 0,
+   "w": 160,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(2)",
+   "id": "b",
+   "tag": "input",
+   "x": 168,
+   "y": 0,
+   "w": 20,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(3)",
+   "id": "c",
+   "tag": "input",
+   "x": 196,
+   "y": 2,
+   "w": 18,
+   "h": 18,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(5)",
+   "id": "d",
+   "tag": "input",
+   "x": 0,
+   "y": 36,
+   "w": 30,
+   "h": 30,
+   "text": []
+  }
+ ],
+ "fixture": "form_select_checkbox_sized",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

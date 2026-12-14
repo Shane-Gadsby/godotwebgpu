@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_overflow_auto_flex_item</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#col{display:flex;flex-direction:column;width:240px;height:300px;border:1px solid #000}
+#hd{flex:none;padding:6px}
+#scroll{flex:1;min-height:0;overflow:auto}
+#scroll>div{height:40px;border-bottom:1px solid #999;flex:none}
+#ft{flex:none;padding:6px}
+#noscroll{flex:1;overflow:visible}
+</style>
+</head>
+<body>
+<div id="col"><div id="hd">Header</div><div id="scroll"><div id="r1">Row 1</div><div id="r2">Row 2</div><div id="r3">Row 3</div><div id="r4">Row 4</div><div id="r5">Row 5</div><div id="r6">Row 6</div><div id="r7">Row 7</div><div id="r8">Row 8</div><div id="r9">Row 9</div></div><div id="ft">Footer</div></div>
+</body>
+</html>

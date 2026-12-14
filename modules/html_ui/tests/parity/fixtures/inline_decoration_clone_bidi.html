@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_decoration_clone_bidi</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:ParityHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Parity,ParityHe;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.p{width:130px;margin:0 0 8px;background:#eee}
+.s{padding:0 6px 0 10px;border:2px solid #345;margin:0 3px;box-decoration-break:clone}
+.t{padding:0 6px 0 10px;border:2px solid #345;margin:0 3px;box-decoration-break:slice}
+</style>
+</head>
+<body>
+<div class="p" id="a" dir="rtl">aa <span class="s" id="a1">bbb ccc ddd eee fff ggg</span> hh</div>
+<div class="p" id="b" dir="rtl">aa <span class="t" id="b1">bbb ccc ddd eee fff ggg</span> hh</div>
+<div class="p" id="c" dir="ltr">aa <span class="s" id="c1">bbb &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; ccc &#1513;&#1500;&#1493;&#1501; ddd eee fff</span> hh</div>
+</body>
+</html>

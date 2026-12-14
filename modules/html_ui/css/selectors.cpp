@@ -1,0 +1,2142 @@
+/**************************************************************************/
+/*  selectors.cpp                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "css_types.h"
+#include "selector_parser.h"
+
+#include "core/error/error_macros.h"
+#include "core/object/ref_counted.h"
+#include "core/string/char_utils.h"
+#include "core/templates/local_vector.h"
+
+// Selectors Level 4: parsing from CSS tokens, specificity (section 17), and right-to-left matching against the Dom.
+// The nesting selector of CSS Nesting 1 is resolved while parsing: '&' becomes :is(<parent selectors>), so nothing
+// downstream needs to know about nesting.
+
+namespace HtmlUI {
+
+// Owns the SelectorList a SimpleSelector::argument points to.
+class CssSelectorListHolder : public RefCounted {
+public:
+	SelectorList list;
+};
+
+// ---- Ancestor hashes ----
+
+// FNV-1a over the code points, seeded by the kind of name ('#' id, '.' class, anything else a type), never 0.
+uint32_t css_ancestor_hash(char p_kind, const StringName &p_name) {
+	uint32_t h = 2166136261u ^ ((uint32_t)(uint8_t)p_kind * 0x9E3779B1u);
+	for (const char32_t *s = p_name.get_data(); *s; s++) {
+		h ^= (uint32_t)*s;
+		h *= 16777619u;
+	}
+	return h ? h : 1u;
+}
+
+namespace {
+
+// ---- Parsing ----
+
+static _FORCE_INLINE_ bool _is_closer(CssTokenType p_type) {
+	return p_type == CSS_TOKEN_CLOSE_CURLY || p_type == CSS_TOKEN_CLOSE_SQUARE || p_type == CSS_TOKEN_CLOSE_PAREN;
+}
+
+static _FORCE_INLINE_ bool _is_opener(CssTokenType p_type) {
+	return p_type == CSS_TOKEN_OPEN_CURLY || p_type == CSS_TOKEN_OPEN_SQUARE || p_type == CSS_TOKEN_OPEN_PAREN || p_type == CSS_TOKEN_FUNCTION;
+}
+
+static _FORCE_INLINE_ CssTokenType _closer_of(CssTokenType p_open) {
+	return p_open == CSS_TOKEN_OPEN_CURLY ? CSS_TOKEN_CLOSE_CURLY : (p_open == CSS_TOKEN_OPEN_SQUARE ? CSS_TOKEN_CLOSE_SQUARE : CSS_TOKEN_CLOSE_PAREN);
+}
+
+static uint32_t _pack_specificity(uint32_t a, uint32_t b, uint32_t c) {
+	return (MIN(a, 1023u) << 20) | (MIN(b, 1023u) << 10) | MIN(c, 1023u);
+}
+
+static uint32_t _max_specificity(const SelectorList *p_list) {
+	uint32_t m = 0;
+	if (p_list) {
+		for (const Selector &s : p_list->selectors) {
+			m = MAX(m, s.specificity);
+		}
+	}
+	return m;
+}
+
+static bool _is_nth_pseudo(PseudoClass p_pseudo) {
+	return p_pseudo == PSEUDO_NTH_CHILD || p_pseudo == PSEUDO_NTH_LAST_CHILD || p_pseudo == PSEUDO_NTH_OF_TYPE || p_pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+}
+
+static thread_local int32_t g_selector_complexity_limit = 0;
+
+// The number of simple selectors of a selector, arguments included; stops counting once it passes p_cap (a nesting selector can
+// make the full count exponential).
+static int32_t _selector_complexity(const SelectorList &p_list, int32_t p_cap, int p_depth = 0) {
+	int32_t total = 0;
+	for (const Selector &sel : p_list.selectors) {
+		for (const CompoundSelector &c : sel.compounds) {
+			for (const SimpleSelector &s : c.simple) {
+				total++;
+				if (s.argument && p_depth < 32) {
+					total += _selector_complexity(*s.argument, p_cap - total, p_depth + 1);
+				}
+				if (total > p_cap) {
+					return total;
+				}
+			}
+		}
+	}
+	return total;
+}
+
+class SelectorParser {
+	const CssToken *T;
+	int i;
+	int end;
+	const SelectorList *parent; // Non-null inside a style rule: '&' and relative selectors refer to it.
+	Ref<CssSelectorListHolder> parent_holder;
+	int nesting_count = 0; // '&' met so far, in this parser and the ones it spawned for arguments.
+	bool relative = false; // Parsing a :has() argument: each selector may start with a combinator, relative to the anchor.
+	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
+	int argument_depth = 0; // :is(:is(:is(...))): how many parsers deep this one is.
+	static constexpr int MAX_ARGUMENT_DEPTH = 16;
+	bool user_action_only = false; // The compound being parsed holds a `::-webkit-*` part: Chrome accepts only the user action pseudo-classes after it.
+
+	_FORCE_INLINE_ bool at_end() const { return i >= end; }
+
+	void skip_ws() {
+		while (i < end && T[i].type == CSS_TOKEN_WHITESPACE) {
+			i++;
+		}
+	}
+
+	_FORCE_INLINE_ bool is_delim(int p_index, char32_t p_c) const {
+		return p_index < end && T[p_index].type == CSS_TOKEN_DELIM && T[p_index].value.length() == 1 && T[p_index].value[0] == p_c;
+	}
+
+	// The token that closes the FUNCTION/( at p_open, or -1.
+	int find_close(int p_open) const {
+		LocalVector<CssTokenType> expected;
+		expected.push_back(_closer_of(T[p_open].type));
+		for (int j = p_open + 1; j < end; j++) {
+			const CssTokenType type = T[j].type;
+			if (_is_opener(type)) {
+				expected.push_back(_closer_of(type));
+			} else if (_is_closer(type) && type == expected[expected.size() - 1]) {
+				expected.resize(expected.size() - 1);
+				if (expected.is_empty()) {
+					return j;
+				}
+			}
+		}
+		return -1;
+	}
+
+	int next_top_level_comma(int p_from) const {
+		LocalVector<CssTokenType> expected;
+		for (int j = p_from; j < end; j++) {
+			const CssTokenType type = T[j].type;
+			if (expected.is_empty() && type == CSS_TOKEN_COMMA) {
+				return j;
+			}
+			if (_is_opener(type)) {
+				expected.push_back(_closer_of(type));
+			} else if (_is_closer(type) && !expected.is_empty() && type == expected[expected.size() - 1]) {
+				expected.resize(expected.size() - 1);
+			}
+		}
+		return end;
+	}
+
+	Ref<CssSelectorListHolder> get_parent_holder() {
+		if (parent_holder.is_null()) {
+			parent_holder.instantiate();
+			parent_holder->list = *parent;
+		}
+		return parent_holder;
+	}
+
+	SimpleSelector make_nesting_simple() {
+		SimpleSelector simple;
+		simple.type = SEL_PSEUDO_CLASS;
+		if (parent) {
+			Ref<CssSelectorListHolder> holder = get_parent_holder();
+			simple.pseudo = PSEUDO_IS;
+			simple.argument_holder = holder;
+			simple.argument = &holder->list;
+			nesting_count++;
+		} else {
+			simple.pseudo = PSEUDO_SCOPE;
+		}
+		return simple;
+	}
+
+	// An+B (Syntax 3 section 6) over tokens [p_begin, p_end).
+	bool parse_anb(int p_begin, int p_end, int32_t &r_a, int32_t &r_b) const {
+		struct Part {
+			const CssToken *token;
+			bool space_before;
+		};
+		LocalVector<Part> parts;
+		bool space = false;
+		for (int j = p_begin; j < p_end; j++) {
+			if (T[j].type == CSS_TOKEN_WHITESPACE) {
+				space = true;
+			} else {
+				parts.push_back({ &T[j], space });
+				space = false;
+			}
+		}
+		if (parts.is_empty()) {
+			return false;
+		}
+		uint32_t k = 0;
+		const CssToken &first = *parts[0].token;
+		String rest; // What follows the 'n' in an ident or dimension unit, lower-case.
+		int32_t sign = 1;
+		bool n_form = false;
+
+		if (first.type == CSS_TOKEN_IDENT) {
+			const String v = first.value.to_lower();
+			if (v == "even" || v == "odd") {
+				if (parts.size() != 1) {
+					return false;
+				}
+				r_a = 2;
+				r_b = v == "odd" ? 1 : 0;
+				return true;
+			}
+			String s = v;
+			if (s.begins_with("-")) {
+				sign = -1;
+				s = s.substr(1);
+			}
+			if (!s.begins_with("n")) {
+				return false;
+			}
+			r_a = sign;
+			rest = s.substr(1);
+			n_form = true;
+			k = 1;
+		} else if (first.type == CSS_TOKEN_DELIM && first.value == "+") {
+			if (parts.size() < 2 || parts[1].space_before || parts[1].token->type != CSS_TOKEN_IDENT) {
+				return false;
+			}
+			const String v = parts[1].token->value.to_lower();
+			if (!v.begins_with("n")) {
+				return false;
+			}
+			r_a = 1;
+			rest = v.substr(1);
+			n_form = true;
+			k = 2;
+		} else if (first.type == CSS_TOKEN_NUMBER) {
+			if (!first.number_is_integer || parts.size() != 1) {
+				return false;
+			}
+			r_a = 0;
+			r_b = (int32_t)first.number;
+			return true;
+		} else if (first.type == CSS_TOKEN_DIMENSION) {
+			if (!first.number_is_integer || !first.value.begins_with("n")) {
+				return false;
+			}
+			r_a = (int32_t)first.number;
+			rest = first.value.substr(1);
+			n_form = true;
+			k = 1;
+		}
+		if (!n_form) {
+			return false;
+		}
+
+		if (rest.is_empty()) {
+			// "n" then an optional signed B.
+			if (k == parts.size()) {
+				r_b = 0;
+				return true;
+			}
+			const CssToken &t = *parts[k].token;
+			if ((t.type == CSS_TOKEN_DELIM && (t.value == "+" || t.value == "-")) && k + 2 == parts.size()) {
+				const CssToken &num = *parts[k + 1].token;
+				if (num.type != CSS_TOKEN_NUMBER || !num.number_is_integer || num.value.begins_with("+") || num.value.begins_with("-")) {
+					return false;
+				}
+				r_b = (int32_t)num.number * (t.value == "-" ? -1 : 1);
+				return true;
+			}
+			if (t.type == CSS_TOKEN_NUMBER && t.number_is_integer && (t.value.begins_with("+") || t.value.begins_with("-")) && k + 1 == parts.size()) {
+				r_b = (int32_t)t.number;
+				return true;
+			}
+			return false;
+		}
+		if (rest == "-") {
+			// "n-" then an unsigned B.
+			if (k + 1 != parts.size()) {
+				return false;
+			}
+			const CssToken &num = *parts[k].token;
+			if (num.type != CSS_TOKEN_NUMBER || !num.number_is_integer || num.value.begins_with("+") || num.value.begins_with("-")) {
+				return false;
+			}
+			r_b = -(int32_t)num.number;
+			return true;
+		}
+		if (rest.begins_with("-") && rest.length() > 1 && k == parts.size()) {
+			const String digits = rest.substr(1);
+			for (int d = 0; d < digits.length(); d++) {
+				if (digits[d] < '0' || digits[d] > '9') {
+					return false;
+				}
+			}
+			r_b = -(int32_t)digits.to_int();
+			return true;
+		}
+		return false;
+	}
+
+	bool parse_selector_argument(int p_begin, int p_end, bool p_forgiving, SimpleSelector &r_simple) {
+		if (argument_depth >= MAX_ARGUMENT_DEPTH) {
+			return false;
+		}
+		SelectorParser sub(T, p_begin, p_end, parent);
+		sub.in_has = in_has;
+		sub.argument_depth = argument_depth + 1;
+		Ref<CssSelectorListHolder> holder;
+		holder.instantiate();
+		if (!sub.parse_list(holder->list, p_forgiving)) {
+			return false;
+		}
+		if (!p_forgiving && holder->list.selectors.is_empty()) {
+			return false;
+		}
+		r_simple.argument = &holder->list;
+		r_simple.argument_holder = holder;
+		nesting_count += sub.nesting_count;
+		return true;
+	}
+
+	// The relative selector list of :has(): unforgiving, no pseudo-elements, no nested :has().
+	bool parse_has_argument(int p_begin, int p_end, SimpleSelector &r_simple) {
+		if (in_has) {
+			return false;
+		}
+		SelectorParser sub(T, p_begin, p_end, parent);
+		sub.relative = true;
+		sub.in_has = true;
+		Ref<CssSelectorListHolder> holder;
+		holder.instantiate();
+		if (!sub.parse_list(holder->list, false) || holder->list.selectors.is_empty()) {
+			return false;
+		}
+		for (const Selector &sel : holder->list.selectors) {
+			if (sel.pseudo_element != PSEUDO_ELEMENT_NONE) {
+				return false;
+			}
+		}
+		r_simple.argument = &holder->list;
+		r_simple.argument_holder = holder;
+		nesting_count += sub.nesting_count;
+		return true;
+	}
+
+	bool parse_attribute(CompoundSelector &r_compound) {
+		// T[i] is '['.
+		int j = i + 1;
+		const int limit = end;
+		auto skip = [&]() {
+			while (j < limit && T[j].type == CSS_TOKEN_WHITESPACE) {
+				j++;
+			}
+		};
+		skip();
+		if (j >= limit || T[j].type != CSS_TOKEN_IDENT) {
+			return false;
+		}
+		SimpleSelector simple;
+		simple.type = SEL_ATTRIBUTE;
+		simple.name = StringName(T[j].value.to_lower());
+		j++;
+		skip();
+		if (j >= limit) {
+			return false;
+		}
+		if (T[j].type == CSS_TOKEN_CLOSE_SQUARE) {
+			simple.attr_op = ATTR_EXISTS;
+			r_compound.simple.push_back(simple);
+			i = j + 1;
+			return true;
+		}
+		if (is_delim(j, '=')) {
+			simple.attr_op = ATTR_EQUALS;
+			j++;
+		} else if (j + 1 < limit && is_delim(j + 1, '=')) {
+			if (is_delim(j, '~')) {
+				simple.attr_op = ATTR_INCLUDES;
+			} else if (is_delim(j, '|')) {
+				simple.attr_op = ATTR_DASH_MATCH;
+			} else if (is_delim(j, '^')) {
+				simple.attr_op = ATTR_PREFIX;
+			} else if (is_delim(j, '$')) {
+				simple.attr_op = ATTR_SUFFIX;
+			} else if (is_delim(j, '*')) {
+				simple.attr_op = ATTR_SUBSTRING;
+			} else {
+				return false;
+			}
+			j += 2;
+		} else {
+			return false;
+		}
+		skip();
+		if (j >= limit || (T[j].type != CSS_TOKEN_IDENT && T[j].type != CSS_TOKEN_STRING)) {
+			return false;
+		}
+		simple.value = T[j].value;
+		j++;
+		skip();
+		if (j < limit && T[j].type == CSS_TOKEN_IDENT) {
+			const String flag = T[j].value.to_lower();
+			if (flag == "i") {
+				simple.case_insensitive = true;
+			} else if (flag != "s") {
+				return false;
+			}
+			j++;
+			skip();
+		}
+		if (j >= limit || T[j].type != CSS_TOKEN_CLOSE_SQUARE) {
+			return false;
+		}
+		r_compound.simple.push_back(simple);
+		i = j + 1;
+		return true;
+	}
+
+	static bool pseudo_element_by_name(const String &p_name, PseudoElement &r_out) {
+		if (p_name == "before") {
+			r_out = PSEUDO_ELEMENT_BEFORE;
+		} else if (p_name == "after") {
+			r_out = PSEUDO_ELEMENT_AFTER;
+		} else if (p_name == "placeholder") {
+			r_out = PSEUDO_ELEMENT_PLACEHOLDER;
+		} else if (p_name == "selection") {
+			r_out = PSEUDO_ELEMENT_SELECTION;
+		} else if (p_name == "search-text") {
+			r_out = PSEUDO_ELEMENT_SEARCH_TEXT;
+		} else if (p_name == "marker") {
+			r_out = PSEUDO_ELEMENT_MARKER;
+		} else if (p_name == "backdrop") {
+			r_out = PSEUDO_ELEMENT_BACKDROP;
+		} else if (p_name == "first-line") {
+			r_out = PSEUDO_ELEMENT_FIRST_LINE;
+		} else if (p_name == "first-letter") {
+			r_out = PSEUDO_ELEMENT_FIRST_LETTER;
+		} else if (p_name == "-webkit-scrollbar") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR;
+		} else if (p_name == "-webkit-scrollbar-thumb") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_THUMB;
+		} else if (p_name == "-webkit-scrollbar-track" || p_name == "-webkit-scrollbar-track-piece") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_TRACK;
+		} else if (p_name == "-webkit-scrollbar-button") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_BUTTON;
+		} else if (p_name == "-webkit-scrollbar-corner") {
+			r_out = PSEUDO_ELEMENT_SCROLLBAR_CORNER;
+		} else if (p_name == "-webkit-input-placeholder" || p_name == "-moz-placeholder" || p_name == "-ms-input-placeholder") {
+			r_out = PSEUDO_ELEMENT_PLACEHOLDER;
+		} else {
+			return false;
+		}
+		return true;
+	}
+
+	// The parts of form controls (Node::internal): the pseudo-element names the browsers use for them, and the fork's own
+	// `::-godot-*` ones, each to the tag of the part's element.
+	static bool part_by_name(const String &p_name, StringName &r_tag) {
+		struct Entry {
+			const char *name;
+			const char *part;
+		};
+		static const Entry table[] = {
+			{ "-webkit-slider-thumb", "slider-thumb" },
+			{ "-moz-range-thumb", "slider-thumb" },
+			{ "-webkit-slider-runnable-track", "slider-track" },
+			{ "-moz-range-track", "slider-track" },
+			{ "-moz-range-progress", "slider-progress" },
+			{ "-webkit-progress-bar", "progress-bar" },
+			{ "-webkit-progress-value", "progress-value" },
+			{ "-moz-progress-bar", "progress-value" },
+			{ "-webkit-meter-bar", "meter-bar" },
+			{ "-webkit-meter-optimum-value", "meter-optimum" },
+			{ "-webkit-meter-suboptimum-value", "meter-suboptimum" },
+			{ "-webkit-meter-even-less-good-value", "meter-even-less-good" },
+			{ "-webkit-inner-spin-button", "inner-spin-button" },
+			{ "-webkit-outer-spin-button", "outer-spin-button" },
+			{ "-webkit-calendar-picker-indicator", "calendar-picker-indicator" },
+			{ "-webkit-search-cancel-button", "search-cancel-button" },
+			{ "-webkit-color-swatch-wrapper", "color-swatch-wrapper" },
+			{ "-webkit-color-swatch", "color-swatch" },
+			{ "-moz-color-swatch", "color-swatch" },
+			{ "file-selector-button", "file-selector-button" },
+			{ "-webkit-resizer", "resizer" },
+			{ "-webkit-file-upload-button", "file-selector-button" },
+			{ "picker-icon", "picker-icon" },
+			{ "checkmark", "checkmark" },
+			{ "track", "switch-track" },
+			{ "thumb", "switch-thumb" },
+			{ "-webkit-datetime-edit", "datetime-edit" },
+			{ "-webkit-datetime-edit-fields-wrapper", "datetime-edit-fields" },
+			{ "-webkit-datetime-edit-text", "datetime-edit-text" },
+			{ "-webkit-datetime-edit-year-field", "datetime-edit-year" },
+			{ "-webkit-datetime-edit-month-field", "datetime-edit-month" },
+			{ "-webkit-datetime-edit-day-field", "datetime-edit-day" },
+			{ "-webkit-datetime-edit-hour-field", "datetime-edit-hour" },
+			{ "-webkit-datetime-edit-minute-field", "datetime-edit-minute" },
+			{ "-webkit-datetime-edit-second-field", "datetime-edit-second" },
+			{ "-webkit-datetime-edit-ampm-field", "datetime-edit-ampm" },
+			{ "-webkit-datetime-edit-week-field", "datetime-edit-week" },
+		};
+		for (const Entry &e : table) {
+			if (p_name == e.name) {
+				r_tag = StringName(String("-godot-pe-") + e.part);
+				return true;
+			}
+		}
+		// Chrome's names for the parts of a video's controls that authors may style: `-webkit-media-controls`, `-webkit-media-controls-panel`
+		// ... (the engine's own parts of the bar are `-godot-media-*`, below).
+		if (p_name.begins_with("-webkit-media-controls") && p_name.length() > 8) {
+			r_tag = StringName(String("-godot-pe-") + p_name.substr(8));
+			return true;
+		}
+		if (p_name.begins_with("-godot-") && p_name.length() > 7) {
+			r_tag = StringName(String("-godot-pe-") + p_name.substr(7));
+			return true;
+		}
+		return false;
+	}
+
+	// p_all_names != nullptr: appends every name the table has (in table order) and returns false, for tools that list them.
+	static bool pseudo_class_by_name(const String &p_name, PseudoClass &r_out, Vector<String> *p_all_names = nullptr) {
+		struct Entry {
+			const char *name;
+			PseudoClass pseudo;
+		};
+		static const Entry table[] = {
+			{ "root", PSEUDO_ROOT },
+			{ "active-view-transition", PSEUDO_ACTIVE_VT },
+			{ "empty", PSEUDO_EMPTY },
+			{ "first-child", PSEUDO_FIRST_CHILD },
+			{ "last-child", PSEUDO_LAST_CHILD },
+			{ "only-child", PSEUDO_ONLY_CHILD },
+			{ "first-of-type", PSEUDO_FIRST_OF_TYPE },
+			{ "last-of-type", PSEUDO_LAST_OF_TYPE },
+			{ "only-of-type", PSEUDO_ONLY_OF_TYPE },
+			{ "hover", PSEUDO_HOVER },
+			{ "active", PSEUDO_ACTIVE },
+			{ "focus", PSEUDO_FOCUS },
+			{ "focus-visible", PSEUDO_FOCUS_VISIBLE },
+			{ "focus-within", PSEUDO_FOCUS_WITHIN },
+			{ "checked", PSEUDO_CHECKED },
+			{ "disabled", PSEUDO_DISABLED },
+			{ "enabled", PSEUDO_ENABLED },
+			{ "target", PSEUDO_TARGET },
+			{ "link", PSEUDO_LINK },
+			{ "any-link", PSEUDO_LINK },
+			{ "visited", PSEUDO_VISITED },
+			{ "placeholder-shown", PSEUDO_PLACEHOLDER_SHOWN },
+			{ "-godot-gamepad", PSEUDO_GAMEPAD },
+			{ "-godot-dragging", PSEUDO_DRAGGING },
+			{ "-godot-drop-target", PSEUDO_DROP_TARGET },
+			{ "-godot-drag-image", PSEUDO_DRAG_IMAGE },
+			{ "-godot-inert", PSEUDO_INERT },
+			{ "modal", PSEUDO_MODAL },
+			{ "-godot-modal", PSEUDO_MODAL },
+			{ "-godot-holding", PSEUDO_HOLDING },
+			{ "scope", PSEUDO_SCOPE },
+			{ "horizontal", PSEUDO_SB_HORIZONTAL },
+			{ "vertical", PSEUDO_SB_VERTICAL },
+			{ "start", PSEUDO_SB_START },
+			{ "end", PSEUDO_SB_END },
+			{ "decrement", PSEUDO_SB_DECREMENT },
+			{ "increment", PSEUDO_SB_INCREMENT },
+			{ "no-button", PSEUDO_SB_NO_BUTTON },
+			{ "single-button", PSEUDO_SB_SINGLE_BUTTON },
+			{ "double-button", PSEUDO_SB_DOUBLE_BUTTON },
+			{ "corner-present", PSEUDO_SB_CORNER_PRESENT },
+			{ "window-inactive", PSEUDO_SB_WINDOW_INACTIVE },
+			{ "-godot-native", PSEUDO_NATIVE },
+			{ "-godot-native-auto", PSEUDO_NATIVE_AUTO },
+			{ "-godot-native-base", PSEUDO_NATIVE_BASE },
+			{ "-godot-themed", PSEUDO_THEMED },
+			{ "-godot-vertical", PSEUDO_VERTICAL },
+			{ "-godot-vertical-lr", PSEUDO_VERTICAL_LR },
+			{ "-godot-dark", PSEUDO_DARK },
+			{ "open", PSEUDO_OPEN },
+			{ "popover-open", PSEUDO_POPOVER_OPEN },
+			{ "-godot-top-layer", PSEUDO_TOP_LAYER },
+			{ "required", PSEUDO_REQUIRED },
+			{ "optional", PSEUDO_OPTIONAL },
+			{ "read-only", PSEUDO_READ_ONLY },
+			{ "read-write", PSEUDO_READ_WRITE },
+			{ "valid", PSEUDO_VALID },
+			{ "invalid", PSEUDO_INVALID },
+			{ "user-valid", PSEUDO_USER_VALID },
+			{ "user-invalid", PSEUDO_USER_INVALID },
+			{ "in-range", PSEUDO_IN_RANGE },
+			{ "out-of-range", PSEUDO_OUT_OF_RANGE },
+			{ "indeterminate", PSEUDO_INDETERMINATE },
+			{ "default", PSEUDO_DEFAULT },
+			{ "-godot-selected", PSEUDO_SELECTED },
+			{ "-godot-today", PSEUDO_TODAY },
+			{ "-godot-outside", PSEUDO_OUTSIDE },
+		};
+		if (p_all_names) {
+			for (const Entry &e : table) {
+				p_all_names->push_back(e.name);
+			}
+			return false;
+		}
+		for (const Entry &e : table) {
+			if (p_name == e.name) {
+				r_out = e.pseudo;
+				return true;
+			}
+		}
+		return false;
+	}
+
+public:
+	static Vector<String> get_pseudo_class_names() {
+		Vector<String> names;
+		PseudoClass unused;
+		pseudo_class_by_name(String(), unused, &names);
+		return names;
+	}
+
+	// The values :-godot-device() takes, in the order the documentation lists them.
+	static const char *const *get_device_names() {
+		static const char *const names[] = { "keyboard", "mouse", "gamepad", "touch", "xbox", "playstation", "switch", "generic", nullptr };
+		return names;
+	}
+
+private:
+	// Whether a selector list (a :not(), :is() or :where() argument) names nothing but user action pseudo-classes, as Chrome requires after a
+	// `::-webkit-*` part: `::-webkit-slider-thumb:not(:hover)` and `:is(:hover, :active)` stand, `:not([disabled])` and `:disabled` do not.
+	static bool is_user_action_list(const SelectorList *p_list) {
+		if (!p_list) {
+			return false;
+		}
+		for (const Selector &sel : p_list->selectors) {
+			for (const CompoundSelector &compound : sel.compounds) {
+				for (const SimpleSelector &ss : compound.simple) {
+					if (ss.type != SEL_PSEUDO_CLASS) {
+						return false;
+					}
+					switch (ss.pseudo) {
+						case PSEUDO_HOVER:
+						case PSEUDO_ACTIVE:
+						case PSEUDO_FOCUS:
+						case PSEUDO_FOCUS_VISIBLE:
+						case PSEUDO_FOCUS_WITHIN:
+							break;
+						case PSEUDO_NOT:
+						case PSEUDO_IS:
+						case PSEUDO_WHERE:
+							if (!is_user_action_list(ss.argument)) {
+								return false;
+							}
+							break;
+						default:
+							return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	bool parse_pseudo(CompoundSelector &r_compound) {
+		// T[i] is ':'.
+		int j = i + 1;
+		bool double_colon = false;
+		if (j < end && T[j].type == CSS_TOKEN_COLON) {
+			double_colon = true;
+			j++;
+		}
+		if (j >= end) {
+			return false;
+		}
+		if (double_colon && (T[j].type == CSS_TOKEN_IDENT || T[j].type == CSS_TOKEN_FUNCTION)) {
+			// The pseudo-elements of a view transition are elements the view adds while it runs (view/html_view_transition.cpp), so the
+			// selector is that element's tag, with the transition name in an attribute: ::view-transition-group(card) is
+			// godot-vt-group[data-vt-name="card"]. `html::view-transition-group(...)` and `:root::...` are what authors write: the root
+			// part goes, since these elements sit in a tree of their own.
+			static const struct {
+				const char *pseudo;
+				const char *tag;
+				bool named;
+			} view_transition_pseudos[] = {
+				{ "view-transition", "godot-view-transition", false },
+				{ "view-transition-group", "godot-vt-group", true },
+				{ "view-transition-image-pair", "godot-vt-image-pair", true },
+				{ "view-transition-old", "godot-vt-old", true },
+				{ "view-transition-new", "godot-vt-new", true },
+			};
+			const String pseudo_name = T[j].value.to_lower();
+			for (const auto &vt : view_transition_pseudos) {
+				if (pseudo_name != vt.pseudo) {
+					continue;
+				}
+				const bool is_function = T[j].type == CSS_TOKEN_FUNCTION;
+				if (is_function != vt.named) {
+					return false;
+				}
+				for (const SimpleSelector &existing : r_compound.simple) {
+					const bool root_part = existing.type == SEL_UNIVERSAL || (existing.type == SEL_TYPE && existing.name == "html") || (existing.type == SEL_PSEUDO_CLASS && (existing.pseudo == PSEUDO_ROOT || existing.pseudo == PSEUDO_ACTIVE_VT || existing.pseudo == PSEUDO_ACTIVE_VT_TYPE));
+					if (!root_part) {
+						return false;
+					}
+				}
+				// What the originating element has to be (a transition is active, with this type) stays in the compound.
+				Vector<SimpleSelector> kept;
+				for (const SimpleSelector &existing : r_compound.simple) {
+					if (existing.type == SEL_PSEUDO_CLASS && (existing.pseudo == PSEUDO_ACTIVE_VT || existing.pseudo == PSEUDO_ACTIVE_VT_TYPE)) {
+						kept.push_back(existing);
+					}
+				}
+				r_compound.simple.clear();
+				SimpleSelector tag;
+				tag.type = SEL_TYPE;
+				tag.name = StringName(vt.tag);
+				r_compound.simple.push_back(tag);
+				for (const SimpleSelector &k : kept) {
+					r_compound.simple.push_back(k);
+				}
+				int next = j + 1;
+				if (is_function) {
+					const int close = find_close(j);
+					if (close < 0) {
+						return false;
+					}
+					int k = j + 1;
+					while (k < close && T[k].type == CSS_TOKEN_WHITESPACE) {
+						k++;
+					}
+					if (k >= close || (T[k].type != CSS_TOKEN_IDENT && !is_delim(k, '*'))) {
+						return false;
+					}
+					const String argument = T[k].type == CSS_TOKEN_IDENT ? T[k].value : String("*");
+					for (int m = k + 1; m < close; m++) {
+						if (T[m].type != CSS_TOKEN_WHITESPACE) {
+							return false;
+						}
+					}
+					if (argument != "*") {
+						SimpleSelector attribute;
+						attribute.type = SEL_ATTRIBUTE;
+						attribute.name = StringName("data-vt-name");
+						attribute.attr_op = ATTR_EQUALS;
+						attribute.value = argument;
+						r_compound.simple.push_back(attribute);
+					}
+					next = close + 1;
+				}
+				i = next;
+				return true;
+			}
+		}
+		SimpleSelector simple;
+		if (T[j].type == CSS_TOKEN_IDENT) {
+			const String name = T[j].value.to_lower();
+			PseudoElement element;
+			PseudoClass pseudo;
+			StringName part_tag;
+			if (double_colon && name == "-godot-virtual-cursor") {
+				// The virtual cursor is an element the view adds (<godot-virtual-cursor>), so its pseudo-element is that tag.
+				simple.type = SEL_TYPE;
+				simple.name = StringName("godot-virtual-cursor");
+			} else if (double_colon && !pseudo_element_by_name(name, element) && part_by_name(name, part_tag)) {
+				simple.type = SEL_PSEUDO_ELEMENT;
+				simple.pseudo_element = PSEUDO_ELEMENT_PART;
+				simple.name = part_tag;
+				user_action_only = name.begins_with("-webkit-") && name != "-webkit-resizer"; // (the resizer, like the scrollbar, takes more)
+			} else if (double_colon || name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
+				// Single-colon ::before, ::after, ::first-line and ::first-letter are the CSS 2 spelling every browser keeps.
+				if (!pseudo_element_by_name(name, element)) {
+					return false;
+				}
+				simple.type = SEL_PSEUDO_ELEMENT;
+				simple.pseudo_element = element;
+			} else if (name == "current" && !r_compound.simple.is_empty() && r_compound.simple[r_compound.simple.size() - 1].type == SEL_PSEUDO_ELEMENT && r_compound.simple[r_compound.simple.size() - 1].pseudo_element == PSEUDO_ELEMENT_SEARCH_TEXT) {
+				// ::search-text:current is the one match find in page is on (Highlight Pseudo-elements 4).
+				r_compound.simple.write[r_compound.simple.size() - 1].pseudo_element = PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT;
+				i = j + 1;
+				return true;
+			} else if (pseudo_class_by_name(name, pseudo)) {
+				simple.type = SEL_PSEUDO_CLASS;
+				simple.pseudo = pseudo;
+				if (user_action_only && pseudo != PSEUDO_HOVER && pseudo != PSEUDO_ACTIVE && pseudo != PSEUDO_FOCUS && pseudo != PSEUDO_FOCUS_VISIBLE && pseudo != PSEUDO_FOCUS_WITHIN) {
+					return false; // Chrome drops the rule
+				}
+			} else {
+				return false;
+			}
+			i = j + 1;
+			r_compound.simple.push_back(simple);
+			return true;
+		}
+		if (T[j].type != CSS_TOKEN_FUNCTION) {
+			return false;
+		}
+		const String name = T[j].value.to_lower();
+		const int close = find_close(j);
+		if (close < 0) {
+			return false;
+		}
+		if (double_colon) {
+			// ::picker(select)
+			if (name != "picker") {
+				return false;
+			}
+			bool select = false;
+			for (int k = j + 1; k < close; k++) {
+				if (T[k].type == CSS_TOKEN_IDENT && T[k].value.to_lower() == "select") {
+					select = true;
+				} else if (T[k].type != CSS_TOKEN_WHITESPACE) {
+					return false;
+				}
+			}
+			if (!select) {
+				return false;
+			}
+			simple.type = SEL_PSEUDO_ELEMENT;
+			simple.pseudo_element = PSEUDO_ELEMENT_PART;
+			simple.name = StringName("-godot-pe-picker");
+			i = close + 1;
+			r_compound.simple.push_back(simple);
+			return true;
+		}
+		simple.type = SEL_PSEUDO_CLASS;
+		if (user_action_only && name != "not" && name != "is" && name != "where" && name != "matches" && name != "-webkit-any" && name != "-moz-any") {
+			return false; // :has(), :nth-child(), :lang() and the rest are not user action pseudo-classes
+		}
+		if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "-webkit-any" || name == "-moz-any") {
+			simple.pseudo = name == "not" ? PSEUDO_NOT : (name == "where" ? PSEUDO_WHERE : PSEUDO_IS);
+			if (!parse_selector_argument(j + 1, close, name != "not", simple)) {
+				return false;
+			}
+			if (user_action_only && !is_user_action_list(simple.argument)) {
+				return false;
+			}
+		} else if (name == "has") {
+			simple.pseudo = PSEUDO_HAS;
+			if (!parse_has_argument(j + 1, close, simple)) {
+				return false;
+			}
+		} else if (name == "nth-child" || name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type") {
+			simple.pseudo = name == "nth-child" ? PSEUDO_NTH_CHILD : (name == "nth-last-child" ? PSEUDO_NTH_LAST_CHILD : (name == "nth-of-type" ? PSEUDO_NTH_OF_TYPE : PSEUDO_NTH_LAST_OF_TYPE));
+			int anb_end = close;
+			int of_selectors = -1;
+			if (simple.pseudo == PSEUDO_NTH_CHILD || simple.pseudo == PSEUDO_NTH_LAST_CHILD) {
+				for (int k = j + 1; k < close; k++) {
+					if (T[k].type == CSS_TOKEN_IDENT && T[k].value.to_lower() == "of") {
+						anb_end = k;
+						of_selectors = k + 1;
+						break;
+					}
+				}
+			}
+			if (!parse_anb(j + 1, anb_end, simple.nth_a, simple.nth_b)) {
+				return false;
+			}
+			if (of_selectors >= 0 && !parse_selector_argument(of_selectors, close, false, simple)) {
+				return false;
+			}
+		} else if (name == "lang") {
+			simple.pseudo = PSEUDO_LANG;
+			String languages;
+			for (int k = j + 1; k < close; k++) {
+				if (T[k].type == CSS_TOKEN_IDENT || T[k].type == CSS_TOKEN_STRING) {
+					if (!languages.is_empty()) {
+						languages += ",";
+					}
+					languages += T[k].value;
+				} else if (T[k].type != CSS_TOKEN_COMMA && T[k].type != CSS_TOKEN_WHITESPACE) {
+					return false;
+				}
+			}
+			if (languages.is_empty()) {
+				return false;
+			}
+			simple.value = languages;
+		} else if (name == "-godot-device") {
+			simple.pseudo = PSEUDO_DEVICE;
+			int k = j + 1;
+			while (k < close && T[k].type == CSS_TOKEN_WHITESPACE) {
+				k++;
+			}
+			if (k >= close || T[k].type != CSS_TOKEN_IDENT) {
+				return false;
+			}
+			simple.value = T[k].value.to_lower();
+			bool known_device = false;
+			for (const char *const *d = get_device_names(); *d; d++) {
+				known_device = known_device || simple.value == *d;
+			}
+			if (!known_device) {
+				return false;
+			}
+		} else if (name == "active-view-transition-type") {
+			simple.pseudo = PSEUDO_ACTIVE_VT_TYPE;
+			String types;
+			for (int k = j + 1; k < close; k++) {
+				if (T[k].type == CSS_TOKEN_IDENT) {
+					types += (types.is_empty() ? "" : ",") + T[k].value; // types are case sensitive
+				} else if (T[k].type != CSS_TOKEN_COMMA && T[k].type != CSS_TOKEN_WHITESPACE) {
+					return false;
+				}
+			}
+			if (types.is_empty()) {
+				return false;
+			}
+			simple.value = types;
+		} else if (name == "dir") {
+			simple.pseudo = PSEUDO_DIR;
+			int k = j + 1;
+			while (k < close && T[k].type == CSS_TOKEN_WHITESPACE) {
+				k++;
+			}
+			if (k >= close || T[k].type != CSS_TOKEN_IDENT) {
+				return false;
+			}
+			const String direction = T[k].value.to_lower();
+			if (direction != "ltr" && direction != "rtl") {
+				return false;
+			}
+			simple.value = direction;
+		} else {
+			return false;
+		}
+		i = close + 1;
+		r_compound.simple.push_back(simple);
+		return true;
+	}
+
+	bool parse_compound(CompoundSelector &r_compound) {
+		bool any = false;
+		user_action_only = false;
+		if (!at_end()) {
+			if (T[i].type == CSS_TOKEN_IDENT) {
+				SimpleSelector simple;
+				simple.type = SEL_TYPE;
+				simple.name = StringName(T[i].value.to_lower());
+				r_compound.simple.push_back(simple);
+				i++;
+				any = true;
+			} else if (is_delim(i, '*')) {
+				SimpleSelector simple;
+				simple.type = SEL_UNIVERSAL;
+				r_compound.simple.push_back(simple);
+				i++;
+				any = true;
+			}
+			if (any && is_delim(i, '|')) {
+				return false; // Namespaces are not supported.
+			}
+		}
+		while (!at_end()) {
+			const CssToken &t = T[i];
+			if (t.type == CSS_TOKEN_HASH) {
+				if (!t.hash_is_id) {
+					return false;
+				}
+				SimpleSelector simple;
+				simple.type = SEL_ID;
+				simple.name = StringName(t.value);
+				r_compound.simple.push_back(simple);
+				i++;
+			} else if (t.type == CSS_TOKEN_DELIM && t.value == ".") {
+				if (i + 1 >= end || T[i + 1].type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				SimpleSelector simple;
+				simple.type = SEL_CLASS;
+				simple.name = StringName(T[i + 1].value);
+				r_compound.simple.push_back(simple);
+				i += 2;
+			} else if (t.type == CSS_TOKEN_DELIM && t.value == "&") {
+				r_compound.simple.push_back(make_nesting_simple());
+				i++;
+			} else if (t.type == CSS_TOKEN_OPEN_SQUARE) {
+				if (!parse_attribute(r_compound)) {
+					return false;
+				}
+			} else if (t.type == CSS_TOKEN_COLON) {
+				if (!parse_pseudo(r_compound)) {
+					return false;
+				}
+			} else {
+				break;
+			}
+			any = true;
+		}
+		return any;
+	}
+
+	void finish_selector(Selector &r_selector) {
+		// Pseudo-element of the subject.
+		r_selector.pseudo_element = PSEUDO_ELEMENT_NONE;
+		const CompoundSelector &subject = r_selector.compounds[r_selector.compounds.size() - 1];
+		for (const SimpleSelector &s : subject.simple) {
+			if (s.type == SEL_PSEUDO_ELEMENT) {
+				r_selector.pseudo_element = s.pseudo_element;
+			}
+		}
+
+		// Specificity, Selectors 4 section 17.
+		uint32_t a = 0, b = 0, c = 0;
+		for (const CompoundSelector &compound : r_selector.compounds) {
+			for (const SimpleSelector &s : compound.simple) {
+				switch (s.type) {
+					case SEL_ID:
+						a++;
+						break;
+					case SEL_CLASS:
+					case SEL_ATTRIBUTE:
+						b++;
+						break;
+					case SEL_TYPE:
+					case SEL_PSEUDO_ELEMENT:
+						c++;
+						break;
+					case SEL_PSEUDO_CLASS: {
+						uint32_t arg = 0;
+						switch (s.pseudo) {
+							case PSEUDO_WHERE:
+								break; // Zero.
+							case PSEUDO_IS:
+							case PSEUDO_NOT:
+							case PSEUDO_HAS:
+								arg = _max_specificity(s.argument);
+								a += arg >> 20;
+								b += (arg >> 10) & 1023;
+								c += arg & 1023;
+								break;
+							default:
+								b++;
+								if (_is_nth_pseudo(s.pseudo) && s.argument) {
+									arg = _max_specificity(s.argument);
+									a += arg >> 20;
+									b += (arg >> 10) & 1023;
+									c += arg & 1023;
+								}
+								break;
+						}
+					} break;
+					case SEL_UNIVERSAL:
+						break;
+				}
+			}
+		}
+		r_selector.specificity = _pack_specificity(a, b, c);
+
+		// Ancestor hashes: id, class and type of the compounds that must be ancestors of the subject, i.e. those
+		// reached through descendant and child combinators only.
+		int slot = 0;
+		for (int idx = r_selector.compounds.size() - 1; idx > 0 && slot < 4; idx--) {
+			const Combinator comb = r_selector.compounds[idx].combinator;
+			if (comb != COMBINATOR_DESCENDANT && comb != COMBINATOR_CHILD) {
+				break;
+			}
+			for (const SimpleSelector &s : r_selector.compounds[idx - 1].simple) {
+				if (slot >= 4) {
+					break;
+				}
+				if (s.type == SEL_ID) {
+					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('#', s.name);
+				} else if (s.type == SEL_CLASS) {
+					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('.', s.name);
+				} else if (s.type == SEL_TYPE) {
+					r_selector.ancestor_hashes[slot++] = css_ancestor_hash('t', s.name);
+				}
+			}
+		}
+	}
+
+	bool parse_complex(Selector &r_selector) {
+		const int nesting_before = nesting_count;
+		skip_ws();
+		Combinator leading = COMBINATOR_NONE;
+		if ((parent || relative) && !at_end()) {
+			if (is_delim(i, '>')) {
+				leading = COMBINATOR_CHILD;
+			} else if (is_delim(i, '+')) {
+				leading = COMBINATOR_NEXT_SIBLING;
+			} else if (is_delim(i, '~')) {
+				leading = COMBINATOR_SUBSEQUENT_SIBLING;
+			}
+			if (leading != COMBINATOR_NONE) {
+				i++;
+				skip_ws();
+			}
+		}
+
+		Combinator pending = COMBINATOR_NONE;
+		while (true) {
+			CompoundSelector compound;
+			if (!parse_compound(compound)) {
+				return false;
+			}
+			compound.combinator = pending;
+			// `host::part:state` is the host compound, then a descendant compound for the part's element.
+			int part_at = -1;
+			for (int k = 0; k < compound.simple.size(); k++) {
+				if (compound.simple[k].type == SEL_PSEUDO_ELEMENT && compound.simple[k].pseudo_element == PSEUDO_ELEMENT_PART) {
+					part_at = k;
+					break;
+				}
+			}
+			if (part_at >= 0) {
+				CompoundSelector host;
+				host.combinator = pending;
+				for (int k = 0; k < part_at; k++) {
+					host.simple.push_back(compound.simple[k]);
+				}
+				if (host.simple.is_empty()) {
+					SimpleSelector any;
+					any.type = SEL_UNIVERSAL;
+					host.simple.push_back(any);
+				}
+				CompoundSelector part;
+				part.combinator = COMBINATOR_DESCENDANT;
+				SimpleSelector type;
+				type.type = SEL_TYPE;
+				type.name = compound.simple[part_at].name;
+				part.simple.push_back(type);
+				for (int k = part_at + 1; k < compound.simple.size(); k++) {
+					part.simple.push_back(compound.simple[k]);
+				}
+				r_selector.compounds.push_back(host);
+				r_selector.compounds.push_back(part);
+			} else {
+				r_selector.compounds.push_back(compound);
+			}
+
+			bool had_space = false;
+			while (!at_end() && T[i].type == CSS_TOKEN_WHITESPACE) {
+				i++;
+				had_space = true;
+			}
+			if (at_end() || T[i].type == CSS_TOKEN_COMMA) {
+				break;
+			}
+			if (is_delim(i, '>') || is_delim(i, '+') || is_delim(i, '~')) {
+				pending = is_delim(i, '>') ? COMBINATOR_CHILD : (is_delim(i, '+') ? COMBINATOR_NEXT_SIBLING : COMBINATOR_SUBSEQUENT_SIBLING);
+				i++;
+				skip_ws();
+				if (at_end() || T[i].type == CSS_TOKEN_COMMA) {
+					return false;
+				}
+			} else if (had_space) {
+				pending = COMBINATOR_DESCENDANT;
+			} else {
+				return false;
+			}
+		}
+
+		if (relative) {
+			// A :has() argument: the first compound relates to the anchor through the leading combinator (descendant by default).
+			r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
+		} else if (parent) {
+			bool saw_nesting = nesting_count > nesting_before;
+			if (!saw_nesting && parent->scope_root) {
+				// In @scope a selector that names :scope already says where it starts.
+				for (const CompoundSelector &c : r_selector.compounds) {
+					for (const SimpleSelector &ss : c.simple) {
+						saw_nesting = saw_nesting || (ss.type == SEL_PSEUDO_CLASS && ss.pseudo == PSEUDO_SCOPE);
+					}
+				}
+			}
+			if (!saw_nesting) {
+				// A relative selector: "& " (or "& >" ...) in front.
+				CompoundSelector prefix;
+				prefix.simple.push_back(make_nesting_simple());
+				r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
+				r_selector.compounds.insert(0, prefix);
+			} else if (leading != COMBINATOR_NONE) {
+				return false;
+			}
+		} else if (leading != COMBINATOR_NONE) {
+			return false;
+		}
+		finish_selector(r_selector);
+		return true;
+	}
+
+public:
+	SelectorParser(const CssToken *p_tokens, int p_begin, int p_end, const SelectorList *p_parent) :
+			T(p_tokens), i(p_begin), end(p_end), parent(p_parent) {}
+
+	// A comma separated list over [begin, end). Forgiving lists (:is(), :where()) drop what does not parse.
+	bool parse_list(SelectorList &r_list, bool p_forgiving) {
+		while (true) {
+			skip_ws();
+			if (at_end()) {
+				// An empty list, or a comma with nothing after it.
+				if (p_forgiving) {
+					break;
+				}
+				return false;
+			}
+			const int start = i;
+			Selector selector;
+			const bool ok = parse_complex(selector);
+			if (ok && (at_end() || T[i].type == CSS_TOKEN_COMMA)) {
+				r_list.selectors.push_back(selector);
+			} else if (!p_forgiving) {
+				return false;
+			} else {
+				i = next_top_level_comma(start);
+			}
+			if (!at_end() && T[i].type == CSS_TOKEN_COMMA) {
+				i++;
+				continue;
+			}
+			break;
+		}
+		return p_forgiving || !r_list.selectors.is_empty();
+	}
+};
+
+// ---- Matching ----
+
+static _FORCE_INLINE_ NodeId _prev_element(const Dom &p_dom, NodeId p_node) {
+	NodeId n = p_dom.get(p_node).prev_sibling;
+	while (n != INVALID_NODE && (p_dom.get(n).type != NODE_ELEMENT || p_dom.get(n).internal)) {
+		n = p_dom.get(n).prev_sibling;
+	}
+	return n;
+}
+
+static _FORCE_INLINE_ NodeId _next_element(const Dom &p_dom, NodeId p_node) {
+	NodeId n = p_dom.get(p_node).next_sibling;
+	while (n != INVALID_NODE && (p_dom.get(n).type != NODE_ELEMENT || p_dom.get(n).internal)) {
+		n = p_dom.get(n).next_sibling;
+	}
+	return n;
+}
+
+static bool _anb_matches(int32_t p_a, int32_t p_b, int32_t p_position) {
+	if (p_a == 0) {
+		return p_position == p_b;
+	}
+	const int32_t diff = p_position - p_b;
+	return diff % p_a == 0 && diff / p_a >= 0;
+}
+
+static bool _is_form_control(const StringName &p_tag) {
+	return p_tag == "button" || p_tag == "input" || p_tag == "select" || p_tag == "textarea" || p_tag == "optgroup" || p_tag == "option" || p_tag == "fieldset";
+}
+
+static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope);
+
+static String _input_type(const Dom &p_dom, NodeId p_element) {
+	const String *t = p_dom.get_attribute(p_element, "type");
+	return t ? t->to_lower() : String("text");
+}
+
+// Controls the constraint validation applies to (HTML 4.10.15.2): not disabled, not hidden, not a button.
+static bool _is_validation_candidate(const Dom &p_dom, NodeId p_element) {
+	const Node &node = p_dom.get(p_element);
+	if (node.tag == "form") {
+		return true;
+	}
+	if (node.tag != "input" && node.tag != "select" && node.tag != "textarea") {
+		return false;
+	}
+	if ((node.state & STATE_DISABLED) || p_dom.has_attribute(p_element, "disabled")) {
+		return false;
+	}
+	if (node.tag == "input") {
+		const String t = _input_type(p_dom, p_element);
+		if (t == "hidden" || t == "button" || t == "submit" || t == "reset" || t == "image") {
+			return false;
+		}
+		if (p_dom.has_attribute(p_element, "readonly") && t != "checkbox" && t != "radio") {
+			return false;
+		}
+	} else if (node.tag == "textarea" && p_dom.has_attribute(p_element, "readonly")) {
+		return false;
+	}
+	return true;
+}
+
+// ---- Directionality (HTML "the directionality of an element"; :dir() and the UA's [dir] rules read it) ----
+
+// A strong right-to-left character (bidi class R or AL): the Hebrew, Arabic, Syriac, Thaana, NKo and Samaritan blocks,
+// their presentation forms and the right-to-left planes, letters only (Arabic-Indic digits are not strong), plus RLM.
+static bool _is_strong_rtl(char32_t p_c) {
+	if (p_c == 0x200F) {
+		return true;
+	}
+	const bool in_block = (p_c >= 0x0590 && p_c <= 0x08FF) || (p_c >= 0xFB1D && p_c <= 0xFDFF) || (p_c >= 0xFE70 && p_c <= 0xFEFF) || (p_c >= 0x10800 && p_c <= 0x10FFF) || (p_c >= 0x1E800 && p_c <= 0x1EFFF);
+	if (!in_block) {
+		return false;
+	}
+	if ((p_c >= 0x0660 && p_c <= 0x0669) || (p_c >= 0x06F0 && p_c <= 0x06F9) || (p_c >= 0x0600 && p_c <= 0x0605) || (p_c >= 0x0591 && p_c <= 0x05BD)) {
+		return false; // digits, number signs and combining points
+	}
+	return true;
+}
+
+static bool _has_range_limits(const Dom &p_dom, NodeId p_element) {
+	const Node &node = p_dom.get(p_element);
+	if (node.tag != "input") {
+		return false;
+	}
+	const String t = _input_type(p_dom, p_element);
+	if (t != "number" && t != "range" && t != "date" && t != "time" && t != "datetime-local" && t != "month" && t != "week") {
+		return false;
+	}
+	return p_dom.has_attribute(p_element, "min") || p_dom.has_attribute(p_element, "max");
+}
+
+static bool _is_read_write(const Dom &p_dom, NodeId p_element) {
+	const Node &node = p_dom.get(p_element);
+	if (node.tag == "textarea") {
+		return !p_dom.has_attribute(p_element, "readonly") && !p_dom.has_attribute(p_element, "disabled");
+	}
+	if (node.tag == "input") {
+		const String t = _input_type(p_dom, p_element);
+		static const char *const writable[] = { "text", "search", "url", "tel", "email", "password", "date", "datetime-local", "month", "week", "time", "number" };
+		for (const char *w : writable) {
+			if (t == w) {
+				return !p_dom.has_attribute(p_element, "readonly") && !p_dom.has_attribute(p_element, "disabled");
+			}
+		}
+		return false;
+	}
+	const String *ce = p_dom.get_attribute(p_element, "contenteditable");
+	return ce && (ce->is_empty() || ce->to_lower() == "true");
+}
+
+// 1 when the first strong character in p_text is right-to-left, 0 when left-to-right, -1 when there is none.
+static int _first_strong(const String &p_text) {
+	for (int i = 0; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if (_is_strong_rtl(c)) {
+			return 1;
+		}
+		if (c == 0x200E || is_unicode_identifier_start(c)) {
+			return 0;
+		}
+	}
+	return -1;
+}
+
+// The "auto" direction of p_element: its text (and its text-like descendants') first strong character, skipping what has
+// a direction of its own or is not content (<bdi>, <script>, <style>, <textarea>, an element with dir=ltr|rtl|auto).
+// -1 when it has none.
+static int _auto_direction(const Dom &p_dom, NodeId p_element) {
+	static const StringName dir_name("dir"), bdi_tag("bdi"), script_tag("script"), style_tag("style"), textarea_tag("textarea"), input_tag("input"), value_name("value");
+	if (p_dom.get(p_element).tag == input_tag) {
+		const String *value = p_dom.get_attribute(p_element, value_name);
+		return value ? _first_strong(*value) : -1;
+	}
+	NodeId n = p_dom.next_in_tree_order(p_element, p_element);
+	while (n != INVALID_NODE) {
+		const HtmlUI::Node &node = p_dom.get(n);
+		if (node.type == NODE_TEXT) {
+			const int d = _first_strong(node.text);
+			if (d >= 0) {
+				return d;
+			}
+		} else if (node.type == NODE_ELEMENT) {
+			bool skip = node.tag == bdi_tag || node.tag == script_tag || node.tag == style_tag || node.tag == textarea_tag;
+			if (!skip) {
+				if (const String *dir = p_dom.get_attribute(n, dir_name)) {
+					const String d = dir->strip_edges().to_lower();
+					skip = d == "ltr" || d == "rtl" || d == "auto";
+				}
+			}
+			if (skip) {
+				// Continue after this subtree.
+				NodeId next = node.next_sibling;
+				NodeId up = n;
+				while (next == INVALID_NODE && up != p_element) {
+					up = p_dom.get(up).parent;
+					if (up == p_element || up == INVALID_NODE) {
+						return -1;
+					}
+					next = p_dom.get(up).next_sibling;
+				}
+				n = next;
+				continue;
+			}
+		}
+		n = p_dom.next_in_tree_order(n, p_element);
+	}
+	return -1;
+}
+
+static bool _resolved_direction_is_rtl(const Dom &p_dom, NodeId p_element) {
+	static const StringName dir_name("dir"), bdi_tag("bdi");
+	for (NodeId n = p_element; n != INVALID_NODE; n = p_dom.get(n).parent) {
+		if (p_dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		String d;
+		if (const String *dir = p_dom.get_attribute(n, dir_name)) {
+			d = dir->strip_edges().to_lower();
+		}
+		if (d == "ltr") {
+			return false;
+		}
+		if (d == "rtl") {
+			return true;
+		}
+		if (d == "auto" || (p_dom.get(n).tag == bdi_tag)) {
+			// Nothing strong in an auto element: left-to-right (an <input>/<textarea> too).
+			return _auto_direction(p_dom, n) == 1;
+		}
+	}
+	return false;
+}
+
+// Counts the sibling combinators (+ and ~) that matching had to walk: the style engine's sibling style sharing reads it
+// around a cascade to tell whether the result depended on the element's previous siblings.
+static thread_local uint32_t g_sibling_combinator_steps = 0;
+
+static thread_local uint32_t g_has_evaluations = 0;
+
+// The step budget of one match (see _matches_selector()): :has() walks descendants and siblings, so it spends it too.
+static constexpr uint32_t MAX_MATCH_STEPS = 50000;
+static thread_local uint32_t g_match_steps = 0;
+static thread_local uint32_t g_match_depth = 0;
+static thread_local uint32_t g_has_depth = 0; // inside the relative selectors of a :has(), whose compounds are not subject to the :hover and :active quirk
+
+static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
+
+// Whether compound p_index of the relative selector matches below or beside p_base (through its combinator) and the rest of the
+// selector matches from there on (:has() looks forward from the anchor, the reverse of every other selector).
+static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
+	if (++g_match_steps > MAX_MATCH_STEPS) {
+		return false;
+	}
+	const CompoundSelector &compound = p_selector.compounds[p_index];
+	const bool last = p_index == p_selector.compounds.size() - 1;
+	auto candidate = [&](NodeId p_node) {
+		if (++g_match_steps > MAX_MATCH_STEPS) {
+			return false; // a walk below an anchor with thousands of descendants
+		}
+		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, p_index + 1, p_dom, p_node, p_scope));
+	};
+	switch (compound.combinator) {
+		case COMBINATOR_CHILD:
+			for (NodeId c = p_dom.get(p_base).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+				if (p_dom.get(c).type == NODE_ELEMENT && candidate(c)) {
+					return true;
+				}
+			}
+			return false;
+		case COMBINATOR_NEXT_SIBLING: {
+			g_sibling_combinator_steps++;
+			const NodeId next = _next_element(p_dom, p_base);
+			return next != INVALID_NODE && candidate(next);
+		}
+		case COMBINATOR_SUBSEQUENT_SIBLING:
+			g_sibling_combinator_steps++;
+			for (NodeId s = _next_element(p_dom, p_base); s != INVALID_NODE; s = _next_element(p_dom, s)) {
+				if (candidate(s)) {
+					return true;
+				}
+			}
+			return false;
+		default:
+			for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_base)) {
+				if (p_dom.get(n).type == NODE_ELEMENT && candidate(n)) {
+					return true;
+				}
+			}
+			return false;
+	}
+}
+
+static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	const Node &node = p_dom.get(p_element);
+	switch (p_simple.pseudo) {
+		case PSEUDO_NONE:
+			return false;
+		case PSEUDO_ROOT:
+			return node.parent == 0;
+		case PSEUDO_SCOPE:
+			return p_scope != INVALID_NODE ? p_element == p_scope : node.parent == 0;
+		case PSEUDO_EMPTY: {
+			for (NodeId c = node.first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+				const Node &child = p_dom.get(c);
+				if (child.internal) {
+					break;
+				}
+				if (child.type == NODE_ELEMENT || (child.type == NODE_TEXT && !child.text.is_empty())) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case PSEUDO_FIRST_CHILD:
+			return _prev_element(p_dom, p_element) == INVALID_NODE;
+		case PSEUDO_LAST_CHILD:
+			return _next_element(p_dom, p_element) == INVALID_NODE;
+		case PSEUDO_ONLY_CHILD:
+			return _prev_element(p_dom, p_element) == INVALID_NODE && _next_element(p_dom, p_element) == INVALID_NODE;
+		case PSEUDO_FIRST_OF_TYPE:
+		case PSEUDO_LAST_OF_TYPE:
+		case PSEUDO_ONLY_OF_TYPE: {
+			const bool before = p_simple.pseudo != PSEUDO_LAST_OF_TYPE;
+			const bool after = p_simple.pseudo != PSEUDO_FIRST_OF_TYPE;
+			if (before) {
+				for (NodeId n = _prev_element(p_dom, p_element); n != INVALID_NODE; n = _prev_element(p_dom, n)) {
+					if (p_dom.get(n).tag == node.tag) {
+						return false;
+					}
+				}
+			}
+			if (after) {
+				for (NodeId n = _next_element(p_dom, p_element); n != INVALID_NODE; n = _next_element(p_dom, n)) {
+					if (p_dom.get(n).tag == node.tag) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+		case PSEUDO_NTH_CHILD:
+		case PSEUDO_NTH_LAST_CHILD:
+		case PSEUDO_NTH_OF_TYPE:
+		case PSEUDO_NTH_LAST_OF_TYPE: {
+			if (!p_simple.argument && node.type == NODE_ELEMENT && (p_simple.pseudo == PSEUDO_NTH_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_CHILD)) {
+				// The position among the siblings, from a cache the Dom keeps for the whole pass (a walk is quadratic on a long list).
+				int32_t from_start = 0, from_end = 0;
+				p_dom.get_element_sibling_position(p_element, from_start, from_end);
+				return _anb_matches(p_simple.nth_a, p_simple.nth_b, p_simple.pseudo == PSEUDO_NTH_CHILD ? from_start : from_end);
+			}
+			const bool from_end = p_simple.pseudo == PSEUDO_NTH_LAST_CHILD || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+			const bool of_type = p_simple.pseudo == PSEUDO_NTH_OF_TYPE || p_simple.pseudo == PSEUDO_NTH_LAST_OF_TYPE;
+			if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope)) {
+				return false;
+			}
+			int32_t position = 1;
+			for (NodeId n = from_end ? _next_element(p_dom, p_element) : _prev_element(p_dom, p_element); n != INVALID_NODE; n = from_end ? _next_element(p_dom, n) : _prev_element(p_dom, n)) {
+				if (of_type && p_dom.get(n).tag != node.tag) {
+					continue;
+				}
+				if (p_simple.argument && !css_selector_list_matches(*p_simple.argument, p_dom, n, p_scope)) {
+					continue;
+				}
+				position++;
+			}
+			return _anb_matches(p_simple.nth_a, p_simple.nth_b, position);
+		}
+		case PSEUDO_HOVER:
+			return node.state & STATE_HOVER;
+		case PSEUDO_ACTIVE:
+			return node.state & STATE_ACTIVE;
+		case PSEUDO_FOCUS:
+			return node.state & STATE_FOCUS;
+		case PSEUDO_FOCUS_VISIBLE:
+			return node.state & STATE_FOCUS_VISIBLE;
+		case PSEUDO_FOCUS_WITHIN:
+			return node.state & STATE_FOCUS_WITHIN;
+		case PSEUDO_CHECKED:
+			return node.state & STATE_CHECKED;
+		case PSEUDO_TARGET:
+			return node.state & STATE_TARGET;
+		case PSEUDO_GAMEPAD:
+			return node.state & STATE_GAMEPAD;
+		case PSEUDO_NATIVE:
+		case PSEUDO_NATIVE_AUTO:
+		case PSEUDO_NATIVE_BASE:
+		case PSEUDO_THEMED:
+		case PSEUDO_VERTICAL:
+		case PSEUDO_VERTICAL_LR:
+		case PSEUDO_DARK:
+			return true; // The style engine decides whether this rule applies (appearance).
+		case PSEUDO_OPEN:
+			return node.state & STATE_OPEN;
+		case PSEUDO_POPOVER_OPEN:
+			return node.state & STATE_POPOVER_OPEN;
+		case PSEUDO_TOP_LAYER:
+			return node.state & STATE_TOP_LAYER;
+		case PSEUDO_INVALID:
+			return node.state & STATE_INVALID;
+		case PSEUDO_VALID:
+			return _is_validation_candidate(p_dom, p_element) && !(node.state & STATE_INVALID);
+		case PSEUDO_USER_INVALID:
+			return node.state & STATE_USER_INVALID;
+		case PSEUDO_USER_VALID:
+			return node.state & STATE_USER_VALID;
+		case PSEUDO_OUT_OF_RANGE:
+			return node.state & STATE_OUT_OF_RANGE;
+		case PSEUDO_IN_RANGE:
+			return _has_range_limits(p_dom, p_element) && !(node.state & STATE_OUT_OF_RANGE);
+		case PSEUDO_INDETERMINATE:
+			return node.state & STATE_INDETERMINATE;
+		case PSEUDO_SELECTED:
+			return node.state & STATE_SELECTED;
+		case PSEUDO_TODAY:
+			return p_dom.has_attribute(p_element, "data-godot-today");
+		case PSEUDO_OUTSIDE:
+			return p_dom.has_attribute(p_element, "data-godot-outside");
+		case PSEUDO_REQUIRED:
+			return (node.tag == "input" || node.tag == "select" || node.tag == "textarea") && p_dom.has_attribute(p_element, "required");
+		case PSEUDO_OPTIONAL:
+			return (node.tag == "input" || node.tag == "select" || node.tag == "textarea") && !p_dom.has_attribute(p_element, "required");
+		case PSEUDO_READ_WRITE:
+			return _is_read_write(p_dom, p_element);
+		case PSEUDO_READ_ONLY:
+			return !_is_read_write(p_dom, p_element);
+		case PSEUDO_DEFAULT:
+			return (node.tag == "input" && p_dom.has_attribute(p_element, "checked")) || (node.tag == "option" && p_dom.has_attribute(p_element, "selected"));
+		case PSEUDO_DRAGGING:
+			return node.state & STATE_DRAGGING;
+		case PSEUDO_DROP_TARGET:
+			return node.state & STATE_DROP_TARGET;
+		case PSEUDO_DRAG_IMAGE:
+			return node.state & STATE_DRAG_IMAGE;
+		case PSEUDO_MODAL:
+			return node.state & STATE_MODAL;
+		case PSEUDO_HOLDING:
+			return node.state & STATE_HOLDING;
+		case PSEUDO_INERT: {
+			static const StringName inert("inert");
+			for (NodeId n = p_element; n != INVALID_NODE && p_dom.get(n).type == NODE_ELEMENT; n = p_dom.get(n).parent) {
+				if ((p_dom.get(n).state & STATE_INERT) || p_dom.has_attribute(n, inert)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case PSEUDO_DEVICE: {
+			const NodeId root = p_dom.get_document_element();
+			if (root == INVALID_NODE) {
+				return false;
+			}
+			const uint32_t state = p_dom.get(root).state;
+			const uint32_t families = STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH;
+			return ((p_simple.value == "keyboard" || p_simple.value == "mouse") && (state & STATE_DEVICE_KEYBOARD)) || (p_simple.value == "gamepad" && (state & STATE_DEVICE_GAMEPAD)) || (p_simple.value == "touch" && (state & STATE_DEVICE_TOUCH)) || (p_simple.value == "xbox" && (state & STATE_FAMILY_XBOX)) || (p_simple.value == "playstation" && (state & STATE_FAMILY_PLAYSTATION)) || (p_simple.value == "switch" && (state & STATE_FAMILY_SWITCH)) || (p_simple.value == "generic" && (state & STATE_DEVICE_GAMEPAD) && !(state & families));
+		}
+		case PSEUDO_DISABLED:
+			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, "disabled"));
+		case PSEUDO_ENABLED:
+			return _is_form_control(node.tag) && !(node.state & STATE_DISABLED) && !p_dom.has_attribute(p_element, "disabled");
+		case PSEUDO_NOT:
+			return !p_simple.argument || !css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+		case PSEUDO_IS:
+		case PSEUDO_WHERE:
+			return p_simple.argument && css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+		case PSEUDO_HAS: {
+			g_has_evaluations++;
+			if (!p_simple.argument) {
+				return false;
+			}
+			bool found = false;
+			g_has_depth++;
+			for (const Selector &relative : p_simple.argument->selectors) {
+				if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_element, p_scope)) {
+					found = true;
+					break;
+				}
+			}
+			g_has_depth--;
+			return found;
+		}
+		case PSEUDO_LINK:
+			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href");
+		case PSEUDO_VISITED:
+			return false;
+		case PSEUDO_PLACEHOLDER_SHOWN: {
+			if (node.tag != "input" && node.tag != "textarea") {
+				return false;
+			}
+			const String *placeholder = p_dom.get_attribute(p_element, "placeholder");
+			if (!placeholder || placeholder->is_empty()) {
+				return false;
+			}
+			if (node.tag == "textarea") {
+				return p_dom.get_text_content(p_element).is_empty();
+			}
+			const String *value = p_dom.get_attribute(p_element, "value");
+			return !value || value->is_empty();
+		}
+		case PSEUDO_LANG: {
+			for (NodeId n = p_element; n != INVALID_NODE; n = p_dom.get(n).parent) {
+				if (p_dom.get(n).type != NODE_ELEMENT) {
+					continue;
+				}
+				const String *lang = p_dom.get_attribute(n, "lang");
+				if (!lang) {
+					continue;
+				}
+				const String actual = lang->to_lower();
+				const Vector<String> wanted = p_simple.value.to_lower().split(",");
+				for (const String &w : wanted) {
+					if (actual == w || (!w.is_empty() && actual.begins_with(w + "-"))) {
+						return true;
+					}
+				}
+				return false;
+			}
+			return false;
+		}
+		case PSEUDO_ACTIVE_VT:
+		case PSEUDO_ACTIVE_VT_TYPE: {
+			// Only the document element has an active view transition; the elements the transition adds stand for its pseudo-elements, which
+			// `html:active-view-transition-type(x)::view-transition-old(root)` reads it from.
+			const NodeId root = p_dom.get_document_element();
+			if (root == INVALID_NODE || !(p_dom.get(root).state & STATE_VT_ACTIVE)) {
+				return false;
+			}
+			if (p_element != root && !String(node.tag).begins_with("godot-vt") && node.tag != StringName("godot-view-transition")) {
+				return false;
+			}
+			if (p_simple.pseudo == PSEUDO_ACTIVE_VT) {
+				return true;
+			}
+			for (const String &wanted : p_simple.value.split(",")) {
+				for (const String &type : p_dom.get_view_transition_types()) {
+					if (type == wanted) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+		case PSEUDO_DIR: {
+			return (_resolved_direction_is_rtl(p_dom, p_element) ? String("rtl") : String("ltr")) == p_simple.value;
+		}
+		case PSEUDO_SB_HORIZONTAL:
+		case PSEUDO_SB_VERTICAL:
+		case PSEUDO_SB_START:
+		case PSEUDO_SB_END:
+		case PSEUDO_SB_DECREMENT:
+		case PSEUDO_SB_INCREMENT:
+		case PSEUDO_SB_NO_BUTTON:
+		case PSEUDO_SB_SINGLE_BUTTON:
+		case PSEUDO_SB_DOUBLE_BUTTON:
+		case PSEUDO_SB_CORNER_PRESENT:
+		case PSEUDO_SB_WINDOW_INACTIVE:
+			// Scrollbar states are matched by _match_scrollbar_state(); on an element they never match.
+			return false;
+	}
+	return false;
+}
+
+static bool _match_attribute(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element) {
+	const String *actual = p_dom.get_attribute(p_element, p_simple.name);
+	if (!actual) {
+		return false;
+	}
+	if (p_simple.attr_op == ATTR_EXISTS) {
+		return true;
+	}
+	const String a = p_simple.case_insensitive ? actual->to_lower() : *actual;
+	const String v = p_simple.case_insensitive ? p_simple.value.to_lower() : p_simple.value;
+	switch (p_simple.attr_op) {
+		case ATTR_EQUALS:
+			return a == v;
+		case ATTR_INCLUDES: {
+			if (v.is_empty()) {
+				return false;
+			}
+			for (int k = 0; k < v.length(); k++) {
+				const char32_t c = v[k];
+				if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+					return false;
+				}
+			}
+			const Vector<String> words = a.split_spaces();
+			for (const String &w : words) {
+				if (w == v) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case ATTR_DASH_MATCH:
+			return a == v || a.begins_with(v + "-");
+		case ATTR_PREFIX:
+			return !v.is_empty() && a.begins_with(v);
+		case ATTR_SUFFIX:
+			return !v.is_empty() && a.ends_with(v);
+		case ATTR_SUBSTRING:
+			return !v.is_empty() && a.contains(v);
+		default:
+			return false;
+	}
+}
+
+static uint32_t g_scrollbar_match_state = 0;
+
+// :hover, :active and the scrollbar states of a compound that has a scrollbar pseudo-element are about the part, not the element.
+static bool _match_scrollbar_state(const SimpleSelector &p_simple, bool p_in_scrollbar) {
+	uint32_t bit = 0;
+	switch (p_simple.pseudo) {
+		case PSEUDO_HOVER:
+			bit = p_in_scrollbar ? (uint32_t)SB_STATE_HOVER : 0;
+			break;
+		case PSEUDO_ACTIVE:
+			bit = p_in_scrollbar ? (uint32_t)SB_STATE_ACTIVE : 0;
+			break;
+		case PSEUDO_SB_HORIZONTAL:
+			bit = SB_STATE_HORIZONTAL;
+			break;
+		case PSEUDO_SB_VERTICAL:
+			bit = SB_STATE_VERTICAL;
+			break;
+		case PSEUDO_SB_START:
+		case PSEUDO_SB_DECREMENT:
+			bit = SB_STATE_START;
+			break;
+		case PSEUDO_SB_END:
+		case PSEUDO_SB_INCREMENT:
+			bit = SB_STATE_END;
+			break;
+		case PSEUDO_SB_NO_BUTTON:
+			bit = SB_STATE_NO_BUTTON;
+			break;
+		case PSEUDO_SB_SINGLE_BUTTON:
+			bit = SB_STATE_SINGLE_BUTTON;
+			break;
+		case PSEUDO_SB_DOUBLE_BUTTON:
+			bit = SB_STATE_DOUBLE_BUTTON;
+			break;
+		case PSEUDO_SB_CORNER_PRESENT:
+			bit = SB_STATE_CORNER_PRESENT;
+			break;
+		default:
+			return false; // :window-inactive: a game window is never inactive
+	}
+	return bit != 0 && (g_scrollbar_match_state & bit) != 0;
+}
+
+static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	const Node &node = p_dom.get(p_element);
+	if (g_match_depth <= 1 && g_has_depth == 0 && p_dom.is_quirks_mode()) {
+		// The :active and :hover quirk: in quirks mode a compound selector that holds nothing but :hover or :active (and `*`) matches
+		// links only. Selectors inside :is(), :not() and the like are not subject to it.
+		bool state = false;
+		bool other = false;
+		for (const SimpleSelector &s : p_compound.simple) {
+			if (s.type == SEL_PSEUDO_CLASS && (s.pseudo == PSEUDO_HOVER || s.pseudo == PSEUDO_ACTIVE)) {
+				state = true;
+			} else if (s.type != SEL_UNIVERSAL) {
+				other = true;
+			}
+		}
+		if (state && !other && !((node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href"))) {
+			return false;
+		}
+	}
+	bool in_scrollbar = false;
+	for (const SimpleSelector &s : p_compound.simple) {
+		if (s.type == SEL_PSEUDO_ELEMENT && s.pseudo_element >= PSEUDO_ELEMENT_SCROLLBAR) {
+			in_scrollbar = true;
+		}
+	}
+	for (const SimpleSelector &s : p_compound.simple) {
+		switch (s.type) {
+			case SEL_UNIVERSAL:
+				break;
+			case SEL_TYPE:
+				if (node.tag != s.name) {
+					return false;
+				}
+				break;
+			case SEL_ID:
+				// In quirks mode ids and classes match without regard to case (Quirks Mode Standard, "The class and id selectors").
+				if (node.id != s.name && !(p_dom.is_quirks_mode() && String(node.id).nocasecmp_to(String(s.name)) == 0)) {
+					return false;
+				}
+				break;
+			case SEL_CLASS:
+				if (!p_dom.has_class(p_element, s.name)) {
+					bool found = false;
+					if (p_dom.is_quirks_mode()) {
+						const String wanted = String(s.name);
+						for (const StringName &c : node.classes) {
+							if (String(c).nocasecmp_to(wanted) == 0) {
+								found = true;
+								break;
+							}
+						}
+					}
+					if (!found) {
+						return false;
+					}
+				}
+				break;
+			case SEL_ATTRIBUTE:
+				if (!_match_attribute(s, p_dom, p_element)) {
+					return false;
+				}
+				break;
+			case SEL_PSEUDO_CLASS:
+				if (in_scrollbar || (s.pseudo >= PSEUDO_SB_HORIZONTAL && s.pseudo <= PSEUDO_SB_WINDOW_INACTIVE)) {
+					if (!_match_scrollbar_state(s, in_scrollbar)) {
+						return false;
+					}
+					break;
+				}
+				if (!_match_pseudo_class(s, p_dom, p_element, p_scope)) {
+					return false;
+				}
+				break;
+			case SEL_PSEUDO_ELEMENT:
+				break; // The style engine asks for the pseudo-element separately (Selector::pseudo_element).
+		}
+	}
+	return true;
+}
+
+// Compound p_index of the selector must match p_element; then the combinator to its left is tried from there.
+// A selector such as `a b c d e f g` tried against a deep tree backtracks through every combination of ancestors. Each match
+// (outermost call; :is() and friends nest) gets this many steps, then it fails: a hostile stylesheet costs a wrong answer for
+// itself, not a frozen game.
+
+static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	if (++g_match_steps > MAX_MATCH_STEPS) {
+		return false;
+	}
+	const CompoundSelector &compound = p_selector.compounds[p_index];
+	if (!_match_compound(compound, p_dom, p_element, p_scope)) {
+		return false;
+	}
+	if (p_index == 0) {
+		return true;
+	}
+	switch (compound.combinator) {
+		case COMBINATOR_CHILD: {
+			const NodeId parent = p_dom.get(p_element).parent;
+			return parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT && _matches_selector(p_selector, p_index - 1, p_dom, parent, p_scope);
+		}
+		case COMBINATOR_DESCENDANT: {
+			for (NodeId a = p_dom.get(p_element).parent; a != INVALID_NODE && p_dom.get(a).type == NODE_ELEMENT; a = p_dom.get(a).parent) {
+				if (_matches_selector(p_selector, p_index - 1, p_dom, a, p_scope)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case COMBINATOR_NEXT_SIBLING: {
+			g_sibling_combinator_steps++;
+			const NodeId prev = _prev_element(p_dom, p_element);
+			return prev != INVALID_NODE && _matches_selector(p_selector, p_index - 1, p_dom, prev, p_scope);
+		}
+		case COMBINATOR_SUBSEQUENT_SIBLING: {
+			g_sibling_combinator_steps++;
+			for (NodeId s = _prev_element(p_dom, p_element); s != INVALID_NODE; s = _prev_element(p_dom, s)) {
+				if (_matches_selector(p_selector, p_index - 1, p_dom, s, p_scope)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case COMBINATOR_NONE:
+			return false;
+	}
+	return false;
+}
+
+} // namespace
+
+Vector<String> css_get_pseudo_class_names() {
+	return SelectorParser::get_pseudo_class_names();
+}
+
+Vector<String> css_get_device_names() {
+	Vector<String> names;
+	for (const char *const *d = SelectorParser::get_device_names(); *d; d++) {
+		names.push_back(*d);
+	}
+	return names;
+}
+
+void css_set_scrollbar_match_state(uint32_t p_state) {
+	g_scrollbar_match_state = p_state;
+}
+
+CssSelectorLimitScope::CssSelectorLimitScope(int32_t p_max) :
+		previous(g_selector_complexity_limit) {
+	g_selector_complexity_limit = p_max;
+}
+
+CssSelectorLimitScope::~CssSelectorLimitScope() {
+	g_selector_complexity_limit = previous;
+}
+
+bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, int p_end, SelectorList &r_list, const SelectorList *p_parent) {
+	r_list.selectors.clear();
+	ERR_FAIL_COND_V(p_begin < 0 || p_end > p_tokens.size() || p_begin > p_end, false);
+	SelectorParser parser(p_tokens.ptr(), p_begin, p_end, p_parent);
+	if (!parser.parse_list(r_list, false)) {
+		return false;
+	}
+	if (g_selector_complexity_limit > 0) {
+		for (const Selector &sel : r_list.selectors) {
+			SelectorList one;
+			one.selectors.push_back(sel);
+			if (_selector_complexity(one, g_selector_complexity_limit) > g_selector_complexity_limit) {
+				r_list.selectors.clear();
+				return false; // "invalid selector, rule ignored"
+			}
+		}
+	}
+	return true;
+}
+
+void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_list) {
+	r_list.selectors.clear();
+	Ref<CssSelectorListHolder> holder;
+	holder.instantiate();
+	holder->list = p_parent;
+
+	SimpleSelector simple;
+	simple.type = SEL_PSEUDO_CLASS;
+	simple.pseudo = PSEUDO_IS;
+	simple.argument_holder = holder;
+	simple.argument = &holder->list;
+
+	Selector selector;
+	CompoundSelector compound;
+	compound.simple.push_back(simple);
+	selector.compounds.push_back(compound);
+	selector.specificity = _max_specificity(&holder->list);
+	r_list.selectors.push_back(selector);
+}
+
+bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list) {
+	int count = p_tokens.size();
+	if (count > 0 && p_tokens[count - 1].type == CSS_TOKEN_EOF) {
+		count--;
+	}
+	return css_parse_selector_list_range(p_tokens, 0, count, r_list, nullptr);
+}
+
+bool css_parse_selector_list(const String &p_text, SelectorList &r_list) {
+	CssTokenList tokens;
+	css_tokenize(p_text, tokens);
+	return css_parse_selector_list(tokens, r_list);
+}
+
+bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	if (!p_dom.is_alive(p_element) || p_dom.get(p_element).type != NODE_ELEMENT || p_selector.compounds.is_empty()) {
+		return false;
+	}
+	if (p_dom.get(p_element).internal && (g_match_depth == 0 || g_has_depth > 0)) {
+		// A part of a control answers only to the selectors that name it (`::-webkit-slider-thumb`), not to `*` or `:not(.a)`. This is said of
+		// the selector the style engine asks about, and of the candidates a :has() looks through; the argument of a :not() or :is() on
+		// the part itself (`::-webkit-slider-thumb:not(:hover)`) is a test of the part, which the selector around it has accepted already.
+		bool names_part = false;
+		for (const SimpleSelector &ss : p_selector.compounds[p_selector.compounds.size() - 1].simple) {
+			if (ss.type == SEL_TYPE && ss.name == p_dom.get(p_element).tag) {
+				names_part = true;
+			}
+		}
+		if (!names_part) {
+			return false;
+		}
+	}
+	if (g_match_depth++ == 0) {
+		g_match_steps = 0;
+	}
+	const bool result = _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+	g_match_depth--;
+	return result;
+}
+
+bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element) {
+	if (!p_dom.is_alive(p_element) || p_dom.get(p_element).type != NODE_ELEMENT) {
+		return false;
+	}
+	switch (p_simple.type) {
+		case SEL_ATTRIBUTE:
+			return _match_attribute(p_simple, p_dom, p_element);
+		case SEL_PSEUDO_CLASS: {
+			if (g_match_depth++ == 0) {
+				g_match_steps = 0;
+			}
+			const bool result = _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+			g_match_depth--;
+			return result;
+		}
+		default:
+			return false;
+	}
+}
+
+uint32_t css_selector_sibling_combinator_steps() {
+	return g_sibling_combinator_steps;
+}
+
+uint32_t css_selector_has_evaluations() {
+	return g_has_evaluations;
+}
+
+bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope) {
+	if (!p_dom.is_alive(p_anchor) || p_dom.get(p_anchor).type != NODE_ELEMENT) {
+		return false;
+	}
+	if (g_match_depth++ == 0) {
+		g_match_steps = 0;
+	}
+	bool found = false;
+	g_has_depth++;
+	for (const Selector &relative : p_list.selectors) {
+		if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_anchor, p_scope)) {
+			found = true;
+			break;
+		}
+	}
+	g_has_depth--;
+	g_match_depth--;
+	return found;
+}
+
+bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	for (const Selector &s : p_list.selectors) {
+		if (css_selector_matches(s, p_dom, p_element, p_scope)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace HtmlUI

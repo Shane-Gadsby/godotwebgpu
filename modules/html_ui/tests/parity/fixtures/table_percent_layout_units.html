@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_percent_layout_units</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+table{border-collapse:collapse;position:absolute}
+td{height:18px;padding:0;border-top:1px solid #000}
+#a{left:7.3px;top:6px;width:97.3%}
+#a td{width:33.3%}
+#b{left:0;top:80px;width:71.7%}
+#b td{width:33.3%}
+#c{left:11.6px;top:140px;width:210.7px}
+#d{left:3px;top:200px;width:333.3333px;border-collapse:separate;border-spacing:3px}
+#e{position:static;margin:250px 0 0 5.5px;width:61.3%}
+</style>
+</head>
+<body>
+<table id=a><tr><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td></tr></table>
+<table id=b><tr><td></td><td></td><td></td></tr></table>
+<table id=c><tr><td></td><td></td><td></td></tr></table>
+<table id=d><tr><td></td><td></td><td></td></tr></table>
+<table id=e><tr><td></td><td></td></tr></table>
+</body>
+</html>

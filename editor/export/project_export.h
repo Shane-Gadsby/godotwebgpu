@@ -133,6 +133,7 @@ class ProjectExportDialog : public ConfirmationDialog {
 	Label *script_key_error = nullptr;
 
 	ProjectExportTextureFormatError *export_texture_format_error = nullptr;
+	Label *export_texture_fallback_info = nullptr;
 	Label *export_error = nullptr;
 	Label *export_error2 = nullptr;
 	Label *export_warning = nullptr;

@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Px;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Px;font-size:18px;line-height:34px}
+body{margin:12px;background:#fff;color:#102040}
+.c{position:absolute;width:230px}
+.s{padding:0 6px;border-radius:8px}
+.l{font:12px monospace;color:#7a8499;line-height:16px;position:absolute;width:230px}
+#a{left:12px;top:30px} #b{left:270px;top:30px} #c{left:528px;top:30px}
+#d{left:12px;top:250px} #e{left:270px;top:250px} #f{left:528px;top:250px}
+#a .s{background:linear-gradient(90deg,#ff5252,#ffd740,#40c4ff)}
+#b .s{background:linear-gradient(90deg,#ff5252,#ffd740,#40c4ff);box-decoration-break:clone}
+#c .s{background:url(../art/sheet32.png) no-repeat 50% 50% #cfe8ff}
+#d .s{background:url(../art/sheet32.png) repeat-x 0 100%, linear-gradient(#cfe8ff,#fff)}
+#e .s{background:radial-gradient(circle,#fff 0,#e91e63 70%) 100% 0/60px 100% no-repeat,#cfe8ff;box-decoration-break:clone}
+#f .s{background:linear-gradient(135deg,#ffd740 25%,#7e57c2 25% 50%,#ffd740 50% 75%,#7e57c2 75%) 0 0/40px 40px;color:#fff}
+</style></head><body>
+<div class=l style="left:12px;top:8px">gradient, slice</div><div class=l style="left:270px;top:8px">gradient, clone</div><div class=l style="left:528px;top:8px">image centred over the whole box, slice</div>
+<div class=c id=a>Some words <span class=s>that run over a number of lines of the page</span> and go on.</div>
+<div class=c id=b>Some words <span class=s>that run over a number of lines of the page</span> and go on.</div>
+<div class=c id=c>Some words <span class=s>that run over a number of lines of the page</span> and go on.</div>
+<div class=l style="left:12px;top:228px">image repeat-x under a gradient</div><div class=l style="left:270px;top:228px">radial, clone</div><div class=l style="left:528px;top:228px">hard stops, slice</div>
+<div class=c id=d>Some words <span class=s>that run over a number of lines of the page</span> and go on.</div>
+<div class=c id=e>Some words <span class=s>that run over a number of lines of the page</span> and go on.</div>
+<div class=c id=f>Some words <span class=s>that run over a number of lines of the page</span> and go on.</div>
+</body></html>

@@ -23,7 +23,7 @@
   everything within the blur radius in the bokeh's shape (hexagon by default; 32 px with physical transitions). When a
   black shape appears, look for one NaN pixel first, and find it with a **read-back**, not a shader probe: a probe
   rewrites the expression that made the NaN, and a blended marker is buried by the layers drawn after it (92 lash layers
-  at the pixel here). What worked: a `CompositorEffect` at `POST_TRANSPARENT` that scans the color image for exponent
+  at the pixel here). What worked: a `CompositorEffect` at `POST_TRANSPARENT` that scans the colour image for exponent
   bits 0x7f800000 (alpha NaN too ⇒ the material's `ALPHA` was NaN, since blending can only put NaN in alpha from the
   source alpha), then the material swapped for one with the same vertex stage and an **additive** fragment that counts
   suspect values. Test NaN on the bits, never `isnan()`: compilers may fold it (WGSL explicitly allows that). And
@@ -35,6 +35,6 @@
 - Look (no decision needed): `looks/native_4.80m_1.64m_before_after.png` (the hexagon and the fix, native),
   `looks/native_4.80m_1.64m_dof_fix_only_vs_both.png` (DOF hardening alone vs both fixes: should look the same),
   `looks/web_fp_dof_nan_before_after.png` (the Forward+ fixture on WebGPU: NaN quad in the far blur, before/after).
-  Default: none needed — the numbers above already pass.
+  Default: none needed. The numbers above already pass.
 - Choice: should the other screen-space passes that spread a NaN (glow, SSR, auto-exposure) get the same
   `dof_finite()`-style guard? Default: **no**, only on the next report (each costs a little in every frame).

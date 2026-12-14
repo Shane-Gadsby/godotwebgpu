@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_range_syntax</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.c{container-type:size;margin-bottom:6px;background:#eee}
+.t{height:10px;background:#99a}
+#c1{width:500px;height:100px}
+#c2{width:300px;height:100px}
+#c3{width:800px;height:100px}
+#c4{width:420px;height:60px}
+@container (400px <= width < 800px) { .t{height:20px} }
+@container (width >= 800px) { .t{margin-left:30px} }
+@container not (width < 400px) { .t{border-left:4px solid #000} }
+@container (width > 450px) or (height > 90px) { .t{border-top:3px solid #c00} }
+@container (width > 250px) and (height >= 100px) { .t{padding-left:11px} }
+@container (300px < width) and (width < 450px) { .t{padding-right:13px} }
+@container (min-width: 100px) { .t{margin-bottom:9px} }
+@container (width < 450px) and (not (height < 80px)) { .t{margin-top:2px} }
+@container (aspect-ratio > 3) { .t{outline:0 solid red;margin-right:5px} }
+@container (orientation: landscape) { .t{margin-right:17px} }
+@container (inline-size = 420px) { .t{margin-right:23px} }
+@container (block-size < 70px) { .t{margin-right:29px} }
+</style>
+</head>
+<body>
+<div class="c" id="c1"><div class="t" id="t1"></div></div>
+<div class="c" id="c2"><div class="t" id="t2"></div></div>
+<div class="c" id="c3"><div class="t" id="t3"></div></div>
+<div class="c" id="c4"><div class="t" id="t4"></div></div>
+</body>
+</html>

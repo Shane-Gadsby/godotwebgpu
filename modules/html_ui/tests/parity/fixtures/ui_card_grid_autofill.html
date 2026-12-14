@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_card_grid_autofill</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;width:600px}
+#g>div{border:1px solid #666;padding:8px}
+#g h3{margin:0 0 4px;font-size:16px}
+#g p{margin:0}
+</style>
+</head>
+<body>
+<div id="g"><div id="a"><h3>Sword</h3><p>A sharp blade for combat.</p></div><div id="b"><h3>Shield</h3><p>Blocks.</p></div><div id="c"><h3>Potion of healing</h3><p>Restores a good amount of health over a short time.</p></div><div id="d"><h3>Key</h3><p>Opens doors.</p></div><div id="e"><h3>Map</h3><p>Shows the way.</p></div></div>
+</body>
+</html>

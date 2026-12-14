@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_stat_table_grid</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#t{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;width:360px}
+#t>div:nth-child(3n+1){font-weight:700}
+#t>div:nth-child(3n){text-align:right}
+</style>
+</head>
+<body>
+<div id="t"><div id="a1">Strength</div><div id="a2">Raw power in melee combat</div><div id="a3">12</div><div id="b1">Dexterity</div><div id="b2">Speed</div><div id="b3">8</div><div id="c1">Intelligence</div><div id="c2">Spell damage and mana pool size</div><div id="c3">15</div></div>
+</body>
+</html>

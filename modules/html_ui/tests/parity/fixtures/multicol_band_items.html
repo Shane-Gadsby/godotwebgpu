@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_band_items</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{width:600px;column-gap:20px;columns:2;height:80px;column-fill:auto;margin-bottom:10px;background:#eee}
+.r{display:flex}.r>div{flex:1;background:#ccf}
+.g{display:grid;grid-template-columns:1fr 1fr}.g>div{background:#cfc}
+p{margin:0}
+</style>
+</head>
+<body>
+<div class="mc"><div class="r" id="w1"><div id="w1a">a<br>b<br>c<br>d<br>e<br>f</div><div id="w1b">a<br>b<br>c<br>d<br>e</div></div></div>
+<div class="mc"><div class="g" id="w2"><div id="w2a">a<br>b<br>c<br>d<br>e<br>f<br>g</div><div id="w2b">a<br>b<br>c<br>d<br>e<br>f</div></div></div>
+<div class="mc" style="orphans:3;widows:3"><div class="r" id="w3"><div id="w3a">a<br>b<br>c<br>d<br>e<br>f<br>g</div><div id="w3b">a<br>b<br>c<br>d<br>e<br>f</div></div></div>
+<div class="mc"><div class="r" id="f1"><div id="f1a"><p id="f1p1">a<br>b</p><p id="f1p2" style="break-before:column">c<br>d</p></div><div id="f1b"><p id="f1q1">a<br>b<br>c<br>d<br>e<br>f</p></div></div></div>
+<div class="mc"><div class="g" id="f2"><div id="f2a"><p id="f2p1">a<br>b</p><p id="f2p2" style="break-before:column">c<br>d</p></div><div id="f2b"><p id="f2q1">a<br>b</p><p id="f2q2">c<br>d</p></div></div></div>
+</body>
+</html>

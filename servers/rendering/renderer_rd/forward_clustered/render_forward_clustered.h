@@ -34,13 +34,25 @@
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
+#include "servers/rendering/renderer_rd/effects/fsr3/fsr3.h"
+#ifdef DLSS_ENABLED
+#include "drivers/vulkan/dlss_vulkan.h"
+#endif
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
+#include "servers/rendering/renderer_rd/effects/raytracing_effects.h"
+#include "servers/rendering/renderer_rd/effects/raytracing_scene.h"
+#include "servers/rendering/renderer_rd/effects/shadow_clipmap_rd.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
+#include "servers/rendering/renderer_rd/environment/atmosphere.h"
+#include "servers/rendering/renderer_rd/environment/clouds.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
+#include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
+#include "servers/rendering/renderer_rd/particle_lights_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
+#include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 
 #ifdef METAL_ENABLED
 #include "servers/rendering/renderer_rd/effects/metal_fx.h"
@@ -54,6 +66,11 @@
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
+// DLSS Ray Reconstruction's guide buffers (only exist while it is on).
+#define RB_TEX_RR_DIFFUSE_ALBEDO SNAME("rr_diffuse_albedo")
+#define RB_TEX_RR_SPECULAR_ALBEDO SNAME("rr_specular_albedo")
+#define RB_TEX_RR_NORMALS_ROUGHNESS SNAME("rr_normals_roughness")
+#define RB_TEX_RR_HIT_DISTANCE SNAME("rr_hit_distance")
 
 namespace RendererSceneRenderImplementation {
 
@@ -96,6 +113,11 @@ public:
 	private:
 		RenderSceneBuffersRD *render_buffers = nullptr;
 		RendererRD::FSR2Context *fsr2_context = nullptr;
+		RendererRD::FSR3Context *fsr3_context = nullptr;
+		bool fsr3_failed = false; // The upscaler could not be set up: the viewport renders with FSR 2 from the next frame.
+#ifdef DLSS_ENABLED
+		DLSSVulkan::Context *dlss_context = nullptr;
+#endif
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		RendererRD::MFXTemporalContext *mfx_temporal_context = nullptr;
 #endif
@@ -120,7 +142,8 @@ public:
 		enum DepthFrameBufferType {
 			DEPTH_FB,
 			DEPTH_FB_ROUGHNESS,
-			DEPTH_FB_ROUGHNESS_VOXELGI
+			DEPTH_FB_ROUGHNESS_VOXELGI,
+			DEPTH_FB_ROUGHNESS_RR_GUIDE
 		};
 
 		RID render_sdfgi_uniform_set;
@@ -144,8 +167,28 @@ public:
 		RID get_voxelgi(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI, p_layer, 0); }
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
+		// DLSS Ray Reconstruction's guides: the albedos are written by the depth pass next to the normal and roughness, the
+		// packed normals (world space, roughness in alpha) by a compute pass after it.
+		void ensure_rr_guides();
+		RID get_rr_diffuse_albedo(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_DIFFUSE_ALBEDO, p_layer, 0); }
+		RID get_rr_specular_albedo(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_SPECULAR_ALBEDO, p_layer, 0); }
+		RID get_rr_hit_distance(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_HIT_DISTANCE, p_layer, 0); }
+		RID get_rr_normals_roughness(uint32_t p_layer = 0) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_RR_NORMALS_ROUGHNESS, p_layer, 0); }
+
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
+
+		// Makes (or keeps) the FSR 3 context for the buffers' sizes. True when it is new: its first frame resets the history.
+		bool ensure_fsr3(RendererRD::FSR3Effect *p_effect);
+		RendererRD::FSR3Context *get_fsr3_context() const { return fsr3_context; }
+		bool has_fsr3_failed() const { return fsr3_failed; }
+		void set_fsr3_failed() { fsr3_failed = true; }
+
+#ifdef DLSS_ENABLED
+		// Makes (or keeps) the DLSS context for the buffers' sizes and quality. True when it is new: its first frame resets the history.
+		bool ensure_dlss(bool p_auto_exposure, bool p_ray_reconstruction);
+		DLSSVulkan::Context *get_dlss_context() const { return dlss_context; }
+#endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);
@@ -167,6 +210,8 @@ public:
 		static uint32_t get_specular_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_normal_roughness_format();
 		static uint32_t get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+		static RD::DataFormat get_rr_guide_format();
+		static RD::DataFormat get_rr_normals_format();
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 	};
@@ -208,6 +253,7 @@ private:
 		PASS_MODE_DEPTH,
 		PASS_MODE_DEPTH_NORMAL_ROUGHNESS,
 		PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI,
+		PASS_MODE_DEPTH_NORMAL_ROUGHNESS_RR_GUIDE,
 		PASS_MODE_DEPTH_MATERIAL,
 		PASS_MODE_SDF,
 		PASS_MODE_MAX
@@ -242,6 +288,15 @@ private:
 		bool use_directional_soft_shadow = false;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		bool use_material_feedback = false;
+		// Set on the opaque list's passes and on the shadow passes: what virtualized geometry decided to draw for its
+		// elements.
+		const RendererRD::VirtualGeometryRD::Result *virtual_geometry = nullptr;
+		// Set on the same passes: which instances of its draws the GPU-driven cull chose (TASKS.md 2.76).
+		const RendererRD::GpuDrivenRD::Result *gpu_driven = nullptr;
+		// Which of a two-phase cull's draws this pass draws: 1 the instances drawn before the depth pre-pass, 2 those that
+		// turned up after it, 3 both. With gpu_driven_only the pass draws nothing else (the second depth pre-pass).
+		uint32_t gpu_driven_phases = 1;
+		bool gpu_driven_only = false;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -306,6 +361,8 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS = (1 << 4),
 	};
 
+	void _setup_weather_ubo();
+
 	struct SceneState {
 		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
 		struct UBO {
@@ -331,6 +388,52 @@ private:
 			float volumetric_fog_inv_length;
 			float volumetric_fog_detail_spread;
 			uint32_t volumetric_fog_pad;
+
+			uint32_t atmosphere_enabled;
+			float atmosphere_inv_length;
+			float atmosphere_depth_exponent;
+			float atmosphere_strength;
+
+			float atmosphere_illumination[3];
+			float atmosphere_pad;
+
+			float atmosphere_aerial_color[4];
+
+			// The clouds' shadow map (environment/clouds.cpp).
+			uint32_t cloud_shadow_enabled;
+			float cloud_shadow_strength;
+			float cloud_shadow_inv_extent;
+			float cloud_shadow_base_y;
+
+			float cloud_shadow_right[3];
+			float cloud_shadow_offset_a;
+
+			float cloud_shadow_up[3];
+			float cloud_shadow_offset_b;
+
+			float cloud_shadow_sun[3];
+			float cloud_shadow_top_y;
+
+			// The weather's wet surfaces (RenderingServer::weather_*).
+			uint32_t weather_enabled;
+			float weather_wetness;
+			float weather_puddles;
+			float weather_rain;
+
+			float weather_darkening;
+			float weather_puddle_size;
+			float weather_time;
+			uint32_t weather_quality;
+
+			uint32_t weather_dry_layers;
+			uint32_t weather_mask_enabled;
+			uint32_t weather_debug;
+			uint32_t weather_pad1;
+
+			float weather_mask_rect[4];
+
+			// After everything a web build's shader reads: only the native atmosphere's shaders declare it.
+			float atmosphere_moon_illumination[4];
 		};
 
 		struct PushConstantUbershader {
@@ -410,6 +513,7 @@ private:
 		static_assert(std::is_trivially_constructible_v<InstanceData>);
 
 		UBO ubo;
+		RID weather_mask_rd; // The authored puddle mask of this frame, or none.
 
 		LocalVector<RID> uniform_buffers;
 		LocalVector<RID> implementation_uniform_buffers;
@@ -437,6 +541,8 @@ private:
 
 		bool used_screen_texture = false;
 		bool used_normal_texture = false;
+		// The contact shadow setting is on and a shadowed directional light allows them (_contact_shadows_wanted()).
+		bool contact_shadows_used = false;
 		bool used_depth_texture = false;
 		bool used_sss = false;
 		bool used_lightmap = false;
@@ -531,12 +637,14 @@ private:
 			FLAG_USES_STENCIL = 262144,
 		};
 
-		union {
+		union SortKey {
 			struct {
 				uint64_t sort_key1;
 				uint64_t sort_key2;
 			};
 			struct {
+				uint64_t depth_layer : 4;
+
 				// Needs to be grouped together to be used in RenderElementInfo, as the value is masked directly.
 				uint64_t lod_index : 8;
 				uint64_t uses_softshadow : 1;
@@ -548,7 +656,6 @@ private:
 				// Sorted based on optimal order for respecting priority and reducing the amount of rebinding of shaders, materials,
 				// and geometry. This current order was found to be the most optimal in large projects. If you wish to measure
 				// differences, refer to RenderingDeviceGraph and the methods available to print statistics for draw lists.
-				uint64_t depth_layer : 4;
 				uint64_t surface_index : 8;
 				uint64_t geometry_id : 32;
 				uint64_t material_id_hi : 8;
@@ -579,8 +686,12 @@ private:
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_dirty_element;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_all_element;
 
+		// Stable id of a mesh instance's surface, for the GPU-driven two-phase cull's record of what was visible.
+		uint32_t gpu_driven_id = UINT32_MAX;
+
 		GeometryInstanceSurfaceDataCache() :
 				compilation_dirty_element(this), compilation_all_element(this) {}
+		~GeometryInstanceSurfaceDataCache();
 	};
 
 	class GeometryInstanceForwardClustered : public RenderGeometryInstanceBase {
@@ -678,6 +789,7 @@ private:
 				uint32_t use_32_bit_shadows : 1;
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
+				uint32_t use_rr_guide : 1;
 			};
 		};
 	};
@@ -773,7 +885,7 @@ private:
 		// key; consecutive same-variant elements then become one instanced draw (see _fill_instance_data's p_shadow).
 		_FORCE_INLINE_ static bool shadow_variant_equal(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) {
 			return A->shader_shadow == B->shader_shadow && A->material_uniform_set_shadow == B->material_uniform_set_shadow &&
-					A->surface_shadow == B->surface_shadow && (A->sort.sort_key1 & 0xFF) == (B->sort.sort_key1 & 0xFF) &&
+					A->surface_shadow == B->surface_shadow && A->sort.lod_index == B->sort.lod_index &&
 					(A->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) == (B->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS);
 		}
 
@@ -788,7 +900,7 @@ private:
 				if (A->surface_shadow != B->surface_shadow) {
 					return A->surface_shadow < B->surface_shadow;
 				}
-				const uint64_t la = A->sort.sort_key1 & 0xFF, lb = B->sort.sort_key1 & 0xFF;
+				const uint64_t la = A->sort.lod_index, lb = B->sort.lod_index;
 				if (la != lb) {
 					return la < lb;
 				}
@@ -838,6 +950,8 @@ private:
 
 	RendererRD::TAA *taa = nullptr;
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
+	// Made the first time a viewport asks for FSR 3, so its shaders compile only for a game that uses it.
+	RendererRD::FSR3Effect *fsr3_effect = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -861,6 +975,7 @@ private:
 	/* Render shadows */
 
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, bool p_open_pass = true, bool p_close_pass = true, bool p_clear_region = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
+	void _render_shadow_clipmap_pass(const RenderDataRD *p_render_data, const RenderShadowData &p_pass, float p_lod_distance_multiplier, const Size2i &p_viewport_size);
 	void _render_shadow_begin();
 	void _render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, const Rect2i &p_rect = Rect2i(), bool p_flip_y = false, bool p_clear_region = true, bool p_begin = true, bool p_end = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
 	void _render_shadow_process();
@@ -875,6 +990,44 @@ private:
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
+
+	/* Hardware ray tracing (native Vulkan ray queries), all in render_forward_clustered_raytracing.cpp. */
+	struct RaytracingState {
+		RendererRD::RaytracingScene *scene = nullptr; // Created on first use.
+		RendererRD::RaytracingEffects *effects = nullptr;
+
+		// What the scene cull handed over for the next render, see raytracing_set_scene().
+		bool pending = false;
+		RID pending_scenario;
+		RID pending_viewport;
+		LocalVector<RaytracingInstance> pending_instances;
+		LocalVector<RID> pending_lights; // The scenario's omni and spot light instances, on screen or not.
+		bool visible_alpha = false; // This frame's surfaces include one with MASK_ALPHA.
+		LocalVector<RendererRD::RaytracingScene::Surface> surfaces;
+
+		// The render in progress.
+		bool active = false;
+		// DLSS Ray Reconstruction denoises this frame: the passes below hand it their noisy signals instead of filtering them.
+		bool ray_reconstruction = false;
+		RID tlas;
+		RSE::ViewportRaytracingQuality quality[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = {};
+	} rt;
+
+	void _raytracing_begin(RenderDataRD *p_render_data, bool p_is_reflection_probe);
+	// Makes the scene and the passes (every compute pipeline of them) if they do not exist yet.
+	void _raytracing_ensure_created();
+	void _raytracing_collect_surfaces(const RaytracingInstance &p_instance, LocalVector<RendererRD::RaytracingScene::Surface> &r_surfaces);
+	bool _contact_shadows_wanted(const RenderDataRD *p_render_data) const;
+	bool _raytracing_shadows_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_SHADOWS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	void _raytracing_process_shadows(RenderDataRD *p_render_data, const LocalVector<int> &p_directional_shadows);
+	void _raytracing_process_ao(RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _raytracing_ao_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	void _raytracing_process_reflections(RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _raytracing_reflections_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_REFLECTIONS] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	void _raytracing_process_gi(RenderDataRD *p_render_data, RID p_normal_roughness);
+	void _raytracing_hit_shading(RenderDataRD *p_render_data, uint32_t p_shadows, bool p_detail);
+	bool _raytracing_gi_active() const { return rt.active && rt.quality[RSE::VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION] != RSE::VIEWPORT_RAYTRACING_QUALITY_OFF; }
+	Rect2i _raytracing_light_screen_rect(RenderDataRD *p_render_data, const Vector3 &p_position, float p_radius);
 
 	/* Debug */
 	void _debug_draw_cluster(Ref<RenderSceneBuffersRD> p_render_buffers);
@@ -917,6 +1070,22 @@ public:
 
 	virtual void base_uniforms_changed() override;
 
+	/* HARDWARE RAY TRACING */
+
+	virtual bool raytracing_is_supported() const override;
+
+	// Cached directional shadow clipmaps (webgpu_notes/TASKS.md 2.89).
+	RID shadow_clipmap_dummy_ubo; // What the scene shader's clipmap binding reads while there is no clipmap.
+	RID shadow_clipmap_dummy_depth; // The depth array the same binding holds then, on a device that types bindings by texture (WebGPU).
+	virtual bool shadow_clipmap_is_supported() const override;
+	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) override;
+	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) override;
+	virtual bool atmosphere_is_supported() const override { return atmosphere != nullptr; }
+	virtual bool volumetric_clouds_is_supported() const override { return clouds != nullptr && atmosphere != nullptr; }
+	virtual bool particle_lights_is_supported() const override { return particle_lights != nullptr; }
+	virtual bool raytracing_wants_scene(RID p_viewport) override;
+	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count, const RID *p_lights, uint32_t p_light_count) override;
+
 	/* SDFGI UPDATE */
 
 	virtual void sdfgi_update(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, const Vector3 &p_world_position) override;
@@ -936,6 +1105,9 @@ public:
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) override;
+	virtual bool is_pipeline_precompile_supported() const override;
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override;
+	virtual uint32_t get_pipeline_compilations_pending() const override;
 
 	/* SHADER LIBRARY */
 
@@ -948,6 +1120,71 @@ public:
 
 	// Cached API_TRAIT_FIRST_INSTANCE_INDEX (see _render_list_template).
 	bool use_first_instance = false;
+
+	// Virtualized geometry (TASKS.md 2.72): null unless this device can run it.
+	RendererRD::VirtualGeometryRD *virtual_geometry = nullptr;
+	RendererRD::Atmosphere *atmosphere = nullptr; // Native devices only.
+	RendererRD::Clouds *clouds = nullptr; // Native devices only, with the atmosphere.
+	RendererRD::ParticleLightsRD *particle_lights = nullptr; // Native devices only (TASKS.md 2.78).
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_result;
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_motion_result; // The motion list's.
+	int virtual_geometry_debug_mode = -1; // -1: off; else 0 clusters, 1 levels.
+	// Culls the virtualized geometry elements of one render list. Occlusion needs the viewport's own depth from last frame.
+	void _virtual_geometry_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::VirtualGeometryRD::Context p_context, RendererRD::VirtualGeometryRD::Result &r_result, bool p_use_occlusion);
+	bool _virtual_geometry_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	// What the normal path would have counted as primitives for this element, for the rendering info.
+	uint32_t _virtual_geometry_cpu_primitives(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	// The shadow maps of one batch (_render_shadow_begin() to _render_shadow_end()): each pass adds its view and its
+	// virtualized geometry casters, one cull in _render_shadow_process() serves them all.
+	RendererRD::VirtualGeometryRD::Result virtual_geometry_shadow_result;
+	LocalVector<RendererRD::VirtualGeometryRD::View> virtual_geometry_shadow_views;
+	LocalVector<RendererRD::VirtualGeometryRD::CullInstance> virtual_geometry_shadow_instances;
+	uint64_t virtual_geometry_shadow_key = 0;
+	// Across the frame's batches: what the normal path counted for the casters virtual geometry drew instead.
+	int64_t virtual_geometry_shadow_cpu_primitives = 0;
+	bool virtual_geometry_shadow_active = false;
+	void _virtual_geometry_add_shadow_view(const Projection &p_projection, const Transform3D &p_transform, const Size2i &p_pixels, uint32_t p_from, uint32_t p_count, RenderingServerTypes::RenderInfo *p_render_info);
+	void _virtual_geometry_shadow_cull();
+	void _virtual_geometry_shadow_info(RenderingServerTypes::RenderInfo *p_render_info);
+	// GPU-driven culling (TASKS.md 2.76; render_forward_clustered_gpu_driven.cpp): null unless this device can run it.
+	RendererRD::GpuDrivenRD *gpu_driven = nullptr;
+	RendererRD::GpuDrivenRD::Result gpu_driven_result; // The opaque list's.
+	RendererRD::GpuDrivenRD::Result gpu_driven_motion_result; // The motion list's.
+	// The shadow maps of one batch: each pass adds its view, its MultiMesh casters and (with the two-phase cull) its runs of
+	// mesh instance casters; one cull serves them all. The runs' bounds and ids are by index in the shadow render list.
+	RendererRD::GpuDrivenRD::Result gpu_driven_shadow_result;
+	LocalVector<RendererRD::GpuDrivenRD::View> gpu_driven_shadow_views;
+	LocalVector<RendererRD::GpuDrivenRD::MultiMeshDraw> gpu_driven_shadow_multimeshes;
+	LocalVector<RendererRD::GpuDrivenRD::Run> gpu_driven_shadow_runs;
+	LocalVector<RendererRD::GpuDrivenRD::ShadowPass> gpu_driven_shadow_passes;
+	LocalVector<int32_t> gpu_driven_shadow_pass_for; // By index in scene_state.shadow_passes: the entry of gpu_driven_shadow_passes, or -1.
+	LocalVector<AABB> gpu_driven_shadow_bounds;
+	LocalVector<uint32_t> gpu_driven_shadow_ids;
+	RID gpu_driven_shadow_atlas; // The shadow atlas of the pass being set up (the positional lights' maps are in it).
+	bool _gpu_driven_active(bool p_is_reflection_probe, bool p_is_multiview) const;
+	// _fill_instance_data() keeps the world bounds of the camera's lists' elements while this is on (it has the
+	// instance in hand already), by list index.
+	bool gpu_driven_collect_bounds = false;
+	LocalVector<AABB> gpu_driven_bounds[RENDER_LIST_MAX];
+	LocalVector<uint32_t> gpu_driven_ids; // By list index, for the opaque list.
+	// Whether the opaque list's cull is in two phases this frame (it is begun before the depth pre-pass, finished after it).
+	bool gpu_driven_two_phase = false;
+	bool _gpu_driven_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	bool _gpu_driven_multimesh_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	void _gpu_driven_fill_multimesh(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_lod, uint32_t p_list_index, uint32_t p_view_index, RendererRD::GpuDrivenRD::MultiMeshDraw &r_draw) const;
+	// Culls the instances of one render list's draws: runs of mesh instances and MultiMeshes.
+	// p_two_phase begins the two-phase cull, if this view can (see GpuDrivenRD::cull_begin()); returns whether it did.
+	// p_this_frame_depth culls against the pyramid the second phase of the camera's cull built.
+	bool _gpu_driven_cull(const RenderDataRD *p_render_data, const Ref<RenderSceneBuffersRD> &p_render_buffers, RenderListType p_list, RendererRD::GpuDrivenRD::Context p_context, RendererRD::GpuDrivenRD::Result &r_result, bool p_use_occlusion, bool p_two_phase = false, bool p_this_frame_depth = false);
+	void _gpu_driven_cull_finish(const Ref<RenderSceneBuffersRD> &p_render_buffers);
+	// The stable id of a mesh instance surface (its cache keeps it until the cache goes).
+	uint32_t _gpu_driven_id(GeometryInstanceSurfaceDataCache *p_surface);
+	bool _gpu_driven_shadow_candidate(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	void _gpu_driven_add_shadow_view(RID p_framebuffer, const Rect2i &p_rect, bool p_flip_y, const Projection &p_projection, const Transform3D &p_transform, uint32_t p_from, uint32_t p_count);
+	void _gpu_driven_shadow_cull();
+	// After every shadow pass drew its first phase: the second phase of the maps that have one, drawn on top of the first.
+	void _gpu_driven_shadow_finish();
+	void _gpu_driven_clear_shadow();
 	// Order the opaque list by mesh before material (see RenderList::SortByKeyGeometryFirst); tied to API_TRAIT_BATCH_INSTANCE_DRAWS for now.
 	bool geometry_first_sort = false;
 

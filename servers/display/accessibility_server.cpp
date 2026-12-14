@@ -169,6 +169,29 @@ void AccessibilityServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_TOOLTIP);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_REGION);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_TEXT_RUN);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_HEADING);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_COMBO_BOX);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_ALERT);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_STATUS);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_METER);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_NAVIGATION);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_MAIN);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_BANNER);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_CONTENT_INFO);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_COMPLEMENTARY);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_FORM);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_SEARCH);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_ARTICLE);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_GROUP);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_PARAGRAPH);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_TOOLBAR);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_DOCUMENT);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_FIGURE);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_ALERT_DIALOG);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_PASSWORD_FIELD);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_SEARCH_FIELD);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_NUMBER_FIELD);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_LIST_MARKER);
 
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::POPUP_MENU);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::POPUP_LIST);
@@ -185,6 +208,8 @@ void AccessibilityServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::FLAG_READONLY);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::FLAG_DISABLED);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::FLAG_CLIPS_CHILDREN);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::FLAG_INVALID);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::FLAG_CHECKED_MIXED);
 
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ACTION_CLICK);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ACTION_FOCUS);

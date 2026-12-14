@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display_list_item</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+ul,ol{margin:0;padding-left:40px;width:300px}
+#a{list-style:disc}
+#b{list-style:decimal}
+#c{list-style:none}
+#d{list-style-position:inside}
+#e li{margin-bottom:4px}
+#f{padding-left:0}
+li.x{display:list-item}
+</style>
+</head>
+<body>
+<ul id="a"><li id="a1">one</li><li id="a2">Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump</li></ul><ol id="b"><li id="b1">one</li><li id="b2">two</li><li id="b3">three</li></ol><ul id="c"><li id="c1">none</li></ul><ul id="d"><li id="d1">inside The quick brown fox jumps over the lazy dog</li><li id="d2">two</li></ul><ul id="e"><li id="e1">a</li><li id="e2">b<ul id="e3"><li id="e4">nested</li></ul></li></ul><div id="f"><div class="x" id="f1" style="margin-left:30px">display list-item div</div></div>
+</body>
+</html>

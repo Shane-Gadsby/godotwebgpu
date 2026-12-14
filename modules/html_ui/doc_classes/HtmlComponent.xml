@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlComponent" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Optional base class for the script of an HTML component.
+	</brief_description>
+	<description>
+		A component is an [code].html[/code] template registered under a tag with a hyphen (see [method HtmlView.register_component]). Its script, [code]name.gd[/code] beside [code]name.html[/code], gets one instance per element. It may extend [RefCounted] instead: the engine calls [method _ready], [method _attribute_changed] and [method _removed] on whatever the script defines. Extending this class adds [member host].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="_ready" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="host" type="HtmlElement" />
+			<description>
+				Called once the template and the slotted children are in place. Nested components are ready first.
+			</description>
+		</method>
+		<method name="_attribute_changed" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="old_value" type="String" />
+			<param index="2" name="new_value" type="String" />
+			<description>
+				Called when [method HtmlElement.set_attribute] or [method HtmlElement.remove_attribute] changes an attribute of the host. The value is [code]""[/code] when the attribute was absent.
+			</description>
+		</method>
+		<method name="_removed" qualifiers="virtual">
+			<return type="void" />
+			<description>
+				Called when the host is removed from the page or the page is replaced.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="host" type="HtmlElement" setter="set_host" getter="get_host">
+			The element this instance belongs to, set before [method _ready].
+		</member>
+	</members>
+</class>

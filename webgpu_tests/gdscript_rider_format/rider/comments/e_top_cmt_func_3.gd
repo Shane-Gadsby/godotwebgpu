@@ -1,0 +1,5 @@
+# cmt
+
+
+func f():
+	pass

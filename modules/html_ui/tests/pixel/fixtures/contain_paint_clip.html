@@ -1,0 +1,20 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#12162b}
+.b{position:absolute;box-sizing:border-box;background:#37474f}
+.k{position:absolute;background:#ff5252}
+.k2{position:absolute;background:#ffd740}
+.k3{position:absolute;background:#40c4ff}
+</style></head><body>
+<!-- contain: paint clips to the padding box like overflow: clip; the control beside each is overflow: clip -->
+<div class=b style="left:20px;top:20px;width:100px;height:70px;contain:paint"><div class=k style="left:-20px;top:-15px;width:80px;height:50px"></div><div class=k2 style="left:60px;top:40px;width:80px;height:60px"></div></div>
+<div class=b style="left:150px;top:20px;width:100px;height:70px;overflow:clip"><div class=k style="left:-20px;top:-15px;width:80px;height:50px"></div><div class=k2 style="left:60px;top:40px;width:80px;height:60px"></div></div>
+<!-- a rounded padding box, inside a border -->
+<div class=b style="left:280px;top:20px;width:100px;height:70px;contain:paint;border:6px solid #9ccc65;border-radius:30px"><div class=k style="left:-20px;top:-20px;width:60px;height:60px"></div><div class=k3 style="left:50px;top:30px;width:90px;height:60px"></div></div>
+<!-- strict, with an absolute child that lies outside: its containing block is the box, so it is clipped too -->
+<div class=b style="left:20px;top:120px;width:100px;height:70px;contain:strict"><div class=k3 style="position:absolute;left:70px;top:50px;width:60px;height:60px"></div><div class=k style="position:absolute;left:-10px;top:-10px;width:40px;height:30px"></div></div>
+<!-- layout containment: no clip, but a stacking context, so the child with a negative z-index is above the box's background -->
+<div class=b style="left:150px;top:120px;width:100px;height:70px;contain:layout;background:#37474f"><div class=k2 style="position:relative;z-index:-1;left:20px;top:10px;width:60px;height:40px"></div></div>
+<div class=b style="left:280px;top:120px;width:100px;height:70px;background:#37474f"><div class=k2 style="position:relative;z-index:-1;left:20px;top:10px;width:60px;height:40px"></div></div>
+<!-- nested: a paint-contained box inside another, each clipping its own -->
+<div class=b style="left:20px;top:215px;width:140px;height:70px;contain:paint"><div class=b style="left:30px;top:15px;width:70px;height:60px;background:#7e57c2;contain:paint"><div class=k style="left:-30px;top:-10px;width:120px;height:40px"></div><div class=k3 style="left:40px;top:30px;width:60px;height:60px"></div></div><div class=k2 style="left:110px;top:20px;width:60px;height:20px"></div></div>
+</body></html>

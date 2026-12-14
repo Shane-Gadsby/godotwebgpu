@@ -616,6 +616,7 @@ _FORCE_INLINE_ bool FontFile::_ensure_rid(int p_cache_index, int p_make_linked_f
 			TS->font_set_antialiasing(cache[p_cache_index], antialiasing);
 			TS->font_set_generate_mipmaps(cache[p_cache_index], mipmaps);
 			TS->font_set_disable_embedded_bitmaps(cache[p_cache_index], disable_embedded_bitmaps);
+			TS->font_set_bitmap_scale_by_ppem(cache[p_cache_index], bitmap_scale_by_ppem);
 			TS->font_set_multichannel_signed_distance_field(cache[p_cache_index], msdf);
 			TS->font_set_msdf_pixel_range(cache[p_cache_index], msdf_pixel_range);
 			TS->font_set_msdf_size(cache[p_cache_index], msdf_size);
@@ -934,6 +935,9 @@ void FontFile::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_disable_embedded_bitmaps", "disable_embedded_bitmaps"), &FontFile::set_disable_embedded_bitmaps);
 	ClassDB::bind_method(D_METHOD("get_disable_embedded_bitmaps"), &FontFile::get_disable_embedded_bitmaps);
 
+	ClassDB::bind_method(D_METHOD("set_bitmap_scale_by_ppem", "bitmap_scale_by_ppem"), &FontFile::set_bitmap_scale_by_ppem);
+	ClassDB::bind_method(D_METHOD("get_bitmap_scale_by_ppem"), &FontFile::get_bitmap_scale_by_ppem);
+
 	ClassDB::bind_method(D_METHOD("set_generate_mipmaps", "generate_mipmaps"), &FontFile::set_generate_mipmaps);
 	ClassDB::bind_method(D_METHOD("get_generate_mipmaps"), &FontFile::get_generate_mipmaps);
 
@@ -1072,6 +1076,7 @@ void FontFile::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_BYTE_ARRAY, "data", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_data", "get_data");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "generate_mipmaps", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_generate_mipmaps", "get_generate_mipmaps");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "disable_embedded_bitmaps", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_disable_embedded_bitmaps", "get_disable_embedded_bitmaps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bitmap_scale_by_ppem", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_bitmap_scale_by_ppem", "get_bitmap_scale_by_ppem");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "antialiasing", PROPERTY_HINT_ENUM, "None,Grayscale,LCD Subpixel", PROPERTY_USAGE_STORAGE), "set_antialiasing", "get_antialiasing");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "font_name", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_font_name", "get_font_name");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "style_name", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE), "set_font_style_name", "get_font_style_name");
@@ -1445,6 +1450,7 @@ void FontFile::reset_state() {
 	antialiasing = TextServer::FONT_ANTIALIASING_GRAY;
 	mipmaps = false;
 	disable_embedded_bitmaps = true;
+	bitmap_scale_by_ppem = false;
 	msdf = false;
 	force_autohinter = false;
 	modulate_color_glyphs = false;
@@ -1486,6 +1492,7 @@ Error FontFile::_load_bitmap_font(const String &p_path, List<String> *r_image_fi
 	antialiasing = TextServer::FONT_ANTIALIASING_NONE;
 	mipmaps = false;
 	disable_embedded_bitmaps = true;
+	bitmap_scale_by_ppem = false;
 	msdf = false;
 	force_autohinter = false;
 	modulate_color_glyphs = false;
@@ -2217,6 +2224,21 @@ void FontFile::set_disable_embedded_bitmaps(bool p_disable_embedded_bitmaps) {
 
 bool FontFile::get_disable_embedded_bitmaps() const {
 	return disable_embedded_bitmaps;
+}
+
+void FontFile::set_bitmap_scale_by_ppem(bool p_bitmap_scale_by_ppem) {
+	if (bitmap_scale_by_ppem != p_bitmap_scale_by_ppem) {
+		bitmap_scale_by_ppem = p_bitmap_scale_by_ppem;
+		for (int i = 0; i < cache.size(); i++) {
+			ERR_CONTINUE(!_ensure_rid(i));
+			TS->font_set_bitmap_scale_by_ppem(cache[i], bitmap_scale_by_ppem);
+		}
+		emit_changed();
+	}
+}
+
+bool FontFile::get_bitmap_scale_by_ppem() const {
+	return bitmap_scale_by_ppem;
 }
 
 void FontFile::set_generate_mipmaps(bool p_generate_mipmaps) {
@@ -3280,6 +3302,9 @@ void SystemFont::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_disable_embedded_bitmaps", "disable_embedded_bitmaps"), &SystemFont::set_disable_embedded_bitmaps);
 	ClassDB::bind_method(D_METHOD("get_disable_embedded_bitmaps"), &SystemFont::get_disable_embedded_bitmaps);
 
+	ClassDB::bind_method(D_METHOD("set_bitmap_scale_by_ppem", "bitmap_scale_by_ppem"), &SystemFont::set_bitmap_scale_by_ppem);
+	ClassDB::bind_method(D_METHOD("get_bitmap_scale_by_ppem"), &SystemFont::get_bitmap_scale_by_ppem);
+
 	ClassDB::bind_method(D_METHOD("set_generate_mipmaps", "generate_mipmaps"), &SystemFont::set_generate_mipmaps);
 	ClassDB::bind_method(D_METHOD("get_generate_mipmaps"), &SystemFont::get_generate_mipmaps);
 
@@ -3328,6 +3353,7 @@ void SystemFont::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "antialiasing", PROPERTY_HINT_ENUM, "None,Grayscale,LCD Subpixel", PROPERTY_USAGE_STORAGE), "set_antialiasing", "get_antialiasing");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "generate_mipmaps"), "set_generate_mipmaps", "get_generate_mipmaps");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "disable_embedded_bitmaps"), "set_disable_embedded_bitmaps", "get_disable_embedded_bitmaps");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "bitmap_scale_by_ppem"), "set_bitmap_scale_by_ppem", "get_bitmap_scale_by_ppem");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "allow_system_fallback"), "set_allow_system_fallback", "is_allow_system_fallback");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "force_autohinter"), "set_force_autohinter", "is_force_autohinter");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "modulate_color_glyphs"), "set_modulate_color_glyphs", "is_modulate_color_glyphs");
@@ -3435,6 +3461,7 @@ void SystemFont::_update_base_font() {
 		file->set_antialiasing(antialiasing);
 		file->set_generate_mipmaps(mipmaps);
 		file->set_disable_embedded_bitmaps(disable_embedded_bitmaps);
+		file->set_bitmap_scale_by_ppem(bitmap_scale_by_ppem);
 		file->set_force_autohinter(force_autohinter);
 		file->set_modulate_color_glyphs(modulate_color_glyphs);
 		file->set_allow_system_fallback(allow_system_fallback);
@@ -3480,6 +3507,7 @@ void SystemFont::reset_state() {
 	antialiasing = TextServer::FONT_ANTIALIASING_GRAY;
 	mipmaps = false;
 	disable_embedded_bitmaps = true;
+	bitmap_scale_by_ppem = false;
 	force_autohinter = false;
 	modulate_color_glyphs = false;
 	allow_system_fallback = true;
@@ -3567,6 +3595,20 @@ void SystemFont::set_disable_embedded_bitmaps(bool p_disable_embedded_bitmaps) {
 
 bool SystemFont::get_disable_embedded_bitmaps() const {
 	return disable_embedded_bitmaps;
+}
+
+void SystemFont::set_bitmap_scale_by_ppem(bool p_bitmap_scale_by_ppem) {
+	if (bitmap_scale_by_ppem != p_bitmap_scale_by_ppem) {
+		bitmap_scale_by_ppem = p_bitmap_scale_by_ppem;
+		if (base_font.is_valid()) {
+			base_font->set_bitmap_scale_by_ppem(bitmap_scale_by_ppem);
+		}
+		emit_changed();
+	}
+}
+
+bool SystemFont::get_bitmap_scale_by_ppem() const {
+	return bitmap_scale_by_ppem;
 }
 
 void SystemFont::set_generate_mipmaps(bool p_generate_mipmaps) {

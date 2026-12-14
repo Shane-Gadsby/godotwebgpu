@@ -15,7 +15,7 @@ While a WebGPU bake runs, `RenderingDevice::has_feature()` answers as the target
 callbacks (`RD::ShaderBakeFeatureOverrideScope`, per thread); the editor's own frames in between keep its device's
 answers. A shader whose variants depend on a capability must make them **groups with bake requirements** (fog.cpp,
 fsr2.cpp), or refresh their text in a `ShaderRD::add_general_defines_refresh_callback()` (fsr.cpp), never build a
-has_feature()-dependent variant list once at construction: the baker then bakes the editor's flavor under a cache
+has_feature()-dependent variant list once at construction: the baker then bakes the editor's flavour under a cache
 key the target never asks for.
 
 ## drivers/webgpu/README.md or webgpu_site/TECHNICAL_REFERENCE.md (shader baker section), if it lists the override

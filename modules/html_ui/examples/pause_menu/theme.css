@@ -1,0 +1,269 @@
+/* The look the pause menu and the settings screen share, and their enter and leave transitions. */
+
+@font-face {
+	font-family: "Inter";
+	src: url(fonts/Inter_Regular.woff2);
+	font-weight: 400;
+}
+
+@font-face {
+	font-family: "Inter";
+	src: url(fonts/Inter_Bold.woff2);
+	font-weight: 700;
+}
+
+:root {
+	--ink: #eaf0ff;
+	--muted: #8f9bc4;
+	--panel: #1b2236;
+	--raised: #262f4d;
+	--line: #3b4875;
+	--accent: #ffb02e;
+	--danger: #f4476b;
+}
+
+html {
+	font-family: "Inter", sans-serif;
+	font-size: 18px;
+	color: var(--ink);
+	background-color: transparent;
+	transition: opacity 0.22s ease-out, transform 0.22s ease-out;
+}
+
+body {
+	margin: 0;
+	min-height: 100%;
+}
+
+/* Screen transitions: the stack puts one of these classes on <html> (and the same word in data-state). */
+html.-godot-screen-entering {
+	opacity: 0;
+	transform: translateX(48px);
+}
+
+html.-godot-screen-leaving {
+	opacity: 0;
+	transform: translateX(-48px);
+}
+
+html.-godot-screen-inactive {
+	opacity: 0.4;
+}
+
+.screen {
+	display: flex;
+	flex-direction: column;
+	min-height: 720px;
+	box-sizing: border-box;
+	padding: 56px 72px 28px;
+	background-color: rgba(8, 11, 22, 0.84);
+}
+
+h1 {
+	margin: 0 0 4px;
+	font-size: 44px;
+}
+
+.eyebrow {
+	margin: 0 0 28px;
+	color: var(--muted);
+}
+
+.list {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	width: 460px;
+	/* The arrow keys and the D-pad wrap from the last row to the first. */
+	-godot-focus-wrap: wrap;
+}
+
+.btn {
+	position: relative;
+	overflow: hidden;
+	box-sizing: border-box;
+	padding: 14px 20px;
+	border: 2px solid var(--line);
+	border-radius: 10px;
+	background-color: var(--raised);
+	color: var(--ink);
+	font: inherit;
+	font-size: 20px;
+	text-align: left;
+	-godot-haptic: light;
+}
+
+.btn:hover,
+.btn:focus {
+	border-color: var(--accent);
+	outline: none;
+}
+
+.btn:focus {
+	background-color: #323d66;
+}
+
+.btn:active {
+	transform: translateY(1px);
+}
+
+.btn.danger:focus {
+	border-color: var(--danger);
+}
+
+/* A hold-to-confirm button fills as it is held: --hold-progress goes from 0 to 1 while the hold runs. */
+.btn.hold .fill {
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	width: calc(var(--hold-progress, 0) * 100%);
+	background-color: rgba(255, 176, 46, 0.45);
+}
+
+.btn.hold .label {
+	position: relative;
+}
+
+.note {
+	height: 24px;
+	margin-top: 18px;
+	color: var(--accent);
+}
+
+/* The action bar: what each button does here, with the glyph of the device in use. */
+.actionbar {
+	display: flex;
+	gap: 28px;
+	align-items: center;
+	margin-top: auto;
+	padding-top: 20px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 16px;
+}
+
+.actionbar .item {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+
+godot-input {
+	color: #dfe6ff; /* the vector glyphs take the colour of the text around them */
+}
+
+/* The text caps a prompt falls back to (glyph_style = Text, a build without the bundled glyphs, a family with no art): the vector
+   glyphs above are drawn in the colour of the element, these are keys with a face of their own. */
+godot-input > span.-godot-glyph {
+	background-color: #dfe6ff;
+	border-color: #7f8ec4;
+	color: #1a2036;
+}
+
+/* The same bar, a little different on a gamepad. */
+:-godot-device(gamepad) .actionbar {
+	color: #c9d4ff;
+}
+
+dialog {
+	width: 440px;
+	padding: 26px 30px;
+	border: 2px solid var(--line);
+	border-radius: 14px;
+	background-color: var(--panel);
+	color: var(--ink);
+}
+
+dialog h2 {
+	margin: 0 0 8px;
+	font-size: 26px;
+}
+
+dialog p {
+	margin: 0 0 22px;
+	color: var(--muted);
+}
+
+dialog .buttons {
+	display: flex;
+	gap: 12px;
+}
+
+dialog .buttons .btn {
+	flex: 1;
+	text-align: center;
+}
+
+/* What a modal dialog makes inert is dimmed (the dialog opts into this; nothing is dimmed by default). */
+.screen:-godot-inert {
+	opacity: 0.45;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 24px;
+	padding: 10px 16px;
+	border: 2px solid transparent;
+	border-radius: 10px;
+	background-color: var(--raised);
+}
+
+.row:focus-within {
+	border-color: var(--accent);
+}
+
+.rows {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 640px;
+	height: 330px;
+	overflow-y: auto;
+	padding: 4px;
+	-godot-focus-wrap: wrap;
+}
+
+.row input,
+.row select {
+	font: inherit;
+}
+
+/* UI sounds. What each name is lives in sounds/ui_sounds.tres (the project's default sound theme, set in project.godot) and
+   they play on the UI bus (default_bus_layout.tres), so the settings screen can turn them down on their own. A value is
+   a name from the theme or a url(); the properties inherit, so one rule on body themes the whole page, and none cancels. */
+body {
+	-godot-sound-focus: focus;
+	-godot-sound-change: tock;
+	-godot-sound-open: open;
+	-godot-sound-close: close;
+	-godot-sound-error: error;
+	-godot-sound-pitch: 0.97 1.03; /* a little random pitch, so a row of identical buttons does not sound mechanical */
+}
+
+.btn,
+.row {
+	-godot-sound-hover: hover;
+	-godot-sound-press: select;
+}
+
+.btn.danger {
+	-godot-sound-press: back;
+}
+
+/* The hold-to-confirm button sounds when the hold completes. */
+.btn.hold {
+	-godot-sound-press: back;
+	-godot-sound-volume: -3db;
+}
+
+/* A row only presses when its control does. */
+.row {
+	-godot-sound-press: none;
+}
+
+input[type=range] {
+	-godot-sound-pitch: 0.9 1.1; /* a slider ticks as it moves */
+}

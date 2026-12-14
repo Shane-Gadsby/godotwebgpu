@@ -34,11 +34,13 @@
 #include "core/io/image.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+#include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
 #include "servers/rendering/renderer_rd/shaders/decal_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/light_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/scene_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/shader_include_db.h"
@@ -654,7 +656,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	bool can_use_storage = _render_buffers_can_be_storage();
 
 	RSE::ViewportScaling3DMode scale_mode = rb->get_scaling_3d_mode();
-	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
+	bool use_upscaled_texture = rb->has_upscaled_texture() && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3);
 	SpatialUpscaler *spatial_upscaler = nullptr;
 	if (can_use_effects) {
 		if (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
@@ -1034,6 +1036,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		RendererRD::ToneMapper::TonemapSettings tonemap;
 
 		bool using_hdr = texture_storage->render_target_is_using_hdr(render_target);
+		// The sky pass left out its debanding noise (_sky_debanding_is_deferred()): the output gets it here.
+		const bool use_debanding = rb->get_use_debanding() || _sky_debanding_is_deferred(p_render_data);
 
 		tonemap.exposure_texture = luminance->get_current_luminance_buffer(rb);
 		if (can_use_effects && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && tonemap.exposure_texture.is_valid()) {
@@ -1190,7 +1194,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		}
 
 		tonemap.debanding_mode = RendererRD::ToneMapper::TonemapSettings::DebandingMode::DEBANDING_MODE_DISABLED;
-		if (rb->get_use_debanding() && !using_hdr) {
+		if (use_debanding && !using_hdr) {
 			if (use_smaa) {
 				// SMAA will apply 8-bit debanding.
 				if (!can_use_storage) {
@@ -1219,6 +1223,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		RD::get_singleton()->draw_command_begin_label("SMAA");
 
 		bool using_hdr = texture_storage->render_target_is_using_hdr(render_target);
+		const bool use_debanding = rb->get_use_debanding() || _sky_debanding_is_deferred(p_render_data);
 
 		RID dest_fb;
 		if (using_scaling_pass) {
@@ -1236,7 +1241,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				}
 				dest_fb = FramebufferCacheRD::get_singleton()->get_cache(dest_texture);
 
-				smaa->process(rb, source_texture, dest_fb, rb->get_use_debanding() && !using_hdr);
+				smaa->process(rb, source_texture, dest_fb, use_debanding && !using_hdr);
 			}
 		} else {
 			RID source_texture = rb->get_texture(SNAME("Tonemapper"), SNAME("destination"));
@@ -1253,7 +1258,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				}
 			}
 
-			smaa->process(rb, source_texture, dest_fb, rb->get_use_debanding() && !using_hdr);
+			smaa->process(rb, source_texture, dest_fb, use_debanding && !using_hdr);
 		}
 
 		RD::get_singleton()->draw_command_end_label();
@@ -1298,6 +1303,18 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	}
 
 	texture_storage->render_target_disable_clear_request(render_target);
+}
+
+bool RendererSceneRenderRD::_sky_debanding_is_deferred(const RenderDataRD *p_render_data) {
+	if (p_render_data->environment.is_null() || p_render_data->camera_attributes.is_null() || p_render_data->render_buffers.is_null()) {
+		return false;
+	}
+	// The conditions the post process applies auto exposure under (_render_buffers_post_process_and_tonemap()).
+	const Size2i target_size = p_render_data->render_buffers->get_target_size();
+	if (target_size.x < 8 || target_size.y < 8 || !_debug_draw_can_use_effects(debug_draw)) {
+		return false;
+	}
+	return RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && sky.sky_uses_debanding(p_render_data->environment);
 }
 
 void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_framebuffer, const RenderDataRD *p_render_data) {
@@ -1770,6 +1787,7 @@ void RendererSceneRenderRD::_post_prepass_render(RenderDataRD *p_render_data, bo
 		}
 
 		Ref<RendererRD::GI::SDFGI> sdfgi = p_render_data->render_buffers->get_custom_data(RB_SCOPE_SDFGI);
+		RD::AsyncComputeScope async_scope;
 		sdfgi->update_probes(p_render_data->environment, sky.sky_owner.get_or_null(environment_get_sky(p_render_data->environment)));
 	}
 }
@@ -1808,6 +1826,7 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		scene_data.prev_cam_transform = p_prev_camera_data->main_transform;
 		scene_data.prev_cam_projection = p_prev_camera_data->main_projection;
 		scene_data.prev_taa_jitter = p_prev_camera_data->taa_jitter;
+		scene_data.camera_cut = p_prev_camera_data->monitoring.camera != p_camera_data->monitoring.camera;
 
 		for (uint32_t v = 0; v < p_camera_data->view_count; v++) {
 			scene_data.prev_view_projection[v] = p_prev_camera_data->view_projection[v];
@@ -2000,6 +2019,18 @@ bool RendererSceneRenderRD::free(RID p_rid) {
 	}
 
 	return true;
+}
+
+void RendererSceneRenderRD::set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {
+	if (RendererRD::VirtualGeometryRD *vg = RendererRD::VirtualGeometryRD::get_singleton()) {
+		vg->set_settings(p_enabled, p_error_threshold, p_shadow_error_threshold);
+	}
+}
+
+void RendererSceneRenderRD::set_gpu_driven_settings(bool p_enabled, int p_quality) {
+	if (RendererRD::GpuDrivenRD *gd = RendererRD::GpuDrivenRD::get_singleton()) {
+		gd->set_settings(p_enabled, p_quality);
+	}
 }
 
 void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
@@ -2254,6 +2285,13 @@ void RendererSceneRenderRD::init() {
 
 	sky.init();
 
+	if (atmosphere_is_supported()) {
+		// The sky BG_SKY draws when an Environment has the atmosphere on and no Sky resource (empty: the atmosphere is all of it).
+		atmosphere_fallback_sky = sky.allocate_sky_rid();
+		sky.initialize_sky_rid(atmosphere_fallback_sky);
+		environment_set_atmosphere_fallback_sky(atmosphere_fallback_sky);
+	}
+
 	/* GI */
 
 	if (is_dynamic_gi_supported()) {
@@ -2275,6 +2313,9 @@ void RendererSceneRenderRD::init() {
 	RSG::camera_attributes->camera_attributes_set_dof_blur_quality(RSE::DOFBlurQuality(int(GLOBAL_GET("rendering/camera/depth_of_field/depth_of_field_bokeh_quality"))), GLOBAL_GET("rendering/camera/depth_of_field/depth_of_field_use_jitter"));
 	RSG::camera_attributes->camera_attributes_set_motion_blur_quality(RSE::CameraAttributesMotionBlurQuality(int(GLOBAL_GET("rendering/camera/motion_blur/motion_blur_quality"))));
 	environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality(int(GLOBAL_GET("rendering/environment/light_shafts/quality"))));
+	environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality(int(GLOBAL_GET("rendering/environment/atmosphere/quality"))));
+	environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality(int(GLOBAL_GET("rendering/environment/volumetric_clouds/quality"))));
+	RendererRD::ParticlesStorage::get_singleton()->particle_lights_set_quality(RSE::ParticleLightsQuality(int(GLOBAL_GET("rendering/lights_and_shadows/particle_lights/quality"))));
 	use_physical_light_units = GLOBAL_GET("rendering/lights_and_shadows/use_physical_light_units");
 
 	screen_space_roughness_limiter = GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/enabled");
@@ -2353,6 +2394,11 @@ void RendererSceneRenderRD::init() {
 }
 
 RendererSceneRenderRD::~RendererSceneRenderRD() {
+	if (atmosphere_fallback_sky.is_valid()) {
+		environment_set_atmosphere_fallback_sky(RID());
+		sky.update_dirty_skys();
+		sky.free_sky(atmosphere_fallback_sky);
+	}
 	memdelete(forward_id_storage);
 
 	memdelete(bokeh_dof);

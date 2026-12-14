@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>list_markers_242</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Look,sans-serif;font-size:14px;line-height:20px}
+body{margin:0;background:#141a2b;color:#e8e4d8;width:800px;height:600px}
+h3{margin:0;font-size:11px;line-height:14px;color:#8d98b5;letter-spacing:.06em;text-transform:uppercase}
+.sec{position:absolute}
+ol,ul{margin:0;padding:0;list-style-position:inside}
+li{height:20px;white-space:nowrap}
+.a{left:14px;top:8px;width:380px}.b{left:410px;top:8px;width:380px}.c{left:14px;top:330px;width:380px}.d{left:410px;top:330px;width:380px}
+</style>
+</head>
+<body>
+<div class="sec a"><h3>simp-chinese-informal / trad-chinese-formal</h3>
+<ol style="list-style-type:simp-chinese-informal"><li value="10000">a</li><li value="10010">a</li><li value="110000">a</li><li value="30009953">a</li><li value="100000000">a</li></ol>
+<ol style="list-style-type:trad-chinese-formal"><li value="10000">a</li><li value="123456">a</li><li value="30009953">a</li></ol>
+<h3>armenian / hebrew</h3>
+<ol style="list-style-type:armenian"><li value="10000">a</li><li value="123456">a</li><li value="99999999">a</li></ol>
+<ol style="list-style-type:hebrew"><li value="0">a</li><li value="11000">a</li><li value="123456">a</li><li value="999999">a</li></ol></div>
+<div class="sec b"><h3>korean-hanja-informal / hangul-formal</h3>
+<ol style="list-style-type:korean-hanja-informal"><li value="10000">a</li><li value="110000">a</li><li value="10100000">a</li><li value="123456789">a</li></ol>
+<ol style="list-style-type:korean-hangul-formal"><li value="10000">a</li><li value="123456">a</li><li value="2147483647">a</li></ol>
+<h3>japanese-informal past 9999: cjk-decimal</h3>
+<ol style="list-style-type:japanese-informal"><li value="9999">a</li><li value="10000">a</li></ol></div>
+<div class="sec c"><h3>list-style-image: outside</h3>
+<ul style="list-style:url(../art/frame24.png);padding-left:50px"><li>image</li><li>image</li></ul>
+<ul style="list-style:linear-gradient(90deg,#e33,#38f);padding-left:50px"><li>gradient</li></ul>
+<ul style="list-style:url(../art/missing.png) disc;padding-left:50px"><li>missing, falls back to the disc</li></ul></div>
+<div class="sec d"><h3>list-style-image: inside</h3>
+<ul style="list-style:url(../art/frame24.png) inside"><li>image inside</li></ul>
+<ul style="list-style:linear-gradient(90deg,#e33,#38f) inside"><li>gradient inside</li></ul>
+<ul style="list-style:url(../art/missing.png) disc inside"><li>missing disc inside</li></ul>
+<ul style="list-style:url(../art/missing.png) decimal inside"><li>missing decimal inside</li></ul></div>
+</body>
+</html>

@@ -47,6 +47,8 @@
 #include "editor/gui/filter_line_edit.h"
 #include "editor/gui/progress_dialog.h"
 #include "editor/inspector/editor_resource_picker.h"
+#include "editor/script/script_editor_base.h"
+#include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
@@ -62,6 +64,12 @@
 #include "scene/gui/tab_container.h"
 #include "scene/gui/texture_rect.h"
 #include "scene/theme/theme_db.h"
+
+#include "modules/modules_enabled.gen.h" // For html_ui.
+
+#ifdef MODULE_HTML_UI_ENABLED
+#include "modules/html_ui/editor/theme_stylesheet_export.h"
+#endif
 
 static void _rename_theme_type(EditorUndoRedoManager *p_ur, Theme *p_theme, const String &p_old_theme_type, const String &p_new_theme_type) {
 	p_ur->add_do_method(p_theme, "rename_type", p_old_theme_type, p_new_theme_type);
@@ -2656,7 +2664,27 @@ HBoxContainer *ThemeTypeEditor::_create_property_control(Theme::DataType p_data_
 	item_name->set_mouse_filter(Control::MOUSE_FILTER_STOP);
 	item_name_container->add_child(item_name);
 
-	if (p_editable) {
+	const Theme::ItemLink *link = p_editable ? edited_theme->get_theme_item_link_data(p_data_type, p_item_name, edited_type) : nullptr;
+	if (link) {
+		// The style sheet decides this item: it is read only here, with a way to its rule and a way to take it over.
+		item_name->add_theme_color_override(SceneStringName(font_color), get_theme_color(SNAME("accent_color"), EditorStringName(Editor)));
+
+		Button *item_goto_button = memnew(Button);
+		item_goto_button->set_button_icon(get_editor_theme_icon(SNAME("Script")));
+		item_goto_button->set_tooltip_text(vformat(TTR("Linked to the style sheet: %s\n%s:%d  %s\nGo to the rule."), link->declaration, link->path, link->line, link->selector));
+		item_goto_button->set_accessibility_name(TTRC("Go to Rule"));
+		item_goto_button->set_flat(true);
+		item_name_container->add_child(item_goto_button);
+		item_goto_button->connect(SceneStringName(pressed), callable_mp(this, &ThemeTypeEditor::_item_goto_rule_cbk).bind(p_data_type, p_item_name));
+
+		Button *item_unlink_button = memnew(Button);
+		item_unlink_button->set_button_icon(get_editor_theme_icon(SNAME("Unlinked")));
+		item_unlink_button->set_tooltip_text(TTRC("Unlink Item\nKeeps the value and stops the style sheet from deciding it, so it can be edited here."));
+		item_unlink_button->set_accessibility_name(TTRC("Unlink Item"));
+		item_unlink_button->set_flat(true);
+		item_name_container->add_child(item_unlink_button);
+		item_unlink_button->connect(SceneStringName(pressed), callable_mp(this, &ThemeTypeEditor::_item_unlink_cbk).bind(p_data_type, p_item_name));
+	} else if (p_editable) {
 		LineEdit *item_name_edit = memnew(LineEdit);
 		item_name_edit->set_h_size_flags(SIZE_EXPAND_FILL);
 		item_name_edit->set_text(p_item_name);
@@ -2707,6 +2735,52 @@ HBoxContainer *ThemeTypeEditor::_create_property_control(Theme::DataType p_data_
 	return item_control;
 }
 
+void ThemeTypeEditor::_lock_if_linked(Control *p_item_control, Theme::DataType p_data_type, const StringName &p_item_name) {
+	if (!edited_theme->is_theme_item_linked(p_data_type, p_item_name, edited_type)) {
+		return;
+	}
+	for (int i = 0; i < p_item_control->get_child_count(); i++) {
+		Node *child = p_item_control->get_child(i);
+		if (ColorPickerButton *picker = Object::cast_to<ColorPickerButton>(child)) {
+			picker->set_disabled(true);
+		} else if (EditorSpinSlider *slider = Object::cast_to<EditorSpinSlider>(child)) {
+			slider->set_read_only(true);
+		} else if (EditorResourcePicker *resource = Object::cast_to<EditorResourcePicker>(child)) {
+			resource->set_editable(false);
+		} else if (Button *button = Object::cast_to<Button>(child)) {
+			if (button->is_toggle_mode()) {
+				button->set_disabled(true); // the pin button
+			}
+		}
+	}
+}
+
+void ThemeTypeEditor::_item_goto_rule_cbk(int p_data_type, String p_item_name) {
+	const Theme::ItemLink *link = edited_theme->get_theme_item_link_data((Theme::DataType)p_data_type, p_item_name, edited_type);
+	if (!link) {
+		return;
+	}
+	// A .css file opens as text in the script editor.
+	Ref<Resource> sheet = ResourceLoader::load(link->path);
+	if (sheet.is_valid()) {
+		EditorNode::get_singleton()->edit_resource(sheet);
+		if (TextEditorBase *current = Object::cast_to<TextEditorBase>(ScriptEditor::get_singleton()->get_current_editor())) {
+			current->goto_line_centered(MAX(0, link->line - 1));
+		}
+	}
+}
+
+void ThemeTypeEditor::_item_unlink_cbk(int p_data_type, String p_item_name) {
+	if (!edited_theme->is_theme_item_linked((Theme::DataType)p_data_type, p_item_name, edited_type)) {
+		return;
+	}
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	ur->create_action(TTR("Unlink Theme Item"));
+	ur->add_do_method(*edited_theme, "unlink_theme_item", p_data_type, p_item_name, edited_type);
+	ur->add_undo_method(*edited_theme, "relink_theme_item", p_data_type, p_item_name, edited_type);
+	ur->commit_action();
+}
+
 void ThemeTypeEditor::_add_focusable(Control *p_control) {
 	focusables.append(p_control);
 }
@@ -2741,6 +2815,7 @@ void ThemeTypeEditor::_update_type_items() {
 			}
 
 			_add_focusable(item_editor);
+			_lock_if_linked(item_control, Theme::DATA_TYPE_COLOR, E.key);
 			color_items_list->add_child(item_control);
 		}
 	}
@@ -2775,6 +2850,7 @@ void ThemeTypeEditor::_update_type_items() {
 			}
 
 			_add_focusable(item_editor);
+			_lock_if_linked(item_control, Theme::DATA_TYPE_CONSTANT, E.key);
 			constant_items_list->add_child(item_control);
 		}
 	}
@@ -2815,6 +2891,7 @@ void ThemeTypeEditor::_update_type_items() {
 			item_editor->connect("resource_changed", callable_mp(this, &ThemeTypeEditor::_font_item_changed).bind(E.key));
 
 			_add_focusable(item_editor);
+			_lock_if_linked(item_control, Theme::DATA_TYPE_FONT, E.key);
 			font_items_list->add_child(item_control);
 		}
 	}
@@ -2849,6 +2926,7 @@ void ThemeTypeEditor::_update_type_items() {
 			}
 
 			_add_focusable(item_editor);
+			_lock_if_linked(item_control, Theme::DATA_TYPE_FONT_SIZE, E.key);
 			font_size_items_list->add_child(item_control);
 		}
 	}
@@ -2889,6 +2967,7 @@ void ThemeTypeEditor::_update_type_items() {
 			item_editor->connect("resource_changed", callable_mp(this, &ThemeTypeEditor::_icon_item_changed).bind(E.key));
 
 			_add_focusable(item_editor);
+			_lock_if_linked(item_control, Theme::DATA_TYPE_ICON, E.key);
 			icon_items_list->add_child(item_control);
 		}
 	}
@@ -2974,6 +3053,7 @@ void ThemeTypeEditor::_update_type_items() {
 
 			item_control->add_child(item_editor);
 			_add_focusable(item_editor);
+			_lock_if_linked(item_control, Theme::DATA_TYPE_STYLEBOX, E.key);
 			stylebox_items_list->add_child(item_control);
 		}
 	}
@@ -3012,6 +3092,7 @@ void ThemeTypeEditor::_update_type_items() {
 			}
 
 			_add_focusable(item_editor);
+			_lock_if_linked(item_control, Theme::DATA_TYPE_SOUND, E.key);
 			sound_items_list->add_child(item_control);
 		}
 	}
@@ -3023,10 +3104,12 @@ void ThemeTypeEditor::_update_type_items() {
 		type_variation_button->hide();
 		type_variation_locked->set_visible(!edited_type.is_empty());
 	} else {
-		type_variation_edit->set_editable(true);
+		// A variation the style sheet made (Button.danger) is its base's to say.
+		const bool variation_linked = edited_theme->is_type_variation_linked(edited_type);
+		type_variation_edit->set_editable(!variation_linked);
 		type_variation_edit->set_text(edited_theme->get_type_variation_base(edited_type));
 		_add_focusable(type_variation_edit);
-		type_variation_button->show();
+		type_variation_button->set_visible(!variation_linked);
 		type_variation_locked->hide();
 	}
 }
@@ -3965,6 +4048,13 @@ void ThemeEditor::_theme_save_button_cbk(bool p_save_as) {
 	}
 }
 
+void ThemeEditor::_theme_export_button_cbk() {
+	ERR_FAIL_COND_MSG(theme.is_null(), "Invalid state of the Theme Editor; the Theme resource is missing.");
+#ifdef MODULE_HTML_UI_ENABLED
+	HtmlUIThemeStylesheetExport::start(theme);
+#endif
+}
+
 void ThemeEditor::_theme_edit_button_cbk() {
 	theme_edit_dialog->popup_centered_clamped(Size2(850, 700) * EDSCALE, 0.8);
 }
@@ -4258,6 +4348,15 @@ ThemeEditor::ThemeEditor() {
 	theme_save_as_button->set_flat(true);
 	theme_save_as_button->connect(SceneStringName(pressed), callable_mp(this, &ThemeEditor::_theme_save_button_cbk).bind(true));
 	top_menu->add_child(theme_save_as_button);
+
+#ifdef MODULE_HTML_UI_ENABLED
+	Button *theme_export_button = memnew(Button);
+	theme_export_button->set_text(TTRC("Export as Stylesheet..."));
+	theme_export_button->set_tooltip_text(TTRC("Write the theme as a style sheet (.css) that Theme.stylesheet reads back into the same items."));
+	theme_export_button->set_flat(true);
+	theme_export_button->connect(SceneStringName(pressed), callable_mp(this, &ThemeEditor::_theme_export_button_cbk));
+	top_menu->add_child(theme_export_button);
+#endif
 
 	top_menu->add_child(memnew(VSeparator));
 

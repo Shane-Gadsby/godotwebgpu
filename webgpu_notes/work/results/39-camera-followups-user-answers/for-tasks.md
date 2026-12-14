@@ -6,7 +6,7 @@
 37 and 38, plus shake presets (user request the same day):
 
 - **Zebra colors**: Camera3D `monitoring_zebras_color` (default black) and `monitoring_zebras_second_color` (default
-  white), display colors. RS `camera_set_monitoring_zebra_colors(camera, color, second_color)` (a sibling of
+  white), display colours. RS `camera_set_monitoring_zebra_colors(camera, color, second_color)` (a sibling of
   `camera_set_monitoring_zebras`, so that method's signature is unchanged), `CameraMonitoring::zebras_color /
   zebras_second_color`. RD: two `vec4` at the end of the camera finish push constant, which grows from 96 to 128 bytes
   (the Vulkan minimum `maxPushConstantsSize`, now full: `static_assert` in `camera_finish.h`; task 37's comment said 112,
@@ -41,6 +41,6 @@ editor> adds pixel identity).
 None blocking. Defaults chosen:
 - Two editor tick boxes (one in Motion Blur, one in Rolling Shutter) rather than one shared box: each group's enable
   check box hides the rest of its group, so one shared box would be unreachable whenever only the other effect is on.
-- Preset list: the eight above. Stabilization appears only in Handheld Stabilized; Gimbal is modeled with small
+- Preset list: the eight above. Stabilization appears only in Handheld Stabilized; Gimbal is modelled with small
   rotation amplitudes rather than the stabilization slider, because the slider also damps translation, which a gimbal
   does not remove.

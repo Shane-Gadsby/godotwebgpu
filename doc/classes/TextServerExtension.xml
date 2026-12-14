@@ -134,6 +134,13 @@
 				Returns extra baseline offset (as a fraction of font height).
 			</description>
 		</method>
+		<method name="_font_get_bitmap_scale_by_ppem" qualifiers="virtual const">
+			<return type="bool" />
+			<param index="0" name="font_rid" type="RID" />
+			<description>
+				Returns [code]true[/code] if the font's color bitmap strikes are sized by their ppem, see [method _font_set_bitmap_scale_by_ppem].
+			</description>
+		</method>
 		<method name="_font_get_char_from_glyph_index" qualifiers="virtual required const">
 			<return type="int" />
 			<param index="0" name="font_rid" type="RID" />
@@ -724,6 +731,14 @@
 			<param index="1" name="baseline_offset" type="float" />
 			<description>
 				Sets extra baseline offset (as a fraction of font height).
+			</description>
+		</method>
+		<method name="_font_set_bitmap_scale_by_ppem" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="font_rid" type="RID" />
+			<param index="1" name="bitmap_scale_by_ppem" type="bool" />
+			<description>
+				If set to [code]true[/code], a color bitmap font's strike (CBDT, sbix: bitmap emoji such as Noto Color Emoji) is sized by its ppem instead of its bitmap width, as web browsers do: a strike of 109 ppem with 136 px wide bitmaps then draws its glyphs about 1.25 times as big, and as wide. Default is [code]false[/code], the bitmap's width is the em. Outline fonts are not affected. The setting is passed on to a system fallback font chosen for this font.
 			</description>
 		</method>
 		<method name="_font_set_data" qualifiers="virtual">

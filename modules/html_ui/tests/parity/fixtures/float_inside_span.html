@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>float_inside_span</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#c{width:300px}
+#s{background:#eee}
+#f{float:left;width:60px;height:40px;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="c">Text <span id="s">in a span <span id="f"></span>with a float inside it and more words to wrap along</span> after</div>
+</body>
+</html>

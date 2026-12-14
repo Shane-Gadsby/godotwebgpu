@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_fr</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;width:500px;margin-bottom:10px}
+.g>div{height:20px}
+#a{grid-template-columns:1fr 1fr 1fr}
+#b{grid-template-columns:1fr 2fr 1fr}
+#c{grid-template-columns:100px 1fr 2fr}
+#d{grid-template-columns:0.5fr 1fr}
+#e{grid-template-columns:1fr 1fr;gap:20px}
+#f{grid-template-columns:1fr 100px 1fr;column-gap:10px;padding:0 10px}
+#g{grid-template-columns:1fr 1fr;height:100px;grid-template-rows:1fr 3fr}
+#g>div{height:auto}
+</style>
+</head>
+<body>
+<div class="g" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div></div><div class="g" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></div><div class="g" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div></div><div class="g" id="d"><div id="d1">1</div><div id="d2">2</div></div><div class="g" id="e"><div id="e1">1</div><div id="e2">2</div></div><div class="g" id="f"><div id="f1">1</div><div id="f2">2</div><div id="f3">3</div></div><div class="g" id="g"><div id="g1">1</div><div id="g2">2</div><div id="g3">3</div><div id="g4">4</div></div>
+</body>
+</html>

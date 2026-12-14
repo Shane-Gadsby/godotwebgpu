@@ -1,0 +1,266 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 162,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 8,
+   "w": 800,
+   "h": 146,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t",
+   "tag": "table",
+   "x": 8,
+   "y": 8,
+   "w": 400,
+   "h": 146,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>caption:nth-child(1)",
+   "id": "cap",
+   "tag": "caption",
+   "x": 8,
+   "y": 8,
+   "w": 400,
+   "h": 24,
+   "text": [
+    [
+     159.5,
+     10,
+     97,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>thead:nth-child(2)",
+   "id": "th",
+   "tag": "thead",
+   "x": 10,
+   "y": 34,
+   "w": 396,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>thead:nth-child(2)>tr:nth-child(1)",
+   "id": "r1",
+   "tag": "tr",
+   "x": 10,
+   "y": 34,
+   "w": 396,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>thead:nth-child(2)>tr:nth-child(1)>th:nth-child(1)",
+   "id": "a",
+   "tag": "th",
+   "x": 10,
+   "y": 34,
+   "w": 283.375,
+   "h": 28,
+   "text": [
+    [
+     127.125,
+     38,
+     49.109,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>thead:nth-child(2)>tr:nth-child(1)>th:nth-child(2)",
+   "id": "b",
+   "tag": "th",
+   "x": 295.375,
+   "y": 34,
+   "w": 110.625,
+   "h": 28,
+   "text": [
+    [
+     326.156,
+     38,
+     49.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(3)",
+   "id": "tb",
+   "tag": "tbody",
+   "x": 10,
+   "y": 64,
+   "w": 396,
+   "h": 58,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(3)>tr:nth-child(1)",
+   "id": "r2",
+   "tag": "tr",
+   "x": 10,
+   "y": 64,
+   "w": 396,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(3)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "c",
+   "tag": "td",
+   "x": 10,
+   "y": 64,
+   "w": 283.375,
+   "h": 28,
+   "text": [
+    [
+     18,
+     68,
+     150.625,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(3)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "d",
+   "tag": "td",
+   "x": 295.375,
+   "y": 64,
+   "w": 110.625,
+   "h": 28,
+   "text": [
+    [
+     303.375,
+     68,
+     36.453,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(3)>tr:nth-child(2)",
+   "id": "r3",
+   "tag": "tr",
+   "x": 10,
+   "y": 94,
+   "w": 396,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(3)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "e",
+   "tag": "td",
+   "x": 10,
+   "y": 94,
+   "w": 283.375,
+   "h": 28,
+   "text": [
+    [
+     18,
+     98,
+     20.063,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(3)>tr:nth-child(2)>td:nth-child(2)",
+   "id": "f",
+   "tag": "td",
+   "x": 295.375,
+   "y": 94,
+   "w": 110.625,
+   "h": 28,
+   "text": [
+    [
+     303.375,
+     98,
+     19.844,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tfoot:nth-child(4)",
+   "id": "tf",
+   "tag": "tfoot",
+   "x": 10,
+   "y": 124,
+   "w": 396,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tfoot:nth-child(4)>tr:nth-child(1)",
+   "id": "r4",
+   "tag": "tr",
+   "x": 10,
+   "y": 124,
+   "w": 396,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tfoot:nth-child(4)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "g",
+   "tag": "td",
+   "x": 10,
+   "y": 124,
+   "w": 283.375,
+   "h": 28,
+   "text": [
+    [
+     18,
+     128,
+     36.844,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tfoot:nth-child(4)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "h",
+   "tag": "td",
+   "x": 295.375,
+   "y": 124,
+   "w": 110.625,
+   "h": 28,
+   "text": [
+    [
+     303.375,
+     128,
+     36.109,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "table_sections",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

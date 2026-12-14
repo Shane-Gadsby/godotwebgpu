@@ -1,0 +1,58 @@
+/*
+ * Fantasy: parchment ink on warm dark wood, a gold double rule and small capitals. The same custom properties as clean.css and
+ * scifi.css, with other values, and nothing else.
+ */
+
+:root {
+	--ui-bg: #140d08;
+	--ui-scrim: rgba(14, 8, 4, 0.8);
+	--ui-surface: #2a1c12;
+	--ui-surface-raised: #3a2718;
+	--ui-surface-hover: #4a3320;
+	--ui-surface-sunken: #1b110a;
+	--ui-text: #f3e4c4;
+	--ui-text-muted: #b39a73;
+	--ui-text-on-accent: #24160a;
+	--ui-accent: #e0b050;
+	--ui-accent-hover: #f2c872;
+	--ui-danger: #d4503c;
+	--ui-success: #8ec26a;
+	--ui-warning: #e0a030;
+	--ui-border: #6b4a2a;
+	--ui-border-strong: #a47a3c;
+	--ui-focus: #f2c872;
+	--ui-health: #c93a30;
+	--ui-stamina: #8ec26a;
+	--ui-mana: #5a8fd8;
+	--ui-rarity-common: #b39a73;
+	--ui-rarity-rare: #5a8fd8;
+	--ui-rarity-epic: #b36bd8;
+
+	--ui-radius: 4px;
+	--ui-radius-large: 6px;
+	--ui-border-width: 3px;
+	--ui-border-style: double;
+	--ui-panel-border-width: 4px;
+	--ui-btn-clip: none;
+	--ui-panel-clip: none;
+	--ui-shadow: 0 10px 34px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(0, 0, 0, 0.35);
+	--ui-focus-ring: 0 0 16px rgba(242, 200, 114, 0.6);
+	--ui-panel-background: linear-gradient(180deg, #32211450 0%, #2a1c12 18%, #24170e 100%);
+	--ui-button-background: linear-gradient(180deg, #4a3320 0%, #35231500 100%), #3a2718;
+	--ui-title-ornament: "\25C6\00a0";
+
+	--ui-font: "Inter", "Noto Sans", sans-serif;
+	--ui-font-display: "Inter", "Noto Sans", sans-serif;
+	--ui-font-size: 18px;
+	--ui-title-size: 2.7rem;
+	--ui-title-transform: uppercase;
+	--ui-title-spacing: 0.12em;
+	--ui-label-transform: none;
+	--ui-label-spacing: 0.02em;
+	--ui-weight-bold: 700;
+
+	--ui-gap: 0.8rem;
+	--ui-pad: 1.1rem;
+	--ui-touch-min: 2.75rem;
+	--ui-speed: 0.2s;
+}

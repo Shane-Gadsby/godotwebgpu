@@ -16,6 +16,9 @@ const Engine = (function () {
 	let initPromise = null;
 	let prefetchPromise = null;
 	let prefetchFinished = false;
+	let gluePromise = null;
+	let glueUrl = '';
+	let rendererChoice = null;
 
 	/**
 	 * @classdesc The ``Engine`` class provides methods for loading and starting exported projects on the Web. For default export
@@ -44,7 +47,9 @@ const Engine = (function () {
 	 * @function Engine.load
 	 */
 	Engine.load = function (basePath, size) {
-		if (loadPromise == null) {
+		// A different path is a different engine: the WebGL 2 build of a fallback export is loaded
+		// after the WebGPU one was prefetched (or failed to start).
+		if (loadPromise == null || loadPath !== basePath) {
 			loadPath = basePath;
 			const wasm = `${loadPath}.wasm`;
 			const promise = preloader.loadPromise(wasm, size, true);
@@ -94,7 +99,7 @@ const Engine = (function () {
 				if (initPromise) {
 					return initPromise;
 				}
-				if (loadPromise == null) {
+				if (loadPromise == null || (basePath && loadPath !== basePath)) {
 					if (!basePath) {
 						initPromise = Promise.reject(new Error('A base path must be provided when calling `init` and the engine is not loaded.'));
 						return initPromise;
@@ -107,7 +112,9 @@ const Engine = (function () {
 					// This caused a regression with the Mono build (which uses an older emscripten version).
 					// Make sure to test that when refactoring.
 					return new Promise(function (resolve, reject) {
-						promise.then(function (response) {
+						// The WebGL 2 build of a fallback export brings its own glue, which replaces `Godot`.
+						Promise.all([promise, Engine.loadGlue(me.config.glueScript)]).then(function (results) {
+							const response = results[0];
 							const cloned = new Response(response.clone().body, { 'headers': [['content-type', 'application/wasm']] });
 							Godot(me.config.getModuleConfig(loadPath, cloned)).then(function (module) {
 								const paths = me.config.persistentPaths;
@@ -119,7 +126,7 @@ const Engine = (function () {
 									resolve();
 								});
 							});
-						});
+						}, reject);
 					});
 				}
 				preloader.setProgressFunc(this.config.onProgress);
@@ -149,12 +156,83 @@ const Engine = (function () {
 			},
 
 			/**
+			 * The rendering driver this instance runs: ``'webgpu'`` or ``'opengl3'`` (WebGL 2). With an
+			 * export made with the "WebGPU with WebGL 2 fallback" renderer this is the choice the engine
+			 * made, known once :js:meth:`prefetch <Engine.prototype.prefetch>` or
+			 * :js:meth:`startGame <Engine.prototype.startGame>` has settled it (the ``godot-renderer``
+			 * event on ``window`` announces it with the reason); before that it is the preferred driver.
+			 *
+			 * @export
+			 * @return {string} The driver, as :js:attr:`renderingDriver`.
+			 */
+			getRenderingDriver: function () {
+				return this.config.renderingDriver || 'opengl3';
+			},
+
+			/**
+			 * Decide which build of the game to run, once. A fixed export (one renderer) has nothing to
+			 * decide and only announces its renderer. A fallback export asks the browser for a WebGPU
+			 * adapter, as it always did, and runs WebGPU on a hardware adapter with what the engine
+			 * needs; with none (no ``navigator.gpu``, no adapter, a software "fallback" adapter, or too
+			 * few limits), it switches to the WebGL 2 build. ``?godot_renderer=webgl`` or
+			 * ``?godot_renderer=webgpu`` in the page's address forces either.
+			 *
+			 * @ignore
+			 * @return {!Promise} Resolves when the renderer is chosen. Never rejects.
+			 */
+			chooseRenderer: function () {
+				const config = this.config;
+				if (config.rendererChosen) {
+					return Promise.resolve();
+				}
+				const fallback = config.webglFallback;
+				if (!fallback || config.renderingDriver !== 'webgpu') {
+					config.rendererChosen = true;
+					const reason = fallback ? 'this export runs WebGL 2 only' : 'this export is fixed to its renderer';
+					if (config.renderingDriver === 'webgpu') {
+						config.rendererReason = reason;
+					} else {
+						Engine.announceRenderer('opengl3', reason);
+					}
+					return Promise.resolve();
+				}
+				const forced = Engine.forcedRenderer();
+				if (forced === 'webgl') {
+					Engine.useWebGL(config, 'forced by ?godot_renderer=webgl');
+					return Promise.resolve();
+				}
+				if (forced === 'webgpu') {
+					config.rendererChosen = true;
+					config.rendererReason = 'forced by ?godot_renderer=webgpu';
+					return Promise.resolve();
+				}
+				if (!rendererChoice) {
+					rendererChoice = Engine.probeWebGPU();
+				}
+				return rendererChoice.then(function (probe) {
+					if (config.rendererChosen) {
+						return;
+					}
+					if (probe['ok']) {
+						// Said once the device exists: creating it can still fail (see startGame).
+						config.rendererChosen = true;
+						config.rendererReason = probe['reason'];
+					} else {
+						Engine.useWebGL(config, probe['reason']);
+					}
+				});
+			},
+
+			/**
 			 * Download the files :js:meth:`startGame <Engine.prototype.startGame>` will need, without
 			 * starting anything: the engine's WebAssembly is fetched but not compiled, and no GPU device
 			 * is created. A later ``startGame`` (on this or another instance) reuses every download,
 			 * finished or still under way, and fetches nothing twice; its ``onProgress`` continues from
 			 * what has already arrived. A file that fails here is fetched again by ``startGame``, with the
 			 * usual retries.
+			 *
+			 * With the "WebGPU with WebGL 2 fallback" renderer the files are those of the renderer the browser
+			 * can run: the WebGL 2 build of the engine instead of the WebGPU one, and no shader packs.
 			 *
 			 * The files are the engine (``<executable>.wasm``), the main pack, the baked shader pack
 			 * (:js:attr:`shaderPack`), the shader extras (:js:attr:`shaderExtras`, at low priority) and
@@ -186,9 +264,6 @@ const Engine = (function () {
 					return prefetchPromise;
 				}
 				const config = this.config;
-				const exe = config.executable;
-				const pack = config.mainPack || `${exe}.pck`;
-				const sizes = config.fileSizes;
 				function settle(promise, file) {
 					return promise.then(function () {
 						return true;
@@ -198,25 +273,35 @@ const Engine = (function () {
 						return false;
 					});
 				}
-				const wasm = `${exe}.wasm`;
-				const pending = [
-					settle(Engine.load(exe, sizes[wasm]).then(function () {
-						return preloader.bodyLoaded(wasm);
-					}), wasm),
-					settle(preloader.fetchFile(pack, sizes[pack]), pack),
-				];
-				if (config.shaderPack) {
-					pending.push(settle(preloader.fetchFile(config.shaderPack, sizes[config.shaderPack]), config.shaderPack));
-				}
-				if (config.shaderExtras) {
-					pending.push(settle(preloader.fetchFile(config.shaderExtras, sizes[config.shaderExtras], true), config.shaderExtras));
-				}
-				if (config.texturePacks) {
-					pending.push(Engine.chooseTexturePack(config.texturePacks, config.renderingDriver).then(function (texturePack) {
-						return texturePack ? settle(preloader.fetchFile(texturePack, sizes[texturePack]), texturePack) : true;
-					}));
-				}
-				prefetchPromise = Promise.all(pending).then(function (results) {
+				// A fallback export decides between its WebGPU and WebGL 2 builds first: the engine, the
+				// shader packs and the texture pack to fetch all depend on it.
+				prefetchPromise = this.chooseRenderer().then(function () {
+					const exe = config.loadExecutable || config.executable;
+					const pack = config.mainPack || `${config.executable}.pck`;
+					const sizes = config.fileSizes;
+					const wasm = `${exe}.wasm`;
+					const pending = [
+						settle(Engine.load(exe, sizes[wasm]).then(function () {
+							return preloader.bodyLoaded(wasm);
+						}), wasm),
+						settle(preloader.fetchFile(pack, sizes[pack]), pack),
+					];
+					if (config.glueScript) {
+						pending.push(settle(Engine.loadGlue(config.glueScript), config.glueScript));
+					}
+					if (config.shaderPack) {
+						pending.push(settle(preloader.fetchFile(config.shaderPack, sizes[config.shaderPack]), config.shaderPack));
+					}
+					if (config.shaderExtras) {
+						pending.push(settle(preloader.fetchFile(config.shaderExtras, sizes[config.shaderExtras], true), config.shaderExtras));
+					}
+					if (config.texturePacks) {
+						pending.push(Engine.chooseTexturePack(config.texturePacks, config.renderingDriver).then(function (texturePack) {
+							return texturePack ? settle(preloader.fetchFile(texturePack, sizes[texturePack]), texturePack) : true;
+						}));
+					}
+					return Promise.all(pending);
+				}).then(function (results) {
 					prefetchFinished = true;
 					preloader.finishPrefetchProgress();
 					return results.every(Boolean);
@@ -353,60 +438,80 @@ const Engine = (function () {
 				// Start and init with execName as loadPath if not inited.
 				const me = this;
 
-				// If WebGPU rendering is requested, pre-initialize a GPUDevice
-				// before the WASM module starts (the C++ side expects it in
-				// Module.preinitializedWebGPUDevice).
-				// SPIR-V→WGSL conversion is handled by SPIRV-Cross, compiled directly
-				// into the engine WASM — no separate translator module needed.
-				let webgpuReady = Promise.resolve();
-				if (me.config.renderingDriver === 'webgpu' && !me.config.preinitializedWebGPUDevice) {
-					webgpuReady = Engine.requestWebGPUDevice().then(function (device) {
-						me.config.preinitializedWebGPUDevice = device;
-						// requestWebGPUDevice() already logs device loss to the
-						// console unconditionally (see its own device.lost handler
-						// below) — this additionally notifies the embedder so a
-						// custom HTML shell can show recovery UI (there's no way
-						// for the engine itself to recover a lost GPU device).
-						if (typeof (me.config.onWebGPUDeviceLost) === 'function') {
-							device.lost.then(function (info) {
-								me.config.onWebGPUDeviceLost(info.reason || 'unknown', info.message || '');
-							});
-						}
-					});
-				}
-				// A threaded build may render from a worker (the "Separate" rendering thread
-				// model), which needs WebGPU in workers; find out in parallel with the device.
-				if (me.config.renderingDriver === 'webgpu' && window['crossOriginIsolated']) {
-					webgpuReady = Promise.all([webgpuReady, Engine.probeWebGPUWorker().then(function (capable) {
-						me.config.webgpuWorkerCapable = capable;
-					})]);
-				}
+				// A fallback export settles WebGPU or WebGL 2 first (see chooseRenderer).
+				return me.chooseRenderer().then(function () {
+					if (me.config.webglFallback && me.config.renderingDriver !== 'webgpu' && !Features.isWebGLAvailable(2)) {
+						return Promise.reject(new Error('Neither WebGPU nor WebGL 2 can run in this browser.\nTry a recent version of Chrome, Edge or Firefox, with hardware acceleration on.'));
+					}
+					// If WebGPU rendering is requested, pre-initialize a GPUDevice
+					// before the WASM module starts (the C++ side expects it in
+					// Module.preinitializedWebGPUDevice).
+					// SPIR-V→WGSL conversion is handled by SPIRV-Cross, compiled directly
+					// into the engine WASM — no separate translator module needed.
+					let webgpuReady = Promise.resolve();
+					if (me.config.renderingDriver === 'webgpu' && !me.config.preinitializedWebGPUDevice) {
+						webgpuReady = Engine.requestWebGPUDevice().then(function (device) {
+							me.config.preinitializedWebGPUDevice = device;
+							// requestWebGPUDevice() already logs device loss to the
+							// console unconditionally (see its own device.lost handler
+							// below) — this additionally notifies the embedder so a
+							// custom HTML shell can show recovery UI (there's no way
+							// for the engine itself to recover a lost GPU device).
+							if (typeof (me.config.onWebGPUDeviceLost) === 'function') {
+								device.lost.then(function (info) {
+									me.config.onWebGPUDeviceLost(info.reason || 'unknown', info.message || '');
+								});
+							}
+						}, function (err) {
+							// A fallback export runs its WebGL 2 build when the device cannot be created.
+							if (me.config.webglFallback) {
+								Engine.useWebGL(me.config, `creating the WebGPU device failed (${err})`);
+								return null;
+							}
+							return Promise.reject(err);
+						});
+					}
+					// A threaded build may render from a worker (the "Separate" rendering thread
+					// model), which needs WebGPU in workers; find out in parallel with the device.
+					if (me.config.renderingDriver === 'webgpu' && window['crossOriginIsolated']) {
+						webgpuReady = Promise.all([webgpuReady, Engine.probeWebGPUWorker().then(function (capable) {
+							me.config.webgpuWorkerCapable = capable;
+						})]);
+					}
 
-				return webgpuReady.then(function () {
-					// The baked shader pack, when the export produced one, is fetched
-					// alongside the main pack: the engine looks for
-					// `<main pack>.shaders.pck` next to it at startup and mounts it.
-					const pending = [me.init(exe), me.preloadFile(pack, pack)];
-					if (me.config.shaderPack) {
-						pending.push(me.preloadFile(me.config.shaderPack, me.config.shaderPack));
-					}
-					// Only the texture pack this device samples, under the one name the
-					// engine mounts beside the main pack (ProjectSettings::_setup).
-					const texturePack = Engine.pickTexturePack(me.config.texturePacks, me.config.preinitializedWebGPUDevice);
-					if (texturePack) {
-						pending.push(me.preloadFile(texturePack, `${pack.replace(/\.pck$/, '')}.textures.pck`));
-					}
-					return Promise.all(pending).then(function () {
-						const started = me.start.apply(me);
-						// Not waited on. Everything startup needs has been downloaded by
-						// now, so the extras compete with nothing; and the engine yields to
-						// the browser between startup steps, so they can still arrive in
-						// time for a first frame that turns on a feature the export could
-						// not see (TASKS.md §2.27).
-						if (me.config.shaderExtras) {
-							me.loadShaderExtras(me.config.shaderExtras);
+					return webgpuReady.then(function () {
+						// WebGPU is what runs, now that its device exists.
+						if (me.config.renderingDriver === 'webgpu' && me.config.rendererReason) {
+							Engine.announceRenderer('webgpu', me.config.rendererReason);
+							me.config.rendererReason = '';
 						}
-						return started;
+						// The WebGL 2 build of a fallback export is a build of its own.
+						const loadExe = me.config.loadExecutable || exe;
+						// The baked shader pack, when the export produced one, is fetched
+						// alongside the main pack: the engine looks for
+						// `<main pack>.shaders.pck` next to it at startup and mounts it.
+						const pending = [me.init(loadExe), me.preloadFile(pack, pack)];
+						if (me.config.shaderPack) {
+							pending.push(me.preloadFile(me.config.shaderPack, me.config.shaderPack));
+						}
+						// Only the texture pack this device samples, under the one name the
+						// engine mounts beside the main pack (ProjectSettings::_setup).
+						const texturePack = Engine.pickTexturePack(me.config.texturePacks, me.config.preinitializedWebGPUDevice);
+						if (texturePack) {
+							pending.push(me.preloadFile(texturePack, `${pack.replace(/\.pck$/, '')}.textures.pck`));
+						}
+						return Promise.all(pending).then(function () {
+							const started = me.start.apply(me);
+							// Not waited on. Everything startup needs has been downloaded by
+							// now, so the extras compete with nothing; and the engine yields to
+							// the browser between startup steps, so they can still arrive in
+							// time for a first frame that turns on a feature the export could
+							// not see (TASKS.md §2.27).
+							if (me.config.shaderExtras) {
+								me.loadShaderExtras(me.config.shaderExtras);
+							}
+							return started;
+						});
 					});
 				});
 			},
@@ -527,6 +632,127 @@ const Engine = (function () {
 		Engine.prototype = proto;
 		return new Engine(initConfig);
 	}
+
+	/**
+	 * The renderer a page's address forces on a fallback export (``?godot_renderer=webgl`` or
+	 * ``=webgpu``), or an empty string.
+	 *
+	 * @ignore
+	 * @return {string}
+	 */
+	Engine.forcedRenderer = function () {
+		try {
+			const value = new URLSearchParams(window.location.search).get('godot_renderer');
+			return (value === 'webgl' || value === 'webgpu') ? value : '';
+		} catch (e) {
+			return '';
+		}
+	};
+
+	/**
+	 * Whether this browser can run the WebGPU build of a fallback export, and why or why not.
+	 * It can with a hardware adapter that has the limits the engine's driver relies on; a software
+	 * "fallback" adapter is slower than WebGL 2 on the same machine and runs the Mobile renderer, so
+	 * it does not count.
+	 *
+	 * @ignore
+	 * @return {!Promise<!Object>} ``{ok: boolean, reason: string}``, never rejects.
+	 */
+	Engine.probeWebGPU = function () {
+		if (typeof navigator === 'undefined' || !navigator.gpu) {
+			return Promise.resolve({ 'ok': false, 'reason': 'this browser has no WebGPU (navigator.gpu is missing)' });
+		}
+		return navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).then(function (adapter) {
+			if (!adapter) {
+				return { 'ok': false, 'reason': 'WebGPU found no adapter' };
+			}
+			const info = adapter['info'] || {};
+			const name = `${info['vendor'] || 'unknown vendor'} ${info['architecture'] || info['description'] || ''}`.trim();
+			if (adapter['isFallbackAdapter'] || info['isFallbackAdapter']) {
+				return { 'ok': false, 'reason': `the WebGPU adapter is a software fallback (${name})` };
+			}
+			// What the driver cannot do without: set 3 of four bind groups carries the push constants.
+			const needs = { 'maxBindGroups': 4 };
+			const limits = adapter.limits || {};
+			for (const key of Object.keys(needs)) {
+				if (limits[key] !== undefined && limits[key] < needs[key]) {
+					return { 'ok': false, 'reason': `the WebGPU adapter's ${key} is ${limits[key]}, the engine needs ${needs[key]}` };
+				}
+			}
+			return { 'ok': true, 'reason': `a WebGPU hardware adapter was found (${name})` };
+		}, function (err) {
+			return { 'ok': false, 'reason': `requesting a WebGPU adapter failed (${err})` };
+		});
+	};
+
+	/**
+	 * Run the WebGL 2 build of a fallback export: the engine, its glue and the Compatibility
+	 * command line replace the WebGPU build's, and no shader pack is fetched.
+	 *
+	 * @ignore
+	 * @param {?} config The instance's configuration.
+	 * @param {string} reason Why WebGPU is not used, for the console line.
+	 */
+	Engine.useWebGL = function (config, reason) {
+		const fallback = config.webglFallback;
+		config.renderingDriver = 'opengl3';
+		config.rendererChosen = true;
+		config.loadExecutable = fallback['executable'];
+		config.glueScript = fallback['glue'];
+		config.args = config.args.concat(fallback['args'] || []);
+		config.shaderPack = null;
+		config.shaderExtras = null;
+		config.preinitializedWebGPUDevice = null;
+		config.webgpuWorkerCapable = false;
+		Engine.announceRenderer('opengl3', reason);
+	};
+
+	/**
+	 * Say which renderer runs: one console line, and a ``godot-renderer`` event on ``window`` for
+	 * custom shells.
+	 *
+	 * @ignore
+	 * @param {string} driver ``'webgpu'`` or ``'opengl3'``.
+	 * @param {string} reason Why.
+	 */
+	Engine.announceRenderer = function (driver, reason) {
+		const name = driver === 'webgpu' ? 'WebGPU' : 'WebGL 2 (Compatibility)';
+		console.info(`[Godot] Renderer: ${name}, because ${reason}.`); // eslint-disable-line no-console
+		if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+			window.dispatchEvent(new CustomEvent('godot-renderer', { detail: { driver: driver, reason: reason } }));
+		}
+	};
+
+	/**
+	 * Load the JavaScript glue of the WebGL 2 build of a fallback export (it defines ``Godot``
+	 * again, for that build), once.
+	 *
+	 * @ignore
+	 * @param {?string} url The glue's address, or null for the build the page came with.
+	 * @return {!Promise} Resolves when the script has run.
+	 */
+	Engine.loadGlue = function (url) {
+		if (!url) {
+			return Promise.resolve();
+		}
+		if (gluePromise && glueUrl === url) {
+			return gluePromise;
+		}
+		glueUrl = url;
+		gluePromise = new Promise(function (resolve, reject) {
+			const script = /** @type {!HTMLScriptElement} */ (document.createElement('script'));
+			script.src = url;
+			script.onload = function () {
+				resolve();
+			};
+			script.onerror = function () {
+				gluePromise = null;
+				reject(new Error(`Could not load ${url}`));
+			};
+			document.head.appendChild(script);
+		});
+		return gluePromise;
+	};
 
 	/**
 	 * Choose which of an export's per-family texture packs this device should load.

@@ -201,24 +201,6 @@ void Object::set(const StringName &p_name, const Variant &p_value, bool *r_valid
 	_edited = true;
 #endif
 
-	if (script_instance) {
-		if (script_instance->set(p_name, p_value)) {
-			if (r_valid) {
-				*r_valid = true;
-			}
-			return;
-		}
-	}
-
-	if (_extension && _extension->set) {
-		if (_extension->set(_extension_instance, (GDExtensionConstStringNamePtr)&p_name, (GDExtensionConstVariantPtr)&p_value)) {
-			if (r_valid) {
-				*r_valid = true;
-			}
-			return;
-		}
-	}
-
 	// Try built-in setter.
 	if (set_native(p_name, p_value, r_valid)) {
 		return;
@@ -230,15 +212,32 @@ void Object::set(const StringName &p_name, const Variant &p_value, bool *r_valid
 			*r_valid = true;
 		}
 		return;
+	}
 
-	} else {
-		if (p_name.string().begins_with("metadata/")) {
-			set_meta(p_name.string().substr(strlen("metadata/")), p_value);
+	if (_extension && _extension->set) {
+		if (_extension->set(_extension_instance, (GDExtensionConstStringNamePtr)&p_name, (GDExtensionConstVariantPtr)&p_value)) {
 			if (r_valid) {
 				*r_valid = true;
 			}
 			return;
 		}
+	}
+
+	if (script_instance) {
+		if (script_instance->set(p_name, p_value)) {
+			if (r_valid) {
+				*r_valid = true;
+			}
+			return;
+		}
+	}
+
+	if (p_name.string().begins_with("metadata/")) {
+		set_meta(p_name.string().substr(strlen("metadata/")), p_value);
+		if (r_valid) {
+			*r_valid = true;
+		}
+		return;
 	}
 
 #ifdef TOOLS_ENABLED
@@ -271,23 +270,6 @@ void Object::set(const StringName &p_name, const Variant &p_value, bool *r_valid
 Variant Object::get(const StringName &p_name, bool *r_valid) const {
 	Variant ret;
 
-	if (script_instance) {
-		if (script_instance->get(p_name, ret)) {
-			if (r_valid) {
-				*r_valid = true;
-			}
-			return ret;
-		}
-	}
-	if (_extension && _extension->get) {
-		if (_extension->get(_extension_instance, (GDExtensionConstStringNamePtr)&p_name, (GDExtensionVariantPtr)&ret)) {
-			if (r_valid) {
-				*r_valid = true;
-			}
-			return ret;
-		}
-	}
-
 	// Try built-in getter.
 	if (Variant value; get_native(p_name, value, r_valid)) {
 		return value;
@@ -299,6 +281,24 @@ Variant Object::get(const StringName &p_name, bool *r_valid) const {
 			*r_valid = true;
 		}
 		return ret;
+	}
+
+	if (_extension && _extension->get) {
+		if (_extension->get(_extension_instance, (GDExtensionConstStringNamePtr)&p_name, (GDExtensionVariantPtr)&ret)) {
+			if (r_valid) {
+				*r_valid = true;
+			}
+			return ret;
+		}
+	}
+
+	if (script_instance) {
+		if (script_instance->get(p_name, ret)) {
+			if (r_valid) {
+				*r_valid = true;
+			}
+			return ret;
+		}
 	}
 
 	if (p_name.string().begins_with("metadata/")) {
@@ -1104,6 +1104,9 @@ void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 				// Metadata starting with _ don't show up in the inspector, so no need to update.
 				notify_property_list_changed();
 			}
+			if (meta_changed_hook) {
+				meta_changed_hook(this, p_name);
+			}
 		}
 		return;
 	}
@@ -1119,6 +1122,9 @@ void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 		if (!sname.begins_with("_")) {
 			notify_property_list_changed();
 		}
+	}
+	if (meta_changed_hook) {
+		meta_changed_hook(this, p_name);
 	}
 }
 

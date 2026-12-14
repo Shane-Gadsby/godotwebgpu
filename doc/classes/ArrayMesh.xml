@@ -88,6 +88,21 @@
 				Removes all surfaces from this [ArrayMesh].
 			</description>
 		</method>
+		<method name="clear_virtual_geometry">
+			<return type="void" />
+			<description>
+				Removes the virtual geometry data of every surface. The mesh draws normally.
+			</description>
+		</method>
+		<method name="generate_virtual_geometry">
+			<return type="int" enum="Error" />
+			<description>
+				Builds the virtual geometry data of every triangle surface: a hierarchy of triangle clusters, each level a simplified version of the one below, that the renderer draws with a triangle count that follows the screen instead of the mesh. Surfaces with a primitive other than triangles are skipped. A surface with bones or blend shapes is built from its bind pose; the renderer deforms its vertices as it always does and draws the clusters that the level of detail picks from them. Such a surface keeps its data whole in the mesh: it is not written to a page file, and its vertex and index buffers stay.
+				Only the Forward+ renderer on Vulkan draws it (see [method RenderingServer.is_virtual_geometry_supported]); everywhere else the mesh draws normally. The data is stored with the mesh, so building once and saving the mesh is enough. Building a mesh of a million triangles takes a few seconds.
+				Returns [constant ERR_UNAVAILABLE] when the build has no mesh optimizer module.
+				[b]Note:[/b] Call this again after changing the surfaces. Data built for an earlier version of a surface is ignored (and warned about once), and the surface draws normally.
+			</description>
+		</method>
 		<method name="get_blend_shape_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -113,6 +128,16 @@
 			<return type="void" />
 			<description>
 				Regenerates tangents for each of the [ArrayMesh]'s surfaces.
+			</description>
+		</method>
+		<method name="save_virtual_geometry_pages">
+			<return type="int" enum="Error" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="external" type="bool" default="false" />
+			<description>
+				Writes the virtual geometry pages of every surface that has data (see [method generate_virtual_geometry]) to a page file at [param path], and makes the data name it. A page file holds, for each page of the geometry, its triangles together with the vertices it uses, and the surface's own vertex and index arrays after them. Save the mesh afterwards (the data is still stored whole in the mesh resource, and names the file by [param path], so use a [code]res://[/code] path that is exported with the game). When such a mesh loads, the renderer reads pages from the file as the streaming needs them instead of keeping them, and the arrays, in system memory (see [member ProjectSettings.rendering/virtual_geometry/page_files]). A mesh whose file is missing, or was written for other data, loads and draws as without one. Importing a scene with [code]generate/virtual_geometry[/code] does this for its meshes by itself.
+				With [param external] [code]true[/code] the mesh is saved without the arrays and the data's payload that the file holds, so loading it never builds them in memory (the peak of a load drops with the steady memory). Such a mesh needs its file: when the file is missing or was written for other data, the surface does not load and an error says to reimport. Where the renderer does not stream pages (every renderer but native Vulkan Forward+, or with [member ProjectSettings.rendering/virtual_geometry/page_files] off) the arrays are read from the file when the mesh loads. A surface with a skin or blend shapes is always saved whole. Scenes import their meshes this way; a mesh saved to a file of its own (the importer's [code]save_to_file[/code]) is not, because nothing would pack its page file with an export.
+				Returns [constant ERR_UNAVAILABLE] when the mesh has no virtual geometry data.
 			</description>
 		</method>
 		<method name="set_blend_shape_name">
@@ -163,6 +188,20 @@
 			<param index="0" name="surf_idx" type="int" />
 			<description>
 				Returns the primitive type of the requested surface (see [method add_surface_from_arrays]).
+			</description>
+		</method>
+		<method name="surface_get_virtual_geometry_info" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="surf_idx" type="int" />
+			<description>
+				Returns the size of the virtual geometry data of the surface at [param surf_idx] as a [Dictionary] with the keys [code]cluster_count[/code], [code]leaf_cluster_count[/code] (clusters of the full detail level), [code]level_count[/code], [code]source_triangle_count[/code], [code]stored_triangle_count[/code] (all levels together), [code]size_in_bytes[/code], [code]payload_size_in_bytes[/code] (the triangles, stored compactly), [code]task_count[/code] (the groups of clusters the GPU culls as a whole), [code]page_count[/code] and [code]pinned_page_count[/code] (the 32 KB pages the geometry streams in and the coarsest ones that always stay in video memory), and [code]version[/code] of the data format. The dictionary is empty if there is no data. Data saved by an older version of the engine is converted to the current format when the mesh loads (the keys describe the converted data), so reimport it, or call [method generate_virtual_geometry] and save the mesh, to store it in the current format.
+			</description>
+		</method>
+		<method name="surface_has_virtual_geometry" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="surf_idx" type="int" />
+			<description>
+				Returns [code]true[/code] if the surface at [param surf_idx] has virtual geometry data.
 			</description>
 		</method>
 		<method name="surface_remove">

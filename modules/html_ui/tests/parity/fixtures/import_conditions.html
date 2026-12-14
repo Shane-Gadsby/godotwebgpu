@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>import_conditions</title>
+<style>
+@import "import/pre.css";
+@import "import/i1.css" screen;
+@import "import/i2.css" print;
+@import "import/i3.css" (min-width: 600px);
+@import "import/i4.css" (min-width: 900px);
+@import "import/i5.css" supports(display: grid);
+@import "import/i6.css" supports(display: nonsense);
+@import "import/i7.css" supports((display: flex) and (not (foo: bar)));
+@import "import/i8.css" supports(selector(:has(a)));
+@import url(import/i9.css) layer(x);
+@import "import/i10.css" layer(1x);
+@import "import/i11.css" layer supports(display: grid) screen and (min-width: 100px);
+@import "import/i12.css" supports(display: grid) layer;
+@import "import/i13.css" screen, print;
+@import "import/i14.css" not screen;
+@import "import/i15.css" only screen and (orientation: landscape);
+@import "import/i16.css" (min-width: 600px) and (max-width: 700px);
+@import url("import/i17.css") supports(not (display: nonsense));
+@import "import/i18.css" garbage garbage;
+@import "import/i19.css" supports();
+@import "import/i20.css" supports(display: grid) supports(display: flex);
+@import "import/i21.css" layer(a.b) screen;
+@import "import/i22.css" LAYER(x) SUPPORTS(display: grid) SCREEN;
+@import "import/i23.css";
+@import "import/i24.css" (400px <= width <= 900px);
+@import "import/i25.css" supports(display: grid) and (min-width: 1px);
+@import "import/i26.css" layer(x) layer(y);
+@import "import/i27.css" supports(display: grid !important);
+@import "import/i28.css" supports(--custom: anything);
+@import "import/i29.css" screen and (min-width: 600px), print and (max-width: 1px);
+@import "import/i30.css" supports(selector(a >> b));
+@import "import/i32.css" supports(display: grid) layer(l) screen;
+</style>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:12px;overflow:hidden}
+body{margin:0}
+div{width:10px;margin-bottom:2px}
+@import "import/i31.css";
+</style>
+</head>
+<body>
+<div id="c1">1</div><div id="c2">2</div><div id="c3">3</div><div id="c4">4</div><div id="c5">5</div><div id="c6">6</div><div id="c7">7</div><div id="c8">8</div><div id="c9">9</div><div id="c10">10</div><div id="c11">11</div><div id="c12">12</div><div id="c13">13</div><div id="c14">14</div><div id="c15">15</div><div id="c16">16</div><div id="c17">17</div><div id="c18">18</div><div id="c19">19</div><div id="c20">20</div><div id="c21">21</div><div id="c22">22</div><div id="c23">23</div><div id="c24">24</div><div id="c25">25</div><div id="c26">26</div><div id="c27">27</div><div id="c28">28</div><div id="c29">29</div><div id="c30">30</div><div id="c231">231</div><div id="c232">232</div><div id="c31">31</div><div id="c32">32</div>
+</body>
+</html>

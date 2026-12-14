@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_ruby</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:20px;line-height:28px}
+body{margin:0;background:#fff;color:#111;overflow:hidden}
+.c{position:absolute;background:#f2f2f2}
+.c{height:140px}
+#a{left:10px;top:10px;width:120px;height:280px;writing-mode:vertical-rl}
+#b{left:150px;top:10px;width:120px;height:280px;writing-mode:vertical-lr}
+#c{left:290px;top:10px;width:100px;height:130px;writing-mode:horizontal-tb;line-height:34px}
+#d{left:290px;top:160px;width:100px;height:130px;writing-mode:horizontal-tb;ruby-position:under;line-height:34px}
+</style>
+</head>
+<body>
+<div class="c" id="a">日本<ruby>漢字<rt>かんじ</rt></ruby>の本。<ruby>振<rt>ふ</rt>仮<rt>が</rt>名<rt>な</rt></ruby>が付く。</div>
+<div class="c" id="b">日本<ruby>漢字<rt>かんじ</rt></ruby>の本。<ruby>振<rt>ふ</rt>仮<rt>が</rt>名<rt>な</rt></ruby>が付く。</div>
+<div class="c" id="c">日本<ruby>漢字<rt>かんじ</rt></ruby>の本</div>
+<div class="c" id="d">日本<ruby>漢字<rt>かんじ</rt></ruby>の本</div>
+</body>
+</html>

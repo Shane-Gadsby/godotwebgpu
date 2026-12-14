@@ -1,0 +1,24 @@
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.0438,"web_threads":false}
+{"engine":"Box3D Physics","hits":200000,"method":"dict","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.516,"web_threads":false}
+{"engine":"Box3D Physics","hits":200000,"method":"into","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.0175,"web_threads":false}
+{"engine":"Box3D Physics","hits":200000,"method":"into_mt","platform":"linux","rays":200000,"set":"reverb","threads":24,"us_per_ray":0.7784,"web_threads":false}
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.0439,"web_threads":false}
+{"engine":"Box3D Physics","hits":137067,"method":"dict","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.3694,"web_threads":false}
+{"engine":"Box3D Physics","hits":137067,"method":"into","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":1.0088,"web_threads":false}
+{"engine":"Box3D Physics","hits":137067,"method":"into_mt","platform":"linux","rays":200000,"set":"occlusion","threads":24,"us_per_ray":0.827,"web_threads":false}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.0435,"web_threads":false}
+{"engine":"Jolt Physics","hits":200000,"method":"dict","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":1.1287,"web_threads":false}
+{"engine":"Jolt Physics","hits":200000,"method":"into","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.608,"web_threads":false}
+{"engine":"Jolt Physics","hits":200000,"method":"into_mt","platform":"linux","rays":200000,"set":"reverb","threads":24,"us_per_ray":0.801,"web_threads":false}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.0431,"web_threads":false}
+{"engine":"Jolt Physics","hits":137067,"method":"dict","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.9525,"web_threads":false}
+{"engine":"Jolt Physics","hits":137067,"method":"into","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.5742,"web_threads":false}
+{"engine":"Jolt Physics","hits":137067,"method":"into_mt","platform":"linux","rays":200000,"set":"occlusion","threads":24,"us_per_ray":0.7506,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":0.0438,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":200000,"method":"dict","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":3.8715,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":200000,"method":"into","platform":"linux","rays":200000,"set":"reverb","threads":1,"us_per_ray":3.3504,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":199969,"method":"into_mt","platform":"linux","rays":200000,"set":"reverb","threads":24,"us_per_ray":3.9436,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":0.0446,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":137067,"method":"dict","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":4.3916,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":137067,"method":"into","platform":"linux","rays":200000,"set":"occlusion","threads":1,"us_per_ray":4.0213,"web_threads":false}
+{"engine":"GodotPhysics3D","hits":136170,"method":"into_mt","platform":"linux","rays":200000,"set":"occlusion","threads":24,"us_per_ray":5.287,"web_threads":false}

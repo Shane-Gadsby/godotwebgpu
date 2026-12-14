@@ -88,14 +88,6 @@
 #include <sys/sysctl.h>
 #endif
 
-#ifdef __linux__
-namespace GameMode {
-#include <thirdparty/misc/gamemode_client.h>
-}
-
-#include "core/config/project_settings.h"
-#endif
-
 #ifdef FONTCONFIG_ENABLED
 #ifdef SOWRAP_ENABLED
 #include "fontconfig-so_wrap.h"
@@ -804,7 +796,9 @@ Vector<String> OS_LinuxBSD::get_system_font_path_for_text(const String &p_font_n
 			FcPatternAddInteger(pattern, FC_SLANT, p_italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
 
 			FcCharSet *char_set = FcCharSetCreate();
-			for (int j = 0; j < p_text.size(); j++) {
+			// length(), not size(): size() counts the terminating NUL, which would make fontconfig prefer a font that maps U+0000,
+			// and no symbol or emoji font does (the match was a text font without the glyph, and the glyph drew as a hex box).
+			for (int j = 0; j < p_text.length(); j++) {
 				FcCharSetAddChar(char_set, p_text[j]);
 			}
 			FcPatternAddCharSet(pattern, FC_CHARSET, char_set);
@@ -996,24 +990,6 @@ void OS_LinuxBSD::run() {
 	//int frames=0;
 	//uint64_t frame=0;
 
-#ifdef __linux__
-	Engine *e = Engine::get_singleton();
-	bool use_gamemode = GLOBAL_GET("application/run/use_game_mode");
-	int gamemode_status = -1;
-	if (!e->is_editor_hint() && !e->is_project_manager_hint()) {
-		if (use_gamemode) {
-			gamemode_status = GameMode::gamemode_request_start_for(OS::get_singleton()->get_process_id());
-			if (gamemode_status >= 0) {
-				print_verbose("GameMode: Enabled successfully.");
-			} else {
-				WARN_VERBOSE("GameMode: Failed to enable (check if the daemon is installed and running).");
-			}
-		} else {
-			print_verbose("GameMode: Not enabling, as the project has it disabled.");
-		}
-	}
-#endif
-
 	while (true) {
 		GodotProfileFrameMark;
 		GodotProfileZone("OS_LinuxBSD::run");
@@ -1029,11 +1005,6 @@ void OS_LinuxBSD::run() {
 	}
 
 	main_loop->finalize();
-#ifdef __linux__
-	if (gamemode_status == 0) {
-		GameMode::gamemode_request_end_for(OS::get_singleton()->get_process_id());
-	}
-#endif
 }
 
 void OS_LinuxBSD::disable_crash_handler() {

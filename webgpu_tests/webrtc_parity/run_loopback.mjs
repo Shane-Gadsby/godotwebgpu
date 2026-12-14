@@ -23,6 +23,7 @@ import { execSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { extname, join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as launcher from '../lib/launch.mjs';
 
 const DIR = resolve(process.env.RTC_DIR || 'exports/loopback');
 const TEST = process.env.RTC_TEST || 'loopback';
@@ -118,24 +119,14 @@ async function runPlaywright(name) {
 	// missing adapter, not a WebRTC failure — run it headful locally and let CI
 	// report it as a skip.
 	const isCI = !!process.env.CI;
+	// System Chrome, headed: `headless` has to be explicit, since a headless Chrome gets only the swiftshader fallback
+	// adapter and cannot present a WebGPU canvas at all (TASKS.md §3 trap 43). CI keeps the headless ANGLE-on-Vulkan
+	// launch it has always used.
 	const browser = name === 'firefox'
-		? await pw.firefox.launch({
-			headless: isCI,
-			firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webgpu.force-enabled': true },
-		})
-		: await pw.chromium.launch({
-			// The user's own launcher (see scene_smoketest/run_scenes.mjs): system Chrome, headed.
-			// --use-angle=vulkan / --use-vulkan=native / --no-sandbox make it report "WebGL2 missing".
-			// `headless` has to be explicit: Playwright defaults to headless, where this Chrome gets
-			// only the swiftshader fallback adapter and cannot present a WebGPU canvas at all (the GPU
-			// process logs "Could not find SharedImageBackingFactory ... WebgpuSwapChainTexture" and the
-			// device is lost at the first present). TASKS.md §3 trap 43.
-			headless: isCI,
-			...(isCI ? {} : { executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'] }),
-			args: isCI
-				? ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-gl=angle', '--use-angle=vulkan']
-				: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-		});
+		? await launcher.launchFirefox({ pw, headless: isCI })
+		: isCI
+			? await launcher.launchChrome({ pw, mode: 'plain', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-gl=angle', '--use-angle=vulkan'] })
+			: await launcher.launchChrome({ pw, mode: 'real', headless: false });
 	const page = await browser.newPage();
 	page.on('console', (m) => {
 		const t = m.text();

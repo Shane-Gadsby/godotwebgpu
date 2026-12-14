@@ -41,6 +41,7 @@
 #include "core/version.h"
 #include "servers/rendering/rendering_shader_container.h"
 #include "servers/rendering/shader_include_db.h"
+#include "servers/rendering/shader_toolchain.h"
 
 #include "modules/modules_enabled.gen.h" // For MODULE_GLSLANG_ENABLED.
 
@@ -184,8 +185,10 @@ void ShaderRD::setup(const char *p_vertex_code, const char *p_fragment_code, con
 	StringBuilder tohash;
 	tohash.append("[GodotVersionNumber]");
 	tohash.append(GODOT_VERSION_NUMBER);
-	tohash.append("[GodotVersionHash]");
-	tohash.append(GODOT_VERSION_HASH);
+	// Not the commit (GODOT_VERSION_HASH): what the compiled code depends on besides this text, so a template from
+	// another commit still finds the editor's baked shaders (shader_toolchain.h).
+	tohash.append("[ShaderToolchain]");
+	tohash.append(GODOT_SHADER_TOOLCHAIN_ID);
 	tohash.append("[Vertex]");
 	tohash.append(p_vertex_code ? p_vertex_code : "");
 	tohash.append("[Fragment]");
@@ -221,8 +224,10 @@ void ShaderRD::setup_raytracing(const char *p_raygen_code, const char *p_any_hit
 	StringBuilder tohash;
 	tohash.append("[GodotVersionNumber]");
 	tohash.append(GODOT_VERSION_NUMBER);
-	tohash.append("[GodotVersionHash]");
-	tohash.append(GODOT_VERSION_HASH);
+	// Not the commit (GODOT_VERSION_HASH): what the compiled code depends on besides this text, so a template from
+	// another commit still finds the editor's baked shaders (shader_toolchain.h).
+	tohash.append("[ShaderToolchain]");
+	tohash.append(GODOT_SHADER_TOOLCHAIN_ID);
 	tohash.append("[Raygen]");
 	tohash.append(p_raygen_code ? p_raygen_code : "");
 	tohash.append("[AnyHit]");
@@ -276,6 +281,7 @@ void ShaderRD::_initialize_version(Version *p_version) {
 	p_version->variant_data.resize(variant_defines.size());
 	p_version->group_compilation_tasks.resize_initialized(group_enabled.size());
 	p_version->group_loaded_from_cache.resize_initialized(group_enabled.size());
+	p_version->group_compilation_valid.resize_initialized(group_enabled.size());
 }
 
 void ShaderRD::_clear_version(Version *p_version) {
@@ -426,6 +432,21 @@ void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
 	if (!variants_enabled[variant]) {
 		return; // Variant is disabled, return.
 	}
+
+#ifdef DEV_ENABLED
+	// Test hook: GODOT_SHADER_RD_FAIL_VARIANT=<shader name>:<variant> fails that variant as a compile error would, in
+	// every version of the shader (webgpu_tests/shader_rd_group_failure, upstream PR #123884). Compiles only: the
+	// shader cache must be off.
+	static const String fail_variant = OS::get_singleton()->get_environment("GODOT_SHADER_RD_FAIL_VARIANT");
+	if (!fail_variant.is_empty() && fail_variant == name + ":" + itos(variant)) {
+		p_data.version->variant_data.write[variant] = Vector<uint8_t>();
+		ERR_FAIL_MSG(vformat("GODOT_SHADER_RD_FAIL_VARIANT: failing %s:%d (group %d).", name, variant, p_data.group));
+	}
+#endif
+
+	// A failed compile leaves no bytecode, which is how _compile_version_finish() tells it: the variant's RID is not
+	// enough, since a group enabled after the version was created compiles over placeholders that stay valid.
+	p_data.version->variant_data.write[variant] = Vector<uint8_t>();
 
 	Vector<String> variant_stage_sources = _build_variant_stage_sources(variant, p_data);
 	Vector<RD::ShaderStageSPIRVData> variant_stages = compile_stages(variant_stage_sources, dynamic_buffers, name + ":" + itos(variant));
@@ -717,7 +738,14 @@ void ShaderRD::_load_variant_from_cache(uint32_t p_variant, CompileData p_data) 
 		return; // Variant is disabled, return.
 	}
 
-	p_data.version->variants.write[variant] = RD::get_singleton()->shader_create_from_bytecode_with_samplers(p_data.version->variant_data[variant], p_data.version->variants[variant], immutable_samplers);
+	RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(p_data.version->variant_data[variant], p_data.version->variants[variant], immutable_samplers);
+
+	if (shader.is_null()) {
+		p_data.version->group_loaded_from_cache.write[p_data.group] = false;
+		_compile_variant(p_variant, p_data);
+	} else {
+		p_data.version->variants.write[variant] = shader;
+	}
 }
 
 bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
@@ -751,9 +779,11 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 		// A shipped cache that never matches anything is the single most
 		// expensive silent failure here, and it looks exactly like "baking is
 		// broken". Its usual cause is not baking at all: base_sha256 mixes in
-		// GODOT_VERSION_HASH (see setup()), so an editor and an export template
-		// built from *different commits* produce different hashes for every
-		// shader, and not one entry of the shipped cache can ever be found.
+		// GODOT_SHADER_TOOLCHAIN_ID (see setup()), so an editor and an export
+		// template built with *different shader toolchains* (the compiler,
+		// converter, containers or ShaderRD changed between their commits)
+		// produce different hashes for every shader, and not one entry of the
+		// shipped cache can ever be found.
 		// Everything then recompiles from GLSL on the main thread, and the only
 		// visible symptom is a slow start. Say it once, plainly.
 		//
@@ -769,7 +799,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 			res_misses++;
 			if (is_export && !warned_res_cache_unusable && res_hits == 0 && res_misses >= 16) {
 				warned_res_cache_unusable = true;
-				WARN_PRINT("This export ships a baked shader cache, but none of it matches what this build asks for, so every shader is being compiled from source at load. Shader hashes include the engine version hash, so the editor that exported the project and this build must come from the same commit. Rebuild both from the same commit and export again.");
+				WARN_PRINT("This export ships a baked shader cache, but none of it matches what this build asks for, so every shader is being compiled from source at load. Shader hashes include the shader toolchain (the shader compiler, converter and cache format), and the editor that exported the project was built with a different one. Export again from an editor whose shader toolchain matches these templates, such as the editor from the same release or commit.");
 			}
 		} else {
 			res_hits++;
@@ -866,6 +896,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 	compile_data.version = p_version;
 	compile_data.group = p_group;
 
+	// Set before loading. If a cached shader fails to load, this will be set to `false`, allowing the recompiled shader to be resaved to the cache.
 	p_version->group_loaded_from_cache.write[p_group] = true;
 
 	// 4.8 moved cache loading onto the WorkerThreadPool. That is a second
@@ -897,6 +928,12 @@ void ShaderRD::_save_to_cache(Version *p_version, int p_group) {
 	String api_safe_name = String(RD::get_singleton()->get_device_api_name()).validate_filename().to_lower();
 	const String &path = _get_cache_file_path(p_version, p_group, api_safe_name, true);
 	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+	if (f.is_null()) {
+		// The group directory can be gone: an older engine build that predates
+		// the one-day grace in initialize() pruned it while this one ran.
+		DirAccess::make_dir_recursive_absolute(path.get_base_dir());
+		f = FileAccess::open(path, FileAccess::WRITE);
+	}
 	ERR_FAIL_COND(f.is_null());
 
 	PackedByteArray shader_cache_bytes = ShaderRD::save_shader_cache_bytes(group_to_variant_map[p_group], p_version->variant_data);
@@ -923,6 +960,7 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 	}
 
 	p_version->dirty = false;
+	p_version->group_compilation_valid.write[p_group] = false;
 
 #if ENABLE_SHADER_CACHE
 	if (shader_cache_user_dir_valid || shader_cache_res_dir_valid) {
@@ -979,29 +1017,33 @@ void ShaderRD::_compile_version_finish(Version *p_version, int p_group) {
 		if (!variants_enabled[variant_id]) {
 			continue; // Disabled.
 		}
-		if (p_version->variants[variant_id].is_null()) {
+		// No bytecode: the compile failed (see _compile_variant()), even if a placeholder RID is still there.
+		if (p_version->variants[variant_id].is_null() || p_version->variant_data[variant_id].is_empty()) {
 			all_valid = false;
 			break;
 		}
 	}
 
 	if (!all_valid) {
-		// Clear versions if they exist.
-		for (int i = 0; i < variant_defines.size(); i++) {
-			if (!variants_enabled[i] || !group_enabled[variant_defines[i].group]) {
+		// Clear this group's variants only. Clearing every group's (as before upstream PR #123884) left the version
+		// valid with empty variant arrays when an earlier group had compiled, so the next version_get_shader() or
+		// group compile indexed past their end.
+		for (uint32_t i = 0; i < group_to_variant_map[p_group].size(); i++) {
+			int variant_id = group_to_variant_map[p_group][i];
+			if (!variants_enabled[variant_id]) {
 				continue; // Disabled.
 			}
-			if (!p_version->variants[i].is_null()) {
-				RD::get_singleton()->free_rid(p_version->variants[i]);
+			if (p_version->variants[variant_id].is_valid()) {
+				RD::get_singleton()->free_rid(p_version->variants[variant_id]);
+				p_version->variants.write[variant_id] = RID();
 			}
+			p_version->variant_data.write[variant_id].clear();
 		}
-
-		p_version->variants.clear();
-		p_version->variant_data.clear();
 		return;
 	}
+
 #if ENABLE_SHADER_CACHE
-	else if (shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group]) {
+	if (shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group]) {
 		_save_to_cache(p_version, p_group);
 	}
 #endif
@@ -1009,13 +1051,35 @@ void ShaderRD::_compile_version_finish(Version *p_version, int p_group) {
 	// After _save_to_cache(), which is the last reader of this group's bytecode.
 	_release_group_bytecode(p_version, p_group);
 
-	p_version->valid = true;
+	p_version->group_compilation_valid.write[p_group] = true;
 }
 
 void ShaderRD::_compile_ensure_finished(Version *p_version) {
 	// Wait for compilation of existing groups if necessary.
 	for (int i = 0; i < group_enabled.size(); i++) {
 		_compile_version_end(p_version, i);
+	}
+
+	// The version is valid only if every enabled group compiled. The synchronous path finishes groups in
+	// _compile_version_start(), so this reads the result of both paths.
+	bool valid = true;
+	for (int i = 0; i < p_version->group_compilation_valid.size(); i++) {
+		if (group_enabled[i] && !p_version->group_compilation_valid[i]) {
+			valid = false;
+			break;
+		}
+	}
+	p_version->valid = valid && !p_version->group_compilation_valid.is_empty();
+}
+
+// Background compiles build their source from general_defines and variant_defines while they run, by pointer, so the
+// text must not change under them: the shader baker swaps it to the export target's and back on the main thread while
+// the editor's own groups may still be compiling (a use-after-free, TASKS.md 3 trap 127). They finish with the old text.
+void ShaderRD::_compile_all_versions_ensure_finished() {
+	for (const RID &version_rid : version_owner.get_owned_list()) {
+		Version *version = version_owner.get_or_null(version_rid);
+		MutexLock lock(*version->mutex);
+		_compile_ensure_finished(version);
 	}
 }
 
@@ -1316,9 +1380,10 @@ void ShaderRD::_initialize_cache() {
 	}
 
 	// Every group directory under this shader's name that this build will never
-	// ask for. The group hash folds in GODOT_VERSION_HASH (base_sha256, see
-	// setup()), so each engine build writes into directories of its own and
-	// the previous build's become unreachable the moment it is replaced: an
+	// ask for. The group hash folds in GODOT_SHADER_TOOLCHAIN_ID (base_sha256,
+	// see setup(); until December 2026 the commit hash), so a build with another
+	// shader toolchain writes into directories of its own and the previous
+	// build's become unreachable the moment it is replaced: an
 	// editor used across a month of local builds had 1,021 group directories
 	// (84 MB) under one project, 81 of them for the clustered scene shader
 	// alone, and an exported web game grows its IndexedDB-backed user:// the
@@ -1333,6 +1398,18 @@ void ShaderRD::_initialize_cache() {
 			const String group_dir = shader_dir.path_join(group_dir_name);
 			Ref<DirAccess> da = DirAccess::open(group_dir);
 			if (da.is_null()) {
+				continue;
+			}
+			// Another engine build may be running this project right now (two
+			// worker builds testing one game, an editor beside an exported run)
+			// and writing that directory: deleting it under it makes its saves fail
+			// and both builds recompile on every start. Only a group nothing has
+			// written for a day is stale.
+			uint64_t newest = 0;
+			for (const String &file_name : DirAccess::get_files_at(group_dir)) {
+				newest = MAX(newest, FileAccess::get_modified_time(group_dir.path_join(file_name)));
+			}
+			if (newest + STALE_CACHE_GROUP_SECONDS > (uint64_t)OS::get_singleton()->get_unix_time()) {
 				continue;
 			}
 			if (da->erase_contents_recursive() == OK && DirAccess::remove_absolute(group_dir) == OK) {
@@ -1395,6 +1472,7 @@ void ShaderRD::set_general_defines(const String &p_general_defines) {
 		return; // Nothing changed; don't churn the cache directories for nothing.
 	}
 
+	_compile_all_versions_ensure_finished();
 	general_defines = new_defines;
 
 	// group_sha256 is derived from general_defines, so it has to be rebuilt or the
@@ -1412,6 +1490,7 @@ void ShaderRD::set_variant_define_text(int p_variant, const String &p_text) {
 		return;
 	}
 
+	_compile_all_versions_ensure_finished();
 	variant_defines.write[p_variant].text = new_text;
 
 	if (!shader_cache_user_dir.is_empty() || !shader_cache_res_dir.is_empty()) {

@@ -182,6 +182,10 @@ RSE::EnvironmentBG RendererSceneRender::environment_get_background(RID p_env) co
 	return environment_storage.environment_get_background(p_env);
 }
 
+void RendererSceneRender::environment_set_atmosphere_fallback_sky(RID p_sky) {
+	environment_storage.environment_set_atmosphere_fallback_sky(p_sky);
+}
+
 RID RendererSceneRender::environment_get_sky(RID p_env) const {
 	return environment_storage.environment_get_sky(p_env);
 }
@@ -482,6 +486,66 @@ void RendererSceneRender::environment_set_light_shafts_quality(RSE::EnvironmentL
 
 RendererEnvironmentStorage::LightShafts RendererSceneRender::environment_get_light_shafts(RID p_env) const {
 	return environment_storage.environment_get_light_shafts(p_env);
+}
+
+void RendererSceneRender::environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) {
+	environment_storage.environment_set_atmosphere(p_env, p_enable, p_planet_radius, p_atmosphere_height, p_ground_altitude, p_ground_albedo, p_intensity, p_sun_disc_intensity);
+}
+
+void RendererSceneRender::environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) {
+	environment_storage.environment_set_atmosphere_scattering(p_env, p_rayleigh_scattering, p_rayleigh_density, p_mie_density, p_mie_anisotropy, p_ozone_density, p_aerial_perspective, p_aerial_distance_scale);
+}
+
+void RendererSceneRender::environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) {
+	environment_storage.environment_set_atmosphere_quality(p_quality);
+}
+
+RSE::EnvironmentAtmosphereQuality RendererSceneRender::environment_get_atmosphere_quality() const {
+	return environment_storage.environment_get_atmosphere_quality();
+}
+
+void RendererSceneRender::environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) {
+	environment_storage.environment_set_atmosphere_look(p_env, p_affects_sky, p_aerial_color, p_aerial_color_mix);
+}
+
+void RendererSceneRender::environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) {
+	environment_storage.environment_set_atmosphere_sun(p_env, p_angular_size, p_limb_darkening, p_corona, p_corona_size, p_shafts);
+}
+
+void RendererSceneRender::environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) {
+	environment_storage.environment_set_atmosphere_night(p_env, p_moon_enabled, p_moon_disc_intensity, p_stars_intensity, p_milky_way_intensity, p_stars_rotation);
+}
+
+void RendererSceneRender::environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) {
+	environment_storage.environment_set_atmosphere_medium(p_env, p_mie_color, p_ozone_absorption, p_rayleigh_scale_height, p_mie_scale_height);
+}
+
+RendererEnvironmentStorage::Atmosphere RendererSceneRender::environment_get_atmosphere(RID p_env) const {
+	return environment_storage.environment_get_atmosphere(p_env);
+}
+
+void RendererSceneRender::environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type) {
+	environment_storage.environment_set_volumetric_clouds(p_env, p_enable, p_coverage, p_density, p_altitude, p_thickness, p_scale, p_cloud_type);
+}
+
+void RendererSceneRender::environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance) {
+	environment_storage.environment_set_volumetric_clouds_look(p_env, p_brightness, p_wind_direction, p_wind_speed, p_shadow_strength, p_shadow_distance, p_max_distance);
+}
+
+void RendererSceneRender::environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy) {
+	environment_storage.environment_set_volumetric_clouds_light(p_env, p_albedo, p_ambient_source, p_ambient_color, p_ambient_energy, p_aerial_perspective, p_sun_energy);
+}
+
+void RendererSceneRender::environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) {
+	environment_storage.environment_set_volumetric_clouds_quality(p_quality);
+}
+
+RSE::EnvironmentVolumetricCloudsQuality RendererSceneRender::environment_get_volumetric_clouds_quality() const {
+	return environment_storage.environment_get_volumetric_clouds_quality();
+}
+
+RendererEnvironmentStorage::VolumetricClouds RendererSceneRender::environment_get_volumetric_clouds(RID p_env) const {
+	return environment_storage.environment_get_volumetric_clouds(p_env);
 }
 
 // SSR

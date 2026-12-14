@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>counter_nested_ol_counters</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+ol{counter-reset:item;list-style:none;margin:0;padding-left:16px}
+li{counter-increment:item;display:block}
+li::before{content:counters(item, ".") " ";display:inline}
+</style>
+</head>
+<body>
+<ol id="o1">
+<li id="a">one<ol id="o2"><li id="b">two</li><li id="c">three<ol id="o3"><li id="d">four</li><li id="e">five</li></ol></li><li id="f">six</li></ol></li>
+<li id="g">seven</li>
+<li id="h">eight</li>
+<li id="i">nine</li>
+<li id="j">ten<ol id="o4"><li id="k">eleven</li></ol></li>
+<li id="l">twelve</li>
+</ol>
+<ol id="o5"><li id="m">thirteen</li></ol>
+</body>
+</html>

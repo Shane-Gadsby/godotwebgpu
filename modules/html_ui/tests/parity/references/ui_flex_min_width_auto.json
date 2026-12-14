@@ -1,0 +1,156 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 110,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 110,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "row",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 300,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 233.75,
+   "h": 80,
+   "text": [
+    [
+     0,
+     0,
+     233.75,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 233.75,
+   "y": 0,
+   "w": 40.828,
+   "h": 80,
+   "text": [
+    [
+     233.75,
+     0,
+     40.828,
+     20
+    ],
+    [
+     233.75,
+     20,
+     28.328,
+     20
+    ],
+    [
+     233.75,
+     40,
+     33.875,
+     20
+    ],
+    [
+     233.75,
+     60,
+     18.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 274.578,
+   "y": 0,
+   "w": 33.078,
+   "h": 80,
+   "text": [
+    [
+     274.578,
+     0,
+     33.078,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "row2",
+   "tag": "div",
+   "x": 0,
+   "y": 90,
+   "w": 200,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 90,
+   "w": 247.719,
+   "h": 20,
+   "text": [
+    [
+     0,
+     90,
+     247.719,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "e",
+   "tag": "div",
+   "x": 247.719,
+   "y": 90,
+   "w": 18.781,
+   "h": 20,
+   "text": [
+    [
+     247.719,
+     90,
+     18.781,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_flex_min_width_auto",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

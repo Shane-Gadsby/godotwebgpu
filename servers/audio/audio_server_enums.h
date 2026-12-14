@@ -47,6 +47,32 @@ enum PlaybackType {
 	PLAYBACK_TYPE_MAX
 };
 
+// How much work HRTF panning does for each 3D voice: the filter length and whether the filters of the nearby
+// directions are blended.
+enum HRTFQuality {
+	HRTF_QUALITY_LOW,
+	HRTF_QUALITY_MEDIUM,
+	HRTF_QUALITY_HIGH,
+	HRTF_QUALITY_MAX
+};
+
+// How much work dynamic occlusion does: how many rays each 3D sound traces and how often.
+enum OcclusionQuality {
+	OCCLUSION_QUALITY_LOW,
+	OCCLUSION_QUALITY_MEDIUM,
+	OCCLUSION_QUALITY_HIGH,
+	OCCLUSION_QUALITY_MAX
+};
+
+// How much work the path-traced reverb does: how many paths the tracer follows from the listener, how far, and how
+// often it looks again.
+enum ReverbQuality {
+	REVERB_QUALITY_LOW,
+	REVERB_QUALITY_MEDIUM,
+	REVERB_QUALITY_HIGH,
+	REVERB_QUALITY_MAX
+};
+
 #ifndef DISABLE_DEPRECATED
 // Graveyard.
 #endif

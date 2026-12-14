@@ -31,6 +31,7 @@
 #pragma once
 
 #include "editor_http_server.h"
+#include "web_renderer.h"
 
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
@@ -57,20 +58,13 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 
 	Ref<EditorHTTPServer> server;
 
-	String _get_template_name(bool p_extension, bool p_thread_support, bool p_debug) const {
-		String name = "web";
-		if (p_extension) {
-			name += "_dlink";
-		}
-		if (!p_thread_support) {
-			name += "_nothreads";
-		}
-		if (p_debug) {
-			name += "_debug.zip";
-		} else {
-			name += "_release.zip";
-		}
-		return name;
+	String _get_template_name(bool p_extension, bool p_thread_support, bool p_debug, bool p_webgl = false) const {
+		return WebRenderer::get_template_name(p_extension, p_thread_support, p_debug, p_webgl);
+	}
+
+	// What the preset's renderer (variant/renderer) makes this export ship.
+	WebRenderer::Plan _get_renderer_plan(const Ref<EditorExportPreset> &p_preset) const {
+		return WebRenderer::get_plan(p_preset->get("variant/renderer"));
 	}
 
 	Ref<Image> _get_project_icon(const Ref<EditorExportPreset> &p_preset) const {
@@ -101,7 +95,9 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 		return splash;
 	}
 
-	Error _extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa);
+	// p_webgl_half extracts only the WebGL 2 build of a fallback export (its glue, engine and side module, renamed
+	// <name>.webgl.*); a WebGL 2 template extracted whole leaves its glue out, the page's own godot.js being enough.
+	Error _extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half = false);
 	void _replace_strings(const HashMap<String, String> &p_replaces, Vector<uint8_t> &r_template);
 	void _fix_html(Vector<uint8_t> &p_html, const Ref<EditorExportPreset> &p_preset, const String &p_name, bool p_debug, BitField<EditorExportPlatform::DebugFlags> p_flags, const Vector<SharedObject> p_shared_objects, const Dictionary &p_file_sizes, const Dictionary &p_texture_packs);
 	Error _add_manifest_icon(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_icon, int p_size, Array &r_arr);
@@ -122,6 +118,9 @@ class EditorExportPlatformWeb : public EditorExportPlatform {
 	DisplayServerEnums::ScreenOrientation _get_orientation(const Ref<EditorExportPreset> &p_preset, bool *r_overrides_project = nullptr) const;
 
 	Error _export_project(const Ref<EditorExportPreset> &p_preset, int p_debug_flags);
+	// WebGPU fork: warns about each native-only renderer feature the project uses (webgpu_notes/TASKS.md §4.121).
+	void _warn_native_only_features(const Ref<EditorExportPreset> &p_preset);
+
 	Error _launch_browser(const String &p_bind_host, uint16_t p_bind_port, bool p_use_tls);
 	Error _start_server(const String &p_bind_host, uint16_t p_bind_port, bool p_use_tls);
 	Error _stop_server();

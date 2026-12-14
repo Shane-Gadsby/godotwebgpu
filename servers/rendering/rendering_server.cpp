@@ -37,8 +37,13 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
+#ifdef RD_ENABLED
+#include "servers/rendering/renderer_rd/environment/weather.h"
+#endif
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_low_latency.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/rendering_streaming_budget.h"
 #include "servers/rendering/shader_language.h"
 #include "servers/rendering/shader_warnings.h"
 
@@ -2428,6 +2433,15 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_clear", "mesh"), &RenderingServer::mesh_clear);
 
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_vertex_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_vertex_region);
+	ClassDB::bind_method(D_METHOD("mesh_surface_set_virtual_geometry", "mesh", "surface", "data"), &RenderingServer::mesh_surface_set_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("mesh_surface_get_virtual_geometry", "mesh", "surface"), &RenderingServer::mesh_surface_get_virtual_geometry);
+	ClassDB::bind_method(D_METHOD("is_virtual_geometry_supported"), &RenderingServer::is_virtual_geometry_supported);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_set_streaming_budget", "megabytes"), &RenderingServer::virtual_geometry_set_streaming_budget);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_get_streaming_budget"), &RenderingServer::virtual_geometry_get_streaming_budget);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_set_streaming_upload_rate", "megabytes_per_frame"), &RenderingServer::virtual_geometry_set_streaming_upload_rate);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_get_streaming_upload_rate"), &RenderingServer::virtual_geometry_get_streaming_upload_rate);
+	ClassDB::bind_method(D_METHOD("virtual_geometry_get_streaming_info"), &RenderingServer::virtual_geometry_get_streaming_info);
+	ClassDB::bind_method(D_METHOD("is_gpu_driven_supported"), &RenderingServer::is_gpu_driven_supported);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_attribute_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_attribute_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_skin_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_skin_region);
 	ClassDB::bind_method(D_METHOD("mesh_surface_update_index_region", "mesh", "surface", "offset", "data"), &RenderingServer::mesh_surface_update_index_region);
@@ -2777,6 +2791,12 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("particles_set_explosiveness_ratio", "particles", "ratio"), &RenderingServer::particles_set_explosiveness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_randomness_ratio", "particles", "ratio"), &RenderingServer::particles_set_randomness_ratio);
 	ClassDB::bind_method(D_METHOD("particles_set_interp_to_end", "particles", "factor"), &RenderingServer::particles_set_interp_to_end);
+	ClassDB::bind_method(D_METHOD("particles_set_emission_interpolation", "particles", "enabled"), &RenderingServer::particles_set_emission_interpolation);
+	ClassDB::bind_method(D_METHOD("particles_set_lights", "particles", "count", "range", "energy", "color"), &RenderingServer::particles_set_lights);
+	ClassDB::bind_method(D_METHOD("particles_set_raytracing_enabled", "particles", "enabled"), &RenderingServer::particles_set_raytracing_enabled);
+	ClassDB::bind_method(D_METHOD("particle_lights_set_quality", "quality"), &RenderingServer::particle_lights_set_quality);
+	ClassDB::bind_method(D_METHOD("particle_lights_get_quality"), &RenderingServer::particle_lights_get_quality);
+	ClassDB::bind_method(D_METHOD("is_particle_lights_supported"), &RenderingServer::is_particle_lights_supported);
 	ClassDB::bind_method(D_METHOD("particles_set_emitter_velocity", "particles", "velocity"), &RenderingServer::particles_set_emitter_velocity);
 	ClassDB::bind_method(D_METHOD("particles_set_custom_aabb", "particles", "aabb"), &RenderingServer::particles_set_custom_aabb);
 	ClassDB::bind_method(D_METHOD("particles_set_speed_scale", "particles", "scale"), &RenderingServer::particles_set_speed_scale);
@@ -2950,6 +2970,61 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_get_scaling_3d_dynamic_state", "viewport"), &RenderingServer::viewport_get_scaling_3d_dynamic_state);
 	ClassDB::bind_method(D_METHOD("viewport_get_scaling_3d_dynamic_source", "viewport"), &RenderingServer::viewport_get_scaling_3d_dynamic_source);
 	ClassDB::bind_method(D_METHOD("viewport_set_fsr_sharpness", "viewport", "sharpness"), &RenderingServer::viewport_set_fsr_sharpness);
+	ClassDB::bind_method(D_METHOD("viewport_set_dlss_quality", "viewport", "quality"), &RenderingServer::viewport_set_dlss_quality);
+	ClassDB::bind_method(D_METHOD("viewport_set_fsr3_quality", "viewport", "quality"), &RenderingServer::viewport_set_fsr3_quality);
+	ClassDB::bind_method(D_METHOD("viewport_set_dlss_ray_reconstruction", "viewport", "enabled"), &RenderingServer::viewport_set_dlss_ray_reconstruction);
+	ClassDB::bind_method(D_METHOD("viewport_set_dlss_frame_generation", "viewport", "mode"), &RenderingServer::viewport_set_dlss_frame_generation);
+	ClassDB::bind_method(D_METHOD("viewport_set_fsr3_frame_generation", "viewport", "mode"), &RenderingServer::viewport_set_fsr3_frame_generation);
+	ClassDB::bind_method(D_METHOD("viewport_reset_temporal_history", "viewport"), &RenderingServer::viewport_reset_temporal_history);
+	ClassDB::bind_method(D_METHOD("is_pipeline_precompile_supported"), &RenderingServer::is_pipeline_precompile_supported);
+	ClassDB::bind_method(D_METHOD("precompile_pipelines", "features"), &RenderingServer::precompile_pipelines);
+	ClassDB::bind_method(D_METHOD("is_dlss_supported"), &RenderingServer::is_dlss_supported);
+	ClassDB::bind_method(D_METHOD("is_fsr3_supported"), &RenderingServer::is_fsr3_supported);
+	ClassDB::bind_method(D_METHOD("terrain_set_quality", "quality"), &RenderingServer::terrain_set_quality);
+	ClassDB::bind_method(D_METHOD("terrain_get_quality"), &RenderingServer::terrain_get_quality);
+	ClassDB::bind_method(D_METHOD("is_terrain_supported"), &RenderingServer::is_terrain_supported);
+	ClassDB::bind_method(D_METHOD("is_low_latency_supported"), &RenderingServer::is_low_latency_supported);
+	ClassDB::bind_method(D_METHOD("is_reflex_supported"), &RenderingServer::is_reflex_supported);
+	ClassDB::bind_method(D_METHOD("set_low_latency_mode", "mode"), &RenderingServer::set_low_latency_mode);
+	ClassDB::bind_method(D_METHOD("get_low_latency_mode"), &RenderingServer::get_low_latency_mode);
+	ClassDB::bind_method(D_METHOD("get_low_latency_backend"), &RenderingServer::get_low_latency_backend);
+	ClassDB::bind_method(D_METHOD("get_low_latency_statistics"), &RenderingServer::get_low_latency_statistics);
+	ClassDB::bind_method(D_METHOD("is_async_compute_supported"), &RenderingServer::is_async_compute_supported);
+	ClassDB::bind_method(D_METHOD("set_async_compute_enabled", "enabled"), &RenderingServer::set_async_compute_enabled);
+	ClassDB::bind_method(D_METHOD("is_async_compute_enabled"), &RenderingServer::is_async_compute_enabled);
+	ClassDB::bind_method(D_METHOD("get_async_compute_statistics"), &RenderingServer::get_async_compute_statistics);
+	ClassDB::bind_method(D_METHOD("is_water_supported"), &RenderingServer::is_water_supported);
+	ClassDB::bind_method(D_METHOD("water_set_enabled", "enabled"), &RenderingServer::water_set_enabled);
+	ClassDB::bind_method(D_METHOD("water_is_enabled"), &RenderingServer::water_is_enabled);
+	ClassDB::bind_method(D_METHOD("water_set_quality", "quality"), &RenderingServer::water_set_quality);
+	ClassDB::bind_method(D_METHOD("water_get_quality"), &RenderingServer::water_get_quality);
+	ClassDB::bind_method(D_METHOD("is_weather_supported"), &RenderingServer::is_weather_supported);
+	ClassDB::bind_method(D_METHOD("weather_set_enabled", "enabled"), &RenderingServer::weather_set_enabled);
+	ClassDB::bind_method(D_METHOD("weather_is_enabled"), &RenderingServer::weather_is_enabled);
+	ClassDB::bind_method(D_METHOD("weather_set_quality", "quality"), &RenderingServer::weather_set_quality);
+	ClassDB::bind_method(D_METHOD("weather_get_quality"), &RenderingServer::weather_get_quality);
+	ClassDB::bind_method(D_METHOD("weather_set_parameter", "parameter", "value"), &RenderingServer::weather_set_parameter);
+	ClassDB::bind_method(D_METHOD("weather_get_parameter", "parameter"), &RenderingServer::weather_get_parameter);
+	ClassDB::bind_method(D_METHOD("weather_set_puddle_mask", "texture", "world_rect"), &RenderingServer::weather_set_puddle_mask);
+	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask"), &RenderingServer::weather_get_puddle_mask);
+	ClassDB::bind_method(D_METHOD("weather_get_puddle_mask_rect"), &RenderingServer::weather_get_puddle_mask_rect);
+	ClassDB::bind_method(D_METHOD("weather_set_dry_layers", "layers"), &RenderingServer::weather_set_dry_layers);
+	ClassDB::bind_method(D_METHOD("weather_get_dry_layers"), &RenderingServer::weather_get_dry_layers);
+	ClassDB::bind_method(D_METHOD("streaming_is_supported"), &RenderingServer::streaming_is_supported);
+	ClassDB::bind_method(D_METHOD("streaming_set_quality", "quality"), &RenderingServer::streaming_set_quality);
+	ClassDB::bind_method(D_METHOD("streaming_get_quality"), &RenderingServer::streaming_get_quality);
+	ClassDB::bind_method(D_METHOD("streaming_set_upload_budget_mb", "megabytes"), &RenderingServer::streaming_set_upload_budget_mb);
+	ClassDB::bind_method(D_METHOD("streaming_get_upload_budget_mb"), &RenderingServer::streaming_get_upload_budget_mb);
+	ClassDB::bind_method(D_METHOD("streaming_set_free_budget_ms", "milliseconds"), &RenderingServer::streaming_set_free_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_get_free_budget_ms"), &RenderingServer::streaming_get_free_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_set_attach_budget_ms", "milliseconds"), &RenderingServer::streaming_set_attach_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_get_attach_budget_ms"), &RenderingServer::streaming_get_attach_budget_ms);
+	ClassDB::bind_method(D_METHOD("streaming_get_stats"), &RenderingServer::streaming_get_stats);
+	ClassDB::bind_method(D_METHOD("is_dlss_frame_generation_supported"), &RenderingServer::is_dlss_frame_generation_supported);
+	ClassDB::bind_method(D_METHOD("is_dlss_ray_reconstruction_supported"), &RenderingServer::is_dlss_ray_reconstruction_supported);
+	ClassDB::bind_method(D_METHOD("get_dlss_frame_generation_statistics"), &RenderingServer::get_dlss_frame_generation_statistics);
+	ClassDB::bind_method(D_METHOD("is_fsr3_frame_generation_supported"), &RenderingServer::is_fsr3_frame_generation_supported);
+	ClassDB::bind_method(D_METHOD("get_fsr3_frame_generation_statistics"), &RenderingServer::get_fsr3_frame_generation_statistics);
 	ClassDB::bind_method(D_METHOD("viewport_set_texture_mipmap_bias", "viewport", "mipmap_bias"), &RenderingServer::viewport_set_texture_mipmap_bias);
 	ClassDB::bind_method(D_METHOD("viewport_set_anisotropic_filtering_level", "viewport", "anisotropic_filtering_level"), &RenderingServer::viewport_set_anisotropic_filtering_level);
 	ClassDB::bind_method(D_METHOD("viewport_set_update_mode", "viewport", "update_mode"), &RenderingServer::viewport_set_update_mode);
@@ -2974,6 +3049,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_set_canvas_stacking", "viewport", "canvas", "layer", "sublayer"), &RenderingServer::viewport_set_canvas_stacking);
 
 	ClassDB::bind_method(D_METHOD("viewport_set_transparent_background", "viewport", "enabled"), &RenderingServer::viewport_set_transparent_background);
+	ClassDB::bind_method(D_METHOD("viewport_set_keep_back_buffer_alpha", "viewport", "enabled"), &RenderingServer::viewport_set_keep_back_buffer_alpha);
 	ClassDB::bind_method(D_METHOD("viewport_set_global_canvas_transform", "viewport", "transform"), &RenderingServer::viewport_set_global_canvas_transform);
 
 	ClassDB::bind_method(D_METHOD("viewport_set_sdf_oversize_and_scale", "viewport", "oversize", "scale"), &RenderingServer::viewport_set_sdf_oversize_and_scale);
@@ -2985,6 +3061,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_set_use_hdr_2d", "viewport", "enabled"), &RenderingServer::viewport_set_use_hdr_2d);
 	ClassDB::bind_method(D_METHOD("viewport_set_screen_space_aa", "viewport", "mode"), &RenderingServer::viewport_set_screen_space_aa);
 	ClassDB::bind_method(D_METHOD("viewport_set_use_taa", "viewport", "enable"), &RenderingServer::viewport_set_use_taa);
+	ClassDB::bind_method(D_METHOD("viewport_set_raytracing_quality", "viewport", "feature", "quality"), &RenderingServer::viewport_set_raytracing_quality);
+	ClassDB::bind_method(D_METHOD("viewport_set_shadow_clipmap_quality", "viewport", "quality"), &RenderingServer::viewport_set_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("viewport_get_shadow_clipmap_info", "viewport"), &RenderingServer::viewport_get_shadow_clipmap_info);
 	ClassDB::bind_method(D_METHOD("viewport_set_use_debanding", "viewport", "enable"), &RenderingServer::viewport_set_use_debanding);
 	ClassDB::bind_method(D_METHOD("viewport_set_use_occlusion_culling", "viewport", "enable"), &RenderingServer::viewport_set_use_occlusion_culling);
 	ClassDB::bind_method(D_METHOD("viewport_set_occlusion_rays_per_thread", "rays_per_thread"), &RenderingServer::viewport_set_occlusion_rays_per_thread);
@@ -2992,6 +3071,8 @@ void RenderingServer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("viewport_get_render_info", "viewport", "type", "info"), &RenderingServer::viewport_get_render_info);
 	ClassDB::bind_method(D_METHOD("viewport_set_debug_draw", "viewport", "draw"), &RenderingServer::viewport_set_debug_draw);
+	ClassDB::bind_method(D_METHOD("viewport_set_gpu_driven", "viewport", "enabled", "quality"), &RenderingServer::viewport_set_gpu_driven);
+	ClassDB::bind_method(D_METHOD("viewport_set_virtual_geometry", "viewport", "enabled", "error_threshold", "shadow_error_threshold"), &RenderingServer::viewport_set_virtual_geometry, DEFVAL(2.0));
 
 	ClassDB::bind_method(D_METHOD("viewport_set_measure_render_time", "viewport", "enable"), &RenderingServer::viewport_set_measure_render_time);
 	ClassDB::bind_method(D_METHOD("viewport_get_measured_render_time_cpu", "viewport"), &RenderingServer::viewport_get_measured_render_time_cpu);
@@ -3008,7 +3089,60 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_DLSS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_FSR3);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_DISABLED);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_ON);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_ON_BOOST);
+
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_NONE);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_LIMITER);
+	BIND_ENUM_CONSTANT(RSE::LOW_LATENCY_BACKEND_NVIDIA_REFLEX);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(RSE::WEATHER_PARAM_WETNESS);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_PARAM_PUDDLES);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_PARAM_RAIN);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_PARAM_DARKENING);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_PARAM_PUDDLE_SIZE);
+	BIND_ENUM_CONSTANT(RSE::WEATHER_PARAM_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::WATER_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_RELAXED);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_STRICT);
+	BIND_ENUM_CONSTANT(RSE::STREAMING_QUALITY_CUSTOM);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_DLAA);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_NATIVE_AA);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_FRAME_GENERATION_2X);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DLSS_FRAME_GENERATION_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_FRAME_GENERATION_2X);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_FSR3_FRAME_GENERATION_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_DYNAMIC_STATE_OFF);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_DYNAMIC_STATE_STARTING);
@@ -3067,6 +3201,31 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCREEN_SPACE_AA_MAX);
 
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_SHADOWS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_REFLECTIONS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_FEATURE_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_GPU_DRIVEN_QUALITY_MAX);
+
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_OCCLUSION_BUILD_QUALITY_HIGH);
@@ -3108,6 +3267,9 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_OCCLUDERS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_VRS_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_VRS_TEXTURE);
@@ -3176,6 +3338,19 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_diffusion_filter", "env", "enable", "strength", "black"), &RenderingServer::environment_set_diffusion_filter);
 	ClassDB::bind_method(D_METHOD("environment_set_light_shafts", "env", "enable", "intensity", "threshold", "decay", "tint"), &RenderingServer::environment_set_light_shafts);
 	ClassDB::bind_method(D_METHOD("environment_set_light_shafts_quality", "quality"), &RenderingServer::environment_set_light_shafts_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere", "env", "enable", "planet_radius", "atmosphere_height", "ground_altitude", "ground_albedo", "intensity", "sun_disc_intensity"), &RenderingServer::environment_set_atmosphere);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_scattering", "env", "rayleigh_scattering", "rayleigh_density", "mie_density", "mie_anisotropy", "ozone_density", "aerial_perspective", "aerial_distance_scale"), &RenderingServer::environment_set_atmosphere_scattering);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_look", "env", "affects_sky", "aerial_color", "aerial_color_mix"), &RenderingServer::environment_set_atmosphere_look);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_sun", "env", "angular_size", "limb_darkening", "corona", "corona_size", "shafts"), &RenderingServer::environment_set_atmosphere_sun);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_night", "env", "moon_enabled", "moon_disc_intensity", "stars_intensity", "milky_way_intensity", "stars_rotation"), &RenderingServer::environment_set_atmosphere_night);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_medium", "env", "mie_color", "ozone_absorption", "rayleigh_scale_height", "mie_scale_height"), &RenderingServer::environment_set_atmosphere_medium);
+	ClassDB::bind_method(D_METHOD("environment_set_atmosphere_quality", "quality"), &RenderingServer::environment_set_atmosphere_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds", "env", "enable", "coverage", "density", "altitude", "thickness", "scale", "cloud_type"), &RenderingServer::environment_set_volumetric_clouds);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_look", "env", "brightness", "wind_direction", "wind_speed", "shadow_strength", "shadow_distance", "max_distance"), &RenderingServer::environment_set_volumetric_clouds_look);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_light", "env", "albedo", "ambient_source", "ambient_color", "ambient_energy", "aerial_perspective", "sun_energy"), &RenderingServer::environment_set_volumetric_clouds_light);
+	ClassDB::bind_method(D_METHOD("environment_set_volumetric_clouds_quality", "quality"), &RenderingServer::environment_set_volumetric_clouds_quality);
+	ClassDB::bind_method(D_METHOD("is_volumetric_clouds_supported"), &RenderingServer::is_volumetric_clouds_supported);
+	ClassDB::bind_method(D_METHOD("is_atmosphere_supported"), &RenderingServer::is_atmosphere_supported);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap", "env", "tone_mapper", "exposure", "white"), &RenderingServer::environment_set_tonemap);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_contrast", "env", "agx_contrast"), &RenderingServer::environment_set_tonemap_agx_contrast);
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_custom", "env", "slope", "toe", "shoulder", "black_clip", "white_clip"), &RenderingServer::environment_set_tonemap_custom);
@@ -3268,6 +3443,31 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_LIGHT_SHAFTS_QUALITY_HIGH);
+
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::PARTICLE_LIGHTS_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::TERRAIN_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR);
+
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_75_PERCENT);
@@ -3689,10 +3889,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rendering_info", "info"), &RenderingServer::get_rendering_info);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_name"), &RenderingServer::get_video_adapter_name);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_vendor"), &RenderingServer::get_video_adapter_vendor);
-#ifdef RD_ENABLED
 	ClassDB::bind_method(D_METHOD("get_video_adapter_type"), &RenderingServer::get_video_adapter_type);
 	ClassDB::bind_method(D_METHOD("get_video_adapter_api_version"), &RenderingServer::get_video_adapter_api_version);
-#endif // RD_ENABLED
 
 	ClassDB::bind_method(D_METHOD("get_current_rendering_driver_name"), &RenderingServer::get_current_rendering_driver_name);
 	ClassDB::bind_method(D_METHOD("get_current_rendering_method"), &RenderingServer::get_current_rendering_method);
@@ -3711,6 +3909,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_default_clear_color", "color"), &RenderingServer::set_default_clear_color);
 
 	ClassDB::bind_method(D_METHOD("has_os_feature", "feature"), &RenderingServer::has_os_feature);
+	ClassDB::bind_method(D_METHOD("is_raytracing_supported"), &RenderingServer::is_raytracing_supported);
+	ClassDB::bind_method(D_METHOD("is_shadow_clipmap_supported"), &RenderingServer::is_shadow_clipmap_supported);
 	ClassDB::bind_method(D_METHOD("set_debug_generate_wireframes", "generate"), &RenderingServer::set_debug_generate_wireframes);
 
 	ClassDB::bind_method(D_METHOD("is_render_loop_enabled"), &RenderingServer::is_render_loop_enabled);
@@ -3731,6 +3931,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING);
 
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_CANVAS);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_MESH);
@@ -3738,6 +3939,19 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_DRAW);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_SPECIALIZATION);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_MAX);
+
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_MOTION_VECTORS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_NORMAL_ROUGHNESS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_SEPARATE_SPECULAR);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_LIGHTMAPS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_VOXELGI);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_SDFGI);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_REFLECTION_PROBES);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_FSR2);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_MOTION_BLUR);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_DLSS);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION);
+	BIND_BITFIELD_FLAG(RSE::PIPELINE_FEATURE_RAYTRACING);
 
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_DISABLED);
 	BIND_ENUM_CONSTANT(RSE::SPLASH_STRETCH_MODE_KEEP);
@@ -3822,6 +4036,237 @@ RenderingServer::RenderingServer() {
 	//ERR_FAIL_COND(singleton);
 
 	singleton = this;
+	streaming_budget = memnew(RenderingStreamingBudget);
+	low_latency = memnew(RenderingLowLatency);
+}
+
+bool RenderingServer::is_low_latency_supported() const {
+	return low_latency->is_supported();
+}
+
+bool RenderingServer::is_reflex_supported() const {
+	return low_latency->is_reflex_supported();
+}
+
+void RenderingServer::set_low_latency_mode(RSE::LowLatencyMode p_mode) {
+	low_latency->set_mode(p_mode);
+}
+
+RSE::LowLatencyMode RenderingServer::get_low_latency_mode() const {
+	return low_latency->get_mode();
+}
+
+RSE::LowLatencyBackend RenderingServer::get_low_latency_backend() const {
+	return low_latency->get_backend();
+}
+
+Dictionary RenderingServer::get_low_latency_statistics() const {
+	return low_latency->get_statistics();
+}
+
+bool RenderingServer::is_async_compute_supported() const {
+#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+	return false;
+#else
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	return rd != nullptr && rd->async_compute_is_supported();
+#endif
+}
+
+void RenderingServer::set_async_compute_enabled(bool p_enabled) {
+#if !defined(WEB_ENABLED) && defined(RD_ENABLED)
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd != nullptr && rd->async_compute_is_supported()) {
+		rd->async_compute_set_enabled(p_enabled);
+		return;
+	}
+#endif
+	if (p_enabled) {
+		WARN_PRINT_ONCE("Async compute is not available: it needs the Vulkan driver with the Forward+ renderer, a GPU with a second compute queue and timeline semaphores, and the project setting rendering/rendering_device/async_compute/enabled on at startup. Frames keep using one queue.");
+	}
+}
+
+bool RenderingServer::is_async_compute_enabled() const {
+#if defined(WEB_ENABLED) || !defined(RD_ENABLED)
+	return false;
+#else
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	return rd != nullptr && rd->async_compute_is_enabled();
+#endif
+}
+
+Dictionary RenderingServer::get_async_compute_statistics() const {
+	Dictionary stats;
+	stats["supported"] = is_async_compute_supported();
+	stats["enabled"] = is_async_compute_enabled();
+#if !defined(WEB_ENABLED) && defined(RD_ENABLED)
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd != nullptr && rd->async_compute_is_supported()) {
+		const RenderingDevice::AsyncComputeStatistics s = rd->async_compute_get_statistics();
+		stats["last_frame_async_compute_lists"] = s.last_frame_async_lists;
+		stats["last_frame_command_buffers"] = s.last_frame_segments;
+		stats["frames_split"] = s.frames_split;
+		stats["frames_total"] = s.frames_total;
+		return stats;
+	}
+#endif
+	stats["last_frame_async_compute_lists"] = 0;
+	stats["last_frame_command_buffers"] = 0;
+	stats["frames_split"] = 0;
+	stats["frames_total"] = 0;
+	return stats;
+}
+
+bool RenderingServer::is_water_supported() const {
+#if !defined(RD_ENABLED)
+	return false;
+#else
+	// Forward+ on a device with compute: native Vulkan, D3D12 and Metal, and WebGPU (the ocean's FFT needs 16 KiB of
+	// workgroup memory and 256 invocations, both of which WebGPU guarantees). OceanGPU::device_supported() checks the
+	// adapter's actual limits when the ocean is created and the node falls back to the flat plane if they fall short.
+	return RenderingDevice::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+#endif
+}
+
+void RenderingServer::water_set_enabled(bool p_enabled) {
+	water_enabled = p_enabled;
+}
+
+bool RenderingServer::water_is_enabled() const {
+	return water_enabled;
+}
+
+void RenderingServer::water_set_quality(RSE::WaterQuality p_quality) {
+	water_quality = RSE::WaterQuality(CLAMP(int(p_quality), 0, int(RSE::WATER_QUALITY_ULTRA)));
+}
+
+RSE::WaterQuality RenderingServer::water_get_quality() const {
+	return water_quality;
+}
+
+bool RenderingServer::is_weather_supported() const {
+#if !defined(RD_ENABLED)
+	return false;
+#else
+	// The wet surface term is in the Forward+ scene shader: always on a native driver, and on WebGPU only when the
+	// export found the project using the weather (RendererRD::SceneFeatureTextures::WEATHER, TASKS.md 4.122). The
+	// rain, the lens drops and the spray do not depend on this.
+	return weather_allowed && RenderingDevice::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() == "forward_plus" && RendererRD::Weather::scene_supported();
+#endif
+}
+
+void RenderingServer::weather_set_enabled(bool p_enabled) {
+	weather_enabled = p_enabled;
+}
+
+bool RenderingServer::weather_is_enabled() const {
+	return weather_enabled && weather_allowed;
+}
+
+void RenderingServer::weather_set_quality(RSE::WeatherQuality p_quality) {
+	weather_quality = RSE::WeatherQuality(CLAMP(int(p_quality), 0, int(RSE::WEATHER_QUALITY_HIGH)));
+}
+
+RSE::WeatherQuality RenderingServer::weather_get_quality() const {
+	return weather_quality;
+}
+
+void RenderingServer::weather_set_parameter(RSE::WeatherParameter p_parameter, float p_value) {
+	ERR_FAIL_INDEX(p_parameter, RSE::WEATHER_PARAM_MAX);
+	switch (p_parameter) {
+		case RSE::WEATHER_PARAM_DARKENING:
+			p_value = CLAMP(p_value, 0.0f, 2.0f);
+			break;
+		case RSE::WEATHER_PARAM_PUDDLE_SIZE:
+			p_value = MAX(p_value, 0.05f);
+			break;
+		default:
+			p_value = CLAMP(p_value, 0.0f, 1.0f);
+			break;
+	}
+	weather_parameters[p_parameter] = p_value;
+}
+
+float RenderingServer::weather_get_parameter(RSE::WeatherParameter p_parameter) const {
+	ERR_FAIL_INDEX_V(p_parameter, RSE::WEATHER_PARAM_MAX, 0.0f);
+	return weather_parameters[p_parameter];
+}
+
+void RenderingServer::weather_set_puddle_mask(RID p_texture, const Rect2 &p_world_rect) {
+	weather_puddle_mask = p_texture;
+	weather_puddle_mask_rect = p_world_rect;
+}
+
+RID RenderingServer::weather_get_puddle_mask() const {
+	return weather_puddle_mask;
+}
+
+Rect2 RenderingServer::weather_get_puddle_mask_rect() const {
+	return weather_puddle_mask_rect;
+}
+
+void RenderingServer::weather_set_dry_layers(uint32_t p_layers) {
+	weather_dry_layers = p_layers;
+}
+
+uint32_t RenderingServer::weather_get_dry_layers() const {
+	return weather_dry_layers;
+}
+
+void RenderingServer::terrain_set_quality(RSE::TerrainQuality p_quality) {
+	ERR_FAIL_INDEX(int(p_quality), int(RSE::TERRAIN_QUALITY_ULTRA) + 1);
+	terrain_quality = p_quality;
+}
+
+RSE::TerrainQuality RenderingServer::terrain_get_quality() const {
+	if (terrain_quality < 0) {
+		terrain_quality = CLAMP(int(GLOBAL_GET("rendering/terrain/quality")), 0, 3);
+	}
+	return RSE::TerrainQuality(terrain_quality);
+}
+
+bool RenderingServer::is_terrain_supported() const {
+	return OS::get_singleton()->get_current_rendering_method() != "dummy";
+}
+
+bool RenderingServer::streaming_is_supported() const {
+	return streaming_budget->is_supported();
+}
+
+void RenderingServer::streaming_set_quality(RSE::StreamingQuality p_quality) {
+	streaming_budget->set_quality(p_quality);
+}
+
+RSE::StreamingQuality RenderingServer::streaming_get_quality() const {
+	return streaming_budget->get_quality();
+}
+
+void RenderingServer::streaming_set_upload_budget_mb(float p_megabytes) {
+	streaming_budget->set_upload_budget_mb(p_megabytes);
+}
+
+float RenderingServer::streaming_get_upload_budget_mb() const {
+	return streaming_budget->get_upload_budget_mb();
+}
+
+void RenderingServer::streaming_set_free_budget_ms(float p_milliseconds) {
+	streaming_budget->set_free_budget_ms(p_milliseconds);
+}
+
+float RenderingServer::streaming_get_free_budget_ms() const {
+	return streaming_budget->get_free_budget_ms();
+}
+
+void RenderingServer::streaming_set_attach_budget_ms(float p_milliseconds) {
+	streaming_budget->set_attach_budget_ms(p_milliseconds);
+}
+
+float RenderingServer::streaming_get_attach_budget_ms() const {
+	return streaming_budget->get_attach_budget_ms();
+}
+
+Dictionary RenderingServer::streaming_get_stats() const {
+	return streaming_budget->get_stats();
 }
 
 TypedArray<StringName> RenderingServer::_global_shader_parameter_get_list() const {
@@ -3835,6 +4280,42 @@ TypedArray<StringName> RenderingServer::_global_shader_parameter_get_list() cons
 }
 
 void RenderingServer::init() {
+	// Low latency (RenderingLowLatency). Off by default: a project opts in, or offers it in its graphics menu.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/low_latency/mode", PROPERTY_HINT_ENUM, "Off,On,On + Boost"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "rendering/low_latency/use_vendor_path"), true);
+	low_latency->set_use_vendor_path(GLOBAL_GET("rendering/low_latency/use_vendor_path"));
+	low_latency->set_mode(RSE::LowLatencyMode(CLAMP(int(GLOBAL_GET("rendering/low_latency/mode")), 0, int(RSE::LOW_LATENCY_ON_BOOST))));
+
+	// Streaming budgets (RenderingStreamingBudget). Off by default, so a project opts in like it does for DLSS.
+	GLOBAL_DEF("rendering/water/enabled", true);
+	GLOBAL_DEF("rendering/water/underwater_effect", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/water/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	water_enabled = GLOBAL_GET("rendering/water/enabled");
+	water_quality = RSE::WaterQuality(CLAMP(int(GLOBAL_GET("rendering/water/quality")), 0, int(RSE::WATER_QUALITY_ULTRA)));
+	GLOBAL_DEF("rendering/environment/weather/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/weather/quality", PROPERTY_HINT_ENUM, "Low (Damp only),Medium (Puddles),High (Ripples)"), 1);
+	weather_allowed = GLOBAL_GET("rendering/environment/weather/enabled");
+	weather_quality = RSE::WeatherQuality(CLAMP(int(GLOBAL_GET("rendering/environment/weather/quality")), 0, int(RSE::WEATHER_QUALITY_HIGH)));
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/streaming/quality", PROPERTY_HINT_ENUM, "Off,Relaxed,Balanced,Strict,Custom"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/upload_budget_mb", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater,suffix:MB"), 12.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/free_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/streaming/section_attach_budget_ms", PROPERTY_HINT_RANGE, "0,10,0.1,or_greater,suffix:ms"), 1.0);
+#ifdef RD_ENABLED
+	// The display server normally creates the rendering device before this server exists, so ask it now. Where it comes
+	// later (the web render thread), RenderingDevice::initialize() sets it.
+	streaming_budget->set_supported(RenderingDevice::get_singleton() && RenderingDevice::get_singleton()->supports_streaming_budgets());
+#endif
+	{
+		const int quality = GLOBAL_GET("rendering/streaming/quality");
+		if (quality == RSE::STREAMING_QUALITY_CUSTOM) {
+			streaming_budget->set_upload_budget_mb(GLOBAL_GET("rendering/streaming/upload_budget_mb"));
+			streaming_budget->set_free_budget_ms(GLOBAL_GET("rendering/streaming/free_budget_ms"));
+			streaming_budget->set_attach_budget_ms(GLOBAL_GET("rendering/streaming/section_attach_budget_ms"));
+		} else {
+			streaming_budget->set_quality(RSE::StreamingQuality(CLAMP(quality, 0, int(RSE::STREAMING_QUALITY_STRICT))));
+		}
+	}
+
 	// These are overrides, even if they are false Godot will still
 	// import the texture formats that the host platform needs.
 	// See `const bool can_s3tc_bptc` in the resource importer.
@@ -3929,6 +4410,10 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssil/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/light_shafts/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/atmosphere/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/volumetric_clouds/quality", PROPERTY_HINT_ENUM, "Off,Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/terrain/quality", PROPERTY_HINT_ENUM, "Low (Fast),Medium (Average),High (Slow),Ultra (Slowest)"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/particle_lights/quality", PROPERTY_HINT_ENUM, "Off,Low (16 lights),Medium (48 lights),High (96 lights),Ultra (192 lights)"), 3);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.
 	GLOBAL_DEF_BASIC("rendering/viewport/hdr_2d", false);
@@ -3944,11 +4429,30 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF("rendering/anti_aliasing/quality/use_debanding", false);
 
+	GLOBAL_DEF("rendering/gpu_driven/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/gpu_driven/max_instances_per_draw", PROPERTY_HINT_RANGE, "1024,16777216,1,or_greater"), 262144);
+	GLOBAL_DEF("rendering/virtual_geometry/enabled", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 1.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), 2.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_instance", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 65536);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_clusters_per_shadow_view", PROPERTY_HINT_RANGE, "64,65536,1,or_greater"), 65536);
+	GLOBAL_DEF("rendering/virtual_geometry/use_hierarchy", true);
+	GLOBAL_DEF("rendering/virtual_geometry/streaming/enabled", true);
+	GLOBAL_DEF("rendering/virtual_geometry/streaming/vertices", true);
+	GLOBAL_DEF("rendering/virtual_geometry/page_files", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/streaming/budget_mb", PROPERTY_HINT_RANGE, "2,16384,1,or_greater"), 256);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/virtual_geometry/streaming/upload_mb_per_frame", PROPERTY_HINT_RANGE, "0,256,0.5,or_greater"), 4.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/virtual_geometry/max_visible_triangles", PROPERTY_HINT_RANGE, "100000,100000000,1,or_greater"), 16000000);
+
 	{
 		String mode_hints;
 		String mode_hints_metal;
 		{
-			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2" };
+			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2", "FSR 3.1 (Slow):7" };
+#ifdef DLSS_ENABLED
+			mode_hints_arr.push_back("DLSS (NVIDIA - Slow):6");
+#endif
 			mode_hints = String(",").join(mode_hints_arr);
 
 			mode_hints_arr.push_back("MetalFX (Spatial - Fast):3");
@@ -3962,6 +4466,11 @@ void RenderingServer::init() {
 	}
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_quality", PROPERTY_HINT_ENUM, "DLAA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_DLSS_QUALITY_QUALITY);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_quality", PROPERTY_HINT_ENUM, "Native AA:0,Quality:1,Balanced:2,Performance:3,Ultra Performance:4"), RSE::VIEWPORT_FSR3_QUALITY_QUALITY);
+	GLOBAL_DEF("rendering/scaling_3d/dlss_ray_reconstruction", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/scaling_3d/fsr3_frame_generation", PROPERTY_HINT_ENUM, "Disabled:0,2x:1"), RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED);
 	// Dynamic 3D resolution of the root viewport (SceneTree applies them; never in the editor).
 	GLOBAL_DEF_BASIC("rendering/scaling_3d/dynamic", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/dynamic_target_fps", PROPERTY_HINT_RANGE, "10,360,1,or_greater"), 60.0);
@@ -4005,6 +4514,10 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/cluster_builder/max_clustered_elements", PROPERTY_HINT_RANGE, "32,8192,1"), 512);
 
+	// Native-only scene features a WebGPU export compiles into its scene shader (RendererRD::SceneFeatureTextures; the
+	// names match its SETTING and SETTING_HINT). The web export adds every one it finds the project using.
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/webgpu/scene_feature_textures", PROPERTY_HINT_FLAGS, "Aerial Perspective,Cloud Shadow,Weather,Shadow Clipmaps"), 0);
+
 	// OpenGL limits
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_renderable_elements", PROPERTY_HINT_RANGE, "1024,65536,1"), 65536);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_decals", PROPERTY_HINT_RANGE, "2,512,1"), 64);
@@ -4026,5 +4539,7 @@ void RenderingServer::init() {
 }
 
 RenderingServer::~RenderingServer() {
+	memdelete(streaming_budget);
+	memdelete(low_latency);
 	singleton = nullptr;
 }

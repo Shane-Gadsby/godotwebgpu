@@ -13,9 +13,9 @@ node profile_phases.mjs --dir <export-dir> [options]
 | `--dir <path>` | directory holding `index.html` (default: `../scene_smoketest/exports/demo_3d_platformer`) |
 | `--duration <s>` | how long to observe after navigation (default 45) |
 | `--warm` | reuse the browser profile, so HTTP and GPU shader caches are warm. Default is cold: fresh profile, GPU shader disk cache disabled |
-| `--args <a,b>` | inject engine command-line args by rewriting `GODOT_CONFIG`'s `"args"` in the served HTML — e.g. `--args --verbose` profiles an existing export with verbose logging without re-exporting it |
+| `--args <a,b>` | inject engine command-line args by rewriting `GODOT_CONFIG`'s `"args"` in the served HTML, e.g. `--args --verbose` profiles an existing export with verbose logging without re-exporting it |
 | `--no-console` | detach the CDP console listener, to separate the page's own logging cost from the profiler's observer effect |
-| `--eager-pipelines` | also create every pipeline through `create*PipelineAsync`, to test whether deferred GPU-side compilation is what a later blocking queue call waits on (it is not — Task 14 subtask 2, Measured 3) |
+| `--eager-pipelines` | also create every pipeline through `create*PipelineAsync`, to test whether deferred GPU-side compilation is what a later blocking queue call waits on (it is not: Task 14 subtask 2, Measured 3) |
 | `--headless` | default is headed, which WebGPU is generally happier with |
 | `--label` / `--output` | name the run and its JSON |
 | `--throttle <profile>` | cap the page's bandwidth through CDP: `off` (default), `fibre` (100 Mbit, 10ms), `cable` (20 Mbit, 30ms), `dsl` (5 Mbit, 50ms), `3g` (1.6 Mbit, 150ms). Chromium only |
@@ -30,7 +30,7 @@ figures and what they ruled out.
 
 Nothing here needs an engine rebuild: all instrumentation is monkey-patched into
 the page by `instrument.js` via `addInitScript`, so it works against exports
-produced by any build of this fork. That is deliberate — it makes measuring the
+produced by any build of this fork. That is deliberate: it makes measuring the
 cheap step and rebuilding the expensive one, which is the opposite of how this
 task was approached before.
 
@@ -63,10 +63,10 @@ On WebGPU the engine's first frame runs **synchronously inside `callMain()`**
 (Task 14), so during the stall JS can observe nothing except the WebGPU calls the
 engine itself makes. The report therefore splits the stall into:
 
-- **WebGPU API total** — summed duration of every `createShaderModule`,
+- **WebGPU API total**: summed duration of every `createShaderModule`,
   `create*Pipeline`, `createTexture`/`createBuffer`, `queue.writeBuffer`/
   `writeTexture`/`submit` call made inside the window.
-- **NOT in a WebGPU call** — the remainder, by subtraction. This is engine CPU
+- **NOT in a WebGPU call**: the remainder, by subtraction. This is engine CPU
   work: resource decode, scene parse, GDScript, engine/rendering init.
 
 The stall's length is also reported as the longest `requestAnimationFrame` gap,
@@ -81,5 +81,5 @@ Breaking the CPU remainder down further needs marks emitted from C++ inside
 Per-call detail lands in the JSON (`phases_<label>.json`): every shader module,
 pipeline, queue write (with its destination texture's label/format/size) and
 console line, each with a timestamp relative to navigation. A useful habit is to
-sort the queue writes by duration — one write per load blocks for ~1s while the
+sort the queue writes by duration: one write per load blocks for ~1s while the
 other ~1400 cost microseconds, and it is a wire flush, not an upload.

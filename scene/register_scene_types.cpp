@@ -73,6 +73,7 @@
 #include "scene/gui/margin_container.h"
 #include "scene/gui/menu_bar.h"
 #include "scene/gui/menu_button.h"
+#include "scene/gui/named_color_source.h"
 #include "scene/gui/nine_patch_rect.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/panel.h"
@@ -106,6 +107,7 @@
 #include "scene/main/multiplayer_api.h"
 #include "scene/main/resource_preloader.h"
 #include "scene/main/scene_tree.h"
+#include "scene/main/section_streamer.h"
 #include "scene/main/shader_globals_override.h"
 #include "scene/main/status_indicator.h"
 #include "scene/main/timer.h"
@@ -113,6 +115,7 @@
 #include "scene/main/window.h"
 #include "scene/resources/animation_library.h"
 #include "scene/resources/atlas_texture.h"
+#include "scene/resources/atmosphere_preset.h"
 #include "scene/resources/audio/audio_stream.h"
 #include "scene/resources/audio/audio_stream_microphone.h"
 #include "scene/resources/audio/audio_stream_polyphonic.h"
@@ -226,8 +229,12 @@
 #endif // NAVIGATION_2D_DISABLED
 
 #ifndef _3D_DISABLED
+#include "scene/3d/acoustic_surface_3d.h"
 #include "scene/3d/aim_modifier_3d.h"
+#include "scene/3d/atmosphere_time_of_day.h"
 #include "scene/3d/audio_listener_3d.h"
+#include "scene/3d/audio_occlusion_tracer.h"
+#include "scene/3d/audio_reverb_tracer.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/bone_attachment_3d.h"
 #include "scene/3d/bone_constraint_3d.h"
@@ -466,12 +473,13 @@ void register_scene_types() {
 	GDREGISTER_VIRTUAL_CLASS(CompositorEffect);
 
 	GDREGISTER_ABSTRACT_CLASS(MultiplayerPeer);
-	GDREGISTER_CLASS(MultiplayerPeerExtension);
+	GDREGISTER_VIRTUAL_CLASS(MultiplayerPeerExtension);
 	GDREGISTER_ABSTRACT_CLASS(MultiplayerAPI);
-	GDREGISTER_CLASS(MultiplayerAPIExtension);
+	GDREGISTER_VIRTUAL_CLASS(MultiplayerAPIExtension);
 
 	GDREGISTER_CLASS(HTTPRequest);
 	GDREGISTER_CLASS(Timer);
+	GDREGISTER_CLASS(SectionStreamer);
 	GDREGISTER_CLASS(CanvasLayer);
 	GDREGISTER_CLASS(ResourcePreloader);
 	GDREGISTER_CLASS(Window);
@@ -557,6 +565,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(MenuButton);
 	GDREGISTER_CLASS(OptionButton);
 	GDREGISTER_CLASS(SpinBox);
+	GDREGISTER_CLASS(NamedColorSource);
 	GDREGISTER_CLASS(ColorPicker);
 	GDREGISTER_CLASS(ColorPickerButton);
 	GDREGISTER_CLASS(RichTextLabel);
@@ -667,6 +676,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(Label3D);
 	GDREGISTER_ABSTRACT_CLASS(Light3D);
 	GDREGISTER_CLASS(DirectionalLight3D);
+	GDREGISTER_CLASS(AtmosphereTimeOfDay);
 	GDREGISTER_CLASS(OmniLight3D);
 	GDREGISTER_CLASS(SpotLight3D);
 	GDREGISTER_CLASS(AreaLight3D);
@@ -908,6 +918,11 @@ void register_scene_types() {
 
 #ifndef _3D_DISABLED
 	GDREGISTER_CLASS(AudioStreamPlayer3D);
+	GDREGISTER_CLASS(AcousticSurface3D);
+#ifndef PHYSICS_3D_DISABLED
+	AudioOcclusionTracer::create();
+	AudioReverbTracer::create();
+#endif
 	GDREGISTER_VIRTUAL_CLASS(PrimitiveMesh);
 	GDREGISTER_CLASS(BoxMesh);
 	GDREGISTER_CLASS(CapsuleMesh);
@@ -956,6 +971,7 @@ void register_scene_types() {
 #endif // !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
 	GDREGISTER_CLASS(Compositor);
 	GDREGISTER_CLASS(Environment);
+	GDREGISTER_CLASS(AtmospherePreset);
 	GDREGISTER_VIRTUAL_CLASS(CameraAttributes);
 	GDREGISTER_CLASS(CameraAttributesPhysical);
 	GDREGISTER_CLASS(CameraAttributesPractical);
@@ -1355,7 +1371,14 @@ void register_scene_types() {
 void unregister_scene_types() {
 	OS::get_singleton()->benchmark_begin_measure("Scene", "Unregister Types");
 
+	ColorPicker::clear_global_named_color_sources();
+
 	SceneDebugger::deinitialize();
+
+#if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
+	AudioReverbTracer::destroy();
+	AudioOcclusionTracer::destroy();
+#endif
 
 	if constexpr (GD_IS_CLASS_ENABLED(TextureLayered)) {
 		ResourceLoader::remove_resource_format_loader(resource_loader_texture_layered);

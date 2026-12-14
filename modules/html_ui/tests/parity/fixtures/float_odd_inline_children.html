@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>float_odd_inline_children</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#c{width:250px}
+#f{float:left;width:60px;height:60px;margin:0 8px 0 0}
+em{font-style:normal;font-weight:700}
+</style>
+</head>
+<body>
+<div id="c"><div id="f"></div><em id="e1">Bold start</em> normal <em id="e2">and more bold words that wrap around</em> end of the sentence here.</div>
+</body>
+</html>

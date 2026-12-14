@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_pseudo_content_layout</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.a::before{content:"";display:block;height:6px;background:#ccc}
+.a::after{content:"end";display:block;padding:2px}
+.b::before{content:"Label: ";font-weight:700}
+.c{display:flex;gap:4px}
+.c::before{content:"A"}
+.c::after{content:"B"}
+</style>
+</head>
+<body>
+<div class="a" id="a">Body text</div><div class="b" id="b">Value text</div><div class="c" id="c"><span id="s">mid</span></div>
+</body>
+</html>

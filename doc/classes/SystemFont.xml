@@ -19,6 +19,9 @@
 		<member name="antialiasing" type="int" setter="set_antialiasing" getter="get_antialiasing" enum="TextServer.FontAntialiasing" default="1">
 			Font anti-aliasing mode.
 		</member>
+		<member name="bitmap_scale_by_ppem" type="bool" setter="set_bitmap_scale_by_ppem" getter="get_bitmap_scale_by_ppem" default="false">
+			If set to [code]true[/code], a color bitmap font's strike (CBDT, sbix: bitmap emoji such as Noto Color Emoji) is sized by its ppem instead of its bitmap width, which is how web browsers size it. A font whose strike is 109 ppem with 136 px wide bitmaps then draws its glyphs about 1.25 times as big, and as wide. Default is [code]false[/code]: the strike's width is the em, which is how Godot has always drawn them. Does not change outline fonts. This is applied to a system fallback font chosen for this font too.
+		</member>
 		<member name="disable_embedded_bitmaps" type="bool" setter="set_disable_embedded_bitmaps" getter="get_disable_embedded_bitmaps" default="true">
 			If set to [code]true[/code], embedded font bitmap loading is disabled (bitmap-only and color fonts ignore this property).
 		</member>

@@ -10,6 +10,8 @@
 # selects the LightmapGI node and presses the 3D toolbar's own "Bake Lightmaps" button -- the click a user makes --
 # runs the editor under Xvfb with Vulkan, and copies the bake back. No GUI interaction is needed.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 EDITOR="${GODOT_EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.x86_64}"

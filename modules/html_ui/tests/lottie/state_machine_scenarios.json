@@ -1,0 +1,247 @@
+{
+	"file": "samples/statemachine.lottie",
+	"machine": "demo",
+	"size": [
+		100,
+		100
+	],
+	"scenarios": [
+		{
+			"name": "start_and_loop",
+			"note": "the initial state, then its loop completing (a is a third of a second): OnLoopComplete fires a custom event",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "wait",
+					"ms": 450
+				},
+				{
+					"op": "stop"
+				}
+			]
+		},
+		{
+			"name": "input_drives_transition",
+			"note": "a Boolean input moves start to active (entry action sets mode), the animation completing (OnComplete) sets it back",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "input",
+					"name": "on",
+					"value": true
+				},
+				{
+					"op": "wait",
+					"ms": 400
+				},
+				{
+					"op": "stop"
+				}
+			]
+		},
+		{
+			"name": "string_and_numeric_inputs",
+			"note": "inputs only change values: no transition looks at mode, count stays under 3",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "input",
+					"name": "mode",
+					"value": "hello"
+				},
+				{
+					"op": "input",
+					"name": "mode",
+					"value": "hello"
+				},
+				{
+					"op": "input",
+					"name": "count",
+					"value": 2
+				},
+				{
+					"op": "reset",
+					"name": "count"
+				},
+				{
+					"op": "stop"
+				}
+			]
+		},
+		{
+			"name": "event_tween_and_global",
+			"note": "an Event starts a tweened transition (start to tweened over 0.2 s); a String input moves tweened back to start; the global state's reset event",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "fire",
+					"name": "go"
+				},
+				{
+					"op": "wait",
+					"ms": 450
+				},
+				{
+					"op": "input",
+					"name": "mode",
+					"value": "back"
+				},
+				{
+					"op": "wait",
+					"ms": 50
+				},
+				{
+					"op": "fire",
+					"name": "go"
+				},
+				{
+					"op": "wait",
+					"ms": 400
+				},
+				{
+					"op": "fire",
+					"name": "reset"
+				},
+				{
+					"op": "wait",
+					"ms": 250
+				},
+				{
+					"op": "stop"
+				}
+			]
+		},
+		{
+			"name": "pointer_layer_interactions",
+			"note": "enter, down, up, click and exit on the button layer (10,10 to 50,50); outside it nothing happens",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "pointer",
+					"kind": "move",
+					"x": 90,
+					"y": 90
+				},
+				{
+					"op": "pointer",
+					"kind": "move",
+					"x": 30,
+					"y": 30
+				},
+				{
+					"op": "pointer",
+					"kind": "down",
+					"x": 30,
+					"y": 30
+				},
+				{
+					"op": "pointer",
+					"kind": "up",
+					"x": 30,
+					"y": 30
+				},
+				{
+					"op": "pointer",
+					"kind": "click",
+					"x": 30,
+					"y": 30
+				},
+				{
+					"op": "wait",
+					"ms": 350
+				},
+				{
+					"op": "pointer",
+					"kind": "move",
+					"x": 90,
+					"y": 90
+				},
+				{
+					"op": "pointer",
+					"kind": "down",
+					"x": 90,
+					"y": 90
+				},
+				{
+					"op": "pointer",
+					"kind": "click",
+					"x": 90,
+					"y": 90
+				},
+				{
+					"op": "wait",
+					"ms": 30
+				},
+				{
+					"op": "stop"
+				}
+			]
+		},
+		{
+			"name": "count_reaches_final",
+			"note": "three pointer downs on the button make count 3, which sends start to counted, a final state: the machine stops itself",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "pointer",
+					"kind": "down",
+					"x": 30,
+					"y": 30
+				},
+				{
+					"op": "pointer",
+					"kind": "down",
+					"x": 30,
+					"y": 30
+				},
+				{
+					"op": "pointer",
+					"kind": "down",
+					"x": 30,
+					"y": 30
+				},
+				{
+					"op": "wait",
+					"ms": 200
+				}
+			]
+		},
+		{
+			"name": "override_state",
+			"note": "override_state goes to a state with no transition (no guards looked at), then the machine carries on from there",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "override",
+					"state": "tweened"
+				},
+				{
+					"op": "input",
+					"name": "mode",
+					"value": "back"
+				},
+				{
+					"op": "wait",
+					"ms": 50
+				},
+				{
+					"op": "stop"
+				}
+			]
+		}
+	]
+}

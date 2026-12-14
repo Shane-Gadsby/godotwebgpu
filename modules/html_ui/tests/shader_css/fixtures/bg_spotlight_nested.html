@@ -1,0 +1,11 @@
+<!doctype html>
+<meta name="godot-state" content="hover:#c">
+<style>
+body { margin: 0; background: #101010 }
+#p { position: absolute; left: 30px; top: 20px; width: 340px; height: 260px; background: #1d2630; transform: perspective(300px) rotateY(40deg) }
+#c { position: absolute; left: 60px; top: 50px; width: 220px; height: 150px; transform: perspective(300px) rotateX(30deg); background-image: shader(url(../shaders/spotlight.gdshader)); --shader-radius: 70px }
+</style>
+<!-- the pointer is at (200, 145), where the ring is: the glow of a plane turned inside a plane is under it -->
+<style>#m { position: absolute; left: 190px; top: 135px; width: 16px; height: 16px; border: 2px solid #fff; border-radius: 12px; box-sizing: content-box; margin: -2px }</style>
+<div id=p><div id=c></div></div>
+<div id=m></div>

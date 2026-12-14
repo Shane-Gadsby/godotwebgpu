@@ -1,11 +1,11 @@
-# Task 39: zebra colors, editor tick boxes for motion blur / rolling shutter and handheld shake, shake presets
+# Task 39: zebra colours, editor tick boxes for motion blur / rolling shutter and handheld shake, shake presets
 
 Branch `work/39` (on webgpu-4.8 at d75b13c390). State: ready-for-integration.
 
 ## What changed
 
 1. **Zebra colors** (Camera3D Monitoring > Zebras): `monitoring_zebras_color` (default black) and
-   `monitoring_zebras_second_color` (default white), display colors, shown only while their zebra is on. New RS
+   `monitoring_zebras_second_color` (default white), display colours, shown only while their zebra is on. New RS
    `camera_set_monitoring_zebra_colors(camera, color, second_color)` (sibling of `camera_set_monitoring_zebras`, whose
    signature is unchanged) -> `RendererSceneRender::CameraMonitoring::zebras_color / zebras_second_color`.
    RD `camera_finish.glsl`: two `vec4` at the end of the push constant, 96 -> 128 bytes (the Vulkan guaranteed
@@ -30,7 +30,7 @@ Branch `work/39` (on webgpu-4.8 at d75b13c390). State: ready-for-integration.
 ## Verification (`tests/run.sh`, log `verify_log.txt`; native, Xvfb, 4080 SUPER, under the gpu lease)
 
 - **Defaults pixel-identical** to the pre-change editor (same tree at 005bda555e, built first in this worktree) in
-  Forward+, Mobile, Compatibility: ramp and step scenes 0 px differ; both zebras on with default colors 0 px differ
+  Forward+, Mobile, Compatibility: ramp and step scenes 0 px differ; both zebras on with default colours 0 px differ
   (fixed 60 fps, so the crawl phase matches).
 - **Zebra colors, numeric** (all three renderers): stripes = pixels where default-color zebras differ from no overlay;
   with zebra 1 set to red every stripe pixel is (255,0,0) exactly, with zebra 2 set to (0,0.5,1) every stripe pixel is
@@ -38,7 +38,7 @@ Branch `work/39` (on webgpu-4.8 at d75b13c390). State: ready-for-integration.
   Stripe px zebra 1 / 2: Forward+ 32900 / 50446, Mobile 33151 / 50698, Compatibility 24614 / 35054.
 - **Tick boxes**, through a SubViewport (as the previews render), game run vs editor-hint run (`--editor -s`), Forward+:
   motion blur unticked in the editor 0 px differ from blur off; ticked in the editor and either way in the game 1240 px
-  differ, 1123 gray edge px (identical frames in all three). Rolling shutter: editor unticked 0 px differ, skew 0;
+  differ, 1123 grey edge px (identical frames in all three). Rolling shutter: editor unticked 0 px differ, skew 0;
   otherwise 25799 px differ, bars skewed 24.5 px top to bottom. Shake: editor unticked 1 distinct offset / camera
   transform over 24 frames; ticked and game 22-24. Windowed editor under Xvfb (`tests/edproj`): ticked camera 192
   distinct offsets, unticked 1 (identity); the same scene run as a game: both 208.
@@ -66,9 +66,9 @@ SMOKE OK (smoke-20261028-100138-475963)
 
 - `BASE=<pre-merge editor> tests/run.sh <editor> [scratch]` on the merged tree (Xvfb + GPU, ~10 min, mostly the 120 s
   preset recording); task 38's `tests/run.sh` after adding `shake_visible_in_editor = true` to its edproj.
-- Web: not exported here. Zebra colors go through the camera finish push constant (WebGPU emulates it in a uniform
+- Web: not exported here. Zebra colours go through the camera finish push constant (WebGPU emulates it in a uniform
   buffer) and smoke compiled the changed shader in Chrome; the other changes are scene-side and renderer-independent.
-  A look at zebra colors on the next web export is enough.
+  A look at zebra colours on the next web export is enough.
 - `local_ci.sh --dev-mode` was not run.
 
 ## Risks

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_named</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.o{container:outer / inline-size;width:600px;padding:10px;background:#eee;margin-bottom:10px}
+.i{container-name:inner;container-type:inline-size;width:300px;padding:5px;background:#ddd}
+.x{height:10px;background:#99a;margin-top:4px}
+@container outer (min-width: 500px) { .x{height:30px} }
+@container inner (min-width: 500px) { .x{width:200px} }
+@container inner (max-width: 400px) { .x{margin-left:20px} }
+@container (min-width: 400px) { .x{border:3px solid #000} }
+@container outer (min-width: 500px) and inner (min-width: 100px) { .x{margin-bottom:11px} }
+.o2{container-type:inline-size;container-name:a b;width:500px;margin-bottom:10px}
+.i2{container-type:inline-size;container-name:c;width:200px}
+.y{height:12px;background:#a99}
+@container b (min-width: 450px) { .y{height:24px} }
+@container a (min-width: 600px) { .y{height:40px} }
+@container c (width: 200px) { .y{margin-left:7px} }
+</style>
+</head>
+<body>
+<div class="o" id="o"><div class="x" id="x1"></div><div class="i" id="i"><div class="x" id="x2"></div></div></div>
+<div class="o2" id="o2"><div class="y" id="y1"></div><div class="i2" id="i2"><div class="y" id="y2"></div></div></div>
+</body>
+</html>

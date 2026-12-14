@@ -57,6 +57,32 @@ thirdparty_sources = [
     "src/renderer/cpu_engine/tvgSwUtil.cpp",
 ]
 
+if env["lottie"]:
+    # Lottie animations (JSON). No expression engine (jerryscript is left out), see thirdparty/README.md.
+    thirdparty_sources += [
+        "src/renderer/tvgAnimation.cpp",
+        "src/loaders/lottie/tvgLottieAnimation.cpp",
+        "src/loaders/lottie/tvgLottieBuilder.cpp",
+        "src/loaders/lottie/tvgLottieInterpolator.cpp",
+        "src/loaders/lottie/tvgLottieLoader.cpp",
+        "src/loaders/lottie/tvgLottieModel.cpp",
+        "src/loaders/lottie/tvgLottieModifier.cpp",
+        "src/loaders/lottie/tvgLottieParser.cpp",
+        "src/loaders/lottie/tvgLottieParserHandler.cpp",
+        "src/loaders/lottie/tvgLottieProperty.cpp",
+        # The TrueType loader: text layers in a font held in the file or in a dotLottie's f/ folder (OpenType is left out).
+        "src/loaders/sfnt/tvgSfntLoader.cpp",
+        "src/loaders/sfnt/tvgSfntReader.cpp",
+        "src/loaders/sfnt/tvgTtfReader.cpp",
+    ]
+    env_svg.Append(
+        CPPDEFINES=[
+            "THORVG_LOTTIE_LOADER_SUPPORT",
+            "LOTTIE_ENABLED",
+            "THORVG_SFNT_LOADER_SUPPORT",
+            "THORVG_TTF_LOADER_SUPPORT",
+        ]
+    )
 if env["module_webp_enabled"]:
     thirdparty_sources += ["src/loaders/external_webp/tvgWebpLoader.cpp"]
     env_svg.Append(CPPDEFINES=["THORVG_WEBP_LOADER_SUPPORT"])
@@ -85,6 +111,8 @@ env_thirdparty.Prepend(
         thirdparty_dir + "src/loaders/external_png",
     ]
 )
+if env["lottie"]:
+    env_thirdparty.Prepend(CPPPATH=[thirdparty_dir + "src/loaders/lottie", thirdparty_dir + "src/loaders/sfnt"])
 if env["builtin_libpng"]:
     env_thirdparty.Prepend(CPPPATH=["#thirdparty/libpng"])
 if env["module_webp_enabled"]:

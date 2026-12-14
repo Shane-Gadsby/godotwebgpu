@@ -58,23 +58,14 @@ NC='\033[0m'
 # or "4.7.stable" when patch is 0) from version.py, the same way Godot
 # names its export_templates directories.
 get_version() {
-	python3 - "$REPO_ROOT/version.py" <<'PYEOF'
-import sys
-ns = {}
-with open(sys.argv[1]) as f:
-    exec(f.read(), ns)
-parts = [str(ns["major"]), str(ns["minor"])]
-if ns.get("patch"):
-    parts.append(str(ns["patch"]))
-print(".".join(parts) + "." + ns["status"])
-PYEOF
+	# <x.y[.z]>.<status>.webgpu: version_fork.py, the one place that spells it.
+	python3 "$REPO_ROOT/version_fork.py"
 }
 
 VERSION="$(get_version)"
 OUT_DIR="$REPO_ROOT/builds/$VERSION"
 
-# Packages whatever template dirs currently exist under $OUT_DIR
-# (templates/, templates_linux/, templates_windows/, templates_macos/) into a
+# Packages $OUT_DIR/templates/, where every platform's templates go, into a
 # single .tpz -- the format Godot's Export Template Manager
 # (editor/export/export_template_manager.cpp's _tpz_file_selected) expects:
 # a zip containing one "templates/" directory holding version.txt (the raw
@@ -94,7 +85,7 @@ package_tpz() {
 
 	local found=0
 	local d f
-	for d in "$OUT_DIR/templates" "$OUT_DIR/templates_linux" "$OUT_DIR/templates_windows" "$OUT_DIR/templates_macos"; do
+	for d in "$OUT_DIR/templates"; do
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
@@ -166,31 +157,52 @@ case "$HOST_PLATFORM" in
 	*) EDITOR_TEMPLATES_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/$VERSION" ;;
 esac
 
-# Builds one threads=no web/WebGPU template, with or without GDExtension
+# The WebGL 2 templates (web_webgl_*), which the Web export's "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers
+# use, are built after each WebGPU pair. `./build.sh --skip-webgl` (or SKIP_WEBGL=1) leaves them out.
+SKIP_WEBGL="${SKIP_WEBGL:-0}"
+for arg in "$@"; do
+	[[ "$arg" == "--skip-webgl" ]] && SKIP_WEBGL=1
+done
+
+# Builds one threads=no web template, with or without GDExtension
 # support (dlink), and installs it into $3 under the name Godot's export
 # templates folder expects (export_plugin.h's _get_template_name(): "web" +
-# ["_dlink"] + "_nothreads" + "_debug.zip"/"_release.zip"). The scons output
-# name is spelled out rather than taken as the newest bin/ zip, which would pick
-# up whichever variant happened to be built last.
+# ["_dlink"] + "_nothreads" + "_debug.zip"/"_release.zip"; "web_webgl" for the
+# WebGL 2 templates, built with webgpu=no opengl3=yes and given a ".webgl" suffix by
+# platform/web/detect.py). The scons output name is spelled out rather than taken
+# as the newest bin/ zip, which would pick up whichever variant happened to be built last.
 build_web_template() {
-	local dlink="$1" target="$2" dest="$3"
+	local dlink="$1" target="$2" dest="$3" renderer="${4:-webgpu}"
 	local label="debug"
 	[[ "$target" == "template_release" ]] && label="release"
-	echo -e "${BOLD}Building web export template ($label, dlink=$dlink, threads=no)...${NC}"
-	scons platform=web target="$target" dlink_enabled="$dlink" webgpu=yes opengl3=no threads=no -j"$JOBS"
+	local renderer_args=(webgpu=yes opengl3=no) dest_name="web"
+	if [[ "$renderer" == "webgl" ]]; then
+		renderer_args=(webgpu=no opengl3=yes)
+		dest_name="web_webgl"
+	fi
+	echo -e "${BOLD}Building web/$renderer export template ($label, dlink=$dlink, threads=no)...${NC}"
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" threads=no -j"$JOBS"
 
 	local scons_zip="bin/godot.web.$target.wasm32.nothreads"
 	[[ "$dlink" == "yes" ]] && scons_zip+=".dlink"
+	[[ "$renderer" == "webgl" ]] && scons_zip+=".webgl"
 	scons_zip+=".zip"
 	if [[ ! -f "$scons_zip" ]]; then
 		echo -e "${RED}Web template build succeeded but $scons_zip wasn't found.${NC}" >&2
 		exit 1
 	fi
-	local dest_name="web"
 	[[ "$dlink" == "yes" ]] && dest_name+="_dlink"
 	dest_name+="_nothreads_$label.zip"
 	cp "$scons_zip" "$dest/$dest_name"
 	echo -e "${GREEN}Web template -> $dest/$dest_name${NC}"
+}
+
+# Both WebGL 2 templates of a dlink setting, unless skipped.
+build_webgl_pair() {
+	local dlink="$1" dest="$2"
+	[[ "$SKIP_WEBGL" -eq 1 ]] && return 0
+	build_web_template "$dlink" template_debug "$dest" webgl
+	build_web_template "$dlink" template_release "$dest" webgl
 }
 
 build_templates() {
@@ -248,10 +260,12 @@ build_templates() {
 		echo -e "${YELLOW}    That is not the editor's export templates folder ($EDITOR_TEMPLATES_DIR):${NC}"
 		echo -e "${YELLOW}    copy the two there, or symlink that folder to $dest, to export with them now.${NC}"
 	fi
-	echo -e "${GREEN}    The GDExtension (dlink) pair builds next; exporting with these two is safe meanwhile.${NC}"
+	echo -e "${GREEN}    The WebGL 2 pair and the GDExtension (dlink) pairs build next; exporting with these two is safe meanwhile.${NC}"
 
+	build_webgl_pair no "$dest"
 	build_web_template yes template_debug "$dest"
 	build_web_template yes template_release "$dest"
+	build_webgl_pair yes "$dest"
 	package_tpz
 }
 
@@ -362,7 +376,7 @@ build_windows_templates() {
 	echo -e "${BOLD}Building Windows export template (release)...${NC}"
 	scons platform=windows target=template_release arch=x86_64 use_mingw=yes d3d12=no -j"$JOBS"
 
-	local dest="$OUT_DIR/templates_windows"
+	local dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
 
 	local dbg="bin/godot.windows.template_debug.x86_64.exe"
@@ -429,7 +443,7 @@ build_macos_templates() {
 	echo -e "${BOLD}Building macOS export template (release, arm64) + bundling...${NC}"
 	scons platform=macos target=template_release arch=arm64 vulkan=no osxcross_sdk="$OSXCROSS_SDK_VER" bundle_sign_identity="" generate_bundle=yes -j"$JOBS"
 
-	local dest="$OUT_DIR/templates_macos"
+	local dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
 
 	local zip
@@ -475,7 +489,7 @@ show_menu() {
 	echo "  Output:  builds/$VERSION/"
 	echo
 	echo "  1) Editor only ($HOST_PLATFORM)"
-	echo "  2) Templates only (web, threads=no: debug + release, without then with GDExtension -- also rebuilds wgsl_convert_cli first)"
+	echo "  2) Templates only (web, threads=no: debug + release, without then with GDExtension, WebGPU then WebGL 2 -- also rebuilds wgsl_convert_cli first)"
 	echo "  3) Editor + templates ($HOST_PLATFORM + web)"
 	echo "  4) Windows: editor only"
 	echo "  5) Windows: templates only (debug + release)"

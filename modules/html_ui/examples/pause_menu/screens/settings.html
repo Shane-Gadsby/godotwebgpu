@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Settings</title>
+</head>
+<body>
+	<main class="screen">
+		<h1>Settings</h1>
+		<p class="eyebrow">Changes apply at once</p>
+
+		<div class="rows">
+			<label class="row">Subtitles <input type="checkbox" checked></label>
+			<label class="row">Screen shake <input type="checkbox" checked></label>
+			<label class="row">Music volume <input type="range" min="0" max="100" value="70"></label>
+			<label class="row">Effects volume <input type="range" min="0" max="100" value="85"></label>
+			<label class="row">Interface volume <input id="ui-volume" type="range" min="0" max="100" value="80" on:input="_on_interface_volume"></label>
+			<label class="row">Difficulty
+				<select><option>Easy</option><option selected>Normal</option><option>Hard</option></select>
+			</label>
+			<label class="row">Invert Y <input type="checkbox"></label>
+			<label class="row">Rumble <input type="checkbox" checked></label>
+			<label class="row">Reset to defaults <button class="btn" on:click="_on_reset">Reset</button></label>
+			<form class="row" on:submit="_on_save_profile">
+				<span>Player name</span>
+				<input name="player" required placeholder="Required">
+				<button class="btn" type="submit">Save</button>
+			</form>
+		</div>
+
+		<footer class="actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Change</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Back</span>
+		</footer>
+	</main>
+</body>
+</html>

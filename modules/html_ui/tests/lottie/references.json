@@ -1,0 +1,67 @@
+{
+	"cases": [
+		{
+			"name": "circle",
+			"file": "samples/circle.json",
+			"size": [100, 100],
+			"frames": [
+				0,
+				15,
+				30,
+				59
+			]
+		},
+		{
+			"name": "loader",
+			"file": "samples/loader.json",
+			"size": [64, 64],
+			"frames": [
+				0,
+				15,
+				30,
+				45
+			]
+		},
+		{
+			"name": "heart",
+			"file": "samples/heart.json",
+			"size": [64, 64],
+			"frames": [
+				0,
+				15,
+				30
+			]
+		},
+		{
+			"name": "tiles",
+			"file": "samples/tiles.json",
+			"size": [96, 96],
+			"frames": [
+				0,
+				12,
+				24,
+				47
+			]
+		},
+		{
+			"name": "tiles_big",
+			"file": "samples/tiles.json",
+			"size": [256, 256],
+			"frames": [
+				24
+			]
+		},
+		{
+			"name": "dalek",
+			"file": "samples/dalek.json",
+			"size": [480, 270],
+			"frames": [0, 100, 200]
+		},
+		{
+			"name": "adrock",
+			"file": "samples/adrock.json",
+			"size": [345, 456],
+			"frames": [0]
+		}
+	]
+}

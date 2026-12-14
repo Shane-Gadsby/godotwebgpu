@@ -88,6 +88,8 @@ void TextServerExtension::_bind_methods() {
 
 	GDVIRTUAL_BIND(_font_set_disable_embedded_bitmaps, "font_rid", "disable_embedded_bitmaps");
 	GDVIRTUAL_BIND(_font_get_disable_embedded_bitmaps, "font_rid");
+	GDVIRTUAL_BIND(_font_set_bitmap_scale_by_ppem, "font_rid", "bitmap_scale_by_ppem");
+	GDVIRTUAL_BIND(_font_get_bitmap_scale_by_ppem, "font_rid");
 
 	GDVIRTUAL_BIND(_font_set_generate_mipmaps, "font_rid", "generate_mipmaps");
 	GDVIRTUAL_BIND(_font_get_generate_mipmaps, "font_rid");
@@ -619,6 +621,16 @@ void TextServerExtension::font_set_disable_embedded_bitmaps(const RID &p_font_ri
 bool TextServerExtension::font_get_disable_embedded_bitmaps(const RID &p_font_rid) const {
 	bool ret = false;
 	GDVIRTUAL_CALL(_font_get_disable_embedded_bitmaps, p_font_rid, ret);
+	return ret;
+}
+
+void TextServerExtension::font_set_bitmap_scale_by_ppem(const RID &p_font_rid, bool p_bitmap_scale_by_ppem) {
+	GDVIRTUAL_CALL(_font_set_bitmap_scale_by_ppem, p_font_rid, p_bitmap_scale_by_ppem);
+}
+
+bool TextServerExtension::font_get_bitmap_scale_by_ppem(const RID &p_font_rid) const {
+	bool ret = false;
+	GDVIRTUAL_CALL(_font_get_bitmap_scale_by_ppem, p_font_rid, ret);
 	return ret;
 }
 

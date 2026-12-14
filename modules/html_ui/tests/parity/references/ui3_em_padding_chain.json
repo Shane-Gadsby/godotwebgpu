@@ -1,0 +1,83 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 124.078,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 8.094,
+   "w": 800,
+   "h": 107.891,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 8.094,
+   "y": 8.094,
+   "w": 358.375,
+   "h": 107.891,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>h4:nth-child(1)",
+   "id": "h",
+   "tag": "h4",
+   "x": 25.281,
+   "y": 25.281,
+   "w": 324,
+   "h": 25.266,
+   "text": [
+    [
+     25.281,
+     25.281,
+     42.266,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>p:nth-child(2)",
+   "id": "p",
+   "tag": "p",
+   "x": 25.281,
+   "y": 60.266,
+   "w": 324,
+   "h": 38.531,
+   "text": [
+    [
+     25.281,
+     61.266,
+     310.641,
+     16
+    ],
+    [
+     25.281,
+     80.531,
+     215.438,
+     16
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui3_em_padding_chain",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

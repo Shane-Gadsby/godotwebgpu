@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlAnimation" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		One animation of an [HtmlView]: the Web Animations [code skip-lint]Animation[/code] and its effect in one object.
+	</brief_description>
+	<description>
+		Returned by [method HtmlElement.animate], and by [method HtmlElement.get_animations] and [method HtmlView.get_animations], which also list the CSS animations and CSS transitions that are running (their [method get_kind] is [code]"css_animation"[/code] or [code]"css_transition"[/code]). The model, the timing and the interpolation are the ones CSS animations use: one clock (the view's), one cascade, one set of rules for how values blend, and the behaviour follows Chrome's.
+		Times are milliseconds, as in the browsers. A script animation starts on the frame after it is made ([method is_pending] is [code]true[/code] until then). [member current_time] and [member start_time] are [code]null[/code] when they have no value (an idle animation has no current time; a paused one has no start time).
+		[codeblock]
+		var anim = element.animate([{"opacity": 0}, {"opacity": 1}], {"duration": 300, "fill": "forwards"})
+		await anim.finished
+		[/codeblock]
+		Everything the engine keeps lives in the view, so an animation goes on when the script drops its last reference to this object, and one that has played out with no effect left is freed. An animation that has finished and fills forwards is replaced (its [method get_replace_state] becomes [code]"removed"[/code]) once later animations cover everything it animates, so animating every frame does not pile them up; [method persist] keeps one.
+		[b]Await.[/b] [signal finished] is emitted when the play state becomes [code]"finished"[/code]. Await it on an animation that is still running; after the fact there is nothing to wait for (check [member play_state]).
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="cancel">
+			<return type="void" />
+			<description>
+				Stops the animation and removes its effect. The play state becomes [code]"idle"[/code] and [signal cancelled] is emitted. [method play] starts it again from the beginning.
+			</description>
+		</method>
+		<method name="commit_styles">
+			<return type="void" />
+			<description>
+				Writes the values the animation shows now into the element's style attribute, for the properties it animates, so they stay when the animation is cancelled or replaced.
+			</description>
+		</method>
+		<method name="finish">
+			<return type="void" />
+			<description>
+				Jumps to the end (or to the start when the playback rate is negative) and finishes. Pushes an error for an animation that never ends (infinite iterations) or whose playback rate is 0.
+			</description>
+		</method>
+		<method name="get_animation_name" qualifiers="const">
+			<return type="String" />
+			<description>
+				For a CSS animation, its [code]animation-name[/code]; empty otherwise.
+			</description>
+		</method>
+		<method name="get_computed_timing" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				[method get_timing] plus [code]endTime[/code], [code]activeDuration[/code], [code]localTime[/code], [code]progress[/code] and [code]currentIteration[/code] (the last three [code]null[/code] when the effect is not in effect), and [code]fill[/code] resolved ([code]"auto"[/code] is [code]"none"[/code]).
+			</description>
+		</method>
+		<method name="get_keyframes" qualifiers="const">
+			<return type="Array" />
+			<description>
+				The keyframes of a script animation as Dictionaries: [code]offset[/code] ([code]null[/code] when none was given), [code]computedOffset[/code], [code]easing[/code], [code]composite[/code] and the CSS values.
+			</description>
+		</method>
+		<method name="get_kind" qualifiers="const">
+			<return type="String" />
+			<description>
+				[code]"script"[/code], [code]"css_animation"[/code] or [code]"css_transition"[/code].
+			</description>
+		</method>
+		<method name="get_replace_state" qualifiers="const">
+			<return type="String" />
+			<description>
+				[code]"active"[/code], [code]"removed"[/code] (later animations cover everything this one animates, so it was replaced) or [code]"persisted"[/code] (see [method persist]).
+			</description>
+		</method>
+		<method name="get_target" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+				The element the animation changes.
+			</description>
+		</method>
+		<method name="get_timing" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The timing of the effect: [code]delay[/code], [code]endDelay[/code], [code]fill[/code], [code]iterationStart[/code], [code]iterations[/code], [code]duration[/code] ([code]"auto"[/code] or ms), [code]direction[/code] and [code]easing[/code].
+			</description>
+		</method>
+		<method name="get_transition_property" qualifiers="const">
+			<return type="String" />
+			<description>
+				For a CSS transition, the property it animates; empty otherwise.
+			</description>
+		</method>
+		<method name="is_pending" qualifiers="const">
+			<return type="bool" />
+			<description>
+				[code]true[/code] between [method play] (or [method HtmlElement.animate]) and the next frame, which gives the animation its start time, and between [method pause] and the frame that settles it.
+			</description>
+		</method>
+		<method name="is_valid" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the view still has this animation (it does not once a transition has ended or an animation has been replaced and dropped).
+			</description>
+		</method>
+		<method name="pause">
+			<return type="void" />
+			<description>
+				Holds the animation at its current time.
+			</description>
+		</method>
+		<method name="persist">
+			<return type="void" />
+			<description>
+				Keeps the animation from being replaced by later ones.
+			</description>
+		</method>
+		<method name="play">
+			<return type="void" />
+			<description>
+				Starts or resumes the animation. One that has finished starts again from the beginning (from the end when it plays backwards).
+			</description>
+		</method>
+		<method name="reverse">
+			<return type="void" />
+			<description>
+				Negates the playback rate and plays.
+			</description>
+		</method>
+		<method name="set_keyframes">
+			<return type="void" />
+			<param index="0" name="keyframes" type="Variant" />
+			<description>
+				Replaces the keyframes of a script animation (same forms as [method HtmlElement.animate]).
+			</description>
+		</method>
+		<method name="update_playback_rate">
+			<return type="void" />
+			<param index="0" name="rate" type="float" />
+			<description>
+				Sets [member playback_rate] without changing where the animation is.
+			</description>
+		</method>
+		<method name="update_timing">
+			<return type="void" />
+			<param index="0" name="timing" type="Dictionary" />
+			<description>
+				Changes the given keys of the timing (the names of [method get_timing], in camelCase or snake_case).
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="current_time" type="Variant" setter="set_current_time" getter="get_current_time">
+			Where the animation is, in ms ([code]null[/code] while idle). Setting it seeks.
+		</member>
+		<member name="id" type="String" setter="set_id" getter="get_id">
+			A name for the animation (the [code skip-lint]id[/code] option of [method HtmlElement.animate]).
+		</member>
+		<member name="play_state" type="String" setter="" getter="get_play_state">
+			[code]"idle"[/code], [code]"running"[/code], [code]"paused"[/code] or [code]"finished"[/code].
+		</member>
+		<member name="playback_rate" type="float" setter="set_playback_rate" getter="get_playback_rate">
+			How fast time runs for the animation: 1 normal, 2 twice as fast, negative backwards.
+		</member>
+		<member name="start_time" type="Variant" setter="set_start_time" getter="get_start_time">
+			The time on [method HtmlView.get_timeline_time] at which the animation was (or will be) at zero, in ms; [code]null[/code] while paused, idle or waiting for its first frame.
+		</member>
+	</members>
+	<signals>
+		<signal name="cancelled">
+			<param index="0" name="animation" type="HtmlAnimation" />
+			<description>
+				Emitted when the animation is cancelled.
+			</description>
+		</signal>
+		<signal name="finished">
+			<param index="0" name="animation" type="HtmlAnimation" />
+			<description>
+				Emitted when the animation plays out (or runs back to its start when it plays backwards). [code]await animation.finished[/code] waits for it.
+			</description>
+		</signal>
+		<signal name="removed">
+			<param index="0" name="animation" type="HtmlAnimation" />
+			<description>
+				Emitted when later animations replace this one (see [method get_replace_state]).
+			</description>
+		</signal>
+	</signals>
+</class>

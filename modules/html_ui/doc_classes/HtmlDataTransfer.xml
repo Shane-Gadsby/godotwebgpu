@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlDataTransfer" inherits="RefCounted" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The data of one drag and drop in an [HtmlView], shared by every drag event.
+	</brief_description>
+	<description>
+		A drag starts when the pointer moves with the button down on an element that has [code]draggable="true"[/code], when a touch is held on one (a long press), or when a focused one is picked up with the keyboard or a gamepad (see [method HtmlView.pick_up]). The page sees [code]dragstart[/code], [code]drag[/code] and [code]dragend[/code] on the dragged element, and [code]dragenter[/code], [code]dragover[/code], [code]dragleave[/code] and [code]drop[/code] on the elements it is carried over, in the order of the HTML Standard's drag and drop processing model. Every one of those events has this object as [member HtmlEvent.data_transfer].
+		An element accepts a drop by cancelling [code]dragover[/code] ([method HtmlEvent.prevent_default]) while the data is over it. The element that cancelled gets the CSS pseudo-class [code]:-godot-drop-target[/code], the dragged element [code]:-godot-dragging[/code].
+		Unlike a browser's [code]DataTransfer[/code] this holds any [Variant], Objects and Resources included, and [method get_data] works in every drag event, so a target can look at the item before it decides to accept it. The data stays inside the engine: nothing is serialised.
+		Godot's own drag and drop takes over where the pointer leaves the view. A normal [Control] under the pointer is asked [code]_can_drop_data[/code] and [code]_drop_data[/code] with this object as the [code]data[/code] argument. In the other direction, a [Control] that drags a value over an [HtmlView] gives the page [code]dragenter[/code], [code]dragover[/code] and [code]drop[/code] with a transfer that holds that value as [code]"application/x-godot-variant"[/code] (and as [code]"text/plain"[/code] when it is a [String], and one entry per [String] key when it is a [Dictionary]).
+		[b]Styling the drag image.[/b] The default drag image is a translucent snapshot of the dragged element, drawn under the pointer ([member HtmlView.drag_ghost_opacity]). It is captured with the pseudo-class [code]:-godot-drag-image[/code] set on the element (or on the element given to [method set_drag_image]), so [code].card:-godot-drag-image { transform: rotate(4deg); box-shadow: 0 8px 16px #0008; }[/code] restyles the ghost without touching the original.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="set_data">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="data" type="Variant" />
+			<description>
+				Stores [param data] under [param type] (a MIME-like name, lower-cased; [code]"text"[/code] means [code]"text/plain"[/code]). Call it in [code]dragstart[/code].
+			</description>
+		</method>
+		<method name="get_data" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="type" type="String" />
+			<description>
+				Returns what is stored under [param type], or [code]null[/code].
+			</description>
+		</method>
+		<method name="has_data" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="type" type="String" />
+			<description>
+				Returns [code]true[/code] when something is stored under [param type].
+			</description>
+		</method>
+		<method name="clear_data">
+			<return type="void" />
+			<param index="0" name="type" type="String" default="&quot;&quot;" />
+			<description>
+				Removes the data of [param type], or all of it when [param type] is empty.
+			</description>
+		</method>
+		<method name="set_drag_image">
+			<return type="void" />
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="offset" type="Vector2" default="Vector2(0, 0)" />
+			<description>
+				Uses [param element] (a rendered element, often one parked off-screen) as the drag image instead of the dragged element. [param offset] is the point of the image that sits under the pointer. Call it in [code]dragstart[/code].
+			</description>
+		</method>
+		<method name="get_types" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The types stored, in the order they were set.
+			</description>
+		</method>
+		<method name="get_source" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+				The element being dragged, or [code]null[/code] for a drag that started outside this page.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="types" type="PackedStringArray" setter="" getter="get_types">
+			The types stored, in the order they were set.
+		</member>
+		<member name="effect_allowed" type="String" setter="set_effect_allowed" getter="get_effect_allowed" default="&quot;uninitialized&quot;">
+			Which operations the source allows: [code]none[/code], [code]copy[/code], [code]copyLink[/code], [code]copyMove[/code], [code]link[/code], [code]linkMove[/code], [code]move[/code], [code]all[/code] or [code]uninitialized[/code] (everything). Set it in [code]dragstart[/code].
+		</member>
+		<member name="drop_effect" type="String" setter="set_drop_effect" getter="get_drop_effect" default="&quot;none&quot;">
+			The operation of the drag: [code]none[/code], [code]copy[/code], [code]link[/code] or [code]move[/code]. Each [code]dragover[/code] starts with the first one [member effect_allowed] permits, chosen by the modifier keys (Ctrl copies, Alt links, Shift moves) as browsers do; a listener may set it. A drop is accepted only when [code]dragover[/code] is cancelled and the effect is permitted. In [code]dragend[/code] it is the operation that happened, [code]none[/code] for a drag that was cancelled or dropped nowhere.
+		</member>
+		<member name="source" type="HtmlElement" setter="" getter="get_source">
+			The element being dragged, or [code]null[/code].
+		</member>
+	</members>
+</class>

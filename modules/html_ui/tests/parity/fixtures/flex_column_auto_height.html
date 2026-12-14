@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_column_auto_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;flex-direction:column;width:200px;margin-bottom:8px}
+#a>div{height:30px;margin:4px 0}
+#b{align-items:flex-start}
+#b>div{width:80px;height:20px}
+#c>div{padding:6px}
+#d{padding:10px;border:2px solid #000}
+#d>div{height:20px;flex:1}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div></div><div class="f" id="b"><div id="b1">1</div><div id="b2">2</div></div><div class="f" id="c"><div id="c1">The quick brown fox jumps over the lazy dog</div><div id="c2">x</div></div><div class="f" id="d"><div id="d1">1</div><div id="d2">2</div></div>
+</body>
+</html>

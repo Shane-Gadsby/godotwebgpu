@@ -26,7 +26,7 @@ Messages (console.warn through WebLogger):
 > asynchronously and had not arrived yet (once it has, a call returns what an earlier call copied). Use
 > RenderingDevice.buffer_get_data_async() to wait for it. Shown once per buffer, in debug builds only.
 
-`buffer_get_data()` does have the first-read behavior, but as **zeros**, not an empty array (as its doc already says):
+`buffer_get_data()` does have the first-read behaviour, but as **zeros**, not an empty array (as its doc already says):
 the driver returns false while its map is pending and RD falls through to the generic staging copy, which on WebGPU can
 never be mapped synchronously. Behavior kept; see the question in for-tasks.md.
 

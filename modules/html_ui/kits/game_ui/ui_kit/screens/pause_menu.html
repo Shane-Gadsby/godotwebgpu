@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Paused</title>
+</head>
+<body>
+	<main class="ui-screen ui-pause" aria-labelledby="title">
+		<section class="ui-panel">
+			<h1 id="title" class="ui-title">Paused</h1>
+			<p id="where" class="ui-subtitle"></p>
+			<nav class="ui-menu" aria-label="Pause menu">
+				<button id="resume" class="primary" autofocus>Resume</button>
+				<button id="settings">Settings</button>
+				<button id="controls">Controls</button>
+				<button id="menu" class="danger">Quit to main menu</button>
+			</nav>
+		</section>
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Select</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Resume</span>
+		</footer>
+	</main>
+
+	<dialog id="confirm" aria-labelledby="confirm-title">
+		<h2 id="confirm-title">Quit to the main menu?</h2>
+		<p>Progress since the last checkpoint is lost.</p>
+		<div class="buttons">
+			<button id="confirm-no" autofocus>Keep playing</button>
+			<button id="confirm-yes" class="danger">Quit</button>
+		</div>
+	</dialog>
+</body>
+</html>

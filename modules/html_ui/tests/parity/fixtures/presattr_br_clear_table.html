@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_br_clear_table</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body >
+<table id="t1" align="left" width="40%" border="1"><tr><td>A</td></tr><tr><td>B</td></tr></table>
+<table id="t2" align="right" width="40%" border="1"><tr><td>C</td></tr></table>
+<br id="b1" clear="all">
+<table id="t3" align="center" border="1"><tr><td>centred</td></tr></table>
+<div id="after">after</div>
+</body>
+</html>

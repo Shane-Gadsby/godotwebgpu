@@ -7,7 +7,7 @@
   see below). Frame and GPU times: see SUMMARY.md.
 - New open item, not the converter's: **SDFGI differs from native by 0.277 in Firefox** (tolerance 0.08) with Tint and
   with SPIRV-Cross alike: `sdfgi` and `sdfgi_camera_move`. Chrome passes the same exports. The difference is subtle (frames in
-  `results/11-firefox/sdfgi_frames/`). Some Firefox/wgpu behavior in an SDFGI pass. Worth a §2 entry, Firefox-only.
+  `results/11-firefox/sdfgi_frames/`). Some Firefox/wgpu behaviour in an SDFGI pass. Worth a §2 entry, Firefox-only.
 - Known, not the converter's: CanvasSdf's `r16snorm` storage texture is rejected by naga (capability
   STORAGE_TEXTURE_16BIT_NORM_FORMATS). It is in the corpus because the editor bakes it. At runtime the driver remaps the
   format (§4.14), and no export logged an error from it.
@@ -22,7 +22,7 @@
 - Harness (CLAUDE.md "Testing" candidates):
   `BROWSER=firefox node validate_wgsl.mjs <dirs>` (naga validation without rendering, no lease);
   `WEBGPU_AUDIT=<file.jsonl>` on `run_scenes.mjs` / `run_forward_plus.mjs` / `frame_time.mjs` (every
-  getCompilationInfo error and pipeline error, labeled);
+  getCompilationInfo error and pipeline error, labelled);
   `run_forward_plus.mjs --dir <export>`;
   `gpu_time.mjs --browser firefox`;
   `perf_guard/frame_time.mjs` (rAF frame time, any browser, uncapped);

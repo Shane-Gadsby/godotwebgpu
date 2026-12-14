@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_dir_attribute</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.w{width:300px;margin-bottom:10px;border:1px solid #000}
+.k{width:100px;height:10px;background:#ccc}
+#f{float:left;width:40px;height:20px}
+#row{display:flex}
+#row div{width:50px;height:10px}
+</style>
+</head>
+<body>
+<div class="w" id="r" dir="rtl"><div class="k" id="rk"></div><span id="rt">right text</span><div class="k" dir="ltr" id="rl"></div><div id="rn" dir="ltr" style="width:150px"><div class="k" id="rnk"></div></div></div>
+<div class="w" id="auto" dir="auto"><div class="k" id="ak"></div>plain latin</div>
+<div class="w" id="fl" dir="rtl"><div id="f"></div><div class="k" id="fk"></div></div>
+<div class="w" id="fx" dir="rtl"><div id="row"><div id="a"></div><div id="b"></div></div></div>
+<div class="w" id="caps" dir="RTL"><div class="k" id="ck"></div></div>
+<div class="w" id="bad" dir="up"><div class="k" id="bk"></div></div>
+<div class="w" id="over" dir="rtl" style="direction:ltr"><div class="k" id="ok"></div></div>
+</body>
+</html>

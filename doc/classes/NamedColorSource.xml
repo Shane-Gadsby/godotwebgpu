@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="NamedColorSource" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A list of named colors that a [ColorPicker] offers next to its swatches.
+	</brief_description>
+	<description>
+		A [NamedColorSource] gives a [ColorPicker] colors that have names: a style sheet's variables, the colors of a palette, a game's team colors. The picker shows each source as a foldable section under its swatches, with a filter field and the entries grouped, a swatch and a name each. Choosing an entry sets the picker's color and emits [signal ColorPicker.named_color_picked], so whoever edits text can write the name instead of the value.
+		Override [method _get_title] and [method _get_groups], add the source to one picker with [method ColorPicker.add_named_color_source] or to all of them with [method ColorPicker.add_global_named_color_source], and call [method notify_changed] when the entries change.
+		A group is a [Dictionary] with [code]title[/code] (a [String]) and [code]colors[/code] (an [Array] of entries). An entry is a [Dictionary] with:
+		- [code]name[/code]: the name, a [String].
+		- [code]color[/code]: its [Color].
+		- [code]label[/code] (optional): text shown in the list instead of the name, for example to tell two entries with the same name apart.
+		- [code]tooltip[/code] (optional): the tooltip of the entry.
+		- [code]actions[/code] (optional): a [PackedStringArray] of context menu items. Choosing one calls [method _perform_action].
+		- [code]metadata[/code] (optional): anything, for the source's own use.
+		[codeblock]
+		extends NamedColorSource
+
+		func _get_title():
+		    return "Team colors"
+
+		func _get_groups():
+		    return [{
+		        "title": "Teams",
+		        "colors": [
+		            {"name": "red", "color": Color.RED},
+		            {"name": "blue", "color": Color.BLUE},
+		        ],
+		    }]
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="_get_groups" qualifiers="virtual const">
+			<return type="Dictionary[]" />
+			<description>
+				Returns the groups of entries the source offers now, as described in the class description. Called on the main thread whenever a picker is shown and after [signal changed].
+			</description>
+		</method>
+		<method name="_get_title" qualifiers="virtual const">
+			<return type="String" />
+			<description>
+				Returns the heading of this source's section in a picker.
+			</description>
+		</method>
+		<method name="_perform_action" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="entry" type="Dictionary" />
+			<param index="1" name="action" type="String" />
+			<description>
+				Called when the user chooses [param action], one of the entry's [code]actions[/code], from the context menu of [param entry].
+			</description>
+		</method>
+		<method name="get_groups" qualifiers="const">
+			<return type="Dictionary[]" />
+			<description>
+				Returns the groups the source offers now. Calls [method _get_groups].
+			</description>
+		</method>
+		<method name="get_title" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the heading of the source's section. Calls [method _get_title].
+			</description>
+		</method>
+		<method name="notify_changed">
+			<return type="void" />
+			<description>
+				Emits [signal changed], so every picker that shows this source asks for its groups again.
+			</description>
+		</method>
+		<method name="perform_action">
+			<return type="void" />
+			<param index="0" name="entry" type="Dictionary" />
+			<param index="1" name="action" type="String" />
+			<description>
+				Runs a context menu action of an entry. Calls [method _perform_action].
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="changed">
+			<description>
+				Emitted by [method notify_changed]: the entries are different now.
+			</description>
+		</signal>
+	</signals>
+</class>

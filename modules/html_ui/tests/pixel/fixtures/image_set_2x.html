@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body { margin: 0; background: #fff; }
+.row { display: flex; gap: 10px; padding: 10px; }
+.a { width: 24px; height: 24px; background-image: image-set(url(../art/set1x.png) 1x, url(../art/set2x.png) 2x); background-size: 24px 24px; }
+.b { width: 48px; height: 48px; background: -webkit-image-set(url(../art/set2x.png) 2x, url(../art/set1x.png) 1x) no-repeat; }
+.c { width: 72px; height: 72px; background-image: image-set("../art/set1x.png" 1x, "../art/set2x.png" 2x); background-repeat: repeat; }
+.d { width: 60px; height: 60px; background-image: image-set(url(../art/set2x.png) type("image/x-nonsense") 2x, url(../art/set1x.png) type("image/png") 1x); }
+</style></head><body>
+<div class="row"><div class="a"></div><div class="b"></div><div class="c"></div><div class="d"></div></div>
+</body></html>

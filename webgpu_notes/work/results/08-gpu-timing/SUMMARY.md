@@ -28,15 +28,15 @@ for task 12, since Android runs Forward Mobile. No patch from this task (see "SS
 - **`compare.sh <out> <runs> <scenes> -- tag=exports ...`** (this folder) rotates the order of the configs each run.
   For every (run, scene, config) it does two `gpu_time.mjs --uncapped` launches: per command buffer (GPU ms/frame,
   fps) and `--passes --rounds 4` (per pass).
-  Before every launch it checks: no SCons, load, VRAM, GPU utilization, and no Oblivion/LM Studio in nvidia-smi.
+  Before every launch it checks: no SCons, load, VRAM, GPU utilisation, and no Oblivion/LM Studio in nvidia-smi.
   A failed check makes it wait. A game that starts mid-launch marks that log CONTAMINATED, and the summarizer drops it.
   The script resumes where it stopped. **`summarize.mjs <out>`** prints mean ± half range plus the median.
-  `gpu_time.mjs` now prints the adapter, so a log taken on swiftshader is recognizable.
+  `gpu_time.mjs` now prints the adapter, so a log taken on swiftshader is recognisable.
   For Firefox/Android: the gpu_time.mjs launch is Chromium/Playwright only, so tasks 11/12 need their own launcher
   (raw CDP for the Razr). The rotation, the prechecks and the log format carry over.
 - Runs: 3 per config per scene (heavy baked: 5), one session 13:00 to 13:55. Adapter `nvidia/lovelace RTX 4080
   SUPER, maxSampledTexturesPerShaderStage 48` in every log (heavy runs Forward+). Background during the session:
-  moonlight + gnome-shell at 10 to 40% GPU utilization (the user's desktop), the same for all configs. An earlier
+  moonlight + gnome-shell at 10 to 40% GPU utilisation (the user's desktop), the same for all configs. An earlier
   session at 12:26 was **discarded**: Oblivion Remastered started during it (80% SM).
 - **Noise:** about 1 launch in 10 lands in a slow GPU state (half the fps, all passes ~15% slower). That one launch
   makes the large ± values below (tint cb 1.63 ± 0.41, sc passes 1.91 ± 0.46), so read the medians. Passes under
@@ -54,7 +54,7 @@ for task 12, since Android runs Forward Mobile. No patch from this task (see "SS
 | pass (ms/frame) | tint | sc | sc + LUT patch |
 |---|---|---|---|
 | SdfgiIntegrate | 0.424 ± 0.013 | 0.439 ± 0.114 | 0.392 ± 0.007 |
-| SceneForwardClustered (color 1280x720) | 0.206 ± 0.003 | 0.233 ± 0.069 | 0.206 ± 0.002 |
+| SceneForwardClustered (colour 1280x720) | 0.206 ± 0.003 | 0.233 ± 0.069 | 0.206 ± 0.002 |
 | SdfgiDirectLight | 0.151 ± 0.003 | 0.150 ± 0.039 | 0.136 ± 0.002 |
 | VolumetricFogProcess | 0.113 ± 0.002 | 0.118 ± 0.028 | 0.107 ± 0.001 |
 | Copy | 0.099 ± 0.001 | 0.107 ± 0.024 | 0.097 ± 0.001 |
@@ -79,7 +79,7 @@ cleaner reading of SPIRV-Cross there.
 | pass (ms/frame) | tint | sc | sc − tint |
 |---|---|---|---|
 | SdfgiIntegrate:0 | 0.322 ± 0.001 | 0.305 ± 0.003 | −0.017 |
-| SceneForwardClustered:18 (color) | 0.203 ± 0.001 | 0.206 ± 0.000 | +0.003 |
+| SceneForwardClustered:18 (colour) | 0.203 ± 0.001 | 0.206 ± 0.000 | +0.003 |
 | SdfgiDirectLight:1 | 0.152 ± 0.003 | 0.137 ± 0.001 | −0.016 |
 | SdfgiIntegrate:1 | 0.107 ± 0.010 | 0.087 ± 0.001 | −0.019 |
 | SceneForwardClustered:0 (shadow) | 0.086 ± 0.001 | 0.082 ± 0.001 | −0.005 |

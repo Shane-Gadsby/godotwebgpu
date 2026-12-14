@@ -96,10 +96,13 @@ class RenderingServerDefault : public RenderingServer {
 	bool create_thread = false;
 
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
+	void _return_rendering_device_to_main_thread();
 	void _thread_exit();
 	void _thread_loop();
 
 	void _draw(bool p_swap_buffers, double frame_step);
+	void _tick();
+	void _pre_draw(bool p_will_draw);
 	void _run_post_draw_steps();
 	void _init();
 	void _finish();
@@ -221,10 +224,48 @@ public:
 		return ret; \
 	}
 
+	// Streaming upload pacing where loader threads cannot create GPU resources themselves (WebGPU), so they queue them
+	// for the server thread: the loader thread waits for the frame's upload allowance before it queues the data, and a
+	// streamed section's textures and meshes reach the GPU over several frames instead of in one. Elsewhere
+	// RenderingDevice paces the loader thread itself. See RenderingStreamingBudget and webgpu_notes/TASKS.md 2.74.
+	static void _pace_queued_upload(uint64_t p_bytes);
+	static uint64_t _images_size(const Vector<Ref<Image>> &p_images);
+	static uint64_t _surface_size(const RenderingServerTypes::SurfaceData &p_surface);
+
 	//these go pass-through, as they can be called from any thread
-	FUNCRIDTEX1(texture_2d, const Ref<Image> &)
-	FUNCRIDTEX2(texture_2d_layered, const Vector<Ref<Image>> &, RSE::TextureLayeredType)
-	FUNCRIDTEX6(texture_3d, Image::Format, int, int, int, bool, const Vector<Ref<Image>> &)
+	virtual RID texture_2d_create(const Ref<Image> &p_image) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_2d_initialize(ret, p_image);
+		} else {
+			_pace_queued_upload(p_image.is_valid() ? uint64_t(p_image->get_data_size()) : 0);
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_initialize, ret, p_image);
+		}
+		return ret;
+	}
+
+	virtual RID texture_2d_layered_create(const Vector<Ref<Image>> &p_layers, RSE::TextureLayeredType p_layered_type) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_2d_layered_initialize(ret, p_layers, p_layered_type);
+		} else {
+			_pace_queued_upload(_images_size(p_layers));
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_2d_layered_initialize, ret, p_layers, p_layered_type);
+		}
+		return ret;
+	}
+
+	virtual RID texture_3d_create(Image::Format p_format, int p_width, int p_height, int p_depth, bool p_mipmaps, const Vector<Ref<Image>> &p_data) override {
+		RID ret = RSG::texture_storage->texture_allocate();
+		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) {
+			RSG::texture_storage->texture_3d_initialize(ret, p_format, p_width, p_height, p_depth, p_mipmaps, p_data);
+		} else {
+			_pace_queued_upload(_images_size(p_data));
+			command_queue.push(RSG::texture_storage, &RendererTextureStorage::texture_3d_initialize, ret, p_format, p_width, p_height, p_depth, p_mipmaps, p_data);
+		}
+		return ret;
+	}
+
 	FUNCRIDTEX3(texture_external, int, int, uint64_t)
 	FUNCRIDTEX1(texture_proxy, RID)
 	FUNCRIDTEX5(texture_drawable, int, int, RSE::TextureDrawableFormat, const Color &, bool)
@@ -398,6 +439,11 @@ public:
 			}
 			RSG::scene->mesh_generate_pipelines(mesh, using_server_thread);
 		} else {
+			uint64_t bytes = 0;
+			for (int i = 0; i < p_surfaces.size(); i++) {
+				bytes += _surface_size(p_surfaces[i]);
+			}
+			_pace_queued_upload(bytes);
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_initialize, mesh);
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_set_blend_shape_count, mesh, p_blend_shape_count);
 			for (int i = 0; i < p_surfaces.size(); i++) {
@@ -413,7 +459,18 @@ public:
 
 	FUNCRIDSPLIT(mesh)
 
-	FUNC2(mesh_add_surface, RID, const RenderingServerTypes::SurfaceData &)
+	virtual void mesh_add_surface(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) override {
+		WRITE_ACTION
+		if (Thread::get_caller_id() == server_thread) {
+			command_queue.flush_if_pending();
+			RSG::mesh_storage->mesh_add_surface(p_mesh, p_surface);
+		} else {
+			if (!RSG::rasterizer->can_create_resources_async()) {
+				_pace_queued_upload(_surface_size(p_surface));
+			}
+			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, p_mesh, p_surface);
+		}
+	}
 
 	FUNC1RC(int, mesh_get_blend_shape_count, RID)
 
@@ -421,6 +478,17 @@ public:
 	FUNC1RC(RSE::BlendShapeMode, mesh_get_blend_shape_mode, RID)
 
 	FUNC4(mesh_surface_update_vertex_region, RID, int, int, const Vector<uint8_t> &)
+	FUNC3(mesh_surface_set_virtual_geometry, RID, int, const Vector<uint8_t> &)
+	FUNC2RC(Vector<uint8_t>, mesh_surface_get_virtual_geometry, RID, int)
+	FUNC2RC(bool, mesh_surface_has_virtual_geometry, RID, int)
+	FUNC0RC(bool, is_virtual_geometry_supported)
+	FUNC0RC(bool, virtual_geometry_uses_page_files)
+	FUNC1(virtual_geometry_set_streaming_budget, double)
+	FUNC0RC(double, virtual_geometry_get_streaming_budget)
+	FUNC1(virtual_geometry_set_streaming_upload_rate, double)
+	FUNC0RC(double, virtual_geometry_get_streaming_upload_rate)
+	FUNC0RC(Dictionary, virtual_geometry_get_streaming_info)
+	FUNC0RC(bool, is_gpu_driven_supported)
 	FUNC4(mesh_surface_update_attribute_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_skin_region, RID, int, int, const Vector<uint8_t> &)
 	FUNC4(mesh_surface_update_index_region, RID, int, int, const Vector<uint8_t> &)
@@ -494,6 +562,7 @@ public:
 	FUNC3(skeleton_allocate_data, RID, int, bool)
 	FUNC1RC(int, skeleton_get_bone_count, RID)
 	FUNC3(skeleton_bone_set_transform, RID, int, const Transform3D &)
+	FUNC2(skeleton_bone_set_transforms, RID, const Vector<float> &)
 	FUNC2RC(Transform3D, skeleton_bone_get_transform, RID, int)
 	FUNC3(skeleton_bone_set_transform_2d, RID, int, const Transform2D &)
 	FUNC2RC(Transform2D, skeleton_bone_get_transform_2d, RID, int)
@@ -689,6 +758,11 @@ public:
 	FUNC2(particles_set_emission_transform, RID, const Transform3D &)
 	FUNC2(particles_set_emitter_velocity, RID, const Vector3 &)
 	FUNC2(particles_set_interp_to_end, RID, float)
+	FUNC2(particles_set_emission_interpolation, RID, bool)
+	FUNC5(particles_set_lights, RID, int, float, float, const Color &)
+	FUNC2(particles_set_raytracing_enabled, RID, bool)
+	FUNC1(particle_lights_set_quality, RSE::ParticleLightsQuality)
+	FUNC0RC(RSE::ParticleLightsQuality, particle_lights_get_quality)
 
 	/* PARTICLES COLLISION */
 
@@ -808,6 +882,12 @@ public:
 	virtual RSE::ViewportScaling3DDynamicState viewport_get_scaling_3d_dynamic_state(RID p_viewport) const override { return RSG::viewport->viewport_get_scaling_3d_dynamic_state(p_viewport); }
 	virtual RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const override { return RSG::viewport->viewport_get_scaling_3d_dynamic_source(p_viewport); }
 	FUNC2(viewport_set_fsr_sharpness, RID, float)
+	FUNC2(viewport_set_dlss_quality, RID, RSE::ViewportDLSSQuality)
+	FUNC2(viewport_set_fsr3_quality, RID, RSE::ViewportFSR3Quality)
+	FUNC2(viewport_set_dlss_ray_reconstruction, RID, bool)
+	FUNC2(viewport_set_dlss_frame_generation, RID, RSE::ViewportDLSSFrameGeneration)
+	FUNC2(viewport_set_fsr3_frame_generation, RID, RSE::ViewportFSR3FrameGeneration)
+	FUNC1(viewport_reset_temporal_history, RID)
 	FUNC2(viewport_set_texture_mipmap_bias, RID, float)
 	FUNC2(viewport_set_anisotropic_filtering_level, RID, RSE::ViewportAnisotropicFiltering)
 
@@ -830,6 +910,7 @@ public:
 	FUNC2(viewport_remove_canvas, RID, RID)
 	FUNC3(viewport_set_canvas_transform, RID, RID, const Transform2D &)
 	FUNC2(viewport_set_transparent_background, RID, bool)
+	FUNC2(viewport_set_keep_back_buffer_alpha, RID, bool)
 	FUNC2(viewport_set_use_hdr_2d, RID, bool)
 	FUNC1RC(bool, viewport_is_using_hdr_2d, RID)
 	FUNC2(viewport_set_snap_2d_transforms_to_pixel, RID, bool)
@@ -847,12 +928,17 @@ public:
 	FUNC2(viewport_set_msaa_3d, RID, RSE::ViewportMSAA)
 	FUNC2(viewport_set_screen_space_aa, RID, RSE::ViewportScreenSpaceAA)
 	FUNC2(viewport_set_use_taa, RID, bool)
+	FUNC3(viewport_set_raytracing_quality, RID, RSE::ViewportRaytracingFeature, RSE::ViewportRaytracingQuality)
+	FUNC2(viewport_set_shadow_clipmap_quality, RID, RSE::ViewportShadowClipmapQuality)
+	FUNC1R(Dictionary, viewport_get_shadow_clipmap_info, RID)
 	FUNC2(viewport_set_use_debanding, RID, bool)
 	FUNC2(viewport_set_force_motion_vectors, RID, bool)
 	FUNC2(viewport_set_use_occlusion_culling, RID, bool)
 	FUNC1(viewport_set_occlusion_rays_per_thread, int)
 	FUNC1(viewport_set_occlusion_culling_build_quality, RSE::ViewportOcclusionCullingBuildQuality)
 	FUNC2(viewport_set_mesh_lod_threshold, RID, float)
+	FUNC4(viewport_set_virtual_geometry, RID, bool, float, float)
+	FUNC3(viewport_set_gpu_driven, RID, bool, RSE::ViewportGPUDrivenQuality)
 
 	FUNC3R(int, viewport_get_render_info, RID, RSE::ViewportRenderInfoType, RSE::ViewportRenderInfo)
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
@@ -935,6 +1021,19 @@ public:
 
 	FUNC6(environment_set_light_shafts, RID, bool, float, float, float, const Color &)
 	FUNC1(environment_set_light_shafts_quality, RSE::EnvironmentLightShaftsQuality)
+
+	FUNC8(environment_set_atmosphere, RID, bool, float, float, float, const Color &, float, float)
+	FUNC8(environment_set_atmosphere_scattering, RID, const Color &, float, float, float, float, float, float)
+	FUNC4(environment_set_atmosphere_look, RID, bool, const Color &, float)
+	FUNC6(environment_set_atmosphere_sun, RID, float, float, float, float, float)
+	FUNC6(environment_set_atmosphere_night, RID, bool, float, float, float, const Basis &)
+	FUNC5(environment_set_atmosphere_medium, RID, const Color &, const Color &, float, float)
+
+	FUNC8(environment_set_volumetric_clouds, RID, bool, float, float, float, float, float, float)
+	FUNC7(environment_set_volumetric_clouds_look, RID, float, float, float, float, float, float)
+	FUNC7(environment_set_volumetric_clouds_light, RID, const Color &, RSE::EnvironmentVolumetricCloudsAmbientSource, const Color &, float, float, float)
+	FUNC1(environment_set_volumetric_clouds_quality, RSE::EnvironmentVolumetricCloudsQuality)
+	FUNC1(environment_set_atmosphere_quality, RSE::EnvironmentAtmosphereQuality)
 
 	FUNC4(environment_set_tonemap, RID, RSE::EnvironmentToneMapper, float, float)
 	FUNC2(environment_set_tonemap_agx_contrast, RID, float)
@@ -1284,9 +1383,7 @@ public:
 #endif
 
 	virtual uint64_t get_rendering_info(RSE::RenderingInfo p_info) override;
-#ifdef RD_ENABLED
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const override;
-#endif
 
 	virtual void set_frame_profiling_enabled(bool p_enable) override;
 	virtual Vector<RenderingServerTypes::FrameProfileArea> get_frame_profile() override;
@@ -1350,6 +1447,26 @@ public:
 	virtual void set_debug_generate_wireframes(bool p_generate) override;
 
 	virtual bool is_low_end() const override;
+	virtual bool is_pipeline_precompile_supported() const override;
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) override {
+		if (Thread::get_caller_id() != server_thread) {
+			command_queue.push(RSG::scene, &RenderingMethod::precompile_pipelines, p_features);
+		} else {
+			RSG::scene->precompile_pipelines(p_features);
+		}
+	}
+	virtual bool is_dlss_supported() const override;
+	virtual bool is_fsr3_supported() const override;
+	virtual bool is_dlss_frame_generation_supported() const override;
+	virtual bool is_dlss_ray_reconstruction_supported() const override;
+	virtual Dictionary get_dlss_frame_generation_statistics() const override;
+	virtual bool is_fsr3_frame_generation_supported() const override;
+	virtual Dictionary get_fsr3_frame_generation_statistics() const override;
+	virtual bool is_raytracing_supported() const override;
+	virtual bool is_shadow_clipmap_supported() const override;
+	virtual bool is_atmosphere_supported() const override;
+	virtual bool is_volumetric_clouds_supported() const override;
+	virtual bool is_particle_lights_supported() const override;
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) override;
 
@@ -1366,10 +1483,9 @@ public:
 	static inline ExternalRenderThreadStart external_render_thread_start = nullptr;
 	bool external_render_thread_pump();
 	void external_render_thread_set_push_notify(void (*p_notify)(void *), void *p_userdata) { command_queue.set_push_notify(p_notify, p_userdata); }
-	// Frames queued by draw() and frames the render thread has finished, so the main thread can wait
-	// for the previous frame without a round trip through the command queue (which it could only wait
-	// for by spinning: the web's main thread cannot block). The platform's draw_done callback runs on
-	// the render thread after each frame, to wake a main thread waiting on external_draws_done.
+	// Frames queued by draw() and frames the render thread has finished, so sync_previous_draw() needs
+	// no round trip through the command queue when the previous frame is done. The platform's
+	// draw_done callback runs on the render thread after each frame.
 	std::atomic<uint32_t> external_draws_pushed{ 0 };
 	std::atomic<uint32_t> external_draws_done{ 0 };
 	static inline void (*external_render_thread_draw_done)() = nullptr;

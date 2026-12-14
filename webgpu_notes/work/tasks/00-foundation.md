@@ -3,7 +3,7 @@
 State: integrated
 Owner: lead
 Claimed: 2026-10-25 09:25
-Needs: —
+Needs::
 Branch: (lead, on webgpu-4.8)
 Results: webgpu_notes/work/results/00-foundation/
 

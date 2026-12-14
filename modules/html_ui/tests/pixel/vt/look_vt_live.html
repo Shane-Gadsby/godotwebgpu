@@ -1,0 +1,28 @@
+<!doctype html><html><head>
+<meta name="vt-change" content="#card|class|open">
+<meta name="vt-duration" content="1500">
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:18px;line-height:26px;color:#eceff1}
+html,body{margin:0;height:100%}
+body{background:linear-gradient(160deg,#263238,#37474f)}
+h2{margin:0;font-size:22px}
+#card{position:absolute;left:60px;top:70px;width:200px;height:120px;border-radius:14px;background:#00897b;padding:16px;box-sizing:border-box;view-transition-name:card;overflow:hidden}
+#card .more{display:none}
+#card.open{left:200px;top:90px;width:520px;height:380px;background:#3949ab;border-radius:22px}
+#card.open .more{display:block}
+.bar{position:absolute;left:16px;right:16px;bottom:30px;height:14px;border-radius:7px;background:rgba(255,255,255,.25);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#ffca28}
+.open .bar i{animation:fill 1.4s linear forwards}
+@keyframes fill{to{width:100%}}
+.dot{position:absolute;top:120px;left:16px;width:34px;height:34px;border-radius:50%;background:#ff5252}
+.open .dot{animation:sweep 1.4s linear forwards}
+@keyframes sweep{from{left:16px}to{left:470px}}
+.tag{position:absolute;right:22px;top:20px;font-size:13px;opacity:.8}
+::view-transition-group(card){animation-duration:1.1s;animation-timing-function:ease-in-out}
+::view-transition-old(card),::view-transition-new(card){animation-duration:1.1s;animation-timing-function:ease-in-out}
+::view-transition-group(root),::view-transition-old(root),::view-transition-new(root){animation-duration:0.4s}
+</style></head><body>
+<div id="card"><h2>Download</h2><div class="more"><p>The new state is live: the bar fills and the dot sweeps while the card is still growing.</p></div><div class="dot"></div><div class="bar"><i></i></div></div>
+</body></html>

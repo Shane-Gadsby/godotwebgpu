@@ -93,6 +93,12 @@ int test_main(int argc, char *argv[]) {
 
 	WorkerThreadPool::get_singleton()->init();
 
+	// Fork: a private temp and user:// folder for this process, removed when the run ends.
+	TestUtils::prepare_process_folders();
+	struct ProcessFoldersGuard {
+		~ProcessFoldersGuard() { TestUtils::remove_process_folders(); }
+	} process_folders_guard;
+
 	{
 		const String test_path = TestUtils::get_temp_path("");
 		Ref<DirAccess> da = DirAccess::open(test_path); // get_temp_path() automatically creates the folder.
@@ -175,6 +181,11 @@ struct GodotTestCaseListener : public doctest::IReporter {
 
 	void test_case_start(const doctest::TestCaseData &p_in) override {
 		reinitialize();
+
+		// A test that points res:// elsewhere (glTF's init() sets it to a temporary folder and leaves it there) must not
+		// move it for every test after it: tests that load res://modules/... files then fail only in a full run.
+		static const String initial_resource_path = TestProjectSettingsInternalsAccessor::resource_path();
+		TestProjectSettingsInternalsAccessor::resource_path() = initial_resource_path;
 
 		String name = String(p_in.m_name);
 		[[maybe_unused]] String suite_name = String(p_in.m_test_suite);

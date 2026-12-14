@@ -59,7 +59,9 @@ enable-colors = true
 write-changes = true
 check-hidden = true
 quiet-level = 3
-builtin = ["clear", "rare", "en-GB_to_en-US"]
+# WebGPU fork: no en-GB_to_en-US, which rewrote British spellings in this fork's own prose (notes, docs, UI text)
+# to American. Upstream text is American already and stays so; British is the house spelling here.
+builtin = ["clear", "rare"]
 skip = [
 	".mailmap",
 	"*.desktop",
@@ -74,6 +76,15 @@ skip = [
 	"DONORS.md",
 	"editor/import/unicode_ranges.inc",
 	"editor/project_converter_3_to_4.cpp",
+	"modules/html_ui/view/html_locale_relative_time_data.h", # generated from ICU: Spanish, German and Czech words
+	"modules/html_ui/layout/hyphenation/*.pat.txt",
+	"modules/html_ui/layout/hyphenation/*.hyp.txt",
+	"modules/html_ui/view/html_locale_currency_data.h", # generated from Chrome's Intl: currency names in 25 languages
+	"modules/html_ui/tests/test_html_ui_currency.h", # rows of what Chrome wrote
+	"modules/html_ui/kits/game_ui/ui_kit/strings.gd", # the kit's French, German and Spanish strings
+	"modules/html_ui/tests/test_html_ui_completion.h", # half-typed words are the completion tests' input
+	"modules/html_ui/tests/test_html_ui_problems.h", # misspelt names are what the problems tests flag
+	"modules/html_ui/tools/gen_currency_data.mjs", # quotes Chrome's currency names in other languages
 	"platform/android/java/lib/src/main/java/com/*",
 	"platform/web/package-lock.json",
 ]
@@ -88,6 +99,7 @@ ignore-words-list = [
 	"findn",
 	"gird",
 	"hel",
+	"inh", # an element id in the HTML UI script tests
 	"inout",
 	"labelin",
 	"lod",
@@ -98,6 +110,7 @@ ignore-words-list = [
 	"optin",
 	"ot",
 	"outin",
+	"pres", # element ids (preserve-3d) in an HTML UI parity fixture
 	"paeth",
 	"parm",
 	"pEvent",
@@ -109,4 +122,5 @@ ignore-words-list = [
 	"textin",
 	"thirdparty",
 	"vai",
+	"zar",
 ]

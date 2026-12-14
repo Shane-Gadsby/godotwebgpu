@@ -19,7 +19,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { FIREFOX_WEBGPU_PREFS } from '../scene_smoketest/firefox_prefs.mjs';
+import { launchBrowser } from '../lib/launch.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Playwright comes from scene_smoketest's node_modules. A git worktree has none (node_modules is not tracked), so
@@ -56,21 +56,7 @@ const server = http.createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
 // Firefox needs WebGPU switched on and takes none of Chrome's flags (scene_smoketest/run_scenes.mjs launchFirefox).
-const browser = BROWSER === 'firefox' ? await firefox.launch({
-	headless: false,
-	firefoxUserPrefs: FIREFOX_WEBGPU_PREFS,
-}) : await chromium.launch(process.platform === 'linux' ? {
-	headless: false,
-	executablePath: '/usr/bin/google-chrome-stable',
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-	ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-} : {
-	// macOS and Windows: the installed Chrome on its native backend (Metal, D3D12); the Vulkan flags are Linux-only.
-	headless: false,
-	channel: 'chrome',
-	args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'],
-	ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-});
+const browser = await launchBrowser(BROWSER, { pw: { chromium, firefox }, mode: 'real', headless: false });
 const page = await browser.newPage();
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 const adapter = await page.evaluate(async () => {

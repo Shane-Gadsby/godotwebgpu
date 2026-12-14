@@ -1,0 +1,153 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import os
+import sys
+
+Import("env")
+Import("env_modules")
+
+env_html_ui = env_modules.Clone()
+
+# Fuzzing (tests/fuzz/README.md): coverage instrumentation for this module and lexbor only, and the libFuzzer driver without
+# its main(), so the engine's own main() stays and the [HtmlUI][Fuzz] test case starts the driver (LLVMFuzzerRunDriver).
+if env.get("html_ui_fuzz", False):
+    env_html_ui.Append(CCFLAGS=["-fsanitize=fuzzer-no-link"])
+    env.Append(LINKFLAGS=["-fsanitize=fuzzer-no-link"])
+    env.Append(
+        LIBS=[File(os.popen(env["CXX"] + " -print-file-name=libclang_rt.fuzzer_no_main-x86_64.a").read().strip())]
+    )
+    env.Append(CPPDEFINES=["HTML_UI_FUZZ"])
+
+# <lottie> plays through modules/svg's LottieRenderer (ThorVG), built unless `lottie=no` (or no svg module).
+if env["lottie"] and env.get("module_svg_enabled", False):
+    env_html_ui.Append(CPPDEFINES=["LOTTIE_ENABLED"])
+
+# Third-party: lexbor (HTML parsing only), see thirdparty/README.md. Added by the parse work package.
+thirdparty_obj = []
+if env.get("builtin_lexbor", True) and Dir("#thirdparty/lexbor").exists():
+    SConscript("lexbor.SCsub", exports=["env_html_ui", "thirdparty_obj"])
+
+# style package: generated property table and embedded UA stylesheet (style/css_properties_gen.py).
+sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "style"))
+import css_properties_gen
+
+properties_gen = env_html_ui.CommandNoCache(
+    "style/css_properties.gen.h",
+    ["style/properties.json", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_properties_header),
+)
+ua_gen = env_html_ui.CommandNoCache(
+    "style/ua_stylesheet.gen.h",
+    ["style/ua_stylesheet.css", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_ua_header),
+)
+
+ua_media_gen = env_html_ui.CommandNoCache(
+    "style/ua_media.gen.h",
+    ["style/ua_media.css", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_ua_media_header),
+)
+
+hyphenation_gen = env_html_ui.CommandNoCache(
+    "layout/hyphenation_data.gen.h",
+    [
+        "layout/hyphenation/en-us.pat.txt",
+        "layout/hyphenation/en-us.hyp.txt",
+        "layout/hyphenation/en-gb.pat.txt",
+        "style/css_properties_gen.py",
+    ],
+    env.Run(css_properties_gen.build_hyphenation_header),
+)
+ua_counters_gen = env_html_ui.CommandNoCache(
+    "style/ua_counter_styles.gen.h",
+    ["style/ua_counter_styles.css", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_ua_counter_styles_header),
+)
+
+# Built-in input glyphs (view/input_glyphs/input_glyphs_gen.py): Kenney's Input Prompts (CC0, thirdparty/kenney_input_prompts) as a
+# table of path data, drawn by <godot-input> as inline SVG in the element's own colour. `html_ui_input_glyphs=no` leaves the table
+# (and so its 24 KB gzipped on the web) out: a prompt then falls back to text, HtmlInputGlyphs::has_builtin_glyphs() says which.
+input_glyphs_gen_target = None
+if env["html_ui_input_glyphs"]:
+    env_html_ui.Append(CPPDEFINES=["HTML_UI_INPUT_GLYPHS"])
+    sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "view", "input_glyphs"))
+    import input_glyphs_gen
+
+    glyph_sources = [
+        File("#thirdparty/kenney_input_prompts/License.txt"),
+        File("view/input_glyphs/input_glyphs_gen.py"),
+    ]
+    for folder in ["keyboard", "xbox", "playstation", "switch"]:
+        glyph_sources += Glob("#thirdparty/kenney_input_prompts/" + folder + "/*.svg")
+    input_glyphs_gen_target = env_html_ui.CommandNoCache(
+        "view/input_glyphs/input_glyph_data.gen.h",
+        glyph_sources,
+        env.Run(input_glyphs_gen.build_input_glyph_header),
+    )
+
+# A colour emoji face built in (html_ui_emoji_font, off by default: the face is about 10 MB). Noto Color Emoji, SIL Open Font Licence 1.1, from a
+# copy on this machine (layout/emoji_font_gen.py); layout/font_resolver.cpp makes it the emoji face when the project names none.
+from misc.utility.color import print_error
+
+emoji_font_gen_target = None
+if env["html_ui_emoji_font"].lower() not in ("", "no", "none", "false", "0", "off"):
+    sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "layout"))
+    import emoji_font_gen
+
+    try:
+        emoji_font_path = emoji_font_gen.resolve_font(env["html_ui_emoji_font"])
+    except ValueError as e:
+        print_error(str(e))
+        Exit(255)
+    emoji_font_problem = emoji_font_gen.check_font(emoji_font_path)
+    if emoji_font_problem:
+        print_error("html_ui_emoji_font: " + emoji_font_problem)
+        Exit(255)
+    print("html_ui: building in the emoji face " + emoji_font_path)
+    emoji_font_gen_target = env_html_ui.CommandNoCache(
+        "layout/emoji_font_data.gen.h",
+        [File(emoji_font_path), File("layout/emoji_font_gen.py")],
+        env.Run(emoji_font_gen.build_emoji_font_header),
+    )
+    env_html_ui.Append(CPPDEFINES=["HTML_UI_EMOJI_FONT_ENABLED"])
+
+# The UI kit (kits/game_ui/ui_kit) as bytes in the editor, for Project > Tools > Add UI Kit (editor/ui_kit_installer.cpp).
+ui_kit_gen_target = None
+if env.editor_build:
+    sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "editor"))
+    import ui_kit_gen
+
+    ui_kit_sources = [File("kits/game_ui/ui_kit/README.md"), File("editor/ui_kit_gen.py")]
+    for folder, _dirs, names in os.walk(os.path.join(Dir(".").srcnode().abspath, "kits", "game_ui", "ui_kit")):
+        for name in names:
+            path = os.path.join(folder, name)
+            if not path.endswith("README.md"):
+                ui_kit_sources.append(File(path))
+    ui_kit_gen_target = env_html_ui.CommandNoCache(
+        "editor/ui_kit_data.gen.h",
+        ui_kit_sources,
+        env.Run(ui_kit_gen.build_ui_kit_header),
+    )
+
+# <input type=file> on the web opens the browser's own chooser (view/form_pickers.cpp, library_godot_html_ui.js).
+if env["platform"] == "web":
+    env.AddJSLibraries(["library_godot_html_ui.js"])
+
+module_obj = []
+for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
+    env_html_ui.add_source_files(module_obj, sub + "*.cpp")
+if env.editor_build:
+    env_html_ui.add_source_files(module_obj, "editor/*.cpp")
+    # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
+    env_html_ui.add_source_files(module_obj, "language/*.cpp")
+
+env.modules_sources += module_obj
+env.Depends(module_obj, [properties_gen, ua_gen, ua_media_gen, hyphenation_gen, ua_counters_gen])
+if input_glyphs_gen_target:
+    env.Depends(module_obj, input_glyphs_gen_target)
+if ui_kit_gen_target:
+    env.Depends(module_obj, ui_kit_gen_target)
+if emoji_font_gen_target:
+    env.Depends(module_obj, emoji_font_gen_target)
+env.Depends(module_obj, thirdparty_obj)

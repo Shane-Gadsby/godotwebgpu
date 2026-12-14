@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_pause_menu_modal</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#shade{position:fixed;inset:0;display:grid;place-items:center}
+#panel{width:min(360px,90vw);padding:24px;border:2px solid #000}
+#panel h2{margin:0 0 16px;text-align:center;font-size:24px;line-height:28px}
+.item{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #aaa}
+</style>
+</head>
+<body>
+<div id="shade"><div id="panel"><h2 id="h">Paused</h2><div class="item" id="i1"><span>Resume</span><span>Esc</span></div><div class="item" id="i2"><span>Save</span><span>F5</span></div><div class="item" id="i3"><span>Quit to menu</span><span>Q</span></div></div></div>
+</body>
+</html>

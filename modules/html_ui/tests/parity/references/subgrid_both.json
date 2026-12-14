@@ -1,0 +1,144 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 114,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 114,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 480,
+   "h": 114,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 90,
+   "h": 30,
+   "text": [
+    [
+     0,
+     0,
+     37.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "s",
+   "tag": "div",
+   "x": 2,
+   "y": 38,
+   "w": 476,
+   "h": 74,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(1)",
+   "id": "i1",
+   "tag": "div",
+   "x": 6,
+   "y": 42,
+   "w": 84,
+   "h": 20,
+   "text": [
+    [
+     6,
+     42,
+     10.391,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(2)",
+   "id": "i2",
+   "tag": "div",
+   "x": 96,
+   "y": 42,
+   "w": 378,
+   "h": 20,
+   "text": [
+    [
+     96,
+     42,
+     274.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)",
+   "id": "i3",
+   "tag": "div",
+   "x": 6,
+   "y": 68,
+   "w": 84,
+   "h": 40,
+   "text": [
+    [
+     6,
+     68,
+     68.531,
+     20
+    ],
+    [
+     6,
+     88,
+     50.281,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(4)",
+   "id": "i4",
+   "tag": "div",
+   "x": 410,
+   "y": 68,
+   "w": 64,
+   "h": 40,
+   "text": [
+    [
+     410,
+     68,
+     14.219,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "subgrid_both",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

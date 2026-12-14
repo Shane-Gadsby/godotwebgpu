@@ -1,0 +1,6 @@
+/*
+ * The project Theme's sheet (theme.tres points here) and the entry for a page that wants a single sheet.
+ * tokens.css holds the values, kit.css the rules, and the Theme reads both through these imports.
+ */
+@import "tokens.css";
+@import "kit.css";

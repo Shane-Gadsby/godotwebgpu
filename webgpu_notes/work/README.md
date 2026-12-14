@@ -1,19 +1,19 @@
 # Work board: the Tint → SPIRV-Cross swap, run by a lead and parallel workers
 
 The swap of webgpu_notes/TASKS.md §2.35 is done by one lead session and several worker agents at once. This folder
-is how they share the work without stepping on each other. It is modeled on the Oblivion co-op project's board
+is how they share the work without stepping on each other. It is modelled on the Oblivion co-op project's board
 (`/mnt/109313D2109313D2/projects/oblivion-coop/docs/work/`), including the lessons that board cost. **Read this whole
 file before doing anything.** TASKS.md stays the project's record: the lead folds finished work into §2.35 / §4; this
 board is the coordination layer for the swap and is retired when the swap closes.
 
-**The goal, and what counts as done:** Tint is gone from the build (runtime, the converter tool — renamed
-`wgsl_convert_cli` —, the precompiler, the export-time bake, tests, CI, docs; `thirdparty/tint` deleted) and SPIRV-Cross's
+**The goal, and what counts as done:** Tint is gone from the build (runtime, the converter tool (renamed
+`wgsl_convert_cli`), the precompiler, the export-time bake, tests, CI, docs; `thirdparty/tint` deleted) and SPIRV-Cross's
 WGSL backend (`thirdparty/spirv-cross-wgsl`, patched locally) does every SPIR-V → WGSL conversion. The bar for deleting
 Tint (user, 2026-10-25, on the hand-offs page):
 - Forward+ at full parity against native Vulkan (`webgpu_tests/forward_plus/run_forward_plus.mjs --parity`: every feature
   that passed before the swap passes after it), and no test tier worse than at the tag `pre-SPIR-V-Cross`;
 - the user's cameraSim project (`~/Downloads/cameraSim_2026-09-09_10-26-06/testing`) judged by eye, WebGPU beside Vulkan;
-- **Firefox (desktop and Android) and Chrome on Android work, and are ideally as fast as with Tint or faster** — a
+- **Firefox (desktop and Android) and Chrome on Android work, and are ideally as fast as with Tint or faster**: a
   performance bar, measured against Tint-baked exports, not only a correctness one (desktop on the 4080 SUPER, Android on
   the Razr 60 over adb, TASKS.md §2.9 and memory "Android phone profiling").
 
@@ -44,7 +44,7 @@ Patch the vendored copy, record each patch in `thirdparty/spirv-cross-wgsl/patch
 another session work there; a commit or checkout from you lands under their feet. Everything you do, including the
 task-file and results commits, happens in your own worktree.
 
-**Nobody pushes, ever** — not the lead, not a worker, not a branch (user rule for this repository). Branches are local;
+**Nobody pushes, ever**, not the lead, not a worker, not a branch (user rule for this repository). Branches are local;
 every worktree sees them through the shared repository.
 
 **Never force git past a refusal.** If git says a branch is already used by another worktree, that is git stopping
@@ -89,7 +89,7 @@ questions are imported as done).
 
 `webgpu_notes/work/lease.sh take|drop|show <name> <owner> [hours]`. Leases live in `~/.cache/godotwebgpu-leases/`.
 
-- `gpu`: the real GPU for **rendering or timing** — `run_forward_plus.mjs`, the scene smoketest, `perf_guard`,
+- `gpu`: the real GPU for **rendering or timing**: `run_forward_plus.mjs`, the scene smoketest, `perf_guard`,
   `gpu_time.mjs`, screenshot comparison. One holder at a time: two real-GPU runs at once contend for VRAM and the
   numbers look like regressions (TASKS.md §3 "Measurement traps"). Before taking it, check `nvidia-smi`: if the
   Oblivion Remastered game or LM Studio holds most of the 16 GB, say so to the lead instead of running. Compiling WGSL

@@ -270,6 +270,12 @@ public:
 	virtual String get_new_script_extension() const { return String(); }
 
 	/**
+	 * The name the New Script dialog gives the source format with this extension, when the language has several
+	 * (`get_source_extensions()`). Empty means `ScriptLanguage::get_name()`.
+	 */
+	virtual String get_source_format_name(const String &p_extension) const { return String(); }
+
+	/**
 	 * Adapts a template's code to the file it is created as (GDScript: an indented template for a braced file).
 	 */
 	virtual String adapt_template_for_path(const String &p_code, const String &p_path) const { return p_code; }

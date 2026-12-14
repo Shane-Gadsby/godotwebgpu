@@ -1,14 +1,14 @@
 # WebGPU debug probe
 
 A standalone script for tracking down real-hardware-only WebGPU validation
-errors that the project's sandbox can't reproduce — see
+errors that the project's sandbox can't reproduce: see
 `webgpu_notes/TASKS.md` Task 9.5 Round 9/10 for the specific error this was
 built for (a `TextureViewDimension ... not compatible with ... TextureDimension`
 error that only ever shows up on real hardware).
 
 It wraps `GPUDevice.createTexture` and `GPUTexture.createView` so every call
 is logged with its real arguments and a JS stack trace, *before* the
-browser's own async validation runs — so even when Dawn's error message is
+browser's own async validation runs, so even when Dawn's error message is
 vague (a texture with no debug label shows up as `"unnamed#15"`), this probe
 has the ground truth captured directly at the call site.
 
@@ -44,5 +44,5 @@ the exported `index.html` directly, not the project source.
   stack trace from the moment it was created.
 - Any `createView()` call whose requested view dimension is structurally
   incompatible with the real texture's own dimension (the same check this
-  driver's C++ side already applies as a fallback substitution) — logged in
+  driver's C++ side already applies as a fallback substitution): logged in
   bold red, with a full stack trace pointing at the exact call site.

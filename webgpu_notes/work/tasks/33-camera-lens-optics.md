@@ -19,7 +19,7 @@ Read `webgpu_notes/work/camera-batch.md` first (conventions for tasks 33-38).
    36, w reserved), `vec4 lens[8]`, `vec4 glare[6]` (task 35), `vec4 exposure[2]` (task 36), padded to a round size.
    Filled on the CPU by `RendererCameraAttributes` (one entry point that calls a per-region static function; leave the
    glare/exposure ones as stubs writing zeros), uploaded once per tonemap pass; owned so several viewports per frame
-   stay correct (per render buffers, or ordered `buffer_update`s — check the RD graph orders them). Mobile's subpass
+   stay correct (per render buffers, or ordered `buffer_update`s: check the RD graph orders them). Mobile's subpass
    tonemap cannot take a `buffer_update` inside the draw list: features needing the UBO make Mobile skip the subpass
    post-process (as glow and auto exposure already do; see `render_forward_mobile.cpp`). Zero header = nothing runs,
    output bit-identical.
@@ -32,7 +32,7 @@ Read `webgpu_notes/work/camera-batch.md` first (conventions for tasks 33-38).
    strength override. Practical attributes: a strength + falloff without the physics.
 4. **Lens distortion**: radial (Brown-Conrady k1, k2) barrel/pincushion, with an automatic value from focal length
    (wide = barrel) that a user can override, and an "auto-crop" so no border shows. Applied by resampling the source in
-   the tonemap pass (all fetches: color, glow, FXAA's neighborhood if feasible; document what isn't).
+   the tonemap pass (all fetches: colour, glow, FXAA's neighborhood if feasible; document what isn't).
 5. **Chromatic aberration** (lateral): per-channel radial magnification difference, stronger wide open and at the edges;
    strength slider. Same resample.
 6. **Anamorphic lenses**: squeeze factor (1.0, 1.33, 1.5, 1.8, 2.0): horizontal FOV widens by the squeeze, oval bokeh is

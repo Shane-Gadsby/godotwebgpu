@@ -3,7 +3,7 @@
 State: integrated (merged 6bfc543fd2, smoke 276/276 valid; FSR2 render check in task 07)
 Owner:
 Claimed:
-Needs: — (tint_convert_cli + Chrome compile; no lease)
+Needs:: (tint_convert_cli + Chrome compile; no lease)
 Branch: work/1
 Results: webgpu_notes/work/results/01-fsr2-barrier-uniformity/
 

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>units_calc</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{height:20px;margin-bottom:5px}
+#o{width:500px}
+#a{width:calc(100% - 50px)}
+#b{width:calc(50% + 10px * 3)}
+#c{width:calc((100% - 20px) / 3)}
+#d{width:calc(100% / 4 + 2em)}
+#e{width:calc(2 * (10px + 5px))}
+#f{margin-left:calc(10% + 5px);width:calc(100% - 10% - 5px)}
+#g{width:calc(-10px + 100%)}
+#h{height:calc(10px + 1em)}
+#i{width:calc(100% - (50px - 20px))}
+#j{width:calc( 100%*0.5 )}
+</style>
+</head>
+<body>
+<div id="o"><div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div><div id="g">g</div><div id="h">h</div><div id="i">i</div><div id="j">j</div></div>
+</body>
+</html>

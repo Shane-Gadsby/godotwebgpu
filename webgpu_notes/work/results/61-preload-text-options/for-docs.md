@@ -9,7 +9,7 @@
 | `html/start_button/preload_text/progress_text` | String | `Downloading {percent}%` | That message; every `{percent}` becomes the percentage. Shown only with `preload_text/progress`. |
 | `html/start_button/preload_text/ready` | bool | `true` | Shows `ready_text` once the game has downloaded. |
 | `html/start_button/preload_text/ready_text` | String | `Ready` | That message. Shown only with `preload_text/ready`. |
-| `html/start_button/preload_text/color` | Color | `#e0e0e0` | The line's text color. |
+| `html/start_button/preload_text/color` | Color | `#e0e0e0` | The line's text colour. |
 
 ## 2. "Downloading behind the start screen": replace the sentence 'With `preload_progress`, a line under the button says "Downloading 48%", then "Ready".' with
 
@@ -31,13 +31,13 @@ In `progress_text`, every `{percent}` is replaced by the whole percentage downlo
 
 The export writes the size of each file into the page, so the percentage usually appears within a frame and the `downloading` message is rarely seen. A custom shell's config without `fileSizes` has no total and shows the `downloading` message until the game is ready.
 
-`preload_text/color` sets the line's text color (default `#e0e0e0`, the color it always had). The line keeps the default shell's font, size, 85% opacity and text shadow. The messages are inserted as plain text, so `<b>` shows up as typed and does not make anything bold.
+`preload_text/color` sets the line's text colour (default `#e0e0e0`, the colour it always had). The line keeps the default shell's font, size, 85% opacity and text shadow. The messages are inserted as plain text, so `<b>` shows up as typed and does not make anything bold.
 
 The defaults give the same start screen as before these options existed, and a preset saved before them loads with the defaults.
 
 ## 4. "Start screen in a custom shell": add a row to the key table, after `preloadProgress`
 
-| `preloadText` | `{ downloading, progress, ready, color }`: the line's three messages as the shell should show them (an empty string is a message switched off; `progress` still contains `{percent}`) and its CSS hex color |
+| `preloadText` | `{ downloading, progress, ready, color }`: the line's three messages as the shell should show them (an empty string is a message switched off; `progress` still contains `{percent}`) and its CSS hex colour |
 
 And in the example, replace the `engine.prefetch(...)` call with:
 

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_loading_screen</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+html,body{height:100%}
+body{position:relative}
+#c{position:absolute;left:0;right:0;bottom:60px;text-align:center}
+#bar{width:400px;height:12px;margin:8px auto;border:1px solid #000}
+#fill{width:37%;height:100%;background:#0a0}
+#tip{position:absolute;top:20px;left:0;right:0;padding:0 40px;text-align:center}
+</style>
+</head>
+<body>
+<div id="tip">Tip: use rem units for text sizes so the interface scales on high resolution displays everywhere.</div><div id="c">Loading...<div id="bar"><div id="fill"></div></div>37%</div>
+</body>
+</html>

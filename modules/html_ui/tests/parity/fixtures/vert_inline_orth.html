@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_inline_orth</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:8px}
+p{margin:6px 0}
+.v{writing-mode:vertical-rl}
+.h{writing-mode:horizontal-tb}
+#p2{writing-mode:vertical-rl;height:300px;background:#eee}
+img{vertical-align:baseline}
+</style>
+</head>
+<body>
+<p id="p1">aaa <span class="v" id="s1">縦</span> bbb <span class="v" id="s2" style="display:inline-block;padding:2px">縦書</span> ccc</p>
+<p id="p2">日本語 <span class="h" id="s3">abc</span> 語 <span class="h" id="s4" style="display:inline-block;width:50px">xyz</span> 続き <span id="s5" style="display:inline-block;width:20px;height:30px;background:#fcc"></span> 終</p>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<style>
+	body { margin: 0; background: #20242c; color: #d8dde6; font-family: sans-serif; font-size: 14px; }
+	.row { display: flex; gap: 12px; padding: 14px 18px 0; align-items: flex-start; }
+	.card { background: #2c313c; border-radius: 10px; padding: 10px; text-align: center; }
+	.card small { display: block; margin-top: 6px; color: #8d96a8; font-size: 11px; }
+	.row + .row { padding-top: 12px; }
+	h1 { margin: 12px 18px 0; font-size: 15px; font-weight: normal; color: #8d96a8; }
+	#fit lottie { background: #3b4252; outline: 1px solid #5a6378; }
+	#fit .c { object-fit: cover } #fit .f { object-fit: fill } #fit .n { object-fit: none } #fit .r { border-radius: 24px }
+</style>
+<h1>Lottie in an HtmlView: ThorVG draws each new frame into one texture, the page keeps its own items</h1>
+<div class="row">
+	<div class="card"><lottie src="res://samples/circle.json" autoplay loop style="width:100px"></lottie><small>circle, loop</small></div>
+	<div class="card"><lottie src="res://samples/loader.json" autoplay loop style="width:32px"></lottie><small>loader 32 px</small>
+		<lottie src="res://samples/loader.json" autoplay loop style="width:64px"></lottie><small>64</small></div>
+	<div class="card"><lottie src="res://samples/loader.json" autoplay loop style="width:128px"></lottie><small>loader 128 px</small></div>
+	<div class="card"><lottie src="res://samples/heart.json" autoplay loop style="width:96px"></lottie><small>heart, loop</small></div>
+	<div class="card"><lottie src="res://samples/tiles.json" autoplay loop style="width:96px"></lottie><small>tiles</small></div>
+	<div class="card"><lottie src="res://samples/tiles.json" autoplay loop marker="pulse" style="width:96px"></lottie><small>marker="pulse"</small></div>
+	<div class="card"><lottie src="res://samples/tiles.json" autoplay loop speed="-2" style="width:96px"></lottie><small>speed="-2"</small></div>
+</div>
+<div class="row" id="fit">
+	<div class="card"><img src="res://samples/dalek.json" style="width:200px;height:112px"><small>img src=".json", dalek (a lottie-web test file)</small></div>
+	<div class="card"><lottie src="res://samples/heart.json" autoplay loop style="width:150px;height:80px"></lottie><small>contain (default)</small></div>
+	<div class="card"><lottie class="c" src="res://samples/heart.json" autoplay loop style="width:150px;height:80px"></lottie><small>object-fit: cover</small></div>
+	<div class="card"><lottie class="f" src="res://samples/heart.json" autoplay loop style="width:150px;height:80px"></lottie><small>object-fit: fill</small></div>
+	<div class="card"><lottie class="r" src="res://samples/tiles.json" autoplay loop style="width:96px;height:96px;background:#3b4252"></lottie><small>border-radius</small></div>
+</div>

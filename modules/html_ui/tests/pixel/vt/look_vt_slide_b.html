@@ -1,0 +1,18 @@
+<!doctype html><html><head>
+<style>
+/* This page names the types of its transition: "forwards" picks the slide; with no type there would be the default cross-fade. */
+@view-transition{navigation:auto;types:forwards}
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:18px;line-height:26px;color:#eceff1}
+html,body{margin:0;height:100%}
+body{background:#1a237e}
+h1{position:absolute;left:40px;top:24px;margin:0;font-size:28px}
+#big{position:absolute;left:40px;top:100px;width:720px;height:190px;border-radius:12px;background:linear-gradient(135deg,#7e57c2,#26c6da)}
+p{position:absolute;left:40px;top:320px;margin:0;width:560px}
+::view-transition-group(root){animation-duration:0.6s}
+html:active-view-transition-type(forwards)::view-transition-old(root){animation:0.6s ease-in-out both slide-out}
+html:active-view-transition-type(forwards)::view-transition-new(root){animation:0.6s ease-in-out both slide-in}
+@keyframes slide-out{to{transform:translateX(-100%)}}
+@keyframes slide-in{from{transform:translateX(100%)}}
+</style></head><body><h1>Page two</h1><div id="big"></div><p>Slid in by the type of the transition, which this page named in its own @view-transition rule.</p></body></html>

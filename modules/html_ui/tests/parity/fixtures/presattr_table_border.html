@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_table_border</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body>
+<table id="t1" border="1"><tr id="r1"><td id="a1">One</td><td id="b1">Two</td></tr></table>
+<table id="t2" border="4" cellspacing="6" cellpadding="3"><tr><td id="a2">One</td><td id="b2">Two</td></tr><tr><td id="c2">Three</td><td id="d2">Four</td></tr></table>
+<table id="t3" border="0" cellpadding="8"><tr><td id="a3">One</td><td id="b3">Two</td></tr></table>
+<table id="t4" border cellspacing="0"><tr><td id="a4">One</td><td id="b4">Two</td></tr></table>
+<table id="t5" cellspacing="10" cellpadding="0"><tr><td id="a5">One</td><td id="b5">Two</td></tr></table>
+<table id="t6" border="2x" cellspacing="-3" cellpadding="-2"><tr><td id="a6">One</td></tr></table>
+<table id="t7" border="3" rules="none"><tr><td id="a7">One</td><td id="b7">Two</td></tr></table>
+<table id="t8" border="1" rules="all" cellpadding="2"><tr><td id="a8">One</td><td id="b8">Two</td></tr></table>
+<table id="t9" rules="cols" cellspacing="0"><tr><td id="a9">One</td><td id="b9">Two</td></tr></table>
+<table id="t10" rules="rows" cellspacing="0"><tr><td id="a10">One</td><td id="b10">Two</td></tr></table>
+</body>
+</html>

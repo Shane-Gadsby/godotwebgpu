@@ -1,0 +1,29 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #151a24; font: 600 18px sans-serif; color: #fff }
+h2 { position: absolute; margin: 0; font-size: 13px; font-weight: 500; color: #8fa3c0; top: 12px }
+#hover { position: absolute; left: 20px; top: 40px; width: 220px; height: 150px; padding: 14px; box-sizing: border-box; border-radius: 14px;
+  background: linear-gradient(160deg, #5b7cfa, #1d2f80); filter: shader(url(shaders/dissolve.gdshader));
+  --shader-progress: 0; transition: --shader-progress 1s ease-in-out; }
+#hover:hover { --shader-progress: 0.85 }
+#pane { scroll-timeline: --pane y; position: absolute; left: 290px; top: 40px; width: 220px; height: 150px; overflow-y: auto; background: #202838; border-radius: 8px }
+#pane div { height: 28px; margin: 8px; background: #33415f; border-radius: 6px }
+@keyframes ripple { from { --shader-amplitude: 0; --shader-phase: 0 } to { --shader-amplitude: 12px; --shader-phase: 6 } }
+#wave { position: absolute; left: 540px; top: 40px; width: 240px; height: 150px; padding: 14px; box-sizing: border-box; -godot-material-margin: 20px;
+  background: linear-gradient(90deg, #ff6b6b, #feca57, #48dbfb); filter: shader(url(shaders/wave.gdshader)); animation: ripple linear both; animation-timeline: --pane }
+#wrap { timeline-scope: --pane }
+#plasma { position: absolute; left: 20px; top: 250px; width: 360px; height: 170px; border-radius: 30px; --shader-speed: 2.2; background-image: shader(url(shaders/plasma.gdshader)) }
+#spot { position: absolute; left: 410px; top: 250px; width: 370px; height: 170px; border-radius: 14px; background-image: shader(url(shaders/spotlight.gdshader)); --shader-radius: 80px }
+.label { position: absolute; font-size: 15px; text-shadow: 0 1px 2px #0008 }
+</style>
+<div id=wrap>
+<h2 style="left:20px">hover: --shader-progress transition</h2>
+<h2 style="left:290px">scroll: animation-timeline drives the wave</h2>
+<h2 style="left:20px;top:222px">TIME in the shader, --shader-speed</h2>
+<h2 style="left:410px;top:222px">html_pointer follows the pointer</h2>
+<div id=hover>Hover to dissolve</div>
+<div id=pane><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+<div id=wave>Scroll the list</div>
+<div id=plasma></div>
+<div id=spot></div>
+</div>

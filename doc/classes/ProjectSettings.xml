@@ -11,9 +11,9 @@
 	</description>
 	<tutorials>
 		<link title="Project Settings">$DOCS_URL/tutorials/editor/project_settings.html</link>
-		<link title="3D Physics Tests Demo">https://godotengine.org/asset-library/asset/2747</link>
-		<link title="3D Platformer Demo">https://godotengine.org/asset-library/asset/2748</link>
-		<link title="Operating System Testing Demo">https://godotengine.org/asset-library/asset/2789</link>
+		<link title="3D Physics Tests Demo">https://store.godotengine.org/asset/godot-foundation/physics-tests-3d-demo/</link>
+		<link title="3D Platformer Demo">https://store.godotengine.org/asset/godot-foundation/platformer-3d-demo/</link>
+		<link title="Operating System Testing Demo">https://store.godotengine.org/asset/godot-foundation/operating-system-testing-demo/</link>
 	</tutorials>
 	<methods>
 		<method name="add_property_info">
@@ -433,10 +433,107 @@
 		<member name="application/run/print_header" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the engine header is printed in the console on startup. This header describes the current version of the engine, as well as the renderer being used. This behavior can also be disabled on the command line with the [code]--no-header[/code] option.
 		</member>
-		<member name="application/run/use_game_mode" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the engine will request [url=https://github.com/FeralInteractive/gamemode]GameMode[/url] to be activated. This allows optimizing system performance during gameplay, e.g. by using a specific CPU governor or forcing a high GPU power state. The GameMode daemon needs to be installed and running on the system to work (typically available as [code]gamemode[/code] in Linux distribution repositories).
-			[b]Note:[/b] This setting does not affect the editor itself, although it affects projects being run from the editor.
-			[b]Note:[/b] This setting is available only on Linux.
+		<member name="audio/acoustics/collision_mask" type="int" setter="" getter="" default="4294967295">
+			The physics layers that sound is blocked by. A collider on a layer outside this mask is transparent to occlusion rays. It is read every physics frame, so [method ProjectSettings.set_setting] changes it at run time. Use it to keep characters, pickups and triggers from muffling sound.
+		</member>
+		<member name="audio/acoustics/default_material" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to an [AcousticMaterial] resource that colliders use when their physics layer has no entry in the table and they have no [AcousticSurface3D]. Empty uses a built-in material (transmission [code]0.3[/code], cutoff [code]1500[/code] Hz). See [member AudioServer.occlusion_default_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_1" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 1 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_2" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 2 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_3" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 3 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_4" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 4 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_5" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 5 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_6" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 6 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_7" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 7 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_8" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 8 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_9" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 9 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_10" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 10 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_11" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 11 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_12" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 12 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_13" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 13 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_14" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 14 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_15" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 15 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_16" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 16 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_17" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 17 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_18" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 18 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_19" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 19 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_20" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 20 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_21" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 21 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_22" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 22 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_23" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 23 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_24" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 24 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_25" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 25 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_26" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 26 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_27" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 27 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_28" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 28 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_29" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 29 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_30" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 30 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_31" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 31 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
+		</member>
+		<member name="audio/acoustics/layer_materials/layer_32" type="String" setter="" getter="" default="&quot;&quot;">
+			A path to the [AcousticMaterial] that colliders on 3D physics layer 32 use for dynamic occlusion. Empty means the layer has none and uses the default material. See [method AudioServer.set_occlusion_layer_material].
 		</member>
 		<member name="audio/buses/channel_disable_threshold_db" type="float" setter="" getter="" default="-60.0">
 			Audio buses will disable automatically when sound goes below a given dB threshold for a given time. This saves CPU as effects assigned to that bus will no longer do any processing.
@@ -481,6 +578,34 @@
 		<member name="audio/general/2d_panning_strength" type="float" setter="" getter="" default="0.5">
 			The base strength of the panning effect for all [AudioStreamPlayer2D] nodes. The panning strength can be further scaled on each Node using [member AudioStreamPlayer2D.panning_strength]. A value of [code]0.0[/code] disables stereo panning entirely, leaving only volume attenuation in place. A value of [code]1.0[/code] completely mutes one of the channels if the sound is located exactly to the left (or right) of the listener.
 			The default value of [code]0.5[/code] is tuned for headphones which means that the opposite side channel goes no lower than 50% of the volume of the nearside channel. You may find that you can set this value higher for speakers to have the same effect since both ears can hear from each speaker.
+		</member>
+		<member name="audio/general/3d_hrtf" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF (head-related transfer function) filters instead of the stereo pan when the game starts, which places sounds around the head, above and behind as well as left and right. It is meant for headphones and only applies to stereo output. This is the starting value of [member AudioServer.hrtf_enabled], which a game can change at any time, for instance from an options menu (see [method AudioServer.is_hrtf_supported]).
+			The filters are built into the engine and are the same on every platform, including web exports.
+		</member>
+		<member name="audio/general/3d_hrtf_quality" type="int" setter="" getter="" default="1">
+			The starting value of [member AudioServer.hrtf_quality]: [code]0[/code] is [constant AudioServer.HRTF_QUALITY_LOW], [code]1[/code] [constant AudioServer.HRTF_QUALITY_MEDIUM] and [code]2[/code] [constant AudioServer.HRTF_QUALITY_HIGH].
+		</member>
+		<member name="audio/general/3d_occlusion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], 3D sounds are made quieter and duller by the colliders between them and the listener when the game starts. See [member AudioServer.occlusion_enabled], which changes it at run time.
+		</member>
+		<member name="audio/general/3d_occlusion_quality" type="int" setter="" getter="" default="1">
+			The starting value of [member AudioServer.occlusion_quality]: [code]0[/code] is Low, [code]1[/code] Medium, [code]2[/code] High.
+		</member>
+		<member name="audio/general/3d_reverb" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], 3D sounds get the reverb of the room the listener is in when the game starts, traced from the colliders. See [member AudioServer.reverb_enabled], which changes it at run time.
+		</member>
+		<member name="audio/general/3d_reverb_bus" type="StringName" setter="" getter="" default="&amp;&quot;Master&quot;">
+			The starting value of [member AudioServer.reverb_bus]: the bus the reverb is mixed into.
+		</member>
+		<member name="audio/general/3d_reverb_level_db" type="float" setter="" getter="" default="0.0">
+			The starting value of [member AudioServer.reverb_level_db].
+		</member>
+		<member name="audio/general/3d_reverb_per_room" type="bool" setter="" getter="" default="true">
+			The starting value of [member AudioServer.reverb_per_room]: whether a sound that cannot see the listener rings with the tail of its own room.
+		</member>
+		<member name="audio/general/3d_reverb_quality" type="int" setter="" getter="" default="1">
+			The starting value of [member AudioServer.reverb_quality]: [code]0[/code] is Low, [code]1[/code] Medium, [code]2[/code] High.
 		</member>
 		<member name="audio/general/3d_panning_strength" type="float" setter="" getter="" default="0.5">
 			The base strength of the panning effect for all [AudioStreamPlayer3D] nodes. The panning strength can be further scaled on each Node using [member AudioStreamPlayer3D.panning_strength]. A value of [code]0.0[/code] disables stereo panning entirely, leaving only volume attenuation in place. A value of [code]1.0[/code] completely mutes one of the channels if the sound is located exactly to the left (or right) of the listener.
@@ -1333,8 +1458,17 @@
 			The default scale factor for [Control]s, when not overridden by a [Theme].
 			[b]Note:[/b] This property is only read when the project starts. To change the default theme scale at runtime, set [member ThemeDB.fallback_base_scale] instead. However, to adjust the scale of all 2D elements at runtime, it's preferable to use [member Window.content_scale_factor] on the root [Window] node instead (as this also affects overridden [Theme]s). See [url=$DOCS_URL/tutorials/rendering/multiple_resolutions.html]Multiple resolutions[/url] in the documentation for details.
 		</member>
+		<member name="gui/theme/follow_os_color_scheme" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the operating system's dark mode picks the theme variant ([code]"dark"[/code] or [code]"light"[/code]) while [member gui/theme/variant] is empty, and again when the system changes it. See [member ThemeDB.follow_os_color_scheme] for the platforms that tell the engine. The editor does not follow it.
+		</member>
 		<member name="gui/theme/lcd_subpixel_layout" type="int" setter="" getter="" default="1">
 			LCD subpixel layout used for font anti-aliasing. See [enum TextServer.FontLCDSubpixelLayout].
+		</member>
+		<member name="gui/theme/root_font_scale" type="float" setter="" getter="" default="1.0">
+			The project's text size factor at start: [code]1rem[/code] and every font size of the style sheets of its [Theme]s and of its [HtmlView] pages are multiplied by it. A script changes it at runtime with [member ThemeDB.root_font_scale], which is how a text size option is made.
+		</member>
+		<member name="gui/theme/variant" type="String" setter="" getter="" default="&quot;&quot;">
+			The theme variant the project starts in, a name like [code]"dark"[/code] or [code]"high-contrast"[/code] (see [member ThemeDB.theme_variant]). Empty is none: the style sheets' own [code]:root[/code]. A script switches it with [member ThemeDB.theme_variant]. The editor shows it too, and [b]Project &gt; Tools &gt; Preview Theme Variant[/b] previews the others.
 		</member>
 		<member name="gui/timers/button_shortcut_feedback_highlight_time" type="float" setter="" getter="" default="0.2">
 			When [member BaseButton.shortcut_feedback] is enabled, this is the time the [BaseButton] will remain highlighted after a shortcut. This duration is not affected by [member Engine.time_scale].
@@ -1719,6 +1853,10 @@
 			If [code]true[/code], [method Input.is_action_just_pressed] and [method Input.is_action_just_released] will only return [code]true[/code] if the action is still in the respective state, i.e. an action that is pressed [i]and[/i] released on the same frame will be missed.
 			If [code]false[/code], no input will be lost.
 			[b]Note:[/b] You should in nearly all cases prefer the [code]false[/code] setting. The legacy behavior is to enable supporting old projects that rely on the old logic, without changes to script.
+		</member>
+		<member name="input_devices/compatibility/windows/disable_raw_event_bulk_processing" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], disables bulk processing of raw input, enable it if you want to process [code]WM_INPUT[/code] messages directly. Enabling this setting will significantly decrease performance with high polling rate devices.
+			[b]Note:[/b] This property is implemented only on Windows.
 		</member>
 		<member name="input_devices/joypads/ignore_joypad_on_unfocused_application" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], joypad input (including motion sensors) and LED light changes will be ignored and joypad vibration will be stopped when the application is not focused.
@@ -3030,6 +3168,9 @@
 		<member name="rendering/driver/threads/thread_model" type="int" setter="" getter="" default="1" experimental="This setting has several known bugs which can lead to crashing, especially when using particles or resizing the window. Not recommended for use in production at this stage.">
 			The thread model to use for rendering. Rendering on a thread may improve performance, but synchronizing to the main thread can cause a bit more jitter.
 		</member>
+		<member name="rendering/environment/atmosphere/quality" type="int" setter="" getter="" default="1">
+			The quality of the physically based atmosphere ([member Environment.atmosphere_enabled]): the resolution and step count of the sky-view texture and the aerial perspective volume. 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.EnvironmentAtmosphereQuality]. Change it at run time with [method RenderingServer.environment_set_atmosphere_quality].
+		</member>
 		<member name="rendering/environment/defaults/default_clear_color" type="Color" setter="" getter="" default="Color(0.3, 0.3, 0.3, 1)">
 			Default background clear color. Overridable per [Viewport] using its [Environment]. See [member Environment.background_mode] and [member Environment.background_color] in particular. To change this default color programmatically, use [method RenderingServer.set_default_clear_color].
 		</member>
@@ -3107,6 +3248,9 @@
 			Scales the distance over which samples are taken for subsurface scattering effect. Changing this does not impact performance, but higher values will result in significant artifacts as the samples will become obviously spread out. A lower value results in a smaller spread of scattered light. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale].
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
 		</member>
+		<member name="rendering/environment/volumetric_clouds/quality" type="int" setter="" getter="" default="2">
+			The quality of the volumetric clouds ([member Environment.volumetric_clouds_enabled]): the resolution they are traced at, their step counts and the resolution of their shadow map. 0 is Off, 1 Low, 2 Medium, 3 High, 4 Ultra; see [enum RenderingServer.EnvironmentVolumetricCloudsQuality]. Change it at run time with [method RenderingServer.environment_set_volumetric_clouds_quality].
+		</member>
 		<member name="rendering/environment/volumetric_fog/use_filter" type="int" setter="" getter="" default="1">
 			Enables filtering of the volumetric fog effect prior to integration. This substantially blurs the fog which reduces fine details but also smooths out harsh edges and aliasing artifacts. Disable when more detail is required.
 		</member>
@@ -3115,6 +3259,12 @@
 		</member>
 		<member name="rendering/environment/volumetric_fog/volume_size" type="int" setter="" getter="" default="64">
 			Base size used to determine size of froxel buffer in the camera X-axis and Y-axis. The final size is scaled by the aspect ratio of the screen, so actual values may differ from what is set. Set a larger size for more detailed fog, set a smaller size for better performance.
+		</member>
+		<member name="rendering/environment/weather/enabled" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], [method RenderingServer.weather_set_enabled] can turn wet surfaces on. If [code]false[/code] they never draw and [method RenderingServer.is_weather_supported] returns [code]false[/code]. Read when the project starts.
+		</member>
+		<member name="rendering/environment/weather/quality" type="int" setter="" getter="" default="1">
+			The starting value of [method RenderingServer.weather_set_quality]: [code]0[/code] damp only, [code]1[/code] adds puddles, [code]2[/code] adds ripples and the authored puddle mask. To change it at run time, call [method RenderingServer.weather_set_quality] or set [member Weather3D.surface_quality].
 		</member>
 		<member name="rendering/gl_compatibility/driver" type="String" setter="" getter="" default="&quot;opengl3&quot;">
 			Sets the driver to be used by the renderer when using the Compatibility renderer. Editing this property has no effect in the default configuration, as first-party platforms each have platform-specific overrides. Use those overrides to configure the driver for each platform.
@@ -3204,6 +3354,15 @@
 			The VoxelGI quality to use. High quality leads to more precise lighting and better reflections, but is slower to render. This setting does not affect the baked data and doesn't require baking the [VoxelGI] again to apply.
 			[b]Note:[/b] This property is only read when the project starts. To control VoxelGI quality at runtime, call [method RenderingServer.voxel_gi_set_quality] instead.
 		</member>
+		<member name="rendering/gpu_driven/enabled" type="bool" setter="" getter="" default="false">
+			The starting value of [member Viewport.gpu_driven_enabled] for new viewports.
+		</member>
+		<member name="rendering/gpu_driven/max_instances_per_draw" type="int" setter="" getter="" default="262144">
+			The most instances one [MultiMesh] can have and still be culled on the GPU. The instances that survive are packed into a copy of the [MultiMesh]'s buffer, one for each view it is drawn in (the camera and every shadow map), so a very large [MultiMesh] costs memory several times over. One with more instances than this is drawn in one piece, as it is with [member Viewport.gpu_driven_enabled] off.
+		</member>
+		<member name="rendering/gpu_driven/quality" type="int" setter="" getter="" default="1">
+			The starting value of [member Viewport.gpu_driven_quality] for new viewports.
+		</member>
 		<member name="rendering/lightmapping/bake_performance/max_rays_per_pass" type="int" setter="" getter="" default="4">
 			The maximum number of rays that can be thrown per pass when baking lightmaps with [LightmapGI]. Depending on the scene, adjusting this value may result in higher GPU utilization when baking lightmaps, leading to faster bake times.
 			[b]Note:[/b] Using a value that is too high for your system can cause crashes due to the GPU being unresponsive for long periods of time, and the graphics driver being reset by the OS.
@@ -3279,6 +3438,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/clipmap_quality" type="int" setter="" getter="" default="0">
+			The starting value of [member Viewport.shadow_clipmap_quality] for the root viewport: [code]0[/code] off (the cascades), [code]1[/code] low, [code]2[/code] medium, [code]3[/code] high, [code]4[/code] ultra. Ignored where [method Viewport.is_shadow_clipmap_supported] is [code]false[/code]. On the web the export sees this setting and compiles the clipmap into the scene shader; [code]4[/code] (ultra) is made as [code]3[/code] there.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
 		</member>
@@ -3296,6 +3458,10 @@
 		<member name="rendering/lights_and_shadows/multi_bounce_occlusion/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], approximates local multi-bounce global illumination in ambient occlusion by integrating albedo information.
 			[b]Note:[/b] Multi-bounce occlusion is only supported in the Forward+ rendering method.
+		</member>
+		<member name="rendering/lights_and_shadows/particle_lights/quality" type="int" setter="" getter="" default="3">
+			How many lights [GPUParticles3D] may make in a frame, all emitters together, and how far from the camera an emitter may be and still make them: 0 is Off, 1 Low (16 lights, 60 m), 2 Medium (48 lights, 150 m), 3 High (96 lights, 300 m), 4 Ultra (192 lights, 600 m); see [enum RenderingServer.ParticleLightsQuality]. Change it at run time with [method RenderingServer.particle_lights_set_quality]. An emitter only makes lights when its [member GPUParticles3D.particle_lights_enabled] is [code]true[/code].
+			[b]Note:[/b] Only the Forward+ renderer has particle lights (native Vulkan, Metal and Direct3D 12, and the web's WebGPU); see [method RenderingServer.is_particle_lights_supported].
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/atlas_16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the omni/spot shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
@@ -3368,6 +3534,12 @@
 			Maximum time (in seconds) before the [code]TIME[/code] shader built-in variable rolls over. The [code]TIME[/code] variable increments by [code]delta[/code] each frame, and when it exceeds this value, it rolls over to [code]0.0[/code]. Since large floating-point values are less precise than small floating-point values, this should be set as low as possible to maximize the precision of the [code]TIME[/code] built-in variable in shaders. This is especially important on mobile platforms where precision in shaders is significantly reduced. However, if this is set too low, shader animations may appear to restart from the beginning while the project is running.
 			On desktop platforms, values below [code]4096[/code] are recommended, ideally below [code]2048[/code]. On mobile platforms, values below [code]64[/code] are recommended, ideally below [code]32[/code].
 		</member>
+		<member name="rendering/low_latency/mode" type="int" setter="" getter="" default="0">
+			Whether low latency mode is on when the game starts: [code]0[/code] off, [code]1[/code] on, [code]2[/code] on with boost. See [method RenderingServer.set_low_latency_mode], which changes it at run time.
+		</member>
+		<member name="rendering/low_latency/use_vendor_path" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], low latency mode uses NVIDIA Reflex where the driver offers it ([method RenderingServer.is_reflex_supported]). If [code]false[/code] the engine's own vendor-neutral limiter is used everywhere, which is for comparing the two.
+		</member>
 		<member name="rendering/mesh_lod/lod_change/threshold_pixels" type="float" setter="" getter="" default="1.0">
 			The automatic LOD bias to use for meshes rendered within the [ReflectionProbe]. Higher values will use less detailed versions of meshes that have LOD variations generated. If set to [code]0.0[/code], automatic LOD is disabled. Increase [member rendering/mesh_lod/lod_change/threshold_pixels] to improve performance at the cost of geometry detail.
 			[b]Note:[/b] Depending on the mesh's attributes (vertex colors, blend shapes, ...), a mesh may have fewer levels of LOD generated to avoid visible distortion of the mesh once it is affected by vertex colors or blend shapes. Meshes with a very low vertex count will also not have any LODs generated, which means this setting will not affect them at all. In general, this setting makes the largest impact on static meshes with a high vertex count.
@@ -3389,6 +3561,18 @@
 			If [code]true[/code], [OccluderInstance3D] nodes will be usable for occlusion culling in 3D in the root viewport. In custom viewports, [member Viewport.use_occlusion_culling] must be set to [code]true[/code] instead.
 			[b]Note:[/b] Enabling occlusion culling has a cost on the CPU. Only enable occlusion culling if you actually plan to use it. Large open scenes with few or no objects blocking the view will generally not benefit much from occlusion culling. Large open scenes generally benefit more from mesh LOD and visibility ranges ([member GeometryInstance3D.visibility_range_begin] and [member GeometryInstance3D.visibility_range_end]) compared to occlusion culling.
 			[b]Note:[/b] Due to memory constraints, occlusion culling is not supported by default in Web export templates. It can be enabled by compiling custom Web export templates with [code]module_raycast_enabled=yes[/code].
+		</member>
+		<member name="rendering/raytracing/ambient_occlusion/quality" type="int" setter="" getter="" default="0">
+			Startup quality of ray traced ambient occlusion in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
+		</member>
+		<member name="rendering/raytracing/global_illumination/quality" type="int" setter="" getter="" default="0">
+			Startup quality of ray traced global illumination in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
+		</member>
+		<member name="rendering/raytracing/reflections/quality" type="int" setter="" getter="" default="0">
+			Startup quality of ray traced reflections in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
+		</member>
+		<member name="rendering/raytracing/shadows/quality" type="int" setter="" getter="" default="0">
+			Startup quality of ray traced shadows in the main viewport: 0 off, 1 low, 2 medium, 3 high, 4 ultra. Change it at run time with [method Viewport.set_raytracing_quality]. Does nothing where [method Viewport.is_raytracing_supported] is [code]false[/code].
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
 			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.
@@ -3434,6 +3618,10 @@
 		</member>
 		<member name="rendering/renderer/rendering_method.web" type="String" setter="" getter="" default="&quot;forward_plus&quot;">
 			Override for [member rendering/renderer/rendering_method] on web. Defaults to the project's [member rendering/renderer/rendering_method]: [code]"forward_plus"[/code] and [code]"mobile"[/code] render through WebGPU and need WebGPU export templates, [code]"gl_compatibility"[/code] through WebGL 2.
+		</member>
+		<member name="rendering/rendering_device/async_compute/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Vulkan driver makes a queue in a compute-only queue family when the GPU has one, shares every buffer and texture with it, and lets the Forward+ renderer run independent compute passes there while the main queue draws the shadow maps (see [method RenderingServer.set_async_compute_enabled] and [method RenderingServer.is_async_compute_supported]). On a GPU without such a family it does nothing.
+			[b]Note:[/b] This property is only read when the project starts, because the queues and how buffers and textures are shared with them are chosen when the device is made. It does nothing with the Compatibility and Mobile renderers, the other rendering drivers and the web.
 		</member>
 		<member name="rendering/rendering_device/d3d12/agility_sdk_version" type="int" setter="" getter="" default="618">
 			Version code of the [url=https://devblogs.microsoft.com/directx/directx12agility/]Direct3D 12 Agility SDK[/url] to use ([code]D3D12SDKVersion[/code]). This must match the [i]minor[/i] version that is installed next to the editor binary and in the export templates directory for the current editor version. For example, if you have [code]1.618.5[/code] installed, you need to input [code]618[/code] here.
@@ -3554,6 +3742,15 @@
 			A larger number is more efficient up to a limit, after that it will only waste RAM (maximum efficiency is achieved when there is no more than 1 pool per frame). A small number could end up with one pool per descriptor, which negatively impacts performance.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
+		<member name="rendering/scaling_3d/dlss_frame_generation" type="int" setter="" getter="" default="0">
+			Whether the root viewport uses NVIDIA DLSS Frame Generation: [code]0[/code] is off, [code]1[/code] generates one frame between every two rendered ones (2x). See [member Viewport.dlss_frame_generation] for what it needs and costs.
+		</member>
+		<member name="rendering/scaling_3d/dlss_quality" type="int" setter="" getter="" default="1">
+			The DLSS quality level of the root viewport, used when [member rendering/scaling_3d/mode] is DLSS. [code]0[/code] is DLAA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.dlss_quality].
+		</member>
+		<member name="rendering/scaling_3d/dlss_ray_reconstruction" type="bool" setter="" getter="" default="false">
+			Whether the root viewport uses NVIDIA DLSS Ray Reconstruction in place of DLSS Super Resolution and of the engine's own denoiser for the ray tracing effects. It needs [member rendering/scaling_3d/mode] set to DLSS and at least one of the [code]rendering/raytracing/*/quality[/code] settings on. See [member Viewport.dlss_ray_reconstruction].
+		</member>
 		<member name="rendering/scaling_3d/dynamic" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the root viewport's 3D resolution scale is chosen at run time to hold [member rendering/scaling_3d/dynamic_target_fps]: it is lowered when the GPU cannot keep up and raised again when it has room, between [member rendering/scaling_3d/dynamic_min_scale] and [member rendering/scaling_3d/dynamic_max_scale]. [member rendering/scaling_3d/scale] is the starting scale. See [member Viewport.scaling_3d_dynamic]. Not applied in the editor.
 		</member>
@@ -3571,6 +3768,12 @@
 		</member>
 		<member name="rendering/scaling_3d/dynamic_target_fps" type="float" setter="" getter="" default="60.0">
 			The frame rate dynamic 3D resolution tries to hold for the root viewport. See [member Viewport.scaling_3d_dynamic_target_fps].
+		</member>
+		<member name="rendering/scaling_3d/fsr3_frame_generation" type="int" setter="" getter="" default="0">
+			Whether the root viewport uses FSR 3 frame generation: [code]0[/code] is off, [code]1[/code] generates one frame between every two rendered ones (2x). See [member Viewport.fsr3_frame_generation] for what it needs and costs.
+		</member>
+		<member name="rendering/scaling_3d/fsr3_quality" type="int" setter="" getter="" default="1">
+			The FSR 3 quality level of the root viewport, used when [member rendering/scaling_3d/mode] is FSR 3.1. [code]0[/code] is Native AA, [code]1[/code] Quality, [code]2[/code] Balanced, [code]3[/code] Performance and [code]4[/code] Ultra Performance. See [member Viewport.fsr3_quality].
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
@@ -3608,6 +3811,24 @@
 		</member>
 		<member name="rendering/shading/overrides/force_vertex_shading" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], forces vertex shading for all rendering. This can increase performance a lot, but also reduces quality immensely. Can be used to optimize performance on low-end mobile devices.
+		</member>
+		<member name="rendering/streaming/free_budget_ms" type="float" setter="" getter="" default="1.0">
+			With [member rendering/streaming/quality] set to [b]Custom[/b]: the milliseconds per frame the renderer may spend freeing GPU resources. See [method RenderingServer.streaming_set_free_budget_ms].
+		</member>
+		<member name="rendering/streaming/quality" type="int" setter="" getter="" default="0">
+			How strictly loading a world in the background is held to per-frame budgets: [b]Off[/b] (0), [b]Relaxed[/b] (1), [b]Balanced[/b] (2), [b]Strict[/b] (3) or [b]Custom[/b] (4, uses the budgets below). See [method RenderingServer.streaming_set_quality] for what it does and to change it at runtime. It has no effect where [method RenderingServer.streaming_is_supported] is [code]false[/code] (web exports without thread support, the Compatibility renderer).
+		</member>
+		<member name="rendering/streaming/section_attach_budget_ms" type="float" setter="" getter="" default="1.0">
+			With [member rendering/streaming/quality] set to [b]Custom[/b]: the milliseconds per frame a [SectionStreamer] may spend adding and removing nodes. See [method RenderingServer.streaming_set_attach_budget_ms].
+		</member>
+		<member name="rendering/streaming/upload_budget_mb" type="float" setter="" getter="" default="12.0">
+			With [member rendering/streaming/quality] set to [b]Custom[/b]: the megabytes of resource uploads made by loader threads that may finish in one frame. See [method RenderingServer.streaming_set_upload_budget_mb].
+		</member>
+		<member name="rendering/terrain/layer_texture_size" type="int" setter="" getter="" default="2048">
+			The side, in texels, that the textures of a [HeightmapTerrain3D]'s [TerrainLayer]s are resized to when the terrain builds its texture arrays: 512, 1024, 2048 or 4096. The array uses the largest layer texture rounded up to a power of two, but never more than this. Lower values save video memory and load time.
+		</member>
+		<member name="rendering/terrain/quality" type="int" setter="" getter="" default="1">
+			The starting quality of every [HeightmapTerrain3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra. Quality sets how far each level of the terrain's geometry clipmap reaches (a block of 16, 32, 48 or 64 cells), how many layers a pixel blends (2, 4, 4 or 8), whether steep slopes are also mapped from the side (High and Ultra) and whether tiling is broken up (Ultra). Change it at run time with [method RenderingServer.terrain_set_quality].
 		</member>
 		<member name="rendering/textures/basis_universal/rdo_dict_size" type="int" setter="" getter="" default="1024">
 			The dictionary size for Rate-Distortion Optimization (RDO) when importing textures as Basis Universal and when RDO is enabled, ranging from [code]64[/code] to [code]65536[/code]. Higher values reduce the file sizes further, but make encoding times significantly longer.
@@ -3707,6 +3928,42 @@
 		<member name="rendering/viewport/transparent_background" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables [member Viewport.transparent_bg] on the root viewport. This allows per-pixel transparency to be effective after also enabling [member display/window/size/transparent] and [member display/window/per_pixel_transparency/allowed].
 		</member>
+		<member name="rendering/virtual_geometry/enabled" type="bool" setter="" getter="" default="true">
+			The starting value of [member Viewport.virtual_geometry_enabled] for new viewports. Only meshes that were built with virtual geometry data are affected.
+		</member>
+		<member name="rendering/virtual_geometry/error_threshold" type="float" setter="" getter="" default="1.0">
+			The starting value of [member Viewport.virtual_geometry_error_threshold] for new viewports, in pixels.
+		</member>
+		<member name="rendering/virtual_geometry/max_clusters_per_instance" type="int" setter="" getter="" default="65536">
+			The most clusters one instance of a virtual geometry mesh can draw in a frame (about 100 to 200 triangles each). An indirect draw needs a buffer region of known size, so every instance gets a region of its own: it starts at an estimate from the instance's size on screen (at most 8192 clusters, or as many as the mesh has at its finest level, if fewer) and grows or shrinks to what the GPU counted the instance needing a few frames before, up to this ceiling, at 20 bytes a cluster. Clusters that do not fit while a region grows are not drawn, for a frame or two. An instance that needs more than the ceiling is drawn coarser than [member Viewport.virtual_geometry_error_threshold] asks, by as much as it takes to fit, and a warning names this setting once. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/max_clusters_per_shadow_view" type="int" setter="" getter="" default="65536">
+			The most clusters one instance of a virtual geometry mesh can draw into one shadow map (one cascade of a directional light, one face of an omnidirectional light, one spot light). Like [member rendering/virtual_geometry/max_clusters_per_instance]: a region starts at an estimate from the instance's size on the map (at most 8192 clusters) and grows to what the GPU counted, up to this ceiling; past it the instance's shadow is drawn coarser. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/max_visible_triangles" type="int" setter="" getter="" default="16000000">
+			The most triangles of virtual geometry meshes the transient index buffer of one pass (the camera, the shadow maps, the moving surfaces) can hold, which is 12 bytes a triangle. The cull writes the indices of the clusters it draws into that buffer every frame, so what it has to hold is the number of triangles drawn, not the size of the meshes. It starts small and grows when a scene needs more, up to this limit; a frame that needs more than it has draws without the clusters that do not fit (a warning says so once), and the next frames have room. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/shadow_error_threshold" type="float" setter="" getter="" default="2.0">
+			The starting value of [member Viewport.virtual_geometry_shadow_error_threshold] for new viewports, in shadow map texels.
+		</member>
+		<member name="rendering/virtual_geometry/streaming/budget_mb" type="int" setter="" getter="" default="256">
+			How much video memory the geometry of virtual geometry meshes can use, in megabytes, when [member rendering/virtual_geometry/streaming/enabled] is on. The geometry of every such mesh is cut into pages of up to 32 KB of triangles (and, with [member rendering/virtual_geometry/streaming/vertices], the vertices they use); the coarsest pages of a mesh stay resident and the rest are loaded as the cull asks for them (the pages a view needs, coarsest first) and dropped, least recently used first, when the budget is full. The pools grow as pages are needed, so a small scene does not use the whole budget. If the pages in use do not fit, detail stays coarser than it should be. Read when the project starts; [method RenderingServer.virtual_geometry_set_streaming_budget] changes it while the game runs.
+		</member>
+		<member name="rendering/virtual_geometry/page_files" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], importing a scene writes the virtual geometry pages of its meshes (and their vertices and arrays) to a page file next to the imported scene, and a mesh whose data names a page file that is there reads its pages from it while the game runs: the data's payload, the vertex data and the index data then do not stay in system memory, only in the file. System memory holds what the streaming loads (and a little to read it through) rather than every mesh in full. An imported scene's meshes are saved without those arrays and the payload (see [method ArrayMesh.save_virtual_geometry_pages]), so loading them does not build them either; such a mesh needs its file, and renderers that do not stream pages (or a project with this setting off) read the arrays out of it when the mesh loads. A mesh saved by [method ArrayMesh.save_virtual_geometry_pages] with [code]external[/code] [code]false[/code] keeps its data whole in the resource, and works without its file; the file is then used only when its streaming is on (see [member rendering/virtual_geometry/streaming/enabled]) and when it matches the mesh. If [code]false[/code], no page files are written by an import and none are read. Read when the project starts (and by an import). See also [method ArrayMesh.save_virtual_geometry_pages].
+		</member>
+		<member name="rendering/virtual_geometry/streaming/enabled" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the geometry of virtual geometry meshes is streamed: it lives in a shared pool of pages in video memory (see [member rendering/virtual_geometry/streaming/budget_mb]), loaded on demand, and a mesh shows its coarser levels of detail in place of finer ones until their pages arrive, so streaming can lose detail for a moment but never leaves a hole. If [code]false[/code], the whole of each mesh is loaded to video memory the first time it is drawn. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/streaming/upload_mb_per_frame" type="float" setter="" getter="" default="4.0">
+			The most megabytes of pages the streaming loads in one frame (at least one page always goes), so that bringing detail in does not cost the main thread a hitch. It also draws on the engine's shared allowance, see [method RenderingServer.streaming_set_quality]. [code]0[/code] means no limit of its own. Read when the project starts; [method RenderingServer.virtual_geometry_set_streaming_upload_rate] changes it while the game runs.
+		</member>
+		<member name="rendering/virtual_geometry/streaming/vertices" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the vertices of virtual geometry meshes stream with their pages when [member rendering/virtual_geometry/streaming/enabled] is on: each page carries the vertices its clusters use, copied into video memory when the page loads, so video memory holds only the vertices of the detail in view rather than every vertex of every mesh. A mesh's own vertex and index buffers are then made only if something draws it the ordinary way (a viewport with virtual geometry off, a transparent material, a light bake), and from then on both copies exist. Meshes that are skinned or have blend shapes keep their own buffers, and stream only their triangles. If [code]false[/code], only the triangles stream. Read when the project starts.
+		</member>
+		<member name="rendering/virtual_geometry/use_hierarchy" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the GPU cull walks a bounding volume hierarchy over each mesh's clusters, so its cost follows what is drawn. If [code]false[/code], it tests every cluster of every instance (the fallback, kept for comparison; it is slower the more clusters a mesh has). Read when the project starts.
+		</member>
 		<member name="rendering/vrs/mode" type="int" setter="" getter="" default="0">
 			Set the default Variable Rate Shading (VRS) mode for the main viewport. See [member Viewport.vrs_mode] to change this at runtime, and [enum Viewport.VRSMode] for possible values.
 		</member>
@@ -3725,6 +3982,19 @@
 			- 8×4 = rgb(255, 170, 0) - #ffaa00 - Not supported on most hardware
 			- 8×8 = rgb(255, 255, 0) - #ffff00 - Not supported on most hardware
 			[/codeblock]
+		</member>
+		<member name="rendering/water/enabled" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a [WaterSurface3D] runs its simulated ocean where it can ([method RenderingServer.is_water_supported]). If [code]false[/code] it draws a flat plane. Change it at run time with [method RenderingServer.water_set_enabled].
+		</member>
+		<member name="rendering/water/quality" type="int" setter="" getter="" default="1">
+			The quality of the simulated ocean of a [WaterSurface3D]: 0 is Low, 1 Medium, 2 High, 3 Ultra; see [enum RenderingServer.WaterQuality]. Change it at run time with [method RenderingServer.water_set_quality].
+		</member>
+		<member name="rendering/water/underwater_effect" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a [WaterSurface3D] draws fog, absorption and caustics when the camera is under the surface, where [method WaterSurface3D.is_underwater_effect_supported]. Each node can also switch it off with [member WaterSurface3D.underwater_effect].
+		</member>
+		<member name="rendering/webgpu/scene_feature_textures" type="int" setter="" getter="" default="0">
+			Native-only features whose textures are compiled into the Forward+ scene shader of a WebGPU (web) export: the atmosphere's aerial perspective, the volumetric clouds' shadow, the weather's wetness mask and shadow clipmaps. The scene shader's fragment stage has 48 sampled textures on the web, shared by the renderer, the material and the [VoxelGI] or lightmap texture arrays, so on the web each of these is only compiled in when the project uses it. The web export adds every feature it finds in the project's settings, scenes, resources and scripts, so this setting only needs to be set for a feature turned on in a way the export cannot see, such as from a GDExtension.
+			[b]Note:[/b] Has no effect on native platforms, where these features are always available.
 		</member>
 		<member name="threading/worker_pool/low_priority_thread_ratio" type="float" setter="" getter="" default="0.3">
 			The ratio of [WorkerThreadPool]'s threads that will be reserved for low-priority tasks. For example, if 10 threads are available and this value is set to [code]0.3[/code], 3 of the worker threads will be reserved for low-priority tasks. The actual value won't exceed the number of CPU cores minus one, and if possible, at least one worker thread will be dedicated to low-priority tasks.

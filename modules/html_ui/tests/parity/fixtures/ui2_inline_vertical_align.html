@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_inline_vertical_align</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#p{width:400px;line-height:24px}
+.i{display:inline-block;width:20px;height:20px;background:#ccc}
+.sup{vertical-align:super;font-size:12px}
+.sub{vertical-align:sub;font-size:12px}
+</style>
+</head>
+<body>
+<div id="p">Text <span class="i" id="a" style="vertical-align:baseline"></span> <span class="i" id="b" style="vertical-align:middle"></span> <span class="i" id="c" style="vertical-align:top"></span> <span class="i" id="d" style="vertical-align:bottom"></span> x<span class="sup" id="e">sup</span> y<span class="sub" id="f">sub</span> <span id="g" style="font-size:30px;line-height:40px">Big</span> end</div>
+</body>
+</html>

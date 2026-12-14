@@ -1,0 +1,335 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlView3D" inherits="Node3D" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		An [HtmlView] page on a surface in the 3D world: a panel, a curved screen or any mesh with UVs.
+	</brief_description>
+	<description>
+		Owns a [SubViewport] with an [HtmlView] in it ([method get_view]) and a mesh that shows the viewport's texture, and turns a ray into the mouse events the page would get on a 2D screen. Set [member document] (or call [method load_html_string]), [member size] in metres and [member resolution] in pixels, and pick a [member shape].
+		[b]Rendering.[/b] The page is drawn into the viewport only when it changed: the viewport updates once after the page painted (or a [Control] in one of its slots drew) and never otherwise, so an idle panel costs nothing per frame, and a panel no camera sees is not drawn and its page is paused until it is seen ([member redraw_when_offscreen]). With [member mipmaps] on (the default, on the Forward+ and Mobile renderers) each redraw is copied into a texture with a mip chain (a [DrawableTexture2D]) once the frame is over, and the surface samples that with anisotropic filtering, so small text stays readable at a slant and from a distance; the copy shows one frame after the viewport drew. The Compatibility renderer and headless runs sample the viewport's own texture, which has no mipmaps.
+		[b]Input.[/b] A pointer is a ray in world space with an id: id [code]0[/code] is the mouse, which is read from the camera ([member camera_path], or the viewport's current [Camera3D]; a captured mouse points through the middle of the screen), and anything else (an XR controller, see [HtmlPointer3D], a gaze or a pinch) calls [method pointer_move], [method pointer_button] and [method pointer_scroll]. The ray is mapped through the surface's UV to a page position and pushed into the viewport as ordinary mouse events, so hover, [code]:hover[/code], [code]:active[/code], click, double click, drag, wheel scrolling, text selection and focus behave exactly as in 2D. A press while a button is down on the panel keeps it, and the page follows the pointer past the edge (a flat or curved surface only). A panel in front of another on the same ray takes the pointer, and [member occlusion_mask] lets physics bodies in front block it too. Only one pointer drives the page at a time; of several the one that moved last wins, and one holding a button keeps it.
+		[b]Gamepad and keyboard.[/b] While the panel has focus ([method grab_focus], or a press on it with [member focus_on_click]) key, joypad and action events go to the page, so the D-pad moves focus between elements, accept presses, and the right stick scrolls, as on a 2D screen. One panel at a time has focus. Events the page does not handle go on to the game.
+		[b]HDR.[/b] [member paper_white] sets the nits the page's white is shown at on an HDR display, as [member HtmlView.paper_white] does for a screen-space view. SDR output is unchanged.
+		The surface faces [code]+Z[/code] (the side to look at), is one sided unless [member double_sided], and is lit by nothing but itself unless [member shading] is [constant SHADING_LIT].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_mesh_instance" qualifiers="const">
+			<return type="MeshInstance3D" />
+			<description>
+				The mesh that shows the page. An internal node: do not free it.
+			</description>
+		</method>
+		<method name="get_drag_route" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="pointer_id" type="int" default="0" />
+			<description>
+				The state of an HTML drag that this panel's pointer carries off its surface, or an empty dictionary when there is none. While the ray is off the panel, the drag is handed to whatever it points at: another panel's page (as a drag from outside, so its [code]dragenter[/code], [code]dragover[/code] and [code]drop[/code] run), or a [Control] of the viewport the panel is in ([code]_can_drop_data[/code] and [code]_drop_data[/code], found through the ray's position on the screen of the panel's [Camera3D]), and a ghost of the dragged element follows the ray on a quad in the world.
+				Keys: [code]active[/code] ([code]true[/code]), [code]target_panel[/code] (an [HtmlView3D] or [code]null[/code]), [code]target_control[/code] (a [Control] that accepts the drag, or [code]null[/code]), [code]ghost[/code] (the [Node3D] carrying the ghost, or [code]null[/code]), [code]ghost_quad[/code] (its [MeshInstance3D]) and [code]screen[/code] (the ray's position on the screen).
+			</description>
+		</method>
+		<method name="get_pointer_owner" qualifiers="const">
+			<return type="int" />
+			<description>
+				The id of the pointer that drives the page now, or [code]-1[/code].
+			</description>
+		</method>
+		<method name="get_pointer_position" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Where the pointer is on the page, in page pixels.
+			</description>
+		</method>
+		<method name="get_redraw_count" qualifiers="const" experimental="">
+			<return type="int" />
+			<description>
+				How many times the viewport was asked to draw. For tuning and tests.
+			</description>
+		</method>
+		<method name="get_blit_count" qualifiers="const" experimental="">
+			<return type="int" />
+			<description>
+				How many times the mipmapped copy was made.
+			</description>
+		</method>
+		<method name="get_sub_viewport" qualifiers="const">
+			<return type="SubViewport" />
+			<description>
+				The viewport the page is drawn into. An internal node.
+			</description>
+		</method>
+		<method name="get_texture" qualifiers="const">
+			<return type="Texture2D" />
+			<description>
+				The texture the surface shows: the mipmapped copy once there is one, else the viewport's own.
+			</description>
+		</method>
+		<method name="get_view" qualifiers="const">
+			<return type="HtmlView" />
+			<description>
+				The page. Everything [HtmlView] offers (elements, events, styles, accessibility, [member HtmlView.sound_theme]) is reached through it. An internal node: do not free it.
+			</description>
+		</method>
+		<method name="get_hdr_multiplier" qualifiers="const" experimental="">
+			<return type="float" />
+			<description>
+				The factor [member brightness] is multiplied by for HDR output: paper white over the window's reference luminance while the window's HDR output is on, [code]1.0[/code] otherwise.
+			</description>
+		</method>
+		<method name="grab_focus">
+			<return type="void" />
+			<description>
+				Sends key, joypad and action events to the page, and focuses its first element when none is. Takes focus from any other [HtmlView3D].
+			</description>
+		</method>
+		<method name="has_focus" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the page has the keyboard and gamepad.
+			</description>
+		</method>
+		<method name="is_on_screen" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether a camera saw the panel the last time the renderer culled. Always [code]true[/code] without a renderer that culls.
+			</description>
+		</method>
+		<method name="is_pointer_inside" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Whether the pointer is on the page (or dragging off it with a button held).
+			</description>
+		</method>
+		<method name="load_html_string">
+			<return type="void" />
+			<param index="0" name="html" type="String" />
+			<param index="1" name="base_path" type="String" default="&quot;&quot;" />
+			<description>
+				Loads a page, as [method HtmlView.load_html_string].
+			</description>
+		</method>
+		<method name="page_to_world" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="page_position" type="Vector2" />
+			<description>
+				The point on the surface, in world space, that shows the page pixel. For a custom mesh, the point of the triangle whose UVs contain it.
+			</description>
+		</method>
+		<method name="pointer_button">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<param index="1" name="button" type="int" enum="MouseButton" />
+			<param index="2" name="pressed" type="bool" />
+			<description>
+				Presses or releases a mouse button for the pointer where it last was. Returns [code]false[/code] when the pointer is not on the page or another pointer holds a button.
+			</description>
+		</method>
+		<method name="pointer_exit">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				The pointer left the page: buttons it held are released and hover ends.
+			</description>
+		</method>
+		<method name="pointer_move">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<param index="1" name="origin" type="Vector3" />
+			<param index="2" name="direction" type="Vector3" />
+			<description>
+				Aims the pointer along a ray in world space. Returns [code]true[/code] when it is on the page. Moves, enters and leaves are sent as mouse events.
+			</description>
+		</method>
+		<method name="pointer_scroll">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<param index="1" name="notches" type="Vector2" />
+			<description>
+				Turns the wheel under the pointer by [param notches] (48 px each, fractions allowed), as the DOM does: a positive [code]y[/code] scrolls the page down, a positive [code]x[/code] to the right.
+			</description>
+		</method>
+		<method name="raycast" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="origin" type="Vector3" />
+			<param index="1" name="direction" type="Vector3" />
+			<param index="2" name="max_distance" type="float" default="0.0" />
+			<description>
+				Where a ray (world space) first meets the surface: [code]{ hit, point, normal, uv, page_position, distance }[/code], or [code]{ hit = false }[/code]. A one sided surface is missed from behind. A [param max_distance] of [code]0[/code] is unlimited.
+			</description>
+		</method>
+		<method name="release_focus">
+			<return type="void" />
+			<description>
+				Stops sending key, joypad and action events to the page.
+			</description>
+		</method>
+		<method name="request_redraw">
+			<return type="void" />
+			<description>
+				Draws the viewport again (soon). The only thing that does in [constant REDRAW_MANUAL].
+			</description>
+		</method>
+		<method name="set_hdr_test_environment" experimental="">
+			<return type="void" />
+			<param index="0" name="active" type="bool" />
+			<param index="1" name="enabled" type="bool" default="false" />
+			<param index="2" name="reference_nits" type="float" default="0.0" />
+			<description>
+				For tests and tools: answers as if the window's HDR output were [param enabled] with the given reference luminance. [param active] [code]false[/code] asks the display again.
+			</description>
+		</method>
+		<method name="world_to_page" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="world_position" type="Vector3" />
+			<description>
+				The page position of a world point on the surface.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="anisotropy" type="int" setter="set_anisotropy" getter="get_anisotropy" enum="HtmlView3D.Anisotropy" default="0">
+			The anisotropic filtering the surface asks for. [constant ANISOTROPY_DEFAULT] leaves the viewport's level (project setting [code]rendering/textures/default_filters/anisotropic_filtering_level[/code]); another value raises the viewport the panel is in to at least that, and never lowers it.
+		</member>
+		<member name="background_color" type="Color" setter="set_background_color" getter="get_background_color" default="Color(1, 1, 1, 1)">
+			What is behind the page when [member transparent] is off.
+		</member>
+		<member name="brightness" type="float" setter="set_brightness" getter="get_brightness" default="1.0">
+			Scales an emissive page's light. Multiplied by [method get_hdr_multiplier].
+		</member>
+		<member name="camera_path" type="NodePath" setter="set_camera_path" getter="get_camera_path" default="NodePath(&quot;&quot;)">
+			The camera the mouse is read through. Empty is the viewport's current [Camera3D].
+		</member>
+		<member name="consume_input" type="bool" setter="set_consume_input" getter="get_consume_input" default="true">
+			Whether input the panel took (a click on it, a key it handled) is marked handled, so the game does not act on it too.
+		</member>
+		<member name="curve_angle" type="float" setter="set_curve_angle" getter="get_curve_angle" default="60.0">
+			The arc the page's width covers, in degrees, for [constant SHAPE_CURVED]. Positive bends the edges towards the viewer (a curved monitor), negative away. The width is the arc length, so the screen keeps its [member size] while it bends.
+		</member>
+		<member name="curve_segments" type="int" setter="set_curve_segments" getter="get_curve_segments" default="32">
+			How many columns the curved mesh is made of.
+		</member>
+		<member name="custom_material" type="ShaderMaterial" setter="set_custom_material" getter="get_custom_material">
+			Replaces the built-in material. It gets the page in the shader parameter named [member texture_parameter] and, if it has one, [code skip-lint]brightness[/code].
+		</member>
+		<member name="custom_mesh" type="Mesh" setter="set_custom_mesh" getter="get_custom_mesh">
+			The surface for [constant SHAPE_CUSTOM]: any mesh with UVs, whose [code](0, 0)[/code] is the page's top left. Pointers hit its triangles.
+		</member>
+		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
+			The page, as [member HtmlView.document].
+		</member>
+		<member name="double_sided" type="bool" setter="set_double_sided" getter="is_double_sided" default="false">
+			Draws and picks the back as well.
+		</member>
+		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
+			Whether a press on the panel calls [method grab_focus], and a click anywhere else releases it.
+		</member>
+		<member name="gamepad_input" type="bool" setter="set_gamepad_input" getter="has_gamepad_input" default="true">
+			Whether a focused panel gets key, joypad and action events.
+		</member>
+		<member name="lod_bias" type="float" setter="set_lod_bias" getter="get_lod_bias" default="0.0">
+			Added to the mip level the surface samples: negative is sharper (and shimmers more), positive softer.
+		</member>
+		<member name="max_pointer_distance" type="float" setter="set_max_pointer_distance" getter="get_max_pointer_distance" default="0.0">
+			How far a pointer reaches, in metres. [code]0[/code] is unlimited.
+		</member>
+		<member name="max_redraw_rate" type="float" setter="set_max_redraw_rate" getter="get_max_redraw_rate" default="0.0">
+			The most redraws per second. A change that comes sooner waits. [code]0[/code] is unlimited.
+		</member>
+		<member name="mipmaps" type="bool" setter="set_mipmaps" getter="has_mipmaps" default="true">
+			Whether the surface samples a mipmapped copy of the page (see the class description).
+		</member>
+		<member name="mouse_input" type="bool" setter="set_mouse_input" getter="has_mouse_input" default="true">
+			Whether the mouse is read through the camera. Other pointers are unaffected.
+		</member>
+		<member name="occlusion_mask" type="int" setter="set_occlusion_mask" getter="get_occlusion_mask" default="0">
+			Physics layers whose bodies in front of the panel block pointers. [code]0[/code] checks nothing.
+		</member>
+		<member name="paper_white" type="float" setter="set_paper_white" getter="get_paper_white" default="0.0" experimental="">
+			The luminance in nits the page's white is shown at on an HDR display, for an emissive surface: the emission is scaled by paper white over the window's reference luminance. [code]0[/code] uses the project setting [code]html_ui/hdr/paper_white_nits[/code], then the reference white. The scene's tonemapper still shapes what reaches the display: the Linear tonemapper keeps it exact. SDR output is unchanged. A lit surface is lit by the scene, not scaled.
+		</member>
+		<member name="redraw_mode" type="int" setter="set_redraw_mode" getter="get_redraw_mode" enum="HtmlView3D.RedrawMode" default="0">
+			When the viewport draws.
+		</member>
+		<member name="redraw_when_offscreen" type="bool" setter="set_redraw_when_offscreen" getter="get_redraw_when_offscreen" default="false">
+			Keeps drawing, and running the page, while no camera sees the panel.
+		</member>
+		<member name="resolution" type="Vector2i" setter="set_resolution" getter="get_resolution" default="Vector2i(1024, 576)">
+			The size of the page in pixels: the viewport and the [HtmlView] have it, and it is the page's CSS viewport. Clamped to 16 to 8192.
+		</member>
+		<member name="shading" type="int" setter="set_shading" getter="get_shading" enum="HtmlView3D.Shading" default="0">
+			Whether the page is the surface's own light or its albedo.
+		</member>
+		<member name="shape" type="int" setter="set_shape" getter="get_shape" enum="HtmlView3D.Shape" default="0">
+			The surface.
+		</member>
+		<member name="size" type="Vector2" setter="set_size" getter="get_size" default="Vector2(1.6, 0.9)">
+			The size of a quad or curved screen in metres (the width is the arc length of a curved one).
+		</member>
+		<member name="stylesheets" type="CssStyleSheet[]" setter="set_stylesheets" getter="get_stylesheets" default="[]">
+			Extra style sheets, as [member HtmlView.stylesheets].
+		</member>
+		<member name="texture_parameter" type="StringName" setter="set_texture_parameter" getter="get_texture_parameter" default="&amp;&quot;page&quot;">
+			The shader parameter of [member custom_material] that receives the page.
+		</member>
+		<member name="transparent" type="bool" setter="set_transparent" getter="is_transparent" default="true">
+			Whether the page's transparency shows (blended, premultiplied). Off draws it over [member background_color], opaque.
+		</member>
+	</members>
+	<signals>
+		<signal name="pointer_entered">
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				A pointer came onto the page.
+			</description>
+		</signal>
+		<signal name="pointer_exited">
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				A pointer left the page.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="SHAPE_QUAD" value="0" enum="Shape">
+			A flat rectangle.
+		</constant>
+		<constant name="SHAPE_CURVED" value="1" enum="Shape">
+			An arc of a cylinder ([member curve_angle]).
+		</constant>
+		<constant name="SHAPE_CUSTOM" value="2" enum="Shape">
+			[member custom_mesh].
+		</constant>
+		<constant name="REDRAW_ON_CHANGE" value="0" enum="RedrawMode">
+			The viewport draws once after the page changed.
+		</constant>
+		<constant name="REDRAW_ALWAYS" value="1" enum="RedrawMode">
+			The viewport draws every frame, as a [SubViewport] does by default.
+		</constant>
+		<constant name="REDRAW_MANUAL" value="2" enum="RedrawMode">
+			The viewport draws only on [method request_redraw].
+		</constant>
+		<constant name="SHADING_EMISSIVE" value="0" enum="Shading">
+			The page is the surface's own light, like a screen.
+		</constant>
+		<constant name="SHADING_LIT" value="1" enum="Shading">
+			The page is the surface's albedo, like a sign, shaded by the scene's lights.
+		</constant>
+		<constant name="ANISOTROPY_DEFAULT" value="0" enum="Anisotropy">
+			The viewport's own level.
+		</constant>
+		<constant name="ANISOTROPY_2X" value="1" enum="Anisotropy">
+			2x.
+		</constant>
+		<constant name="ANISOTROPY_4X" value="2" enum="Anisotropy">
+			4x.
+		</constant>
+		<constant name="ANISOTROPY_8X" value="3" enum="Anisotropy">
+			8x.
+		</constant>
+		<constant name="ANISOTROPY_16X" value="4" enum="Anisotropy">
+			16x.
+		</constant>
+	</constants>
+</class>

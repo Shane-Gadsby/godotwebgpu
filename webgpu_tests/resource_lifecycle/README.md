@@ -43,4 +43,4 @@ Append `?autorun` to the URL to run all tests automatically on page load.
 
 ## Pass criteria
 
-All 6 tests must complete without uncaught errors. The async map test accepts both map-success and map-rejection as valid outcomes (implementation-defined behavior per the WebGPU spec).
+All 6 tests must complete without uncaught errors. The async map test accepts both map-success and map-rejection as valid outcomes (implementation-defined behaviour per the WebGPU spec).

@@ -1,0 +1,161 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "bar",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 232,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "s1",
+   "tag": "div",
+   "x": 7,
+   "y": 7,
+   "w": 50,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 11,
+   "y": 9,
+   "w": 4.484,
+   "h": 12,
+   "text": [
+    [
+     11,
+     8,
+     4.484,
+     14
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "s2",
+   "tag": "div",
+   "x": 63,
+   "y": 7,
+   "w": 50,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 67,
+   "y": 9,
+   "w": 6.719,
+   "h": 12,
+   "text": [
+    [
+     67,
+     8,
+     6.719,
+     14
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(2)",
+   "id": "c2",
+   "tag": "div",
+   "x": 64,
+   "y": 36.813,
+   "w": 48,
+   "h": 19.188,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "s3",
+   "tag": "div",
+   "x": 119,
+   "y": 7,
+   "w": 50,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 123,
+   "y": 9,
+   "w": 6.797,
+   "h": 12,
+   "text": [
+    [
+     123,
+     8,
+     6.797,
+     14
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "s4",
+   "tag": "div",
+   "x": 175,
+   "y": 7,
+   "w": 50,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)>span:nth-child(1)",
+   "id": "",
+   "tag": "span",
+   "x": 179,
+   "y": 9,
+   "w": 8.422,
+   "h": 12,
+   "text": [
+    [
+     179,
+     8,
+     8.422,
+     14
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui3_ability_bar",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

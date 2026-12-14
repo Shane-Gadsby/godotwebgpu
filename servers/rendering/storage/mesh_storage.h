@@ -58,6 +58,21 @@ public:
 	virtual RSE::BlendShapeMode mesh_get_blend_shape_mode(RID p_mesh) const = 0;
 
 	virtual void mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
+	// Virtualized geometry (only the RenderingDevice renderers keep it; the others ignore it).
+	virtual void mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) {}
+	virtual Vector<uint8_t> mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const { return Vector<uint8_t>(); }
+	// Whether the surface has the data, without making a copy of it (a surface kept in a page file has to read its payload for the copy).
+	virtual bool mesh_surface_has_virtual_geometry(RID p_mesh, int p_surface) const { return !mesh_surface_get_virtual_geometry(p_mesh, p_surface).is_empty(); }
+	virtual bool is_virtual_geometry_supported() const { return false; }
+	// Whether a surface whose virtual geometry data names a page file is kept without its arrays and read from the file (so a
+	// mesh may be loaded without them, see ArrayMesh.save_virtual_geometry_pages()).
+	virtual bool virtual_geometry_uses_page_files() const { return false; }
+	virtual void virtual_geometry_set_streaming_budget(double p_megabytes) {}
+	virtual double virtual_geometry_get_streaming_budget() const { return 0.0; }
+	virtual void virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) {}
+	virtual double virtual_geometry_get_streaming_upload_rate() const { return 0.0; }
+	virtual Dictionary virtual_geometry_get_streaming_info() const { return Dictionary(); }
+	virtual bool is_gpu_driven_supported() const { return false; }
 	virtual void mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
 	virtual void mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) = 0;
@@ -219,6 +234,7 @@ public:
 	virtual void skeleton_allocate_data(RID p_skeleton, int p_bones, bool p_2d_skeleton = false) = 0;
 	virtual int skeleton_get_bone_count(RID p_skeleton) const = 0;
 	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+	virtual void skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) = 0;
 	virtual Transform3D skeleton_bone_get_transform(RID p_skeleton, int p_bone) const = 0;
 	virtual void skeleton_bone_set_transform_2d(RID p_skeleton, int p_bone, const Transform2D &p_transform) = 0;
 	virtual Transform2D skeleton_bone_get_transform_2d(RID p_skeleton, int p_bone) const = 0;

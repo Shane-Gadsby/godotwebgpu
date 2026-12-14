@@ -8,6 +8,8 @@
 # EDITOR_BIN overrides the editor. The presets point at ../../../../bin/*.zip
 # relative to the project, so no per-machine path fixing is needed.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TIER="$ROOT/webgpu_tests/webrtc_congestion"

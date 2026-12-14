@@ -36,6 +36,7 @@
 #include "core/os/time.h"
 #include "core/version.h"
 #include "editor/editor_string_names.h"
+#include "editor/project_manager/engine_update_dialog.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/main/http_request.h"
 
@@ -71,10 +72,11 @@ void EngineUpdateLabel::_request_fork_releases() {
 	fork_release_name = String();
 	fork_release_commit = String();
 	fork_release_url = String();
+	fork_release = Dictionary();
 	http->request(vformat("https://api.github.com/repos/%s/releases?per_page=30", FORK_RELEASES_REPO), _github_api_headers());
 }
 
-void EngineUpdateLabel::_get_own_build(String &r_hash, int64_t &r_timestamp) const {
+void EngineUpdateLabel::get_own_build(String &r_hash, int64_t &r_timestamp) {
 	r_hash = GODOT_VERSION_HASH;
 	r_timestamp = int64_t(GODOT_VERSION_TIMESTAMP);
 #ifdef DEV_ENABLED
@@ -111,10 +113,11 @@ void EngineUpdateLabel::_fork_releases_received(const Variant &p_result) {
 	fork_release_name = get_fork_release_display_name(release);
 	fork_release_commit = get_fork_release_commit(release);
 	fork_release_url = release.get("html_url", "");
+	fork_release = release;
 
 	String own_hash;
 	int64_t own_timestamp;
-	_get_own_build(own_hash, own_timestamp);
+	get_own_build(own_hash, own_timestamp);
 	if (own_hash.length() >= 7 && fork_release_commit.begins_with(own_hash.to_lower())) {
 		// This build is the release itself; no need for the commit's date.
 		_set_status(UpdateStatus::UP_TO_DATE);
@@ -141,7 +144,7 @@ void EngineUpdateLabel::_fork_commit_received(const Variant &p_result) {
 
 	String own_hash;
 	int64_t own_timestamp;
-	_get_own_build(own_hash, own_timestamp);
+	get_own_build(own_hash, own_timestamp);
 	if (is_fork_release_newer(fork_release_commit, release_time, own_hash, own_timestamp)) {
 		available_newer_version = fork_release_name;
 		_set_status(UpdateStatus::UPDATE_AVAILABLE);
@@ -529,9 +532,16 @@ void EngineUpdateLabel::pressed() {
 		} break;
 
 		case UpdateStatus::UPDATE_AVAILABLE: {
-			// WebGPU fork: the release's page on GitHub.
+			// WebGPU fork: installs the release, editor and templates together (EngineUpdateDialog), or opens its
+			// page on GitHub when it has no editor for this platform.
 			if (FORK_RELEASES_REPO[0] != '\0') {
-				if (fork_release_url.begins_with("https://github.com/")) {
+				if (EngineUpdateDialog::can_install(fork_release)) {
+					if (!update_dialog) {
+						update_dialog = memnew(EngineUpdateDialog);
+						add_child(update_dialog);
+					}
+					update_dialog->popup_for_release(fork_release);
+				} else if (fork_release_url.begins_with("https://github.com/")) {
 					OS::get_singleton()->shell_open(fork_release_url);
 				}
 				break;
@@ -553,4 +563,7 @@ EngineUpdateLabel::EngineUpdateLabel() {
 	http->set_timeout(10.0);
 	add_child(http);
 	http->connect("request_completed", callable_mp(this, &EngineUpdateLabel::_http_request_completed));
+
+	// WebGPU fork: the old editor files an in-app update could not remove while they were in use.
+	EngineUpdateDialog::remove_update_leftovers();
 }

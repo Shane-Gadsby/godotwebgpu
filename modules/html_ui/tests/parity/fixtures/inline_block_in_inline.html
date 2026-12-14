@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_block_in_inline</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{width:300px}
+#s{padding:0 5px;border:1px solid #000}
+#d{height:25px;margin:4px 0}
+</style>
+</head>
+<body>
+<div id="a">before <span id="s">in span <div id="d">block</div> after block</span> end</div>
+</body>
+</html>

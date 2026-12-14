@@ -1,0 +1,30 @@
+<html>
+<head>
+<meta charset="utf-8">
+<title>quirks_class_case_q</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+html{margin:0}
+.Box{width:100px;height:20px;background:#ccc}
+#Main{width:120px;height:25px}
+.one.TWO{width:60px}
+.Hidden{display:none}
+div:not(.NOPE){margin-top:2px}
+.Fine > .INNER{height:15px}
+[class="Box"]{width:77px}
+</style>
+</head>
+<body >
+<div id="a" class="box">a</div>
+<div id="main">b</div>
+<div id="MAIN2" class="ONE two">c</div>
+<div id="d" class="hidden box">d</div>
+<div id="e" class="nope box">e</div>
+<div id="f" class="BOX" style="height:30px">f</div>
+<div class="fine"><div id="g" class="inner">g</div></div>
+
+</body>
+</html>

@@ -137,10 +137,19 @@ protected:
 	PagedArray<RenderGeometryInstance *> cull_argument; //need this to exist
 
 	RendererRD::SkyRD sky;
+	RID atmosphere_fallback_sky; // The Sky an Environment with the atmosphere and no Sky resource draws.
 	RendererRD::GI gi;
 
 	virtual void _update_shader_quality_settings() {}
 	static bool _debug_draw_can_use_effects(RSE::ViewportDebugDraw p_debug_draw);
+
+	// The sky's debanding noise (render_mode use_debanding, which ProceduralSkyMaterial turns on by default) is one 8-bit
+	// step of the picture the player sees, but the sky pass adds it to the scene color, before the exposure. Auto exposure
+	// then multiplies it by the gain it chose (hundreds on a dark frame such as a black sky with one bright moon), so the
+	// noise became a grey, hatched field over the whole frame, and metered as light made the gain larger still. While
+	// auto exposure is used the sky pass therefore adds none, and the tonemapper adds the same noise to the exposed
+	// picture instead, as the viewport's debanding does.
+	bool _sky_debanding_is_deferred(const RenderDataRD *p_render_data);
 
 private:
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
@@ -361,6 +370,8 @@ public:
 	virtual void update() override;
 
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) override;
+	virtual void set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) override;
+	virtual void set_gpu_driven_settings(bool p_enabled, int p_quality) override;
 	_FORCE_INLINE_ RSE::ViewportDebugDraw get_debug_draw_mode() const {
 		return debug_draw;
 	}

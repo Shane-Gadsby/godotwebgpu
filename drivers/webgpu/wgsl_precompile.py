@@ -800,6 +800,12 @@ SHADER_REGISTRY = [
     ("servers/rendering/renderer_rd/shaders/cluster_store.glsl",
      GENERAL_DEFINES_NONE, [("default", "", [COMP])]),
 
+    # ── Particle lights (particle_lights_rd.cpp) ────────────────────
+    # One compute mode, created with the Forward+ renderer: GPUParticles3D lights written straight into the cluster's
+    # omni light and element buffers (TASKS.md 2.78).
+    ("servers/rendering/renderer_rd/shaders/particle_lights.glsl",
+     GENERAL_DEFINES_NONE, [("default", "", [COMP])]),
+
     # ── Sky (sky.cpp:714) ──────────────────────────────────────────
     ("servers/rendering/renderer_rd/shaders/environment/sky.glsl",
      GENERAL_DEFINES_SKY, [("default", "", [VERT, FRAG])]),

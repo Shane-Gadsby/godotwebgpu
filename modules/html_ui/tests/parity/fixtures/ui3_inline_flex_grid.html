@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_inline_flex_grid</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#a{display:inline-flex;gap:4px;border:1px solid #000;padding:2px}
+#b{display:inline-grid;grid-template-columns:20px 20px;gap:2px;margin-left:10px;vertical-align:top}
+#b>div{background:#ccc;height:20px}
+#p{width:400px}
+</style>
+</head>
+<body>
+<div id="p">Start <div id="a"><span id="x">A</span><span id="y">B</span></div> middle <div id="b"><div id="g1"></div><div id="g2"></div><div id="g3"></div></div> end</div>
+</body>
+</html>

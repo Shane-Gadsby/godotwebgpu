@@ -36,6 +36,7 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
+#include "core/variant/container_type_validate.h"
 
 #ifdef DEBUG_ENABLED
 
@@ -284,6 +285,18 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_JUMP_IF_NOT, \
 		&&OPCODE_JUMP_TO_DEF_ARGUMENT, \
 		&&OPCODE_JUMP_IF_SHARED, \
+		&&OPCODE_JUMP_IF_INT_EQ, \
+		&&OPCODE_JUMP_IF_INT_NE, \
+		&&OPCODE_JUMP_IF_INT_LT, \
+		&&OPCODE_JUMP_IF_INT_LE, \
+		&&OPCODE_JUMP_IF_INT_GT, \
+		&&OPCODE_JUMP_IF_INT_GE, \
+		&&OPCODE_JUMP_IF_FLOAT_EQ, \
+		&&OPCODE_JUMP_IF_FLOAT_NE, \
+		&&OPCODE_JUMP_IF_FLOAT_LT, \
+		&&OPCODE_JUMP_IF_FLOAT_LE, \
+		&&OPCODE_JUMP_IF_FLOAT_GT, \
+		&&OPCODE_JUMP_IF_FLOAT_GE, \
 		&&OPCODE_RETURN, \
 		&&OPCODE_RETURN_TYPED_BUILTIN, \
 		&&OPCODE_RETURN_TYPED_ARRAY, \
@@ -845,7 +858,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 0);
 				GET_VARIANT_PTR(value, 1);
 
-				GET_VARIANT_PTR(script_type, 2);
+				GET_VARIANT_PTR(type, 2);
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 4];
 				int native_type_idx = _code_ptr[ip + 5];
 				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
@@ -854,7 +867,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				bool result = false;
 				if (value->get_type() == Variant::ARRAY) {
 					Array *array = VariantInternal::get_array(value);
-					result = array->get_typed_builtin() == ((uint32_t)builtin_type) && array->get_typed_class_name() == native_type && array->get_typed_script() == *script_type;
+					Script *script_type = Object::cast_to<Script>(type->operator Object *());
+					const ContainerType &array_type = array->get_element_type();
+					result = array_type.variant_type == builtin_type && array_type.class_name == native_type && array_type.script == script_type;
 				}
 
 				*dst = result;
@@ -868,13 +883,13 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 0);
 				GET_VARIANT_PTR(value, 1);
 
-				GET_VARIANT_PTR(key_script_type, 2);
+				GET_VARIANT_PTR(key_type, 2);
 				Variant::Type key_builtin_type = (Variant::Type)_code_ptr[ip + 5];
 				int key_native_type_idx = _code_ptr[ip + 6];
 				GD_ERR_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
 				const StringName &key_native_type = _global_names_ptr[key_native_type_idx];
 
-				GET_VARIANT_PTR(value_script_type, 3);
+				GET_VARIANT_PTR(value_type, 3);
 				Variant::Type value_builtin_type = (Variant::Type)_code_ptr[ip + 7];
 				int value_native_type_idx = _code_ptr[ip + 8];
 				GD_ERR_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
@@ -883,8 +898,12 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				bool result = false;
 				if (value->get_type() == Variant::DICTIONARY) {
 					Dictionary *dictionary = VariantInternal::get_dictionary(value);
-					result = dictionary->get_typed_key_builtin() == ((uint32_t)key_builtin_type) && dictionary->get_typed_key_class_name() == key_native_type && dictionary->get_typed_key_script() == *key_script_type &&
-							dictionary->get_typed_value_builtin() == ((uint32_t)value_builtin_type) && dictionary->get_typed_value_class_name() == value_native_type && dictionary->get_typed_value_script() == *value_script_type;
+					Script *key_script_type = Object::cast_to<Script>(key_type->operator Object *());
+					Script *value_script_type = Object::cast_to<Script>(value_type->operator Object *());
+					const ContainerType &key_dict_type = dictionary->get_key_type();
+					const ContainerType &value_dict_type = dictionary->get_value_type();
+					result = key_dict_type.variant_type == key_builtin_type && key_dict_type.class_name == key_native_type && key_dict_type.script == key_script_type &&
+							value_dict_type.variant_type == value_builtin_type && value_dict_type.class_name == value_native_type && value_dict_type.script == value_script_type;
 				}
 
 				*dst = result;
@@ -1444,7 +1463,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 0);
 				GET_VARIANT_PTR(src, 1);
 
-				GET_VARIANT_PTR(script_type, 2);
+				GET_VARIANT_PTR(type, 2);
+				Script *script_type = Object::cast_to<Script>(type->operator Object *());
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 4];
 				int native_type_idx = _code_ptr[ip + 5];
 				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
@@ -1453,17 +1473,18 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				if (src->get_type() != Variant::ARRAY) {
 #ifdef DEBUG_ENABLED
 					err_text = vformat(R"(Trying to assign a value of type "%s" to a variable of type "Array[%s]".)",
-							_get_var_type(src), _get_element_type(builtin_type, native_type, *script_type));
+							_get_var_type(src), _get_element_type(builtin_type, native_type, script_type));
 #endif // DEBUG_ENABLED
 					OPCODE_BREAK;
 				}
 
 				Array *array = VariantInternal::get_array(src);
+				const ContainerType &array_type = array->get_element_type();
 
-				if (array->get_typed_builtin() != ((uint32_t)builtin_type) || array->get_typed_class_name() != native_type || array->get_typed_script() != *script_type) {
+				if (array_type.variant_type != builtin_type || array_type.class_name != native_type || array_type.script != script_type) {
 #ifdef DEBUG_ENABLED
 					err_text = vformat(R"(Trying to assign an array of type "%s" to a variable of type "Array[%s]".)",
-							_get_var_type(src), _get_element_type(builtin_type, native_type, *script_type));
+							_get_var_type(src), _get_element_type(builtin_type, native_type, script_type));
 #endif // DEBUG_ENABLED
 					OPCODE_BREAK;
 				}
@@ -1479,13 +1500,15 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(dst, 0);
 				GET_VARIANT_PTR(src, 1);
 
-				GET_VARIANT_PTR(key_script_type, 2);
+				GET_VARIANT_PTR(key_type, 2);
+				Script *key_script_type = Object::cast_to<Script>(key_type->operator Object *());
 				Variant::Type key_builtin_type = (Variant::Type)_code_ptr[ip + 5];
 				int key_native_type_idx = _code_ptr[ip + 6];
 				GD_ERR_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
 				const StringName &key_native_type = _global_names_ptr[key_native_type_idx];
 
-				GET_VARIANT_PTR(value_script_type, 3);
+				GET_VARIANT_PTR(value_type, 3);
+				Script *value_script_type = Object::cast_to<Script>(value_type->operator Object *());
 				Variant::Type value_builtin_type = (Variant::Type)_code_ptr[ip + 7];
 				int value_native_type_idx = _code_ptr[ip + 8];
 				GD_ERR_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
@@ -1494,20 +1517,22 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				if (src->get_type() != Variant::DICTIONARY) {
 #ifdef DEBUG_ENABLED
 					err_text = vformat(R"(Trying to assign a value of type "%s" to a variable of type "Dictionary[%s, %s]".)",
-							_get_var_type(src), _get_element_type(key_builtin_type, key_native_type, *key_script_type),
-							_get_element_type(value_builtin_type, value_native_type, *value_script_type));
+							_get_var_type(src), _get_element_type(key_builtin_type, key_native_type, key_script_type),
+							_get_element_type(value_builtin_type, value_native_type, value_script_type));
 #endif // DEBUG_ENABLED
 					OPCODE_BREAK;
 				}
 
 				Dictionary *dictionary = VariantInternal::get_dictionary(src);
+				const ContainerType &key_dict_type = dictionary->get_key_type();
+				const ContainerType &value_dict_type = dictionary->get_value_type();
 
-				if (dictionary->get_typed_key_builtin() != ((uint32_t)key_builtin_type) || dictionary->get_typed_key_class_name() != key_native_type || dictionary->get_typed_key_script() != *key_script_type ||
-						dictionary->get_typed_value_builtin() != ((uint32_t)value_builtin_type) || dictionary->get_typed_value_class_name() != value_native_type || dictionary->get_typed_value_script() != *value_script_type) {
+				if (key_dict_type.variant_type != key_builtin_type || key_dict_type.class_name != key_native_type || key_dict_type.script != key_script_type ||
+						value_dict_type.variant_type != value_builtin_type || value_dict_type.class_name != value_native_type || value_dict_type.script != value_script_type) {
 #ifdef DEBUG_ENABLED
 					err_text = vformat(R"(Trying to assign a dictionary of type "%s" to a variable of type "Dictionary[%s, %s]".)",
-							_get_var_type(src), _get_element_type(key_builtin_type, key_native_type, *key_script_type),
-							_get_element_type(value_builtin_type, value_native_type, *value_script_type));
+							_get_var_type(src), _get_element_type(key_builtin_type, key_native_type, key_script_type),
+							_get_element_type(value_builtin_type, value_native_type, value_script_type));
 #endif // DEBUG_ENABLED
 					OPCODE_BREAK;
 				}
@@ -2779,6 +2804,37 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			}
 			DISPATCH_OPCODE;
 
+			// A comparison of two ints (or two floats) fused with the jump: operands a, b, the result that jumps, the target.
+#define OPCODE_JUMP_IF_COMPARE(m_name, m_getter, m_op) \
+	OPCODE(m_name) { \
+		CHECK_SPACE(5); \
+		GET_VARIANT_PTR(a, 0); \
+		GET_VARIANT_PTR(b, 1); \
+		bool result = (*VariantInternal::m_getter(a))m_op(*VariantInternal::m_getter(b)); \
+		if (result == (_code_ptr[ip + 3] != 0)) { \
+			int to = _code_ptr[ip + 4]; \
+			GD_ERR_BREAK(to < 0 || to > _code_size); \
+			ip = to; \
+		} else { \
+			ip += 5; \
+		} \
+	} \
+	DISPATCH_OPCODE;
+
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_EQ, get_int, ==)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_NE, get_int, !=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_LT, get_int, <)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_LE, get_int, <=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_GT, get_int, >)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_INT_GE, get_int, >=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_EQ, get_float, ==)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_NE, get_float, !=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_LT, get_float, <)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_LE, get_float, <=)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_GT, get_float, >)
+			OPCODE_JUMP_IF_COMPARE(OPCODE_JUMP_IF_FLOAT_GE, get_float, >=)
+#undef OPCODE_JUMP_IF_COMPARE
+
 			OPCODE(OPCODE_JUMP_TO_DEF_ARGUMENT) {
 				CHECK_SPACE(2);
 				ip = _default_arg_ptr[defarg];
@@ -2845,7 +2901,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				CHECK_SPACE(5);
 				GET_VARIANT_PTR(r, 0);
 
-				GET_VARIANT_PTR(script_type, 1);
+				GET_VARIANT_PTR(type, 1);
+				Script *script_type = Object::cast_to<Script>(type->operator Object *());
 				Variant::Type builtin_type = (Variant::Type)_code_ptr[ip + 3];
 				int native_type_idx = _code_ptr[ip + 4];
 				GD_ERR_BREAK(native_type_idx < 0 || native_type_idx >= _global_names_count);
@@ -2860,11 +2917,12 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				}
 
 				Array *array = VariantInternal::get_array(r);
+				const ContainerType &array_type = array->get_element_type();
 
-				if (array->get_typed_builtin() != ((uint32_t)builtin_type) || array->get_typed_class_name() != native_type || array->get_typed_script() != *script_type) {
+				if (array_type.variant_type != builtin_type || array_type.class_name != native_type || array_type.script != script_type) {
 #ifdef DEBUG_ENABLED
 					err_text = vformat(R"(Trying to return a value of type "%s" from a function whose return type is "Array[%s]".)",
-							_get_var_type(r), _get_element_type(builtin_type, native_type, *script_type));
+							_get_var_type(r), _get_element_type(builtin_type, native_type, script_type));
 #endif // DEBUG_ENABLED
 					OPCODE_BREAK;
 				}
@@ -2881,13 +2939,15 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				CHECK_SPACE(8);
 				GET_VARIANT_PTR(r, 0);
 
-				GET_VARIANT_PTR(key_script_type, 1);
+				GET_VARIANT_PTR(key_type, 1);
+				Script *key_script_type = Object::cast_to<Script>(key_type->operator Object *());
 				Variant::Type key_builtin_type = (Variant::Type)_code_ptr[ip + 4];
 				int key_native_type_idx = _code_ptr[ip + 5];
 				GD_ERR_BREAK(key_native_type_idx < 0 || key_native_type_idx >= _global_names_count);
 				const StringName &key_native_type = _global_names_ptr[key_native_type_idx];
 
-				GET_VARIANT_PTR(value_script_type, 2);
+				GET_VARIANT_PTR(value_type, 2);
+				Script *value_script_type = Object::cast_to<Script>(value_type->operator Object *());
 				Variant::Type value_builtin_type = (Variant::Type)_code_ptr[ip + 6];
 				int value_native_type_idx = _code_ptr[ip + 7];
 				GD_ERR_BREAK(value_native_type_idx < 0 || value_native_type_idx >= _global_names_count);
@@ -2896,20 +2956,22 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				if (r->get_type() != Variant::DICTIONARY) {
 #ifdef DEBUG_ENABLED
 					err_text = vformat(R"(Trying to return a value of type "%s" from a function whose return type is "Dictionary[%s, %s]".)",
-							_get_var_type(r), _get_element_type(key_builtin_type, key_native_type, *key_script_type),
-							_get_element_type(value_builtin_type, value_native_type, *value_script_type));
+							_get_var_type(r), _get_element_type(key_builtin_type, key_native_type, key_script_type),
+							_get_element_type(value_builtin_type, value_native_type, value_script_type));
 #endif // DEBUG_ENABLED
 					OPCODE_BREAK;
 				}
 
 				Dictionary *dictionary = VariantInternal::get_dictionary(r);
+				const ContainerType &key_dict_type = dictionary->get_key_type();
+				const ContainerType &value_dict_type = dictionary->get_value_type();
 
-				if (dictionary->get_typed_key_builtin() != ((uint32_t)key_builtin_type) || dictionary->get_typed_key_class_name() != key_native_type || dictionary->get_typed_key_script() != *key_script_type ||
-						dictionary->get_typed_value_builtin() != ((uint32_t)value_builtin_type) || dictionary->get_typed_value_class_name() != value_native_type || dictionary->get_typed_value_script() != *value_script_type) {
+				if (key_dict_type.variant_type != key_builtin_type || key_dict_type.class_name != key_native_type || key_dict_type.script != key_script_type ||
+						value_dict_type.variant_type != value_builtin_type || value_dict_type.class_name != value_native_type || value_dict_type.script != value_script_type) {
 #ifdef DEBUG_ENABLED
 					err_text = vformat(R"(Trying to return a value of type "%s" from a function whose return type is "Dictionary[%s, %s]".)",
-							_get_var_type(r), _get_element_type(key_builtin_type, key_native_type, *key_script_type),
-							_get_element_type(value_builtin_type, value_native_type, *value_script_type));
+							_get_var_type(r), _get_element_type(key_builtin_type, key_native_type, key_script_type),
+							_get_element_type(value_builtin_type, value_native_type, value_script_type));
 #endif // DEBUG_ENABLED
 					OPCODE_BREAK;
 				}
@@ -3375,7 +3437,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 #ifdef DEBUG_ENABLED
 				if (ref.size() != 1 || ce.error != Callable::CallError::CALL_OK) {
-					err_text = vformat(R"(There was an error calling "_iter_next" on iterator object of type "%s".)", GDScript::debug_get_script_name(obj->get_script_instance()->get_script()));
+					// TODO: Output type of object instead of the object after GH-125022. (Also add test after message does not contain object id.)
+					err_text = vformat(R"(There was an error calling "_iter_next" on iterator object of type "%s".)", obj);
 					OPCODE_BREAK;
 				}
 #endif
@@ -3390,7 +3453,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					*iterator = obj->callp(CoreStringName(_iter_get), const_cast<const Variant **>(&state_ptr), 1, ce);
 #ifdef DEBUG_ENABLED
 					if (ce.error != Callable::CallError::CALL_OK) {
-						err_text = vformat(R"(There was an error calling "_iter_get" on iterator object of type "%s".)", GDScript::debug_get_script_name(obj->get_script_instance()->get_script()));
+						// TODO: Output type of object instead of the object after GH-125022. (Also add test after message does not contain object id.)
+						err_text = vformat(R"(There was an error calling "_iter_get" on iterator object of type "%s".)", obj);
 						OPCODE_BREAK;
 					}
 #endif
@@ -3734,7 +3798,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 #ifdef DEBUG_ENABLED
 				if (VariantInternal::get_array(state)->size() != 1 || ce.error != Callable::CallError::CALL_OK) {
-					err_text = vformat(R"(There was an error calling "_iter_next" on iterator object of type "%s".)", GDScript::debug_get_script_name(obj->get_script_instance()->get_script()));
+					// TODO: Output type of object instead of the object after GH-125022. (Also add test after message does not contain object id.)
+					err_text = vformat(R"(There was an error calling "_iter_next" on iterator object of type "%s".)", obj);
 					OPCODE_BREAK;
 				}
 #endif
@@ -3750,7 +3815,8 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					*iterator = obj->callp(CoreStringName(_iter_get), const_cast<const Variant **>(&state_ptr), 1, ce);
 #ifdef DEBUG_ENABLED
 					if (ce.error != Callable::CallError::CALL_OK) {
-						err_text = vformat(R"(There was an error calling "_iter_get" on iterator object of type "%s".)", GDScript::debug_get_script_name(obj->get_script_instance()->get_script()));
+						// TODO: Output type of object instead of the object after GH-125022. (Also add test after message does not contain object id.)
+						err_text = vformat(R"(There was an error calling "_iter_get" on iterator object of type "%s".)", obj);
 						OPCODE_BREAK;
 					}
 #endif

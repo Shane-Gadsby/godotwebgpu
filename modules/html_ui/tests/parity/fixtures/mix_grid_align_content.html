@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_grid_align_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;grid-template-columns:repeat(2,60px);grid-template-rows:repeat(2,30px);width:300px;height:200px;border:1px solid #000;gap:5px}
+#g>div{background:#ccc}
+#g2{display:grid;grid-template-columns:repeat(2,60px);width:300px;height:100px;margin-top:6px;justify-content:space-between;align-content:end;grid-auto-rows:30px}
+#g3{display:grid;grid-template-columns:repeat(3,50px);justify-content:space-evenly;width:300px;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div><div id="g2"><div id="e"></div><div id="f"></div></div><div id="g3"><div id="x">x</div><div id="y">y</div><div id="z">z</div></div>
+</body>
+</html>

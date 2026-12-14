@@ -1,0 +1,7 @@
+<div class="list" bind:for="item in items" on:click="_pick">
+    <span bind:text="item.name">{{ item.name }}</span>
+    <godot-slot name="x"></godot-slot>
+    <my-card bind:title="title"><p>in card</p></my-card>
+    <template><p>t</p></template>
+    <button on:click="_go" bind:disabled="busy" class="primary">{{ label }}</button>
+</div>

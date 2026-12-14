@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_blocks_borders</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;margin-bottom:10px}
+p{margin:0 0 10px 0;background:#ccf}
+.card{border:3px solid #444;padding:5px;margin:4px 0;background:#fcf}
+</style>
+</head>
+<body>
+<div class="mc" id="a"><p id="p1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p><div class="card" id="d1"><p id="p2">one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty</p><p id="p3">short</p></div><p id="p4">tail text here</p></div>
+<div class="mc" id="b" style="height:100px"><div class="card" id="e1" style="height:60px">e1</div><div class="card" id="e2" style="height:120px;padding:5px 10px">e2 tall</div><div class="card" id="e3">e3</div></div>
+</body>
+</html>

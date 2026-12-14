@@ -15,6 +15,6 @@ The rewritten SPIRV-Cross text of all 276 variants does compile in Chrome (VALID
 
 ## Questions for the user
 
-None blocking. One judgment call, default taken: `wgsl_text_scan` uses `std::string`/`std::vector` rather than the engine's
+None blocking. One judgement call, default taken: `wgsl_text_scan` uses `std::string`/`std::vector` rather than the engine's
 `String`/`Vector`, so the same code compiles in the native test and the driver (options: keep it std-only [taken], or
 port to engine types and test through a shim like `spirv_lite_reflect`). Recommendation: keep.

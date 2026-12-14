@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_logical_props</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.w{position:absolute;width:260px;height:180px;background:#eee;top:10px}
+.in{background:#cde;width:60px;height:40px}
+#v1{left:10px;writing-mode:vertical-rl}
+#v2{left:290px;writing-mode:vertical-lr}
+#v3{left:570px;writing-mode:sideways-lr}
+.in{margin-block-start:7px;margin-block-end:3px;margin-inline-start:11px;margin-inline-end:5px;padding-block:2px 4px;padding-inline:6px 1px;border-inline-start:3px solid #800;border-block-end:5px solid #080}
+.sz{inline-size:90px;block-size:30px;min-inline-size:40px;max-block-size:50px;background:#fdc}
+</style>
+</head>
+<body>
+<div class="w" id="v1"><div class="in" id="a1">甲</div><div class="sz" id="s1">乙</div></div>
+<div class="w" id="v2"><div class="in" id="a2">甲</div><div class="sz" id="s2">乙</div></div>
+<div class="w" id="v3"><div class="in" id="a3">甲</div><div class="sz" id="s3">乙</div></div>
+</body>
+</html>

@@ -1,0 +1,16 @@
+<!doctype html><html><head>
+<style>
+/* The new page's types are its own ("come"): the old page's ("go") are not passed on, so the cross-fade is 0.4 s, not the 0.05 s the rule for "go" says. */
+@view-transition{navigation:auto;types:come}
+html,body{margin:0;height:100%}
+body{background:#1e88e5}
+#box{position:absolute;left:240px;top:150px;width:100px;height:100px;background:#ffeb3b}
+::view-transition-group(root){animation-timing-function:linear}
+::view-transition-old(root),::view-transition-new(root){animation-timing-function:linear}
+html:active-view-transition-type(come)::view-transition-group(root),
+html:active-view-transition-type(come)::view-transition-old(root),
+html:active-view-transition-type(come)::view-transition-new(root){animation-duration:0.4s}
+html:active-view-transition-type(go)::view-transition-group(root),
+html:active-view-transition-type(go)::view-transition-old(root),
+html:active-view-transition-type(go)::view-transition-new(root){animation-duration:0.05s}
+</style></head><body><div id="box"></div></body></html>

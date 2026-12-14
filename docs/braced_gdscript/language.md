@@ -98,7 +98,7 @@ including `@param`-style tags and BBCode such as `[param x]`, is kept as written
 
 | `.gd` | `.gdb` | Notes |
 | --- | --- | --- |
-| `and`, `or`, `not` | `&&`, `\|\|`, `!` | Both spellings work in both file types. The formatter can normalize to either. |
+| `and`, `or`, `not` | `&&`, `\|\|`, `!` | Both spellings work in both file types. The formatter can normalise to either. |
 | `a if c else b` | `c ? a : b` | Both work in `.gdb`. `?:` nests to the right: `x > 10 ? "big" : x > 5 ? "mid" : "small"`. |
 | `func(x): return x * 2` | `(x) => x * 2` or `x => x * 2` | The body's value is returned. Parameters take types and defaults: `(a: int, b := 1) => a + b`. |
 | `func(x):`<br>`⇥var y = x + 1`<br>`⇥return y` | `(x) => {`<br>`    var y = x + 1`<br>`    return y`<br>`}` | A block body returns only through `return`, as in a `func` lambda. |

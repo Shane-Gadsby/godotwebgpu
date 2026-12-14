@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_nested</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{width:260px}
+#a1{padding:2px 4px;border:1px solid #000}
+#a2{padding:0 6px;margin-left:3px;font-weight:700}
+#a3{font-size:20px}
+</style>
+</head>
+<body>
+<div id="a">start <span id="a1">outer <span id="a2">inner <span id="a3">deep text</span> back</span> done</span> The quick brown fox jumps over the lazy dog</div>
+</body>
+</html>

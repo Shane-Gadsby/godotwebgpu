@@ -104,10 +104,36 @@
 #                        skipped when missing, so a nonexistent path opts out)
 #   TPZ_COPY_DIR=path    Where the .tpz is also copied (default:
 #                        /mnt/109313D2109313D2/godot-editors/templates; same rule)
+#   BUILDS_DIR=path      Where builds/<version>/ goes (default: builds/ in the main
+#                        checkout, whose templates/ links to Godot's export
+#                        templates folder). Set it for a test build that must not
+#                        replace the installed editor and templates.
+#   APP_DIR=path         Where a successful run finally installs the editor as
+#                        this machine's Godot, replacing what is there, with a
+#                        launcher in ~/.local/share/applications (default:
+#                        /mnt/109313D2109313D2/applications/godot-webgpu;
+#                        skipped when its parent folder is missing)
+#   LINK_EDITOR_TEMPLATES=yes|no|auto  Make the editor's export templates folder
+#                        (~/.local/share/godot/export_templates/<version>) a
+#                        symlink to builds/<version>/templates, so every template
+#                        is there for exporting as soon as it is built (default:
+#                        auto, which is yes on this PC -- the parent of APP_DIR's
+#                        default exists -- for a run into the main builds/, and
+#                        no elsewhere or with BUILDS_DIR set)
+#   GODOT_OVERLAYS=list  Overlay repos to link in, colon-separated (default:
+#                        ../godotwebgpu-switch beside the main checkout, when it
+#                        exists). See "Overlays" below.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The checkout the user works from. A run from a git worktree (.claude/worktrees/<name>) installs into the
+# main checkout's builds/ and shares its ccache, so a build handed over for testing lands in the same
+# builds/<version>/editor and templates folders as every other run, not in a builds/ inside the worktree.
+MAIN_ROOT="$REPO_ROOT"
+case "$REPO_ROOT" in
+*/.claude/worktrees/*) MAIN_ROOT="${REPO_ROOT%%/.claude/worktrees/*}" ;;
+esac
 cd "$REPO_ROOT"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
@@ -130,18 +156,24 @@ SKIP_EDITOR_PLUGINS=0
 PLUGINS_ONLY=0
 GDSCRIPT_BRACES="yes"
 WEB_RAYCAST="yes"
+USE_DLSS="auto"
 USE_CCACHE="${USE_CCACHE:-yes}"
 LINKER="${LINKER:-auto}"
 JOBS="$(nproc 2>/dev/null || echo 4)"
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 SCONS_VERSION="4.10.1"
-GDB_RIDER_DIR="${GDB_RIDER_DIR:-$REPO_ROOT/../godot-gdb-rider}"
-GDB_VSCODE_DIR="${GDB_VSCODE_DIR:-$REPO_ROOT/../godot-gdb-vscode}"
+GDB_RIDER_DIR="${GDB_RIDER_DIR:-$MAIN_ROOT/../godot-gdb-rider}"
+GDB_VSCODE_DIR="${GDB_VSCODE_DIR:-$MAIN_ROOT/../godot-gdb-vscode}"
+USE_OVERLAYS=1
+GODOT_OVERLAYS="${GODOT_OVERLAYS-$MAIN_ROOT/../godotwebgpu-switch}"
 # Installs outside this tree. Overridable so a test run from a second worktree
 # does not replace the editor and templates the user exports with.
 EDITORS_DIR="${EDITORS_DIR:-/mnt/109313D2109313D2/godot-editors/editors}"
 TPZ_COPY_DIR="${TPZ_COPY_DIR:-/mnt/109313D2109313D2/godot-editors/templates}"
+DEFAULT_APP_DIR="/mnt/109313D2109313D2/applications/godot-webgpu"
+APP_DIR="${APP_DIR:-$DEFAULT_APP_DIR}"
+LINK_EDITOR_TEMPLATES="${LINK_EDITOR_TEMPLATES:-auto}"
 # Pinned so a run doesn't ask the npm registry for the newest vsce every time.
 VSCE_VERSION="3.9.2"
 
@@ -151,6 +183,9 @@ VSCE_VERSION="3.9.2"
 WEB_TARGETS="debug,release"
 WEB_THREADS="yes,no"
 WEB_DLINK="yes,no"
+# Which renderers' templates: "webgpu" is the web_* set, "webgl" the web_webgl_* set (webgpu=no opengl3=yes), which the Web
+# export's "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers need (TASKS.md 4.130).
+WEB_RENDERERS="webgpu,webgl"
 
 usage() {
 	cat << 'EOF'
@@ -174,6 +209,10 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             as upstream (GH-70621). On by default (TASKS.md 2.45);
                             --web-raycast is accepted and does nothing.
   --skip-editor-plugins     Don't build the Rider plugin or the VS Code .vsix.
+  --no-overlays             Build the plain fork: unlink any overlay repo
+                            (GODOT_OVERLAYS) instead of linking it in.
+  --no-template-link        Don't point the editor's export templates folder at
+                            builds/<version>/templates (LINK_EDITOR_TEMPLATES).
   --plugins-only            Build ONLY the Rider plugin and the VS Code .vsix
                             (no prerequisites, no SCons, no templates); safe
                             while another build runs in this tree.
@@ -191,10 +230,14 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
   --web-targets LIST        Comma list of debug,release   (default: both)
   --web-threads LIST        Comma list of yes,no          (default: both)
   --web-dlink LIST          Comma list of yes,no          (default: both)
+  --web-renderers LIST      Comma list of webgpu,webgl    (default: both). The web_webgl
+                            templates serve the Web export's "WebGL 2 (Compatibility)" and
+                            "WebGPU with WebGL 2 fallback" renderers.
+  --skip-webgl              Same as --web-renderers webgpu.
   --jobs N                  Parallel jobs (default: nproc).
 
 Env overrides: EMSDK_DIR, EMSDK_VERSION, CCACHE_MAXSIZE, LINKER, USE_CCACHE,
-GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR.
+GDB_RIDER_DIR, GDB_VSCODE_DIR, EDITORS_DIR, TPZ_COPY_DIR, APP_DIR, BUILDS_DIR.
 EOF
 }
 
@@ -202,6 +245,10 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--skip-install)
 			SKIP_INSTALL=1
+			shift
+			;;
+		--no-dlss)
+			USE_DLSS="no"
 			shift
 			;;
 		--skip-web)
@@ -236,6 +283,14 @@ while [[ $# -gt 0 ]]; do
 			SKIP_EDITOR_PLUGINS=1
 			shift
 			;;
+		--no-overlays)
+			USE_OVERLAYS=0
+			shift
+			;;
+		--no-template-link)
+			LINK_EDITOR_TEMPLATES="no"
+			shift
+			;;
 		--plugins-only)
 			PLUGINS_ONLY=1
 			shift
@@ -263,6 +318,14 @@ while [[ $# -gt 0 ]]; do
 		--web-dlink)
 			WEB_DLINK="$2"
 			shift 2
+			;;
+		--web-renderers)
+			WEB_RENDERERS="$2"
+			shift 2
+			;;
+		--skip-webgl)
+			WEB_RENDERERS="webgpu"
+			shift
 			;;
 		--jobs)
 			JOBS="$2"
@@ -502,29 +565,19 @@ fi
 # --- Version string + output dir -------------------------------------------
 
 get_version() {
-	python3 - "$REPO_ROOT/version.py" << 'PYEOF'
-import sys
-ns = {}
-with open(sys.argv[1]) as f:
-    exec(f.read(), ns)
-parts = [str(ns["major"]), str(ns["minor"])]
-if ns.get("patch"):
-    parts.append(str(ns["patch"]))
-print(".".join(parts) + "." + ns["status"])
-PYEOF
+	# <x.y[.z]>.<status>.webgpu: version_fork.py, the one place that spells it.
+	python3 "$REPO_ROOT/version_fork.py"
 }
 
 VERSION="$(get_version)"
-OUT_DIR="$REPO_ROOT/builds/$VERSION"
+OUT_DIR="${BUILDS_DIR:-$MAIN_ROOT/builds}/$VERSION"
 
-# Packages whatever template dirs currently exist under $OUT_DIR
-# (templates/, templates_linux/, templates_windows/, templates_macos/ --
-# useful if this is a shared builds/ dir with output from build.sh's
-# Windows/macOS cross-builds too) into a single .tpz -- the format Godot's
-# Export Template Manager (editor/export/export_template_manager.cpp's
+# Packages $OUT_DIR/templates/, where every platform's templates go (web,
+# Linux, Windows, macOS, overlays; a builds/ dir shared with build.sh's
+# cross-builds collects theirs there too), into a single .tpz -- the format
+# Godot's Export Template Manager (editor/export/export_template_manager.cpp's
 # _tpz_file_selected) expects: a zip containing one "templates/" directory
-# holding version.txt (the raw version string) alongside every template
-# file, flattened.
+# holding version.txt (the raw version string) alongside every template file.
 package_tpz() {
 	if ! command -v zip > /dev/null 2>&1; then
 		warn "'zip' not found -- skipping .tpz packaging."
@@ -537,7 +590,7 @@ package_tpz() {
 
 	local found=0
 	local d f
-	for d in "$OUT_DIR/templates" "$OUT_DIR/templates_linux" "$OUT_DIR/templates_windows" "$OUT_DIR/templates_macos"; do
+	for d in "$OUT_DIR/templates"; do
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
@@ -686,6 +739,27 @@ if [[ "$PLUGINS_ONLY" -eq 1 ]]; then
 	exit 0
 fi
 
+# --- Overlays ----------------------------------------------------------------
+
+# An overlay is a separate local repo that adds folders to this tree: its overlay.sh links them in at the same paths
+# (listed in this repo's .git/info/exclude, so git never sees them), and builds its own export templates after the
+# Linux ones. The fork builds and works the same without one. Linked before the first SCons run, so the editor
+# picks up what an overlay adds (a platform and its exporter, say); --no-overlays unlinks them for a plain build.
+OVERLAY_DIRS=()
+IFS=':' read -r -a overlay_candidates <<< "$GODOT_OVERLAYS"
+for overlay in "${overlay_candidates[@]}"; do
+	[[ -n "$overlay" && -x "$overlay/overlay.sh" ]] || continue
+	overlay="$(cd "$overlay" && pwd)"
+	if [[ "$USE_OVERLAYS" -eq 1 ]]; then
+		"$overlay/overlay.sh" link "$REPO_ROOT" || die "Linking the overlay $overlay failed (see above), or pass --no-overlays."
+		OVERLAY_DIRS+=("$overlay")
+		ok "Overlay linked in: $("$overlay/overlay.sh" name) ($overlay)"
+	else
+		"$overlay/overlay.sh" unlink "$REPO_ROOT"
+		warn "Overlay left out (--no-overlays): $overlay"
+	fi
+done
+
 # --- Build accelerators + matrix validation ---------------------------------
 
 # Validate the matrix filters before anything expensive runs, so a typo'd
@@ -698,6 +772,9 @@ for tok in ${WEB_THREADS//,/ }; do
 done
 for tok in ${WEB_DLINK//,/ }; do
 	[[ "$tok" == "yes" || "$tok" == "no" ]] || die "--web-dlink: expected yes and/or no, got '$tok'."
+done
+for tok in ${WEB_RENDERERS//,/ }; do
+	[[ "$tok" == "webgpu" || "$tok" == "webgl" ]] || die "--web-renderers: expected webgpu and/or webgl, got '$tok'."
 done
 
 # ccache. The 11 SCons invocations below each compile their own ~3,000 objects
@@ -741,7 +818,7 @@ setup_ccache() {
 	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-50G}"
 	# Kept inside the checkout so the objects live on the project drive, not in
 	# ~/.cache on the system disk.
-	export CCACHE_DIR="${CCACHE_DIR:-$REPO_ROOT/.ccache}"
+	export CCACHE_DIR="${CCACHE_DIR:-$MAIN_ROOT/.ccache}"
 	CCACHE_ACTIVE=1
 	return 0
 }
@@ -792,8 +869,8 @@ else
 	warn "No mold/lld found -- native links use the system default linker."
 fi
 
-if [[ "$WEB_TARGETS,$WEB_THREADS,$WEB_DLINK" != "debug,release,yes,no,yes,no" ]]; then
-	warn "Web matrix narrowed (targets=$WEB_TARGETS threads=$WEB_THREADS dlink=$WEB_DLINK)."
+if [[ "$WEB_TARGETS,$WEB_THREADS,$WEB_DLINK,$WEB_RENDERERS" != "debug,release,yes,no,yes,no,webgpu,webgl" ]]; then
+	warn "Web matrix narrowed (targets=$WEB_TARGETS threads=$WEB_THREADS dlink=$WEB_DLINK renderers=$WEB_RENDERERS)."
 	warn "Fine for iteration, but the templates under builds/ are then a mix of"
 	warn "this run's output and whatever an earlier run left there -- only a full"
 	warn "run guarantees every template's baked WGSL matches this editor's baker."
@@ -817,7 +894,14 @@ step "Building editor (platform=linuxbsd)..."
 # though it is the engine's default: the editor and the templates it exports
 # with have to agree, because an export from a braced editor ships .gdb scripts
 # (as .gdbc) that a template built without it cannot load.
-scons platform=linuxbsd target=editor accesskit="$ACCESSKIT_ENABLED" webgpu=yes gdscript_braces="$GDSCRIPT_BRACES" \
+# NVIDIA DLSS (native Vulkan only, never the web templates): built in when the SDK was fetched with
+# `python misc/scripts/install_dlss.py --accept-nvidia-license` (webgpu_notes/TASKS.md 2.70). Such a build is for
+# local use: NVIDIA's licence does not let the fork hand it on, so it is never a release. --no-dlss opts out.
+DLSS_ARG="dlss=no"
+if [[ "$USE_DLSS" != "no" && -f bin/build_deps/dlss/version ]]; then
+	DLSS_ARG="dlss=yes"
+fi
+scons platform=linuxbsd target=editor accesskit="$ACCESSKIT_ENABLED" webgpu=yes gdscript_braces="$GDSCRIPT_BRACES" "$DLSS_ARG" \
 	"${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
 
 # The binary this invocation produces, by Godot's own naming
@@ -874,6 +958,44 @@ fi
 # below; it only reaches the editor if it IS that folder (a symlink to it), or
 # once the .tpz at the end of the run is installed through the Template Manager.
 EDITOR_TEMPLATES_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/$VERSION"
+
+# On the user's PC, that folder is a symlink to builds/<version>/templates, made
+# here before any template builds, so the editor exports with each template as
+# soon as it lands (and the version's .webgpu suffix keeps it apart from official
+# Godot's folder of the same version). A link to another build's templates is
+# repointed; a real folder is replaced only when empty, never one with files in it.
+link_editor_templates() {
+	local target="$OUT_DIR/templates" link="$EDITOR_TEMPLATES_DIR"
+	mkdir -p "$target" "$(dirname "$link")"
+	if [[ -L "$link" ]]; then
+		if [[ "$(readlink -f "$link")" != "$(readlink -f "$target")" ]]; then
+			ln -sfn "$target" "$link"
+		fi
+	elif [[ -d "$link" ]]; then
+		if ! rmdir "$link" 2> /dev/null; then
+			warn "$link is a folder with files in it, so it was left alone: move them out (or into $target)"
+			warn "and run again to link it to $target."
+			return
+		fi
+		ln -s "$target" "$link"
+	elif [[ -e "$link" ]]; then
+		warn "$link is a file, not a folder -- not linking the export templates."
+		return
+	else
+		ln -s "$target" "$link"
+	fi
+	ok "Export templates: $link -> $target"
+}
+
+if [[ "$LINK_EDITOR_TEMPLATES" == "auto" ]]; then
+	LINK_EDITOR_TEMPLATES="no"
+	if [[ -d "$(dirname "$DEFAULT_APP_DIR")" && -z "${BUILDS_DIR:-}" ]]; then
+		LINK_EDITOR_TEMPLATES="yes"
+	fi
+fi
+if [[ "$LINK_EDITOR_TEMPLATES" == "yes" ]]; then
+	link_editor_templates
+fi
 
 if [[ "$SKIP_WGSL_CLI" -eq 0 ]]; then
 	step "Building wgsl_convert_cli (native SPIR-V -> WGSL precompile tool)..."
@@ -942,30 +1064,40 @@ if [[ "$SKIP_WEB" -eq 0 ]]; then
 	mkdir -p "$WEB_DEST"
 fi
 
-# Builds one web/WebGPU template and installs it into builds/<version>/templates.
+# Builds one web template (WebGPU, or WebGL 2 with the fourth argument "webgl") and installs it into
+# builds/<version>/templates.
 # Filenames on both sides (scons output and the templates/ dir) must match
 # Godot's own naming rules exactly:
-#   - scons suffix order: .wasm32[.nothreads][.dlink]
-#     (SConstruct's ".nothreads" is appended before detect.py's ".dlink")
-#   - export_plugin.h's _get_template_name(): "web" + ["_dlink"] +
+#   - scons suffix order: .wasm32[.nothreads][.dlink][.webgl]
+#     (SConstruct's ".nothreads" is appended before detect.py's ".dlink" and ".webgl")
+#   - export_plugin.h's _get_template_name(): "web" ("web_webgl") + ["_dlink"] +
 #     ["_nothreads"] + "_debug.zip"/"_release.zip"
 # Leaves the installed file's name in WEB_LAST_INSTALLED.
 build_web_template() {
-	local dlink="$1" threads="$2" target="$3"
+	local dlink="$1" threads="$2" target="$3" renderer="${4:-webgpu}"
 	local debug_label="debug"
 	[[ "$target" == "template_release" ]] && debug_label="release"
 
-	step "Building web/WebGPU export template ($debug_label, dlink=$dlink, threads=$threads)..."
-	scons platform=web target="$target" dlink_enabled="$dlink" webgpu=yes opengl3=no \
+	# The WebGL 2 templates are builds of their own (webgpu=no opengl3=yes): a WebGPU export carries no GLES3 code and a
+	# WebGL 2 export no WebGPU driver. Their scons output has a ".webgl" suffix after the thread and dlink ones, and the
+	# installed name a "_webgl" after "web" (WebRenderer::get_template_name()).
+	local renderer_args=(webgpu=yes opengl3=no) scons_suffix="" dest_name="web"
+	if [[ "$renderer" == "webgl" ]]; then
+		renderer_args=(webgpu=no opengl3=yes)
+		dest_name="web_webgl"
+	fi
+
+	step "Building web/${renderer} export template ($debug_label, dlink=$dlink, threads=$threads)..."
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" \
 		threads="$threads" gdscript_braces="$GDSCRIPT_BRACES" module_raycast_enabled="$WEB_RAYCAST" -j"$JOBS"
 
 	local scons_zip="bin/godot.web.${target}.wasm32"
 	[[ "$threads" == "no" ]] && scons_zip+=".nothreads"
 	[[ "$dlink" == "yes" ]] && scons_zip+=".dlink"
+	[[ "$renderer" == "webgl" ]] && scons_zip+=".webgl"
 	scons_zip+=".zip"
 	[[ -f "$scons_zip" ]] || die "Web template build succeeded but $scons_zip wasn't found."
 
-	local dest_name="web"
 	[[ "$dlink" == "yes" ]] && dest_name+="_dlink"
 	[[ "$threads" == "no" ]] && dest_name+="_nothreads"
 	dest_name+="_${debug_label}.zip"
@@ -979,7 +1111,7 @@ build_web_template() {
 # use, so it is built and installed right after the editor and the converter,
 # and the user can export while the rest of the run builds. The editor and these
 # templates come from the same tree in the same run, so their hashes match.
-if [[ "$SKIP_WEB" -eq 0 ]] && list_has no "$WEB_DLINK" && list_has no "$WEB_THREADS"; then
+if [[ "$SKIP_WEB" -eq 0 ]] && list_has webgpu "$WEB_RENDERERS" && list_has no "$WEB_DLINK" && list_has no "$WEB_THREADS"; then
 	ready_files=()
 	for target in template_debug template_release; do
 		debug_label="debug"
@@ -1001,6 +1133,21 @@ elif [[ "$SKIP_WEB" -eq 0 ]]; then
 	warn "The web matrix filters exclude threads=no dlink_enabled=no -- no early export-ready pair this run."
 fi
 
+# The WebGL 2 pair, right after the WebGPU one (a few minutes: the same objects minus the WebGPU driver): what the Web export's
+# "WebGL 2 (Compatibility)" and "WebGPU with WebGL 2 fallback" renderers use. A WebGPU export never reads them.
+if [[ "$SKIP_WEB" -eq 0 ]] && list_has webgl "$WEB_RENDERERS" && list_has no "$WEB_DLINK" && list_has no "$WEB_THREADS"; then
+	webgl_ready=()
+	for target in template_debug template_release; do
+		debug_label="debug"
+		[[ "$target" == "template_release" ]] && debug_label="release"
+		list_has "$debug_label" "$WEB_TARGETS" || continue
+		build_web_template no no "$target" webgl
+		webgl_ready+=("$WEB_LAST_INSTALLED")
+	done
+	_close_step
+	ok "${BOLD}==> WebGL 2 templates ready: ${webgl_ready[*]} installed in $WEB_DEST${NC}"
+fi
+
 if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	step "Building Linux export template (debug)..."
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" \
@@ -1010,7 +1157,7 @@ if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" \
 		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
 
-	dest="$OUT_DIR/templates_linux"
+	dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
 	dbg="bin/godot.linuxbsd.template_debug.$EDITOR_ARCH"
 	rel="bin/godot.linuxbsd.template_release.$EDITOR_ARCH"
@@ -1025,21 +1172,33 @@ else
 	warn "Skipping the Linux export templates (--skip-native-templates)."
 fi
 
+# Each overlay's own templates, into the export templates folder beside the others (so the editor finds them and
+# the .tpz carries them), with the same gdscript_braces as the editor so it never exports scripts they cannot load.
+for overlay in "${OVERLAY_DIRS[@]}"; do
+	step "Building $("$overlay/overlay.sh" name) export templates (overlay)..."
+	"$overlay/overlay.sh" build "$REPO_ROOT" "$OUT_DIR/templates" "$JOBS" gdscript_braces="$GDSCRIPT_BRACES" \
+		|| die "The overlay $overlay failed to build its templates (see above), or pass --no-overlays."
+	ok "$("$overlay/overlay.sh" name) templates -> $OUT_DIR/templates"
+done
+
 if [[ "$SKIP_WEB" -eq 0 ]]; then
 	# The rest of the web template matrix: GDExtension/dlink support x thread
 	# support x debug/release (8 builds with the pair above), so every
 	# combination the Web export preset's "GDExtension Support" / "Thread Support"
 	# checkboxes can select has a matching template.
-	for dlink in yes no; do
-		list_has "$dlink" "$WEB_DLINK" || continue
-		for threads in yes no; do
-			list_has "$threads" "$WEB_THREADS" || continue
-			[[ "$dlink" == "no" && "$threads" == "no" ]] && continue # Built first, above.
-			for target in template_debug template_release; do
-				debug_label="debug"
-				[[ "$target" == "template_release" ]] && debug_label="release"
-				list_has "$debug_label" "$WEB_TARGETS" || continue
-				build_web_template "$dlink" "$threads" "$target"
+	for renderer in webgpu webgl; do
+		list_has "$renderer" "$WEB_RENDERERS" || continue
+		for dlink in yes no; do
+			list_has "$dlink" "$WEB_DLINK" || continue
+			for threads in yes no; do
+				list_has "$threads" "$WEB_THREADS" || continue
+				[[ "$dlink" == "no" && "$threads" == "no" ]] && continue # Built first, above.
+				for target in template_debug template_release; do
+					debug_label="debug"
+					[[ "$target" == "template_release" ]] && debug_label="release"
+					list_has "$debug_label" "$WEB_TARGETS" || continue
+					build_web_template "$dlink" "$threads" "$target" "$renderer"
+				done
 			done
 		done
 	done
@@ -1056,6 +1215,73 @@ else
 fi
 
 package_tpz
+
+# The run's last step, so the app only changes once everything else built: the
+# editor becomes this machine's installed Godot, under a fixed name so each run
+# replaces the last, with wgsl_convert_cli beside it (the baker looks for it
+# there) and a launcher. StartupWMClass is the X11 class the editor and the
+# project manager set, which is how the desktop matches their windows to the
+# launcher's name and icon.
+install_app() {
+	if [[ ! -d "$(dirname "$APP_DIR")" ]]; then
+		warn "$(dirname "$APP_DIR") not found -- not installing the app."
+		return
+	fi
+	step "Installing the editor as the app in $APP_DIR..."
+	mkdir -p "$APP_DIR"
+	local staged
+	staged="$(mktemp -d)"
+	cp "$EDITOR_BIN" "$staged/godot-webgpu"
+	install_binary "$staged/godot-webgpu" "$APP_DIR" || die "Could not install the editor into $APP_DIR."
+	rm -rf "$staged"
+	if [[ -f bin/wgsl_convert_cli ]]; then
+		install_binary bin/wgsl_convert_cli "$APP_DIR" || die "Could not install wgsl_convert_cli into $APP_DIR."
+	fi
+	# A DLSS editor looks for NVIDIA's runtime libraries beside its executable (SCons copies them into bin/); without
+	# them it reports DLSS unsupported. Old copies go first, so a removed library never lingers after a --no-dlss run.
+	rm -f "$APP_DIR"/libnvidia-ngx-dlss*.so.* "$APP_DIR"/dlss/rel/libnvidia-ngx-dlss*.so.*
+	if [[ "$DLSS_ARG" == "dlss=yes" ]]; then
+		# The app editor runs games, so it gets the "rel" library too: the "dev" one SCons copies into bin/ for editor
+		# builds stamps "DO NOT DISTRIBUTE" across every DLSS frame. bin/ is the fallback when no rel copy exists.
+		local dlss_src=bin
+		compgen -G "bin/dlss/rel/libnvidia-ngx-dlss*.so.*" >/dev/null && dlss_src=bin/dlss/rel
+		for lib in "$dlss_src"/libnvidia-ngx-dlss*.so.*; do
+			[[ -f "$lib" ]] && cp "$lib" "$APP_DIR/"
+		done
+		# The "rel" libraries the editor's export ships with a game (dlss/rel beside the editor).
+		mkdir -p "$APP_DIR/dlss/rel"
+		for lib in bin/dlss/rel/libnvidia-ngx-dlss*.so.*; do
+			[[ -f "$lib" ]] && cp "$lib" "$APP_DIR/dlss/rel/"
+		done
+	fi
+	cp misc/logo/icon.svg "$APP_DIR/godot-webgpu.svg"
+
+	# A run with APP_DIR pointed elsewhere (a test build in a scratch folder) installs there but leaves the launcher
+	# alone: the desktop's one launcher must keep opening the real app, not a copy that is deleted after the test.
+	if [[ "$APP_DIR" != "$DEFAULT_APP_DIR" ]]; then
+		ok "App -> $APP_DIR/godot-webgpu (launcher left alone: APP_DIR is not $DEFAULT_APP_DIR)"
+		return
+	fi
+	local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+	mkdir -p "$desktop_dir"
+	cat > "$desktop_dir/godot-webgpu.desktop" <<- DESKTOP
+		[Desktop Entry]
+		Name=Godot WebGPU
+		GenericName=Game engine
+		Comment=Godot Engine with the WebGPU web export ($VERSION)
+		Exec="$APP_DIR/godot-webgpu" %f
+		Icon=$APP_DIR/godot-webgpu.svg
+		Terminal=false
+		Type=Application
+		Categories=Development;IDE;
+		MimeType=application/x-godot-project;
+		StartupWMClass=Godot
+		StartupNotify=true
+	DESKTOP
+	command -v update-desktop-database > /dev/null && update-desktop-database "$desktop_dir" 2> /dev/null || true
+	ok "App -> $APP_DIR/godot-webgpu (launcher: $desktop_dir/godot-webgpu.desktop)"
+}
+install_app
 
 print_timings
 

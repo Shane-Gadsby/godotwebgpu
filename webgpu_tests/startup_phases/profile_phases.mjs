@@ -28,6 +28,7 @@ import { gzipSync } from 'zlib';
 import { readFileSync, existsSync, statSync, writeFileSync, mkdtempSync } from 'fs';
 import { join, extname, dirname, resolve as resolvePath } from 'path';
 import { fileURLToPath } from 'url';
+import * as launcher from '../lib/launch.mjs';
 import { tmpdir } from 'os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -180,7 +181,6 @@ async function main() {
 		process.exit(1);
 	}
 	const BROWSER = arg('browser', 'chromium');
-	const chromium = pw[BROWSER] || pw.chromium;
 
 	// CI=1 selects the software adapter, mirroring run_scenes.mjs: a headless
 	// Linux box with no /dev/dri gets no WebGPU at all from the flags below,
@@ -192,30 +192,24 @@ async function main() {
 	// counts in godotWebGPUFrameStats, and the ratio between two runs made on
 	// the same machine.
 	const SOFTWARE_ADAPTER = !!process.env.CI;
-	const args = SOFTWARE_ADAPTER
-		? ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu']
-		: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist', '--gpu-no-context-lost'];
-	if (!WARM) { args.push('--disable-gpu-shader-disk-cache', '--disable-gpu-program-cache'); }
+	const extraArgs = WARM ? [] : ['--disable-gpu-shader-disk-cache', '--disable-gpu-program-cache'];
 
 	const userDataDir = WARM
 		? join(tmpdir(), 'godot-startup-phases-warm-profile')
 		: mkdtempSync(join(tmpdir(), 'godot-startup-phases-'));
 
-	// Firefox needs WebGPU turned on explicitly, and takes none of Chrome's flags.
-	const firefoxUserPrefs = {
-		'dom.webgpu.enabled': true,
-		'gfx.webrender.all': true,
-		'dom.webgpu.workers.enabled': true,
-		'gfx.webgpu.ignore-blocklist': true,
-	};
-	const context = await chromium.launchPersistentContext(userDataDir, {
-		...(BROWSER === 'firefox' || process.env.CI ? {} : { executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'] }),
-		// A software-adapter run has no display to be headed on.
-		headless: SOFTWARE_ADAPTER ? true : !HEADED,
-		args: BROWSER === 'firefox' ? [] : args,
-		firefoxUserPrefs: BROWSER === 'firefox' ? firefoxUserPrefs : undefined,
-		viewport: { width: 1280, height: 720 },
-	});
+	// Firefox needs WebGPU turned on explicitly (lib/launch.mjs sets the prefs) and takes none of Chrome's flags.
+	// A software-adapter run has no display to be headed on; a real-GPU run must be headed (--headless throws).
+	const context = BROWSER === 'firefox'
+		? await launcher.launchFirefox({ pw, headless: !HEADED, userDataDir, prefs: { 'dom.webgpu.workers.enabled': true }, launchOptions: { viewport: { width: 1280, height: 720 } } })
+		: await launcher.launchChrome({
+			pw,
+			mode: SOFTWARE_ADAPTER ? 'software' : 'real',
+			headless: SOFTWARE_ADAPTER ? true : !HEADED,
+			args: SOFTWARE_ADAPTER ? extraArgs : ['--gpu-no-context-lost', ...extraArgs],
+			userDataDir,
+			launchOptions: { viewport: { width: 1280, height: 720 } },
+		});
 
 	const consoleLog = [];
 	const wallStart = Date.now();

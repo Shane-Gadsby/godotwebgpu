@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="AtmospherePreset" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		The planet and the air of a physically based atmosphere, as a resource.
+	</brief_description>
+	<description>
+		An [AtmospherePreset] holds what makes one planet's sky different from another's: its size, how much its air and its aerosols scatter and in which colors, how the density falls with height, and what its ozone layer absorbs. Set it as [member Environment.atmosphere_preset] and it replaces the environment's own medium properties, so one resource can be shared by every scene on a planet. Three are built in: [constant PRESET_EARTH] (the environment's defaults), [constant PRESET_MARS_DUST] (a thin atmosphere with red dust: a butterscotch sky and a blue sunset) and [constant PRESET_ALIEN_GREEN] (a bigger planet with a green sky and teal sunsets). Pick one with [method load_preset] and tweak from there, or save the resource as it is.
+		Only the Forward+ renderer on a native desktop driver has the atmosphere; see [member Environment.atmosphere_enabled].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="apply_to" qualifiers="const">
+			<return type="void" />
+			<param index="0" name="environment" type="Environment" />
+			<description>
+				Copies the medium into the [code]atmosphere_*[/code] properties of [param environment], to tweak them there instead of through the resource.
+			</description>
+		</method>
+		<method name="load_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="AtmospherePreset.Preset" />
+			<description>
+				Replaces every property with the values of a built-in preset.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="atmosphere_height" type="float" setter="set_atmosphere_height" getter="get_atmosphere_height" default="100000.0">
+			The thickness of the atmosphere in meters. The same as [member Environment.atmosphere_height].
+		</member>
+		<member name="ground_albedo" type="Color" setter="set_ground_albedo" getter="get_ground_albedo" default="Color(0.3, 0.3, 0.3, 1)">
+			The color of the planet's surface as the sky sees it. The same as [member Environment.atmosphere_ground_albedo].
+		</member>
+		<member name="mie_anisotropy" type="float" setter="set_mie_anisotropy" getter="get_mie_anisotropy" default="0.8">
+			The direction aerosols scatter toward: near [code]1.0[/code] is forward, a tight glow around the sun. The same as [member Environment.atmosphere_mie_anisotropy].
+		</member>
+		<member name="mie_color" type="Color" setter="set_mie_color" getter="get_mie_color" default="Color(1, 1, 1, 1)">
+			The color of the aerosols' scattering and extinction. The same as [member Environment.atmosphere_mie_color].
+		</member>
+		<member name="mie_density" type="float" setter="set_mie_density" getter="get_mie_density" default="1.0">
+			How much the aerosols (dust, haze) scatter, relative to Earth's. The same as [member Environment.atmosphere_mie_density].
+		</member>
+		<member name="mie_scale_height" type="float" setter="set_mie_scale_height" getter="get_mie_scale_height" default="1200.0">
+			The height in meters over which the aerosols' density falls to [code]1/e[/code]. The same as [member Environment.atmosphere_mie_scale_height].
+		</member>
+		<member name="ozone_absorption" type="Color" setter="set_ozone_absorption" getter="get_ozone_absorption" default="Color(0.3455, 1, 0.0452, 1)">
+			The color the ozone layer absorbs, relative to its strongest channel. The same as [member Environment.atmosphere_ozone_absorption].
+		</member>
+		<member name="ozone_density" type="float" setter="set_ozone_density" getter="get_ozone_density" default="1.0">
+			How much the ozone layer absorbs. [code]0.0[/code] has none. The same as [member Environment.atmosphere_ozone_density].
+		</member>
+		<member name="planet_radius" type="float" setter="set_planet_radius" getter="get_planet_radius" default="6360000.0">
+			The planet's radius in meters. The same as [member Environment.atmosphere_planet_radius].
+		</member>
+		<member name="preset" type="int" setter="set_preset" getter="get_preset" enum="AtmospherePreset.Preset" default="0">
+			The built-in preset these values started from. Setting it loads that preset; editing a value by hand makes it [constant PRESET_CUSTOM]. Shown in the editor only.
+		</member>
+		<member name="rayleigh_density" type="float" setter="set_rayleigh_density" getter="get_rayleigh_density" default="1.0">
+			How much the air scatters, relative to Earth's. The same as [member Environment.atmosphere_rayleigh_density].
+		</member>
+		<member name="rayleigh_scale_height" type="float" setter="set_rayleigh_scale_height" getter="get_rayleigh_scale_height" default="8000.0">
+			The height in meters over which the air's density falls to [code]1/e[/code]. The same as [member Environment.atmosphere_rayleigh_scale_height].
+		</member>
+		<member name="rayleigh_scattering" type="Color" setter="set_rayleigh_scattering" getter="get_rayleigh_scattering" default="Color(0.1753, 0.4096, 1, 1)">
+			The color of the air's scattering, relative to its strongest channel: blue for Earth. The same as [member Environment.atmosphere_rayleigh_scattering].
+		</member>
+	</members>
+	<constants>
+		<constant name="PRESET_EARTH" value="0" enum="Preset">
+			Earth: the same values as the environment's own defaults.
+		</constant>
+		<constant name="PRESET_MARS_DUST" value="1" enum="Preset">
+			A planet about half Earth's size with a thin atmosphere carrying a lot of red dust. The dust takes red out of the sun's path faster than blue, so the sky is butterscotch and the sunset is blue.
+		</constant>
+		<constant name="PRESET_ALIEN_GREEN" value="2" enum="Preset">
+			A bigger, thicker world whose air scatters green and whose absorber takes out red: a green sky and teal sunsets.
+		</constant>
+		<constant name="PRESET_CUSTOM" value="3" enum="Preset">
+			The values were edited by hand.
+		</constant>
+	</constants>
+</class>

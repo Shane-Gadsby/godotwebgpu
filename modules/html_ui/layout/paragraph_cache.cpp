@@ -1,0 +1,418 @@
+/**************************************************************************/
+/*  paragraph_cache.cpp                                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "paragraph_cache.h"
+
+#include "core/object/callable_mp.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/hashfuncs.h"
+#include "core/templates/local_vector.h"
+#include "scene/resources/font.h"
+#include "servers/text/text_server.h"
+
+namespace HtmlUI {
+
+namespace {
+
+_FORCE_INLINE_ uint64_t mix(uint64_t p_hash, uint64_t p_value) {
+	uint64_t h = (p_hash ^ p_value) * 0x9E3779B97F4A7C15ull;
+	return h ^ (h >> 29);
+}
+
+TextServer *text_server() {
+	TextServerManager *m = TextServerManager::get_singleton();
+	return m ? m->get_primary_interface().ptr() : nullptr;
+}
+
+// ---- Font keys ----
+
+struct FontKeyEntry {
+	uint64_t key = 0;
+	bool valid = false;
+	bool watching = false; // connected to the font's `changed`, which clears `valid`
+};
+
+HashMap<uint64_t, FontKeyEntry> &font_keys() {
+	static HashMap<uint64_t, FontKeyEntry> keys;
+	return keys;
+}
+
+void font_changed(uint64_t p_font_id) {
+	if (FontKeyEntry *e = font_keys().getptr(p_font_id)) {
+		e->valid = false;
+	}
+}
+
+uint64_t hash_bytes(const PackedByteArray &p_data) {
+	const uint64_t a = hash_murmur3_buffer(p_data.ptr(), p_data.size(), 0x1234);
+	const uint64_t b = hash_murmur3_buffer(p_data.ptr(), p_data.size(), 0xABCD);
+	return (a << 32) | b;
+}
+
+uint64_t hash_variant(const Variant &p_v) {
+	return (uint64_t)p_v.hash();
+}
+
+// What the TextServer holds for one face: everything that changes the glyphs or their advances.
+uint64_t face_settings_key(TextServer *p_ts, const RID &p_rid) {
+	uint64_t k = 0x66;
+	k = mix(k, p_ts->font_get_name(p_rid).hash64());
+	k = mix(k, p_ts->font_get_style_name(p_rid).hash64());
+	k = mix(k, (uint64_t)p_ts->font_get_face_index(p_rid));
+	k = mix(k, (uint64_t)(int64_t)p_ts->font_get_style(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_weight(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_stretch(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_antialiasing(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_hinting(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_subpixel_positioning(p_rid));
+	k = mix(k, p_ts->font_get_keep_rounding_remainders(p_rid) ? 1 : 2);
+	k = mix(k, p_ts->font_get_disable_embedded_bitmaps(p_rid) ? 1 : 2);
+	k = mix(k, p_ts->font_get_bitmap_scale_by_ppem(p_rid) ? 1 : 2);
+	k = mix(k, p_ts->font_get_generate_mipmaps(p_rid) ? 1 : 2);
+	k = mix(k, p_ts->font_is_multichannel_signed_distance_field(p_rid) ? 1 : 2);
+	k = mix(k, (uint64_t)p_ts->font_get_msdf_pixel_range(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_msdf_size(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_fixed_size(p_rid));
+	k = mix(k, (uint64_t)p_ts->font_get_fixed_size_scale_mode(p_rid));
+	k = mix(k, p_ts->font_is_allow_system_fallback(p_rid) ? 1 : 2);
+	k = mix(k, p_ts->font_is_force_autohinter(p_rid) ? 1 : 2);
+	k = mix(k, p_ts->font_is_modulate_color_glyphs(p_rid) ? 1 : 2);
+	k = mix(k, (uint64_t)hash_murmur3_one_double(p_ts->font_get_embolden(p_rid)));
+	k = mix(k, (uint64_t)hash_murmur3_one_double(p_ts->font_get_oversampling(p_rid)));
+	k = mix(k, (uint64_t)hash_murmur3_one_double(p_ts->font_get_baseline_offset(p_rid)));
+	for (int s = 0; s < TextServer::SPACING_MAX; s++) {
+		k = mix(k, (uint64_t)p_ts->font_get_spacing(p_rid, (TextServer::SpacingType)s));
+	}
+	const Transform2D t = p_ts->font_get_transform(p_rid);
+	for (int i = 0; i < 3; i++) {
+		k = mix(k, ((uint64_t)hash_murmur3_one_float(t.columns[i].x) << 32) | hash_murmur3_one_float(t.columns[i].y));
+	}
+	k = mix(k, hash_variant(p_ts->font_get_variation_coordinates(p_rid)));
+	k = mix(k, (uint64_t)p_ts->font_get_used_palette(p_rid));
+	return k;
+}
+
+uint64_t compute_font_key(const Ref<Font> &p_font, int p_depth) {
+	TextServer *ts = text_server();
+	uint64_t k = 0x464F4E54ull;
+	if (p_font.is_null() || !ts || p_depth > 8) {
+		return mix(k, 0xDEAD);
+	}
+	bool identified = false; // something that tells this font from another one with the same settings
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		const PackedByteArray data = ff->get_data();
+		if (data.size() > 0) {
+			k = mix(k, hash_bytes(data));
+			k = mix(k, (uint64_t)data.size());
+			identified = true;
+		}
+	} else if (Ref<FontVariation> fv = p_font; fv.is_valid()) {
+		k = mix(k, 0x56 + compute_font_key(fv->get_base_font(), p_depth + 1));
+		k = mix(k, hash_variant(fv->get_variation_opentype()));
+		k = mix(k, (uint64_t)hash_murmur3_one_float(fv->get_variation_embolden()));
+		k = mix(k, hash_variant(fv->get_variation_transform()));
+		k = mix(k, (uint64_t)fv->get_variation_face_index());
+		for (int s = 0; s < TextServer::SPACING_MAX; s++) {
+			k = mix(k, (uint64_t)fv->get_spacing((TextServer::SpacingType)s));
+		}
+		k = mix(k, (uint64_t)hash_murmur3_one_float(fv->get_baseline_offset()));
+		identified = true;
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		k = mix(k, hash_variant(sf->get_font_names()));
+		k = mix(k, sf->get_font_italic() ? 1 : 2);
+		k = mix(k, (uint64_t)sf->get_font_weight());
+		k = mix(k, (uint64_t)sf->get_font_stretch());
+		identified = true;
+	}
+	if (!identified) {
+		// A bitmap font, a font of some other kind: nothing to compare but the instance, so it is only ever shared with itself.
+		k = mix(k, (uint64_t)p_font->get_instance_id());
+	}
+	const TypedArray<Font> fallbacks = p_font->get_fallbacks();
+	for (int i = 0; i < fallbacks.size(); i++) {
+		k = mix(k, 0x46 + compute_font_key(fallbacks[i], p_depth + 1));
+	}
+	const TypedArray<RID> rids = p_font->get_rids();
+	for (int i = 0; i < rids.size(); i++) {
+		k = mix(k, face_settings_key(ts, rids[i]));
+	}
+	return k;
+}
+
+// ---- The cache ----
+
+struct FontSnapshot {
+	Ref<Font> font;
+	uint64_t key = 0;
+	uint64_t rids = 0;
+};
+
+uint64_t rids_hash(const Ref<Font> &p_font) {
+	uint64_t h = 0x52;
+	const TypedArray<RID> rids = p_font->get_rids();
+	for (int i = 0; i < rids.size(); i++) {
+		h = mix(h, ((RID)rids[i]).get_id());
+	}
+	return h;
+}
+
+struct Entry {
+	RID rid;
+	uint64_t signature = 0;
+	int32_t holders = 0;
+	Vector<FontSnapshot> fonts;
+};
+
+struct Cache {
+	HashMap<uint64_t, Entry> by_paragraph; // RID id -> entry: every paragraph the cache knows, held or not
+	HashMap<uint64_t, uint64_t> by_signature; // signature -> RID id: the ones that may be handed out
+	int32_t available = 0; // entries with no holder
+	int32_t held = 0; // entries with a holder
+	int32_t held_peak = 0; // the most of them since the cache was last emptied: a layout that lets go of all its paragraphs and asks for them again must find them
+	ParagraphCacheStats stats;
+	bool enabled = true;
+	static constexpr int32_t MAX_AVAILABLE = 4096;
+	static constexpr int32_t MAX_AVAILABLE_CEILING = 262144;
+	// How many may wait with no holder: 4096, or twice what was held at the most (a page of 8,000 paragraphs gives them all back at
+	// the start of each full layout, a resize for one, and takes them again; emptying the cache at 4,097 made every one of those shape all
+	// its text afresh).
+	int32_t max_available() const { return CLAMP(held_peak * 2, MAX_AVAILABLE, MAX_AVAILABLE_CEILING); }
+};
+
+Cache &cache() {
+	static Cache c;
+	return c;
+}
+
+bool snapshot_current(const Entry &p_entry) {
+	for (const FontSnapshot &f : p_entry.fonts) {
+		if (paragraph_font_key(f.font) != f.key || rids_hash(f.font) != f.rids) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Frees an entry nobody holds (and forgets it was ever handed out by signature, if it still was).
+void free_entry(uint64_t p_rid_id) {
+	Cache &c = cache();
+	HashMap<uint64_t, Entry>::Iterator it = c.by_paragraph.find(p_rid_id);
+	if (!it) {
+		return;
+	}
+	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(it->value.signature);
+	if (sig && sig->value == p_rid_id) {
+		c.by_signature.remove(sig);
+	}
+	if (TextServer *ts = text_server()) {
+		ts->free_rid(it->value.rid);
+	}
+	c.by_paragraph.remove(it);
+}
+
+} // namespace
+
+uint64_t paragraph_font_key(const Ref<Font> &p_font) {
+	if (p_font.is_null()) {
+		return 0;
+	}
+	const uint64_t id = p_font->get_instance_id();
+	HashMap<uint64_t, FontKeyEntry> &keys = font_keys();
+	static uint32_t sweep_at = 4096;
+	if (keys.size() > sweep_at) {
+		// Forget the fonts that are gone (an object id is never given out twice, so nothing can find an entry again). Marking every entry
+		// invalid instead, as this once did, kept the table over its limit for good: each lookup then hashed the font's bytes again, which
+		// made every layout of text after a few thousand fonts had been made (a long run of tests) a hundred times slower.
+		LocalVector<uint64_t> gone;
+		for (const KeyValue<uint64_t, FontKeyEntry> &kv : keys) {
+			if (!ObjectDB::get_instance(ObjectID(kv.key))) {
+				gone.push_back(kv.key);
+			}
+		}
+		for (uint64_t g : gone) {
+			keys.erase(g);
+		}
+		sweep_at = MAX(4096u, (uint32_t)keys.size() * 2);
+	}
+	FontKeyEntry &e = keys[id];
+	if (e.valid) {
+		return e.key;
+	}
+	e.key = compute_font_key(p_font, 0);
+	cache().stats.font_keys_computed++;
+	e.valid = true;
+	if (!e.watching) {
+		e.watching = true;
+		p_font->connect_changed(callable_mp_static(&font_changed).bind(id));
+	}
+	return e.key;
+}
+
+RID paragraph_cache_acquire(uint64_t p_signature) {
+	Cache &c = cache();
+	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(p_signature);
+	if (!c.enabled || !sig) {
+		c.stats.misses++;
+		return RID();
+	}
+	const uint64_t id = sig->value;
+	Entry *e = c.by_paragraph.getptr(id);
+	if (!e) {
+		c.by_signature.remove(sig);
+		c.stats.misses++;
+		return RID();
+	}
+	if (!snapshot_current(*e)) {
+		// A font it was shaped with changed or was rebuilt: its glyphs name faces that are not what they were. Nobody new gets it;
+		// whoever holds it keeps it until they release it.
+		c.by_signature.remove(sig);
+		if (e->holders == 0) {
+			c.available--;
+			free_entry(id);
+		}
+		c.stats.misses++;
+		return RID();
+	}
+	if (e->holders == 0) {
+		c.available--;
+		c.held++;
+		c.held_peak = MAX(c.held_peak, c.held);
+	} else {
+		c.stats.shared_hits++;
+	}
+	e->holders++;
+	c.stats.hits++;
+	return e->rid;
+}
+
+void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts) {
+	Cache &c = cache();
+	if (!c.enabled) {
+		return; // not tracked: paragraph_cache_release() frees it
+	}
+	Entry e;
+	e.rid = p_paragraph;
+	e.signature = p_signature;
+	e.holders = 1;
+	for (const Ref<Font> &f : p_fonts) {
+		if (f.is_null()) {
+			continue;
+		}
+		bool known = false;
+		for (const FontSnapshot &s : e.fonts) {
+			known = known || s.font == f;
+		}
+		if (!known) {
+			FontSnapshot snap;
+			snap.font = f;
+			snap.key = paragraph_font_key(f);
+			snap.rids = rids_hash(f);
+			e.fonts.push_back(snap);
+		}
+	}
+	// Another paragraph under this signature (kept by its holders after a font change) stops being handed out: the newest wins.
+	if (HashMap<uint64_t, uint64_t>::Iterator old = c.by_signature.find(p_signature)) {
+		const uint64_t old_id = old->value;
+		c.by_signature.remove(old);
+		if (Entry *o = c.by_paragraph.getptr(old_id); o && o->holders == 0) {
+			c.available--;
+			free_entry(old_id);
+		}
+	}
+	c.by_signature[p_signature] = p_paragraph.get_id();
+	c.by_paragraph[p_paragraph.get_id()] = e;
+	c.held++;
+	c.held_peak = MAX(c.held_peak, c.held);
+}
+
+void paragraph_cache_release(RID p_paragraph) {
+	if (!p_paragraph.is_valid()) {
+		return;
+	}
+	Cache &c = cache();
+	HashMap<uint64_t, Entry>::Iterator it = c.by_paragraph.find(p_paragraph.get_id());
+	if (!it) {
+		if (TextServer *ts = text_server()) {
+			ts->free_rid(p_paragraph);
+		}
+		return;
+	}
+	Entry &e = it->value;
+	if (--e.holders > 0) {
+		return;
+	}
+	c.held--;
+	const uint64_t id = p_paragraph.get_id();
+	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(e.signature);
+	if (!sig || sig->value != id) {
+		free_entry(id); // no longer handed out (a newer one replaced it, or a font changed)
+		return;
+	}
+	c.available++;
+	if (c.available > c.max_available()) {
+		paragraph_cache_clear();
+	}
+}
+
+void paragraph_cache_clear() {
+	Cache &c = cache();
+	LocalVector<uint64_t> free_ids;
+	for (const KeyValue<uint64_t, Entry> &kv : c.by_paragraph) {
+		if (kv.value.holders == 0) {
+			free_ids.push_back(kv.key);
+		}
+	}
+	for (uint64_t id : free_ids) {
+		free_entry(id);
+	}
+	c.available = 0;
+	c.held_peak = c.held;
+}
+
+ParagraphCacheStats paragraph_cache_stats() {
+	Cache &c = cache();
+	ParagraphCacheStats s = c.stats;
+	s.entries = (int32_t)c.by_paragraph.size();
+	s.held = 0;
+	for (const KeyValue<uint64_t, Entry> &kv : c.by_paragraph) {
+		s.held += kv.value.holders > 0 ? 1 : 0;
+	}
+	return s;
+}
+
+void paragraph_cache_set_enabled(bool p_enabled) {
+	cache().enabled = p_enabled;
+}
+
+void paragraph_cache_reset_stats() {
+	cache().stats = ParagraphCacheStats();
+}
+
+} // namespace HtmlUI

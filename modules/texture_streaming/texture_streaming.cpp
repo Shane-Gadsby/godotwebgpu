@@ -108,7 +108,18 @@ uint64_t TextureStreaming::get_memory_budget_bytes_used() {
 	return texture_streaming_total_memory.load(std::memory_order_relaxed);
 }
 
+bool TextureStreaming::is_supported() const {
+	return RD::get_singleton() != nullptr && OS::get_singleton()->get_current_rendering_method() != "gl_compatibility";
+}
+
+bool TextureStreaming::is_enabled() const {
+	return feedback_buffer_thread.is_started();
+}
+
 void TextureStreaming::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("is_supported"), &TextureStreaming::is_supported);
+	ClassDB::bind_method(D_METHOD("is_enabled"), &TextureStreaming::is_enabled);
+
 	ClassDB::bind_method(D_METHOD("get_min_lod_override"), &TextureStreaming::get_min_lod_override);
 	ClassDB::bind_method(D_METHOD("set_min_lod_override", "min_lod"), &TextureStreaming::set_min_lod_override);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "min_lod_override", PROPERTY_HINT_RANGE, "-1,13,1"), "set_min_lod_override", "get_min_lod_override");
@@ -167,6 +178,8 @@ void TextureStreaming::texture_remove(RID p_rid) {
 }
 
 void TextureStreaming::_texture_remove_impl(CompletionVoid *p_completion, RID p_rid) {
+	bool should_complete = true;
+
 	StreamingState *state = streaming_info_owner.get_or_null(p_rid);
 	if (state) {
 		state->removing.store(true, std::memory_order_relaxed);
@@ -175,12 +188,16 @@ void TextureStreaming::_texture_remove_impl(CompletionVoid *p_completion, RID p_
 
 		if (texture_reload_thread.is_started()) {
 			// Finalize removal on the I/O thread after any earlier reload jobs have drained.
-			io_command_queue.push_internal("_texture_remove_finalize", this, &TextureStreaming::_texture_remove_finalize, p_rid);
+			io_command_queue.push_internal("_texture_remove_finalize", this, &TextureStreaming::_texture_remove_finalize, p_completion, p_rid);
+			should_complete = false;
 		} else {
 			streaming_info_owner.free(p_rid);
 		}
 	}
-	p_completion->complete();
+
+	if (should_complete) {
+		p_completion->complete();
+	}
 }
 
 void TextureStreaming::texture_update(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod) {
@@ -851,11 +868,12 @@ void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 	}
 }
 
-void TextureStreaming::_texture_remove_finalize(RID p_state_rid) {
+void TextureStreaming::_texture_remove_finalize(CompletionVoid *p_completion, RID p_state_rid) {
 	StreamingState *state = streaming_info_owner.get_or_null(p_state_rid);
 	if (state) {
 		streaming_info_owner.free(p_state_rid);
 	}
+	p_completion->complete();
 }
 
 void TextureStreaming::flush_texture_streaming() {

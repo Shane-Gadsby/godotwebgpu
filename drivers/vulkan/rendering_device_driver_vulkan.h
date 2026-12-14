@@ -33,6 +33,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rb_map.h"
+#include "core/templates/safe_refcount.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "servers/rendering/rendering_device_driver.h"
@@ -51,6 +52,10 @@ class FileAccess;
 
 // Design principles:
 // - Vulkan structs are zero-initialized and fields not requiring a non-zero value are omitted (except in cases where expresivity reasons apply).
+namespace FramePresenterVulkan {
+struct FramePresenter;
+}
+
 class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	/*****************/
 	/**** GENERIC ****/
@@ -135,6 +140,13 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCreateRayTracingPipelinesKHR CreateRaytracingPipelinesKHR = nullptr;
 		PFN_vkGetRayTracingShaderGroupHandlesKHR GetRayTracingShaderGroupHandlesKHR = nullptr;
 		PFN_vkCmdTraceRaysKHR CmdTraceRaysKHR = nullptr;
+
+		// Low latency (VK_NV_low_latency2, NVIDIA Reflex).
+		PFN_vkSetLatencySleepModeNV SetLatencySleepModeNV = nullptr;
+		PFN_vkLatencySleepNV LatencySleepNV = nullptr;
+		PFN_vkSetLatencyMarkerNV SetLatencyMarkerNV = nullptr;
+		PFN_vkGetLatencyTimingsNV GetLatencyTimingsNV = nullptr;
+		PFN_vkWaitSemaphores WaitSemaphores = nullptr;
 	};
 	// Debug marker extensions.
 	VkDebugReportObjectTypeEXT _convert_to_debug_report_objectType(VkObjectType p_object_type);
@@ -168,6 +180,29 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool pipeline_cache_control_support = false;
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
+	bool draw_indirect_count_support = false;
+	SafeNumeric<uint64_t> present_blocked_usec;
+	bool present_id_support = false;
+	bool timeline_semaphore_support = false;
+
+	// Async compute (webgpu_notes/TASKS.md section 2.86).
+	struct AsyncCompute {
+		bool requested = false; // The project setting, read before the device is made.
+		bool ready = false; // A compute queue exists, timeline semaphores are on, and the sharing mode is set.
+		uint32_t family = UINT32_MAX; // A compute family without graphics.
+		// The families a buffer or texture is shared between (main, transfer and compute), so the compute queue needs no
+		// ownership transfers. Empty when async compute is off, which keeps every resource exclusive as before.
+		TightLocalVector<uint32_t> concurrent_families;
+	} async_compute;
+	// VK_NV_low_latency2: swap chains are made latency capable and RenderingLowLatency sleeps and stamps frames through them.
+	struct LowLatency {
+		bool supported = false;
+		VkSemaphore sleep_semaphore = VK_NULL_HANDLE; // Timeline: vkLatencySleepNV signals it when input should be sampled.
+		uint64_t sleep_value = 0;
+		SafeNumeric<uint64_t> frame_id; // The present id of the frame being simulated; zero while the mode is off.
+		int mode = 0;
+		uint32_t minimum_interval_usec = 0;
+	} low_latency;
 #if defined(VK_TRACK_DEVICE_MEMORY)
 	bool device_memory_report_support = false;
 #endif
@@ -221,7 +256,7 @@ private:
 	/****************/
 
 	VmaAllocator allocator = nullptr;
-	HashMap<uint32_t, VmaPool> small_allocs_pools;
+	VmaPool small_allocs_pools[VK_MAX_MEMORY_TYPES]{};
 
 	VmaPool _find_or_create_small_allocs_pool(uint32_t p_mem_type_index);
 
@@ -388,14 +423,22 @@ private:
 public:
 	virtual CommandQueueID command_queue_create(CommandQueueFamilyID p_cmd_queue_family, bool p_identify_as_main_queue = false) override final;
 	virtual Error command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) override final;
+	virtual Error command_queue_execute_timeline(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_wait_value, SemaphoreID p_signal_timeline, uint64_t p_signal_value) override final;
 	virtual void command_queue_free(CommandQueueID p_cmd_queue) override final;
 
+	virtual bool async_compute_is_supported() const override final { return async_compute.ready; }
+	virtual CommandQueueFamilyID async_compute_queue_family_get() override final;
+	virtual SemaphoreID timeline_semaphore_create() override final;
+
 private:
+	Error _command_queue_execute(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_timeline_wait_value, SemaphoreID p_signal_timeline, uint64_t p_timeline_signal_value);
+
 	// ----- POOL -----
 
 	struct CommandPool {
 		VkCommandPool vk_command_pool = VK_NULL_HANDLE;
 		CommandBufferType buffer_type = COMMAND_BUFFER_TYPE_PRIMARY;
+		bool graphics_capable = true; // False for a pool of a family without graphics: barriers must not name graphics stages.
 		LocalVector<CommandBufferInfo *> command_buffers_created;
 	};
 
@@ -411,6 +454,7 @@ private:
 		VkCommandBuffer vk_command_buffer = VK_NULL_HANDLE;
 		Framebuffer *active_framebuffer = nullptr;
 		RenderPassInfo *active_render_pass = nullptr;
+		bool graphics_capable = true;
 	};
 
 public:
@@ -440,6 +484,19 @@ private:
 		RenderPassID render_pass;
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
+		VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+		VkExtent2D extent = {};
+		bool latency_capable = false; // Created with VkSwapchainLatencyCreateInfoNV (VK_NV_low_latency2).
+		int latency_mode = 0; // What RenderingLowLatency asked for; applied again whenever the swap chain is recreated.
+		uint32_t latency_minimum_interval_usec = 0;
+		// Frame generation (drivers/vulkan/frame_presenter_vulkan.h): present a generated frame before each real one.
+		bool frame_generation_enabled = false;
+		bool frame_generation_applied = false; // The swap chain was created with the extra images.
+		FramePresenterVulkan::FramePresenter *frame_presenter = nullptr;
+		VkImage generated_image = VK_NULL_HANDLE;
+		VkExtent2D generated_extent = {};
+		const void *generated_context = nullptr; // DLSS's frame generation context; null for a frame recorded through RD.
+		uint64_t generated_frame_start = 0;
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
 #endif
@@ -447,6 +504,7 @@ private:
 
 	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
+	void _swap_chain_apply_latency_mode(SwapChain *p_swap_chain);
 
 public:
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) override final;
@@ -458,6 +516,14 @@ public:
 	virtual ColorSpace swap_chain_get_color_space(SwapChainID p_swap_chain) override final;
 	virtual bool swap_chain_get_hdr_output_supported(SwapChainID p_swap_chain) override final;
 	virtual void swap_chain_set_max_fps(SwapChainID p_swap_chain, int p_max_fps) override final;
+	virtual uint64_t take_present_blocked_usec() override final { return present_blocked_usec.bit_and(0); }
+	virtual bool low_latency_is_supported() const override final { return low_latency.supported; }
+	virtual void swap_chain_low_latency_set_mode(SwapChainID p_swap_chain, int p_mode, uint32_t p_minimum_interval_usec) override final;
+	virtual void swap_chain_low_latency_sleep(SwapChainID p_swap_chain) override final;
+	virtual void swap_chain_low_latency_marker(SwapChainID p_swap_chain, LatencyMarker p_marker) override final;
+	virtual uint32_t swap_chain_low_latency_get_timings(SwapChainID p_swap_chain, LatencyTimings *r_timings, uint32_t p_max) override final;
+	virtual void swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) override final;
+	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) override final;
 	virtual void swap_chain_free(SwapChainID p_swap_chain) override final;
 
 private:
@@ -725,6 +791,7 @@ public:
 	virtual AccelerationStructureID blas_create(VectorView<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags) override final;
 	virtual AccelerationStructureID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags) override final;
 	virtual void acceleration_structure_instance_write(uint8_t *r_driver_instance, const AccelerationStructureInstance &p_instance) override final;
+	virtual uint64_t acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) override final;
 	virtual void acceleration_structure_free(AccelerationStructureID p_acceleration_structure) override final;
 	virtual uint32_t acceleration_structure_get_scratch_size_bytes(AccelerationStructureID p_acceleration_structure) override final;
 
@@ -793,6 +860,8 @@ public:
 
 	virtual void set_object_name(ObjectType p_type, ID p_driver_id, const String &p_name) override final;
 	virtual uint64_t get_resource_native_handle(DriverResource p_type, ID p_driver_id) override final;
+	// For vendor code that records into the command buffer itself, from a driver callback (drivers/vulkan/dlss_vulkan.cpp).
+	static VkCommandBuffer command_buffer_get_native(CommandBufferID p_cmd_buffer) { return ((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer; }
 	virtual uint64_t get_total_memory_used() override final;
 	virtual uint64_t get_lazily_memory_used() override final;
 	virtual uint64_t limit_get(Limit p_limit) override final;

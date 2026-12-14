@@ -31,8 +31,8 @@ The physical halo (`halation_radius` 1.0 on a 24 mm frame) is 0.47% of the frame
 below 1); from 1080p up, radius 1 is already above the standard floor.
 
 Example: a film look at 1080p, `CameraAttributesPhysical` with `halation_enabled = true`, `halation_radius = 1.0`:
-the halo's sigma is 5.0 pixels, as modeled. At 720p the same camera draws it at about 4 pixels unless
-`halation_high_quality` is on, which draws the modeled 3.4.
+the halo's sigma is 5.0 pixels, as modelled. At 720p the same camera draws it at about 4 pixels unless
+`halation_high_quality` is on, which draws the modelled 3.4.
 
 ## Class reference
 

@@ -314,11 +314,20 @@ public:
 class Box3DMeshShape3D : public Box3DShape3D {
 protected:
 	mutable b3MeshData *shared_mesh = nullptr;
+	// The same triangles wound the other way, for shapes that collide on both sides (see `_has_back_faces()`).
+	mutable b3MeshData *shared_back_mesh = nullptr;
 
-	bool _build_mesh_shape(Box3DShapeInstance &p_instance, b3BodyId p_body, const b3ShapeDef &p_def, const Transform3D &p_xform, bool p_body_is_static, const char *p_kind) const;
+	// Builds mesh data for the shape with `p_xform` baked into its vertices. With `p_back_faces`, every triangle faces
+	// the other way.
+	virtual b3MeshData *_create_mesh(const Transform3D &p_xform, bool p_back_faces) const = 0;
 
-	// Builds mesh data for the shape with `p_xform` baked into its vertices.
-	virtual b3MeshData *_create_mesh(const Transform3D &p_xform) const = 0;
+	// Box3D triangles are one-sided. A shape that collides on both sides gets a second Box3D mesh shape whose
+	// triangles face the other way. One mesh holding both windings would not do: each edge would then be shared by
+	// four triangles, which Box3D's edge identification treats as non-manifold, so contacts would catch on every
+	// internal edge.
+	virtual bool _has_back_faces() const { return false; }
+
+	bool _build_one_mesh(Box3DShapeInstance &p_instance, b3BodyId p_body, const b3ShapeDef &p_def, const Transform3D &p_xform, bool p_back_faces) const;
 
 	void _reset_mesh();
 
@@ -335,7 +344,8 @@ class Box3DConcavePolygonShape3D final : public Box3DMeshShape3D {
 	bool back_face_collision = false;
 	AABB aabb;
 
-	virtual b3MeshData *_create_mesh(const Transform3D &p_xform) const override;
+	virtual b3MeshData *_create_mesh(const Transform3D &p_xform, bool p_back_faces) const override;
+	virtual bool _has_back_faces() const override { return back_face_collision; }
 
 public:
 	virtual PS3DE::ShapeType get_type() const override { return PS3DE::SHAPE_CONCAVE_POLYGON; }
@@ -356,7 +366,7 @@ class Box3DHeightMapShape3D final : public Box3DMeshShape3D {
 	int depth = 0;
 	AABB aabb;
 
-	virtual b3MeshData *_create_mesh(const Transform3D &p_xform) const override;
+	virtual b3MeshData *_create_mesh(const Transform3D &p_xform, bool p_back_faces) const override;
 
 	AABB _calculate_aabb() const;
 

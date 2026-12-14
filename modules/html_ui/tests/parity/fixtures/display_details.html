@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display_details</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+details{margin:6px}summary{padding:2px}#c{margin:4px 0 4px 16px}
+</style>
+</head>
+<body>
+<details id="d1"><summary id="s1">Closed section</summary></details><details id="d2" open><summary id="s2">Open section</summary><div id="c">visible body text</div><p id="p2">second</p></details><details id="d3"><summary id="s3">Another closed</summary></details>
+</body>
+</html>

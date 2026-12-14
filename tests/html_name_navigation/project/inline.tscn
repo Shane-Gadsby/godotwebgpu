@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="CssStyleSheet" id="CssStyleSheet_x"]
+source = ".other { color: red; }
+.panel { color: blue; }"
+
+[node name="Root" type="HtmlView"]
+stylesheets = [SubResource("CssStyleSheet_x")]

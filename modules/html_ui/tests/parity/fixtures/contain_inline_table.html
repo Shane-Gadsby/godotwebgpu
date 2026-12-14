@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>contain_inline_table</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.r{height:60px;margin:0 0 4px 0}
+table{display:inline-table;border-collapse:separate;border-spacing:2px}
+td{border:1px solid #333;padding:3px 5px}
+</style>
+</head>
+<body>
+<div class="r" id="r0">x<table id="t0"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r1">x<table id="t1" style="contain:size"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r2">x<table id="t2" style="contain:layout"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r3">x<table id="t3" style="contain:paint"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r4">x<table id="t4" style="contain:style"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r5">x<table id="t5" style="contain:size;width:120px;height:50px"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r6">x<table id="t6" style="contain:strict"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r7">x<table id="t7" style="contain:content"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+<div class="r" id="r8">x<table id="t8" style="contain:size;contain-intrinsic-size:100px 40px"><tr><td>one<br>two</td><td>b</td></tr></table>y</div>
+</body>
+</html>

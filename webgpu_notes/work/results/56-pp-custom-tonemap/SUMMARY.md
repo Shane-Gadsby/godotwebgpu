@@ -1,4 +1,4 @@
-# Task 56: Custom tonemap curve (`pp-custom-tonemap`) — summary
+# Task 56: Custom tonemap curve (`pp-custom-tonemap`). Summary
 
 Branch `work/56` (worktree `godotwebgpu-56`), on `webgpu-4.8` at `6028459941`.
 
@@ -39,7 +39,7 @@ Branch `work/56` (worktree `godotwebgpu-56`), on `webgpu-4.8` at `6028459941`.
    - Forward+: max 0.64/255, mean 0.09-0.26, **0 samples over 1/255** in every case.
    - Web (Chrome, Vulkan, nvidia/lovelace, 48 textures; baked export): identical numbers; **pixel-identical to
      native** on all 13 chart cases, max 1/255 (mean 0.0002) on the lit scenes.
-   - Mobile: 97.9-100% of samples within 1/255, max 1.4-5.4 — the same harness gives Linear max 6.7 and Filmic 5.3
+   - Mobile: 97.9-100% of samples within 1/255, max 1.4-5.4. The same harness gives Linear max 6.7 and Filmic 5.3
      (the RGB10A2 input, x/2 in 10 bits, is coarse in the darks). Its 2.0 cap: the shoulder sees nothing brighter,
      max output 0.86 with the defaults (documented).
    - Compatibility: its chart readback does not follow any model for **any** tonemapper (Linear max 74, Filmic 81,
@@ -72,7 +72,7 @@ Branch `work/56` (worktree `godotwebgpu-56`), on `webgpu-4.8` at `6028459941`.
 
 - Task 57 also edits `tonemap.glsl`, `tone_mapper.{h,cpp}`, `renderer_scene_render_rd.cpp`: my changes are their own
   blocks (`EnvironmentEffects`, `/* Environment effects */`, `/* Custom tonemap */`); Mobile spec bit 19 is taken.
-- The curve's overlap blend follows Unreal's documented behavior (the defaults depend on it); the code is my own
+- The curve's overlap blend follows Unreal's documented behaviour (the defaults depend on it); the code is my own
   derivation, no Unreal source.
 - Per channel in linear Rec.709, clipped at 1.0 (questions `custom-tonemap-gamut`, `custom-tonemap-hdr` in
   for-tasks.md, built with the defaults).

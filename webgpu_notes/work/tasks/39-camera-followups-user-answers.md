@@ -1,4 +1,4 @@
-# 39-camera-followups-user-answers: zebra colors, editor tick boxes for motion blur and handheld shake
+# 39-camera-followups-user-answers: zebra colours, editor tick boxes for motion blur and handheld shake
 
 State: integrated (lead: merged; tests/run.sh OK (68 checks) on the merged tree; task 38 tests OK)
 Owner: worker-39
@@ -12,8 +12,8 @@ tasks 34, 37 and 38 (all merged: TASKS.md §4.49-4.51):
 
 ## Goal
 
-1. **`zebra-colors` -> User-selectable.** Camera3D monitoring: a color property per zebra (zebra 1 and zebra 2),
-   defaulting to today's colors (zebra 1 black, zebra 2 white), so the default output is unchanged. Plumb through the
+1. **`zebra-colors` -> User-selectable.** Camera3D monitoring: a colour property per zebra (zebra 1 and zebra 2),
+   defaulting to today's colours (zebra 1 black, zebra 2 white), so the default output is unchanged. Plumb through the
    RS camera monitoring API (`camera_set_monitoring_zebras` or a sibling), RD and Compatibility finish shaders (task
    37's `camera_finish_inc.glsl` and its GLES3 copy), class docs.
 2. **`motion-blur-editor` -> "Yes, like DOF and grain", with a tick box to enable it in the editor, default unticked.**
@@ -40,7 +40,7 @@ tasks 34, 37 and 38 (all merged: TASKS.md §4.49-4.51):
 ## Verification
 
 Defaults: pixel-identical to the pre-change editor in the three renderers (zebras off), and with zebras on and default
-colors identical to before. Zebra colors: the stripe pixels take the chosen colors (numeric check). Tick boxes: in an
+colours identical to before. Zebra colours: the stripe pixels take the chosen colours (numeric check). Tick boxes: in an
 editor-hint run (`--editor -s` or a windowed editor under Xvfb, as tasks 37/38 did) motion blur / shake are absent
 unticked and present ticked; in a game run they are present either way. Presets: choosing each writes the documented values, and the measured shake (task 38's spectrum/RMS analysis) matches them; editing a value flips the preset to Custom. Task 38's `tests/run.sh` still passes. Smoke.
 for-docs.md: the changed paragraphs for the wiki.

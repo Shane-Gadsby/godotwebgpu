@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Shop</title>
+</head>
+<body>
+	<main class="ui-screen" aria-labelledby="title">
+		<header class="ui-shop-bar">
+			<div>
+				<h1 id="title" class="ui-title">Shop</h1>
+				<p id="keeper" class="ui-subtitle"></p>
+			</div>
+			<p class="ui-subtitle">Your gold: <span id="gold" class="ui-currency">0</span></p>
+		</header>
+
+		<div class="ui-tabs ui-shop-tabs" role="tablist" aria-label="Buy or sell">
+			<button id="tab-buy" role="tab" aria-selected="true">Buy</button>
+			<button id="tab-sell" role="tab" aria-selected="false">Sell</button>
+		</div>
+
+		<div class="ui-shop-lists">
+			<section id="buy-panel" class="ui-panel" aria-labelledby="buy-title">
+				<h2 id="buy-title">For sale</h2>
+				<ul id="stock" class="ui-wares"></ul>
+			</section>
+			<section id="sell-panel" class="ui-panel" aria-labelledby="sell-title">
+				<h2 id="sell-title">Your items</h2>
+				<ul id="wares" class="ui-wares"></ul>
+				<p id="sell-empty" class="ui-note" hidden>You have nothing to sell.</p>
+			</section>
+		</div>
+
+		<p id="message" class="ui-note" role="status"></p>
+
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Buy or sell</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Leave</span>
+		</footer>
+	</main>
+
+	<dialog id="confirm" aria-labelledby="confirm-title">
+		<h2 id="confirm-title">Buy</h2>
+		<p id="confirm-text"></p>
+		<div class="ui-stepper" role="group" aria-label="Quantity">
+			<button id="minus" aria-label="Fewer">&minus;</button>
+			<output id="qty">1</output>
+			<button id="plus" aria-label="More">+</button>
+		</div>
+		<div class="buttons">
+			<button id="confirm-yes" class="primary" autofocus>Confirm</button>
+			<button id="confirm-no">Cancel</button>
+		</div>
+	</dialog>
+</body>
+</html>

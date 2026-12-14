@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>bi_inline</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px}
+body{margin:0;background:#c9d3e0}
+.w{position:absolute;width:170px;line-height:44px}
+i{display:inline-block;width:40px;height:14px;background:#fff;vertical-align:middle;margin-right:4px}
+.s{border:12px solid #f0f;border-image:url(../art/frame48.png) 16;padding:0 6px;margin:0 4px}
+#a{left:6px;top:4px}
+#b{left:200px;top:4px}
+#b .s{box-decoration-break:clone}
+#c{left:6px;top:160px}
+#c .s{border-image-slice:16 fill;border-width:6px 10px;border-image-width:6px 10px}
+#d{left:200px;top:160px}
+#d .s{box-decoration-break:clone;border-image-slice:16 fill;border-width:6px 10px;border-image-width:6px 10px}
+</style>
+</head>
+<body>
+<div class="w" id="a"><span class="s"><i></i><i></i><i></i><i></i><i></i></span></div>
+<div class="w" id="b"><span class="s"><i></i><i></i><i></i><i></i><i></i></span></div>
+<div class="w" id="c"><span class="s"><i></i><i></i><i></i><i></i><i></i></span></div>
+<div class="w" id="d"><span class="s"><i></i><i></i><i></i><i></i><i></i></span></div>
+</body>
+</html>

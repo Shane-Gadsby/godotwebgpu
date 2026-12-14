@@ -14,7 +14,7 @@ volumetric_fog` gives exactly 0.046 from native (pass) or exactly 0.082 (fail), 
 It happens with Tint-baked exports from before the swap (3 of 9) and with SPIRV-Cross-baked ones (8 of 11); unbaked
 SPIRV-Cross exports passed 5 of 5. A 600-frame settle does not change it. Two exact states chosen at load point at
 ordering, not arithmetic: a pipeline or resource created in a different order on the baked path (no runtime
-conversion delay), a fog history/density texture used before it is initialized, a read-write storage texture bound
+conversion delay), a fog history/density texture used before it is initialised, a read-write storage texture bound
 twice in one dispatch, or an async pipeline (`createComputePipelineAsync` prewarm, TASKS.md §2.4) that is or is not
 ready on the first fog frame and leaves the history in a different state.
 

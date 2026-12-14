@@ -15,6 +15,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, extname } from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
+import { launchChrome } from '../lib/launch.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -48,34 +49,15 @@ function startServer(port = 0) {
 }
 
 async function runWithPlaywright(url) {
-    let chromium;
+    let pw;
     try {
-        const pw = await import('playwright');
-        chromium = pw.chromium;
+        pw = await import('playwright');
     } catch {
         return null; // Playwright not available
     }
 
     console.log('Launching browser with WebGPU support...');
-    const isCI = !!process.env.CI;
-    const launchOpts = isCI
-        ? { headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu'] }
-        : {
-            headless: false,
-            executablePath: process.platform === 'darwin'
-                ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-                : process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '/usr/bin/google-chrome-stable',
-            // Without explicit args Playwright injects its own defaults (notably
-            // --enable-unsafe-swiftshader), which fights real GPU/Vulkan driver setups
-            // and produces "Failed to get GPU adapter" instead of a working page --
-            // see the identical fix in scene_smoketest/run_scenes.mjs's launchChrome().
-            args: [
-                '--use-vulkan',
-                '--enable-features=Vulkan',
-                '--ignore-gpu-blocklist',
-            ],
-        };
-    const browser = await chromium.launch(launchOpts);
+    const browser = await launchChrome({ pw, mode: 'auto' });
 
     const page = await browser.newPage();
 

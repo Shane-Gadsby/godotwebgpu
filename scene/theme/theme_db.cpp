@@ -36,13 +36,17 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
+#include "core/os/os.h"
+#include "core/templates/hash_set.h"
 #include "scene/gui/control.h"
 #include "scene/main/node.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "scene/resources/style_box.h"
 #include "scene/resources/texture.h"
 #include "scene/theme/default_theme.h"
+#include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/text/text_server.h"
 
@@ -53,6 +57,16 @@ void ThemeDB::initialize_theme() {
 
 	// Allow creating the default theme at a different scale to suit higher/lower base resolutions.
 	float default_theme_scale = GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "gui/theme/default_theme_scale", PROPERTY_HINT_RANGE, "0.5,8,0.01", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_RESTART_IF_CHANGED), 1.0);
+
+	// The variant, the root font scale and the colour scheme following, before any theme with a style sheet is loaded: it reads them.
+	theme_variant = String(GLOBAL_DEF(PropertyInfo(Variant::STRING, "gui/theme/variant"), "")).strip_edges();
+	const bool follow_os = GLOBAL_DEF("gui/theme/follow_os_color_scheme", false);
+	root_font_scale = CLAMP((float)(double)GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "gui/theme/root_font_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05"), 1.0), 0.25f, 4.0f);
+	// The editor shows a project's variant to preview it, but the operating system's colour scheme is the editor's own business.
+	if (follow_os && !(Engine::get_singleton() && Engine::get_singleton()->is_editor_hint())) {
+		set_follow_os_color_scheme(true);
+	}
+	_refresh_effective_variant();
 
 	String project_theme_path = GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "gui/theme/custom", PROPERTY_HINT_FILE, "*.tres,*.res,*.theme", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_RESTART_IF_CHANGED), "");
 	String project_font_path = GLOBAL_DEF_RST_BASIC(PropertyInfo(Variant::STRING, "gui/theme/custom_font", PROPERTY_HINT_FILE, "*.tres,*.res,*.otf,*.ttf,*.woff,*.woff2,*.fnt,*.font,*.pfb,*.pfm", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_RESTART_IF_CHANGED), "");
@@ -92,6 +106,11 @@ void ThemeDB::initialize_theme() {
 	}
 
 	_init_default_theme_context();
+
+	// A project theme linked to a style sheet was loaded before the default theme existed, which tells it which items a type has.
+	if (project_theme.is_valid() && project_theme->get_stylesheet().is_valid()) {
+		project_theme->reload_stylesheet();
+	}
 }
 
 void ThemeDB::initialize_theme_noproject() {
@@ -436,6 +455,13 @@ void ThemeDB::_sort_theme_items() {
 	}
 }
 
+#ifdef TOOLS_ENABLED
+// Debug icons re-scaling.
+void ThemeDB::regenerate_debug_icons(float p_scale) {
+	::regenerate_debug_icons(default_theme, p_scale);
+}
+#endif
+
 // Object methods.
 
 void ThemeDB::_bind_methods() {
@@ -463,12 +489,394 @@ void ThemeDB::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fallback_stylebox", PROPERTY_HINT_RESOURCE_TYPE, StyleBox::get_class_static(), PROPERTY_USAGE_NONE), "set_fallback_stylebox", "get_fallback_stylebox");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fallback_sound", PROPERTY_HINT_RESOURCE_TYPE, AudioStream::get_class_static(), PROPERTY_USAGE_NONE), "set_fallback_sound", "get_fallback_sound");
 
+	ClassDB::bind_method(D_METHOD("set_style_variable", "name", "value"), &ThemeDB::set_style_variable);
+	ClassDB::bind_method(D_METHOD("clear_style_variable", "name"), &ThemeDB::clear_style_variable);
+	ClassDB::bind_method(D_METHOD("has_style_variable", "name", "from"), &ThemeDB::has_style_variable, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("get_style_variable", "name", "from"), &ThemeDB::get_style_variable, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("get_style_variable_names", "from"), &ThemeDB::get_style_variable_names, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("set_theme_variant", "variant"), &ThemeDB::set_theme_variant);
+	ClassDB::bind_method(D_METHOD("get_theme_variant"), &ThemeDB::get_theme_variant);
+	ClassDB::bind_method(D_METHOD("get_effective_theme_variant"), &ThemeDB::get_effective_theme_variant);
+	ClassDB::bind_method(D_METHOD("get_theme_variants"), &ThemeDB::get_theme_variants);
+	ClassDB::bind_method(D_METHOD("set_follow_os_color_scheme", "follow"), &ThemeDB::set_follow_os_color_scheme);
+	ClassDB::bind_method(D_METHOD("is_following_os_color_scheme"), &ThemeDB::is_following_os_color_scheme);
+	ClassDB::bind_method(D_METHOD("set_root_font_scale", "scale"), &ThemeDB::set_root_font_scale);
+	ClassDB::bind_method(D_METHOD("get_root_font_scale"), &ThemeDB::get_root_font_scale);
+	ClassDB::bind_method(D_METHOD("link_property", "object", "property", "variable"), &ThemeDB::link_property);
+	ClassDB::bind_method(D_METHOD("unlink_property", "object", "property"), &ThemeDB::unlink_property);
+	ClassDB::bind_method(D_METHOD("get_property_link", "object", "property"), &ThemeDB::get_property_link);
+	ClassDB::bind_method(D_METHOD("get_property_links", "object"), &ThemeDB::get_property_links);
+
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "theme_variant", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_theme_variant", "get_theme_variant");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "follow_os_color_scheme", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_follow_os_color_scheme", "is_following_os_color_scheme");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "root_font_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05", PROPERTY_USAGE_NONE), "set_root_font_scale", "get_root_font_scale");
+
 	ADD_SIGNAL(MethodInfo("fallback_changed"));
+	ADD_SIGNAL(MethodInfo("theme_variant_changed", PropertyInfo(Variant::STRING, "variant")));
+	ADD_SIGNAL(MethodInfo("root_font_scale_changed", PropertyInfo(Variant::FLOAT, "scale")));
+	ADD_SIGNAL(MethodInfo("style_variable_changed", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::OBJECT, "theme", PROPERTY_HINT_RESOURCE_TYPE, "Theme")));
+}
+
+// ---- Style variables ----
+
+Vector<Ref<Theme>> ThemeDB::get_themes_in_scope(const Object *p_object) {
+	Vector<Ref<Theme>> themes;
+	const Node *node = Object::cast_to<Node>(p_object);
+	for (const Node *n = node; n; n = n->get_parent()) {
+		Ref<Theme> theme;
+		if (const Control *c = Object::cast_to<Control>(n)) {
+			theme = c->get_theme();
+		} else if (const Window *w = Object::cast_to<Window>(n)) {
+			theme = w->get_theme();
+		}
+		if (theme.is_valid() && !themes.has(theme)) {
+			themes.push_back(theme);
+		}
+	}
+	if (singleton) {
+		Ref<Theme> project = singleton->get_project_theme();
+		if (project.is_valid() && !themes.has(project)) {
+			themes.push_back(project);
+		}
+	}
+	return themes;
+}
+
+String ThemeDB::get_style_variable_text(const String &p_name) const {
+	const String *text = style_variable_texts.getptr(p_name);
+	return text ? *text : String();
+}
+
+bool ThemeDB::find_style_variable(const Object *p_from, const String &p_name, StyleVariable &r_variable) const {
+	r_variable = StyleVariable();
+	for (const Ref<Theme> &theme : get_themes_in_scope(p_from)) {
+		if (theme->has_stylesheet_variable(p_name)) {
+			r_variable.value = theme->get_stylesheet_variable(p_name);
+			r_variable.text = theme->get_stylesheet_variable_text(p_name);
+			r_variable.theme = theme;
+			return true;
+		}
+	}
+	// A theme without a style sheet does not hold the project-wide values.
+	const Variant *value = style_variables.getptr(p_name);
+	if (value) {
+		r_variable.value = *value;
+		r_variable.text = get_style_variable_text(p_name);
+		return true;
+	}
+	return false;
+}
+
+void ThemeDB::get_style_variable_overrides_in_scope(const Object *p_from, HashMap<String, String> &r_texts) const {
+	for (const KeyValue<String, String> &E : style_variable_texts) {
+		r_texts[E.key] = E.value;
+	}
+	const Vector<Ref<Theme>> themes = get_themes_in_scope(p_from);
+	for (int i = themes.size() - 1; i >= 0; i--) {
+		for (const KeyValue<String, String> &E : themes[i]->get_stylesheet_variable_override_text_map()) {
+			r_texts[E.key] = E.value;
+		}
+	}
+}
+
+// The themes with a style sheet first (what their items and variables derive from it), then everything that listens: once for
+// the variable, once for each other variable that changed with it.
+void ThemeDB::_announce_style_variable(const String &p_name) {
+	HashSet<String> changed;
+	Theme::reapply_all_stylesheets(changed);
+	changed.erase(p_name);
+	emit_signal(SNAME("style_variable_changed"), p_name, Ref<Theme>());
+	Vector<String> derived;
+	for (const String &name : changed) {
+		derived.push_back(name);
+	}
+	derived.sort();
+	for (const String &name : derived) {
+		emit_signal(SNAME("style_variable_changed"), name, Ref<Theme>());
+	}
+}
+
+void ThemeDB::set_style_variable(const String &p_name, const Variant &p_value) {
+	ERR_FAIL_COND_MSG(!p_name.begins_with("--") || p_name.length() < 3 || p_name.contains_char(' ') || p_name.contains_char(':'), vformat("'%s' is not a custom property name (it starts with two dashes, like \"--accent\").", p_name));
+	String text;
+	ERR_FAIL_COND_MSG(!Theme::style_variable_to_text(p_value, text), vformat("A style variable is a Color, an int, a float or CSS text without braces or semicolons, not '%s'.", p_value.get_type() == Variant::NIL ? String("null") : p_value.stringify()));
+	const String *previous = style_variable_texts.getptr(p_name);
+	const bool same = previous && *previous == text;
+	style_variables[p_name] = p_value;
+	style_variable_texts[p_name] = text;
+	if (same) {
+		return;
+	}
+	_announce_style_variable(p_name);
+}
+
+void ThemeDB::clear_style_variable(const String &p_name) {
+	if (!style_variables.erase(p_name)) {
+		return;
+	}
+	style_variable_texts.erase(p_name);
+	_announce_style_variable(p_name);
+}
+
+bool ThemeDB::has_style_variable(const String &p_name, const Node *p_from) const {
+	StyleVariable variable;
+	return find_style_variable(p_from, p_name, variable);
+}
+
+Variant ThemeDB::get_style_variable(const String &p_name, const Node *p_from) const {
+	StyleVariable variable;
+	if (!find_style_variable(p_from, p_name, variable)) {
+		return Variant();
+	}
+	return variable.value;
+}
+
+PackedStringArray ThemeDB::get_style_variable_names(const Node *p_from) const {
+	HashSet<String> names;
+	for (const Ref<Theme> &theme : get_themes_in_scope(p_from)) {
+		for (const KeyValue<String, Variant> &E : theme->get_stylesheet_variables()) {
+			names.insert(E.key);
+		}
+	}
+	for (const KeyValue<String, Variant> &E : style_variables) {
+		names.insert(E.key);
+	}
+	Vector<String> sorted;
+	for (const String &name : names) {
+		sorted.push_back(name);
+	}
+	sorted.sort();
+	PackedStringArray out;
+	for (const String &name : sorted) {
+		out.push_back(name);
+	}
+	return out;
+}
+
+// ---- Theme variants and the root font scale ----
+
+ThemeDB::ThemeVariantInfo ThemeDB::parse_theme_variant(const String &p_name) {
+	ThemeVariantInfo info;
+	info.name = p_name.strip_edges();
+	for (const String &word : info.name.to_lower().replace(",", " ").replace("\t", " ").split(" ", false)) {
+		if (word == "dark") {
+			info.color_scheme = 1;
+		} else if (word == "light") {
+			info.color_scheme = 0;
+		} else if (word == "high-contrast" || word == "more-contrast" || word == "contrast-more") {
+			info.contrast = 1;
+		} else if (word == "low-contrast" || word == "less-contrast" || word == "contrast-less") {
+			info.contrast = 2;
+		}
+	}
+	return info;
+}
+
+ThemeDB::ThemeVariantInfo ThemeDB::get_effective_theme_variant_info() const {
+	ThemeVariantInfo info = parse_theme_variant(effective_variant);
+	if (!info.name.is_empty() && info.color_scheme < 0) {
+		info.color_scheme = 0;
+	}
+	return info;
+}
+
+void ThemeDB::_refresh_effective_variant() {
+	if (!theme_variant.is_empty()) {
+		effective_variant = theme_variant;
+		return;
+	}
+	if (follow_os_color_scheme) {
+		DisplayServer *ds = DisplayServer::get_singleton();
+		os_dark = os_dark_mode_reader ? os_dark_mode_reader() : (ds && ds->is_dark_mode_supported() && ds->is_dark_mode());
+		effective_variant = os_dark ? "dark" : "light";
+		return;
+	}
+	effective_variant = String();
+}
+
+// The themes with a style sheet resolve again first (what they derive from the new state, and the variables that changed with it),
+// then the state's own signal, then one signal for each variable that moved, which the linked properties and the pages follow.
+void ThemeDB::_announce_theme_state(const StringName &p_signal, const Variant &p_value) {
+	HashSet<String> changed;
+	Theme::reapply_all_stylesheets(changed);
+	emit_signal(p_signal, p_value);
+	Vector<String> names;
+	for (const String &name : changed) {
+		names.push_back(name);
+	}
+	names.sort();
+	for (const String &name : names) {
+		emit_signal(SNAME("style_variable_changed"), name, Ref<Theme>());
+	}
+}
+
+void ThemeDB::set_theme_variant(const String &p_variant) {
+	const String variant = p_variant.strip_edges();
+	if (variant == theme_variant) {
+		return;
+	}
+	const String before = effective_variant;
+	theme_variant = variant;
+	_refresh_effective_variant();
+	if (before == effective_variant) {
+		return;
+	}
+	_announce_theme_state(SNAME("theme_variant_changed"), effective_variant);
+}
+
+PackedStringArray ThemeDB::get_theme_variants() const {
+	HashSet<String> names;
+	Theme::collect_stylesheet_variants(names);
+	if (page_variants_collector) {
+		page_variants_collector(names);
+	}
+	Vector<String> sorted;
+	for (const String &name : names) {
+		sorted.push_back(name);
+	}
+	sorted.sort();
+	PackedStringArray out;
+	for (const String &name : sorted) {
+		out.push_back(name);
+	}
+	return out;
+}
+
+void ThemeDB::_on_os_theme_callback() {
+	callable_mp(this, &ThemeDB::os_color_scheme_changed).call_deferred();
+}
+
+void ThemeDB::os_color_scheme_changed() {
+	if (!follow_os_color_scheme || !theme_variant.is_empty()) {
+		return;
+	}
+	const String before = effective_variant;
+	_refresh_effective_variant();
+	if (before != effective_variant) {
+		_announce_theme_state(SNAME("theme_variant_changed"), effective_variant);
+	}
+}
+
+// The operating system tells when its colour scheme changes on Linux (X11 and Wayland, through the desktop portal), Windows, macOS,
+// iOS and Android. A platform without the callback keeps the scheme it had at start, and set_theme_variant() is how a game follows it
+// by hand. The editor owns that callback of its own, so it never follows.
+void ThemeDB::_update_os_follow() {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (!ds || (Engine::get_singleton() && Engine::get_singleton()->is_editor_hint())) {
+		return;
+	}
+	if (follow_os_color_scheme && !os_callback_set) {
+		ds->set_system_theme_change_callback(callable_mp(this, &ThemeDB::_on_os_theme_callback));
+		os_callback_set = true;
+		if (SceneTree::get_singleton()) {
+			_arm_os_poll();
+		} else if (MessageQueue::get_singleton()) {
+			callable_mp(this, &ThemeDB::_arm_os_poll).call_deferred();
+		}
+	} else if (!follow_os_color_scheme && os_callback_set) {
+		ds->set_system_theme_change_callback(Callable());
+		os_callback_set = false;
+	}
+}
+
+// The scene tree the poll runs on: it is a connection to the tree's process_frame signal, which dies with the tree (a test makes one
+// for each case), so another tree is armed again.
+static ObjectID _os_poll_tree;
+
+// The poll runs once a frame from the scene tree, which does not exist while the project settings are read: it is armed from the
+// message queue's first run (set_follow_os_color_scheme() defers it). It counts real time (OS ticks) and not a SceneTreeTimer's: a
+// timer counts the scaled step, which is 0 while a game is paused with Engine.time_scale = 0 (a slow-motion pause, a menu), and the
+// system going dark must still be noticed then. process_frame is emitted whether or not the tree is paused.
+void ThemeDB::_arm_os_poll() {
+	if (!follow_os_color_scheme) {
+		return;
+	}
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!tree || (os_poll_armed && _os_poll_tree == tree->get_instance_id())) {
+		return;
+	}
+	os_poll_armed = true;
+	_os_poll_tree = tree->get_instance_id();
+	os_poll_last_usec = OS::get_singleton()->get_ticks_usec();
+	const Callable poll = callable_mp(this, &ThemeDB::_poll_os_color_scheme);
+	if (!tree->is_connected(SNAME("process_frame"), poll)) {
+		tree->connect(SNAME("process_frame"), poll);
+	}
+}
+
+void ThemeDB::_poll_os_color_scheme() {
+	if (!follow_os_color_scheme) {
+		// Not followed any more: the poll stops (and arms again if it is followed again).
+		SceneTree *tree = SceneTree::get_singleton();
+		const Callable poll = callable_mp(this, &ThemeDB::_poll_os_color_scheme);
+		if (tree && tree->is_connected(SNAME("process_frame"), poll)) {
+			tree->disconnect(SNAME("process_frame"), poll);
+		}
+		os_poll_armed = false;
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if ((double)(now - os_poll_last_usec) * 1e-6 < os_poll_interval) {
+		return;
+	}
+	os_poll_last_usec = now;
+	os_color_scheme_changed();
+}
+
+void ThemeDB::set_follow_os_color_scheme(bool p_follow) {
+	if (follow_os_color_scheme == p_follow) {
+		return;
+	}
+	follow_os_color_scheme = p_follow;
+	_update_os_follow();
+	if (!theme_variant.is_empty()) {
+		return;
+	}
+	const String before = effective_variant;
+	_refresh_effective_variant();
+	if (before != effective_variant && MessageQueue::get_singleton()) {
+		_announce_theme_state(SNAME("theme_variant_changed"), effective_variant);
+	}
+}
+
+void ThemeDB::set_root_font_scale(float p_scale) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_scale) || p_scale <= 0.0f, "The root font scale is a number above 0 (1 is the size the style sheets say).");
+	p_scale = CLAMP(p_scale, 0.25f, 4.0f);
+	if (p_scale == root_font_scale) {
+		return;
+	}
+	root_font_scale = p_scale;
+	_announce_theme_state(SNAME("root_font_scale_changed"), root_font_scale);
+}
+
+bool ThemeDB::link_property(Object *p_object, const String &p_property, const String &p_variable) {
+	ERR_FAIL_NULL_V(p_object, false);
+	ERR_FAIL_COND_V_MSG(!style_link_hooks.set_link, false, "This build cannot read style sheets, so a property cannot be linked to a variable.");
+	ERR_FAIL_COND_V_MSG(p_variable.strip_edges().is_empty(), false, "Name the variable to link to, like \"--accent\"; unlink_property() removes a link.");
+	return style_link_hooks.set_link(p_object, p_property, p_variable);
+}
+
+void ThemeDB::unlink_property(Object *p_object, const String &p_property) {
+	ERR_FAIL_NULL(p_object);
+	if (style_link_hooks.set_link) {
+		style_link_hooks.set_link(p_object, p_property, String());
+	}
+}
+
+String ThemeDB::get_property_link(const Object *p_object, const String &p_property) const {
+	ERR_FAIL_NULL_V(p_object, String());
+	return style_link_hooks.get_link ? style_link_hooks.get_link(p_object, p_property) : String();
+}
+
+Dictionary ThemeDB::get_property_links(const Object *p_object) const {
+	ERR_FAIL_NULL_V(p_object, Dictionary());
+	return style_link_hooks.get_links ? style_link_hooks.get_links(p_object) : Dictionary();
 }
 
 // Memory management, reference, and initialization.
 
 ThemeDB *ThemeDB::singleton = nullptr;
+ThemeDB::StyleLinkHooks ThemeDB::style_link_hooks;
 
 ThemeDB *ThemeDB::get_singleton() {
 	return singleton;
@@ -482,6 +890,10 @@ ThemeDB::ThemeDB() {
 }
 
 ThemeDB::~ThemeDB() {
+	if (os_callback_set && DisplayServer::get_singleton()) {
+		DisplayServer::get_singleton()->set_system_theme_change_callback(Callable());
+	}
+
 	// For technical reasons unit tests recreate and destroy the default
 	// theme over and over again. Make sure that finalize_theme() also
 	// frees any objects that can be recreated by initialize_theme*().

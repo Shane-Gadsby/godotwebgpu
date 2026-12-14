@@ -3,7 +3,7 @@
 State: integrated (merged; lead made full validation opt-out for the runtime path, e99b18555e; merged tree: editor + web template build, smoke OK, preprocessing 291/0/1)
 Owner: worker-13
 Claimed: 2026-10-25 12:07
-Needs: —
+Needs::
 Branch: work/13
 Results: webgpu_notes/work/results/13-harden-passes/
 
@@ -17,9 +17,9 @@ libFuzzer OOM; reproducers in `webgpu_notes/work/results/06-test-tiers/fuzz_repr
 ## Goal
 
 `spirv_preprocess::run_pipeline()` validates its input (SPIRV-Tools' validator, the target env the passes assume) and
-returns a clean failure for invalid modules before any optimizer pass runs; each optimizer-based pass checks its
+returns a clean failure for invalid modules before any optimiser pass runs; each optimiser-based pass checks its
 preconditions; the OOM case is bounded. Callers (runtime, `tint_convert_cli`, baker) already treat a failed conversion
-as "keep the SPIR-V / fall back" — confirm each does. Measure the validation cost on the 276-variant corpus (it runs on
+as "keep the SPIR-V / fall back": confirm each does. Measure the validation cost on the 276-variant corpus (it runs on
 every conversion) and keep it small; if it is not, validate only where input can be untrusted.
 
 ## Verification

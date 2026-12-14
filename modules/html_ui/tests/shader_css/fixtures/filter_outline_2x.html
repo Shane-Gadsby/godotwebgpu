@@ -1,0 +1,9 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #2b2b2b; font: bold 34px sans-serif; color: #fff }
+.o { position: absolute; filter: url(../shaders/outline.gdshader); -godot-material-margin: 12px; }
+#a { left: 30px; top: 30px; --shader-outline-color: #ffd21a; --shader-width: 3px; }
+#b { left: 30px; top: 110px; width: 160px; height: 70px; background: #c0392b; border-radius: 35px; --shader-outline-color: #00e5ff; --shader-width: 4px; }
+#c { left: 230px; top: 110px; width: 120px; height: 70px; background: #27ae60; --shader-outline-color: #ffffff; --shader-width: 2px; }
+</style>
+<div class=o id=a>Outlined</div><div class=o id=b></div><div class=o id=c></div>

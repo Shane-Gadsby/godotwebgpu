@@ -10,7 +10,7 @@ Branch `work/35` on webgpu-4.8 at a51fa557fb. Worker-35, 2026-10-28.
   radius with the circle's; corners at rotation + k 360/N, counterclockwise on screen). An anamorphic squeeze (task 33)
   makes any bokeh an oval taller than wide by the squeeze, even with the aperture off (only reachable with squeeze > 1).
 - `cats_eye_enabled/_strength`: bokeh = aperture ∩ barrel circle, task 33's optical-vignetting geometry (barrel radius
-  N / max f, offset 0.5 frame/sensor radius x N / max f per frame unit, toward the center): lemon-shaped wide open,
+  N / max f, offset 0.5 frame/sensor radius x N / max f per frame unit, toward the centre): lemon-shaped wide open,
   round two stops down. Practical: a lens wide open.
 - `starburst_enabled/_strength`: diffraction spikes, N for even blade counts, 2N for odd, perpendicular to the edges.
   Line density lambda f l / (4 pi^2 A x^2) of the source's light per unit length (Born & Wolf 8.3/8.5, Goodman 4.2),
@@ -75,7 +75,7 @@ into 1-8% of frame height, black: x 7.5% into 0.5-4%), all energy-preserving exc
   After making the spikes energy-preserving (final binary, strength 40): Forward+ 6 / 14 / 8 spikes within 0.75-1.79°,
   f/8 vs f/16 0.503; flat field with strength 100 unchanged (max diff 0 bright, 1/255 dark) in Forward+ and Mobile.
   Mobile at strength 40 is at the 8-bit floor (clipped highlights); its 0.502 ratio above is from strength 400.
-- **Lens flare** (ghost centroids vs source position through the center): k = -1.702, -1.100, -0.550, +0.450 for the
+- **Lens flare** (ghost centroids vs source position through the centre): k = -1.702, -1.100, -0.550, +0.450 for the
   set -1.7, -1.1, -0.55, 0.45, off the line by <= 1.6 px; same in Mobile and WebGPU.
 - **Halation** (Gaussian fit of the red halo; strength 12): radius x4 sigma 13.47 px vs model 13.44, x16 54.17 vs 53.76
   (Forward+); Mobile 11.76 / 49.66 (-12% / -8%). Radius x1 hits the chain's sharpest level: 6.8 px Forward+ (model

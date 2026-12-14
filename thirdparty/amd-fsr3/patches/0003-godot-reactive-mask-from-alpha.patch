@@ -1,0 +1,19 @@
+diff --git a/thirdparty/amd-fsr3/shaders/ffx_fsr3upscaler_callbacks_glsl.h b/thirdparty/amd-fsr3/shaders/ffx_fsr3upscaler_callbacks_glsl.h
+--- a/thirdparty/amd-fsr3/shaders/ffx_fsr3upscaler_callbacks_glsl.h
++++ b/thirdparty/amd-fsr3/shaders/ffx_fsr3upscaler_callbacks_glsl.h
+@@ -316,7 +316,14 @@
+ 
+ FfxFloat32 LoadReactiveMask(FfxInt32x2 iPxPos)
+ {
+-	return texelFetch(r_reactive_mask, FfxInt32x2(iPxPos), 0).r * cbFSR3Upscaler.fReactivenessScale;
++#if FFX_FSR3UPSCALER_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA
++	// Godot binds its color buffer here and keeps the reactivity in its alpha. Reading .a directly rather than .r
++	// through an alpha-swizzled view gives the same value, and also works where texture views cannot swizzle.
++	FfxFloat32 fReactive = min(texelFetch(r_reactive_mask, FfxInt32x2(iPxPos), 0).a, 0.9f);
++#else
++	FfxFloat32 fReactive = texelFetch(r_reactive_mask, FfxInt32x2(iPxPos), 0).r;
++#endif
++	return fReactive * cbFSR3Upscaler.fReactivenessScale;
+ }
+ 
+ FfxInt32x2 GetReactiveMaskResourceDimensions()

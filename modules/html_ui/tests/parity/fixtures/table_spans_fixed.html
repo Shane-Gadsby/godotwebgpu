@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_spans_fixed</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+table{table-layout:fixed;width:400px;border-collapse:collapse}td{padding:5px;border:2px solid #444}
+</style>
+</head>
+<body>
+<table id="t"><tr id="r1"><td id="a" colspan="2" style="width:150px">Span two</td><td id="b">Auto</td></tr><tr id="r2"><td id="c">1</td><td id="d">2</td><td id="e">3</td></tr></table>
+</body>
+</html>

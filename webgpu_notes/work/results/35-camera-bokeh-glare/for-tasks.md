@@ -43,11 +43,11 @@
 
 ## Questions for the user
 
-1. **starburst-default-strength** — Strength 1 is the physical amount, which game lights do not show (they are far
+1. **starburst-default-strength**: Strength 1 is the physical amount, which game lights do not show (they are far
    dimmer than the sun relative to the scene). Keep 1 as the default (physical, honest, invisible on most scenes), or
    default to 20? **Default: keep 1**, the docs say game lights want 10-50.
-2. **halation-min-size** — Forward+'s glare chain cannot draw a halo narrower than ~1% of the frame height (physical at
+2. **halation-min-size**: Forward+'s glare chain cannot draw a halo narrower than ~1% of the frame height (physical at
    radius 1 is ~0.5%). Acceptable, or worth a sharper first level (a full-resolution pass, more cost)? **Default:
    acceptable**.
-3. **look** — the images in `images/` (bokeh shapes, cat's eye, tilt-shift band, starbursts, flare, halation/diffusion/
+3. **look**: the images in `images/` (bokeh shapes, cat's eye, tilt-shift band, starbursts, flare, halation/diffusion/
    veiling, WebGPU vs native) for a by-eye check. A cameraSim-style scene with these on was not judged.

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_aspect_ratio_box</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#v{width:320px;aspect-ratio:16/9;background:#999}
+#sq{width:100px;aspect-ratio:1;margin-top:8px}
+#h{height:90px;aspect-ratio:4/3;margin-top:8px}
+#m{width:200px;aspect-ratio:2;min-height:150px;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="v"></div><div id="sq"></div><div id="h"></div><div id="m"></div>
+</body>
+</html>

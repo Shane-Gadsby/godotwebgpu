@@ -53,6 +53,8 @@
 #   1 = one or more tests failed
 # ──────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/silent.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -419,6 +421,11 @@ run_test "SPIR-V → WGSL validation" \
     "$SCRIPT_DIR/shader_corpus" \
     node run_tests.mjs
 
+# The shared browser launch helper (lib/launch.mjs) and the lint that keeps every script on it: offline, no browser.
+run_test "Browser launch helper and lint" \
+    "$SCRIPT_DIR/lib" \
+    node test_launch.mjs
+
 # Every engine variant through the converter: interfaces and the driver's text-scan facts against the stored
 # references, every module compiled in Chrome (converter_smoke/run.sh; it rebuilds bin/wgsl_convert_cli, which is not
 # SCons). Its Chrome step asserts the adapter like every browser tier; here it accepts any real (never the fallback)
@@ -542,6 +549,12 @@ else
     echo "    Testing whatever is already in scene_smoketest/exports/."
 fi
 
+# Baked shaders are keyed on the shader toolchain, not the commit (servers/rendering/shader_toolchain.py): the same key
+# must always hold the same bytes, or a template from another commit loads a stale shader. Exit 3 (reference out of
+# date after a toolchain change) counts as a failure: refresh it in the commit that changed the toolchain.
+run_test "Shader bake key (same key, same bytes)" \
+    "$SCRIPT_DIR/bake_key" \
+    ./run.sh
 run_test "Scene smoketest — Chrome (22 scenes)" \
     "$SCRIPT_DIR/scene_smoketest" \
     node run_scenes.mjs --browser chrome --timeout 30000

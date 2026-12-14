@@ -16,7 +16,7 @@ size, or the upscaled one under FSR 2 / MetalFX temporal), in the compute (Forwa
   WebGPU at 1440p, Hexagon Low 0.61 ms at 3% / 1.33 ms at 10%, Hexagon High 3.2 / 3.4 ms, Circle Medium 7.8 ms at
   upstream's 32 px / 13.9 ms at 3% (43 px) / too slow to measure at 6% (SUMMARY.md).
 - **Box/Hexagon gather fixed under the opt-in (`BOKEH_PHYSICAL_SIZE`, `shape_flags` bit 12; push constant unchanged,
-  still 128 bytes):** upstream's `weighted_filter_dir()` adds the center color for every sample outside the blur and
+  still 128 bytes):** upstream's `weighted_filter_dir()` adds the centre colour for every sample outside the blur and
   divides by all 2·steps+1 samples, so it is the right width only when the blur fills the reach. In physical mode the
   reach is fixed at 32 px, so a 5 px blur kept 4 of 25 samples and was nearly sharp. Now it divides by the sample
   positions inside the largest blur reaching the pixel (`bokeh_physical_size_resolve()`), which is upstream's estimator

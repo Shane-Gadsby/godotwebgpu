@@ -1,0 +1,243 @@
+/**************************************************************************/
+/*  html_view_limits.cpp                                                  */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_view.h"
+
+#include "core/config/project_settings.h"
+#include "core/io/resource_loader.h"
+#include "core/object/class_db.h"
+
+// Limits and sandbox for HtmlView (dom/html_limits.h): the properties, the @import loader, the time budget's "keep the last
+// frame" behaviour. The caps themselves sit where the cost is: the parser (dom/html_parser.cpp), the CSS parser and selector
+// matcher (css/), the style engine's animations, and the paint stage's image loading.
+
+using namespace HtmlUI;
+
+void HtmlView::_limits_changed() {
+	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
+	style_engine.set_max_animations(limits.max_animations);
+	gate.reset();
+	update_suspended = false;
+	warned_budget = false;
+	sheets_dirty = true;
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::set_sandbox(bool p_sandbox) {
+	limits.sandbox = p_sandbox;
+	_limits_changed();
+}
+
+void HtmlView::set_allowed_roots(const PackedStringArray &p_roots) {
+	limits.allowed_roots.clear();
+	for (const String &r : p_roots) {
+		limits.allowed_roots.push_back(ResourceGate::normalise_root(r));
+	}
+	_limits_changed();
+}
+
+PackedStringArray HtmlView::get_allowed_roots() const {
+	PackedStringArray roots;
+	for (const String &r : limits.allowed_roots) {
+		roots.push_back(r);
+	}
+	return roots;
+}
+
+// ---- The time budget ----
+
+// Whether _update() has nothing to do because the last one ran over its budget and nothing has changed since.
+bool HtmlView::_update_blocked(bool p_force) {
+	if (!update_suspended) {
+		return false;
+	}
+	if (p_force || dom.get_version() != suspended_version || get_size() != suspended_size || sheets_dirty) {
+		update_suspended = false;
+		return false;
+	}
+	animating = false;
+	update_queued = false;
+	return true;
+}
+
+// An update ran out of time: the page stays as it was last drawn (the painter is untouched), and nothing runs again until the
+// document, a sheet or the size changes. The layout tree goes, because the half-styled state it pointed into is gone.
+void HtmlView::_suspend_update(const char *p_stage) {
+	UpdateBudget::end();
+	if (!warned_budget) {
+		warned_budget = true;
+		WARN_PRINT(vformat("HtmlView: the %s stage took longer than %d ms (html_ui/limits/update_budget_ms); the page stays as it was last drawn until it changes.", p_stage, limits.update_budget_ms));
+	}
+	layout_tree.clear();
+	cull_cache.invalidate();
+	measure_tree.clear();
+	style_full = true;
+	layout_forced = true;
+	paint_forced = true;
+	animating = false;
+	update_queued = false;
+	update_suspended = true;
+	suspended_version = dom.get_version();
+	suspended_size = get_size();
+	seen_version = UINT64_MAX;
+	updating = false;
+}
+
+// ---- @import and the sheet list ----
+
+static bool _is_remote_href(const String &p_href) {
+	return p_href.begins_with("http:") || p_href.begins_with("https:") || p_href.begins_with("data:") || p_href.begins_with("//");
+}
+
+String HtmlView::_resolve_sheet_path(const String &p_href, const String &p_from_path) const {
+	if (p_href.contains("://") || p_href.begins_with("/")) {
+		return p_href;
+	}
+	const String from = p_from_path.is_empty() ? _document_path() : p_from_path;
+	if (from.is_empty()) {
+		return p_href;
+	}
+	return from.get_base_dir().path_join(p_href).simplify_path();
+}
+
+// Adds a sheet to the cascade after the sheets it @imports (which come first, so the importing sheet wins ties), within
+// max_import_depth and without going round in circles.
+// An import into a layer (`@import url(x.css) layer(a)`) puts all of the imported rules in that layer, inside the importing sheet's own;
+// the layers an importing sheet names before its first @import (`@layer a, b;`) are declared before the imported rules, so they keep
+// their place in the order.
+void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules) {
+	if (p_sheet.is_null()) {
+		return;
+	}
+	const CssStyleSheetData &sheet_data = p_sheet->get_data();
+	if (limits.max_stylesheet_bytes > 0 && sheet_data.source.length() > limits.max_stylesheet_bytes) {
+		gate.warn_once("sheet_bytes:" + sheet_data.source_path, vformat("HtmlView: a stylesheet%s is larger than max_stylesheet_bytes (%d); it is not used.", sheet_data.source_path.is_empty() ? String() : " ('" + sheet_data.source_path + "')", limits.max_stylesheet_bytes));
+		return;
+	}
+	if (limits.max_style_rules > 0 && sheet_data.rules.size() > limits.max_style_rules) {
+		gate.warn_once("sheet_rules:" + sheet_data.source_path, vformat("HtmlView: a stylesheet%s has more than max_style_rules (%d) rules; it is not used.", sheet_data.source_path.is_empty() ? String() : " ('" + sheet_data.source_path + "')", limits.max_style_rules));
+		return;
+	}
+	const uint32_t first_entry = sheet_entries.size();
+	Vector<String> declared;
+	bool seen_import = false;
+	for (const int top : sheet_data.top_level) {
+		const CssRule &rule = sheet_data.rules[top];
+		if (rule.type == CSS_RULE_IMPORT) {
+			seen_import = true;
+		} else if (rule.type == CSS_RULE_LAYER && !rule.layer_names.is_empty() && !seen_import) {
+			for (const String &name : rule.layer_names) {
+				declared.push_back(p_in_layer && !p_layer.is_empty() ? p_layer + "." + name : name);
+			}
+		}
+	}
+	for (const int top : sheet_data.top_level) {
+		const CssRule &rule = sheet_data.rules[top];
+		if (rule.type != CSS_RULE_IMPORT || rule.name.strip_edges().is_empty() || _is_remote_href(rule.name)) {
+			continue;
+		}
+		if (p_import_depth >= limits.max_import_depth) {
+			gate.warn_once("import_depth", vformat("HtmlView: @import goes more than max_import_depth (%d) levels deep; '%s' and the imports below it are skipped.", limits.max_import_depth, rule.name));
+			continue;
+		}
+		const String path = _resolve_sheet_path(rule.name.strip_edges(), sheet_data.source_path);
+		if (!gate.allows_path(path)) {
+			gate.warn_once("path:" + path, vformat("HtmlView: @import '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			continue;
+		}
+		if (r_import_stack.has(path)) {
+			gate.warn_once("import_cycle:" + path, vformat("HtmlView: @import '%s' imports itself, directly or through another sheet; the repeat is skipped.", path));
+			continue;
+		}
+		Ref<CssStyleSheet> imported = ResourceLoader::load(path, "CssStyleSheet");
+		if (imported.is_null()) {
+			print_verbose(vformat("HtmlView: @import '%s' could not be loaded.", path));
+			continue;
+		}
+		_connect_sheet(imported);
+		import_sheets.push_back(imported);
+		r_import_stack.push_back(path);
+		bool layered = p_in_layer;
+		String layer = p_layer;
+		if (rule.import_has_layer) {
+			layered = true;
+			layer = rule.import_layer.is_empty() ? String() : (p_in_layer && !p_layer.is_empty() ? p_layer + "." + rule.import_layer : rule.import_layer);
+		}
+		Vector<const HtmlUI::CssRule *> import_rules = p_import_rules;
+		import_rules.push_back(&rule);
+		_add_sheet_entry(imported, r_order, p_import_depth + 1, layered, layer, r_import_stack, import_rules);
+		r_import_stack.resize(r_import_stack.size() - 1);
+	}
+	StyleSheetEntry e;
+	e.sheet = &sheet_data;
+	e.origin = ORIGIN_AUTHOR;
+	e.order = r_order++;
+	e.in_layer = p_in_layer;
+	e.layer = p_layer;
+	e.import_rules = p_import_rules;
+	sheet_entries.push_back(e);
+	if (seen_import && !declared.is_empty()) {
+		sheet_entries.write[first_entry].declare_layers.append_array(declared);
+	}
+}
+
+// ---- Script API ----
+
+void HtmlView::_bind_limits_methods() {
+#define BIND_LIMIT(m_name) \
+	ClassDB::bind_method(D_METHOD("set_" #m_name, "value"), &HtmlView::set_##m_name); \
+	ClassDB::bind_method(D_METHOD("get_" #m_name), &HtmlView::get_##m_name); \
+	ADD_PROPERTY(PropertyInfo(Variant::INT, #m_name, PROPERTY_HINT_RANGE, "0,2147483647,1"), "set_" #m_name, "get_" #m_name);
+	ADD_GROUP("Limits", "");
+	BIND_LIMIT(max_dom_nodes)
+	BIND_LIMIT(max_dom_depth)
+	BIND_LIMIT(max_stylesheet_bytes)
+	BIND_LIMIT(max_style_rules)
+	BIND_LIMIT(max_selector_complexity)
+	BIND_LIMIT(max_import_depth)
+	BIND_LIMIT(max_image_dimension)
+	BIND_LIMIT(max_image_pixels)
+	BIND_LIMIT(max_images)
+	BIND_LIMIT(max_animations)
+	BIND_LIMIT(max_svg_cache_bytes)
+	BIND_LIMIT(max_iframe_depth)
+	BIND_LIMIT(update_budget_ms)
+#undef BIND_LIMIT
+	ClassDB::bind_method(D_METHOD("set_sandbox", "enabled"), &HtmlView::set_sandbox);
+	ClassDB::bind_method(D_METHOD("get_sandbox"), &HtmlView::get_sandbox);
+	ClassDB::bind_method(D_METHOD("set_allowed_roots", "roots"), &HtmlView::set_allowed_roots);
+	ClassDB::bind_method(D_METHOD("get_allowed_roots"), &HtmlView::get_allowed_roots);
+	ClassDB::bind_method(D_METHOD("is_update_suspended"), &HtmlView::is_update_suspended);
+	ADD_GROUP("Sandbox", "");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sandbox"), "set_sandbox", "get_sandbox");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "allowed_roots"), "set_allowed_roots", "get_allowed_roots");
+	ADD_GROUP("", "");
+}

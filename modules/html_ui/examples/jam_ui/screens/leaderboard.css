@@ -1,0 +1,78 @@
+.page {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+	background-color: rgba(14, 18, 32, 0.7);
+}
+
+.panel {
+	display: flex;
+	flex-direction: column;
+	width: 40rem;
+	height: 85%;
+}
+
+.head-buttons {
+	display: flex;
+	gap: 0.5rem;
+}
+
+.head-buttons .btn {
+	padding: 0.5rem 1rem;
+}
+
+.cols {
+	display: grid;
+	grid-template-columns: 4rem 1fr 7rem;
+	align-items: center;
+	padding: 0 1rem;
+}
+
+.cols.head {
+	padding-bottom: 0.5rem;
+	font-size: 0.75rem;
+	letter-spacing: 0.15em;
+	text-transform: uppercase;
+	color: var(--muted);
+	border-bottom: 2px solid var(--line);
+}
+
+.num {
+	text-align: right;
+}
+
+/* flex: 1 and min-height: 0 let the list take the rest of the panel and scroll instead of growing the page. */
+.rows {
+	flex: 1;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.rows .cols {
+	height: 2.5rem;
+	transition: background-color 0.12s ease-out;
+}
+
+.rows .cols:nth-child(even) {
+	background-color: rgba(255, 255, 255, 0.04);
+}
+
+.rows .cols:hover {
+	background-color: rgba(255, 176, 46, 0.14);
+}
+
+.rows .cols.me {
+	font-weight: 700;
+	color: var(--accent-ink);
+	background-color: var(--accent);
+	border-radius: var(--radius);
+}
+
+.rows .cols.top .rank {
+	color: var(--accent);
+	font-weight: 700;
+}

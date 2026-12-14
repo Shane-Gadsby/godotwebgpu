@@ -24,7 +24,7 @@ error ≤ 3 ms against 30 ms allowed), one core 4/4 (~1.9 s late), CI-like Firef
 fallback adapter, two cores) 8/8, real GPU Chrome 8/8 and Firefox 8/8; four deliberate breaks of
 `library_godot_audio.js`'s position mapping (wrap clamped, pitch ignored, ping-pong return unmapped, backward offset
 +50 ms) each failed every run in both CI-like and real-GPU Chrome. The first version of the fix (wall clock, one copy
-per loop) let the ping-pong break pass a CI-like run — which is why the copies exist. Native with a real audio driver
+per loop) let the ping-pong break pass a CI-like run, which is why the copies exist. Native with a real audio driver
 (`--display-driver headless --rendering-driver dummy --audio-driver PulseAudio`) agrees with the model except
 `mp3_loop_position`, which reads 40-60 ms ahead natively, before this change too (see below).
 
@@ -32,7 +32,7 @@ per loop) let the ping-pong break pass a CI-like run — which is why the copies
 
 - **Never correct a late timer by subtracting the overshoot from a position** (task 82): once the position has wrapped
   or clamped, the subtraction produces nonsense (negative positions on CI). Compute the expectation from a model at the
-  time that actually passed, and read that time off the audio clock — a starved browser's audio clock is not the wall
+  time that actually passed, and read that time off the audio clock: a starved browser's audio clock is not the wall
   clock. And on a loop a late read chooses the phase it verifies: start copies across the period.
 - **A headless native run never checks audio timing** (task 82): `--headless` selects the Dummy audio driver, under
   which `main.gd` only logs numbers. `--display-driver headless --rendering-driver dummy --audio-driver PulseAudio` runs

@@ -1,0 +1,247 @@
+/**************************************************************************/
+/*  html_debugger.cpp                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_debugger.h"
+
+#ifdef DEBUG_ENABLED
+
+#include "html_inspector.h"
+#include "html_view.h"
+
+#include "core/debugger/engine_debugger.h"
+#include "core/input/input_event.h"
+#include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
+#include "scene/main/node.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/viewport.h"
+#include "scene/main/window.h"
+
+namespace {
+
+using HtmlUI::Inspector;
+using HtmlUI::INVALID_NODE;
+using HtmlUI::NodeId;
+
+void send(const String &p_message, const Array &p_args) {
+	if (EngineDebugger::get_singleton()) {
+		EngineDebugger::get_singleton()->send_message("html_ui:" + p_message, p_args);
+	}
+}
+
+} // namespace
+
+// Lives in the root window while the editor is looking: picks with the mouse and, while profiling, sends the stats of every view each
+// frame.
+class HtmlUIDebugHelper : public ::Node {
+	GDCLASS(HtmlUIDebugHelper, ::Node);
+
+	bool pick_mode = false;
+	bool profiling = false;
+	int64_t hover_view = 0;
+	int64_t hover_node = -2;
+	uint64_t views_signature = 0;
+	bool signature_sent = false;
+
+	uint64_t _signature() const {
+		uint64_t h = 1469598103934665603ULL;
+		for (HtmlView *v : HtmlView::get_live_views()) {
+			h = (h ^ (uint64_t)v->get_instance_id()) * 1099511628211ULL;
+		}
+		return h;
+	}
+
+	void _send_pick(const char *p_message, HtmlView *p_view, NodeId p_node) {
+		Array a;
+		a.push_back((int64_t)Inspector::view_id(p_view));
+		a.push_back(p_node == INVALID_NODE ? (int64_t)-1 : (int64_t)p_node);
+		send(p_message, a);
+	}
+
+protected:
+	void _notification(int p_what) {
+		switch (p_what) {
+			case NOTIFICATION_READY: {
+				set_process(true);
+				set_process_input(true);
+				set_process_mode(PROCESS_MODE_ALWAYS);
+			} break;
+			case NOTIFICATION_PROCESS: {
+				const uint64_t sig = _signature();
+				if (!signature_sent || sig != views_signature) {
+					views_signature = sig;
+					signature_sent = true;
+					Array a;
+					a.push_back(Inspector::list_views());
+					send("views", a);
+				}
+				if (profiling) {
+					Array a;
+					a.push_back(Inspector::collect_stats());
+					send("stats", a);
+				}
+			} break;
+		}
+	}
+
+public:
+	void set_pick_mode(bool p_on) {
+		pick_mode = p_on;
+		hover_view = 0;
+		hover_node = -2;
+		if (!p_on) {
+			for (HtmlView *v : HtmlView::get_live_views()) {
+				v->highlight_node(INVALID_NODE, true);
+			}
+		}
+	}
+	void set_profiling(bool p_on) { profiling = p_on; }
+	void resend_views() { signature_sent = false; }
+
+	virtual void input(const Ref<InputEvent> &p_event) override {
+		if (!pick_mode) {
+			return;
+		}
+		Ref<InputEventMouse> mouse = p_event;
+		Ref<InputEventKey> key = p_event;
+		if (key.is_valid() && key->is_pressed() && key->get_keycode() == Key::ESCAPE) {
+			set_pick_mode(false);
+			send("pick_cancelled", Array());
+			get_viewport()->set_input_as_handled();
+			return;
+		}
+		if (mouse.is_null()) {
+			return;
+		}
+		HtmlView *view = nullptr;
+		NodeId node = INVALID_NODE;
+		const bool found = Inspector::pick_global(mouse->get_position(), view, node);
+		Ref<InputEventMouseButton> button = p_event;
+		if (button.is_valid()) {
+			if (button->is_pressed()) {
+				if (button->get_button_index() == MouseButton::LEFT && found && node != INVALID_NODE) {
+					set_pick_mode(false);
+					_send_pick("picked", view, node);
+				} else if (button->get_button_index() == MouseButton::RIGHT) {
+					set_pick_mode(false);
+					send("pick_cancelled", Array());
+				}
+			}
+			get_viewport()->set_input_as_handled(); // The game does not see the clicks while the editor is picking.
+			return;
+		}
+		if (Object::cast_to<InputEventMouseMotion>(*p_event)) {
+			const int64_t vid = found ? (int64_t)Inspector::view_id(view) : 0;
+			const int64_t nid = found && node != INVALID_NODE ? (int64_t)node : -1;
+			if (vid != hover_view || nid != hover_node) {
+				hover_view = vid;
+				hover_node = nid;
+				for (HtmlView *v : HtmlView::get_live_views()) {
+					v->highlight_node(v == view ? node : INVALID_NODE, true);
+				}
+				_send_pick("hover", view, node);
+			}
+			get_viewport()->set_input_as_handled();
+		}
+	}
+};
+
+namespace {
+
+ObjectID helper_id;
+
+HtmlUIDebugHelper *ensure_helper() {
+	HtmlUIDebugHelper *h = Object::cast_to<HtmlUIDebugHelper>(ObjectDB::get_instance(helper_id));
+	if (h) {
+		return h;
+	}
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!tree || !tree->get_root()) {
+		return nullptr;
+	}
+	h = memnew(HtmlUIDebugHelper);
+	h->set_name("HtmlUIDebugHelper");
+	helper_id = h->get_instance_id();
+	// The message arrives while the main loop polls the debugger: the tree is changed afterwards.
+	callable_mp((::Node *)tree->get_root(), &::Node::add_child).call_deferred(h, false, ::Node::INTERNAL_MODE_FRONT);
+	return h;
+}
+
+Error capture(void *p_user, const String &p_message, const Array &p_args, bool &r_captured) {
+	r_captured = true;
+	HtmlUIDebugHelper *helper = ensure_helper();
+	if (p_message == "pick_mode") {
+		if (helper) {
+			helper->set_pick_mode(p_args.size() > 0 && bool(p_args[0]));
+		}
+		return OK;
+	}
+	if (p_message == "profile") {
+		if (helper) {
+			helper->set_profiling(p_args.size() > 0 && bool(p_args[0]));
+		}
+		return OK;
+	}
+	if (p_message == "list_views" && helper) {
+		helper->resend_views();
+	}
+	Vector<Inspector::Reply> replies;
+	Inspector::handle_message(p_message, p_args, replies);
+	for (const Inspector::Reply &r : replies) {
+		send(r.message, r.args);
+	}
+	return OK;
+}
+
+} // namespace
+
+namespace HtmlUI {
+
+void html_debugger_initialize() {
+	GDREGISTER_INTERNAL_CLASS(HtmlUIDebugHelper);
+	EngineDebugger::register_message_capture("html_ui", EngineDebugger::Capture(nullptr, &capture));
+}
+
+void html_debugger_deinitialize() {
+	EngineDebugger::unregister_message_capture("html_ui");
+}
+
+} // namespace HtmlUI
+
+#else
+
+namespace HtmlUI {
+
+void html_debugger_initialize() {}
+void html_debugger_deinitialize() {}
+
+} // namespace HtmlUI
+
+#endif // DEBUG_ENABLED

@@ -1,0 +1,145 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 78,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 78,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 360,
+   "h": 78,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)",
+   "id": "a",
+   "tag": "span",
+   "x": 0,
+   "y": 0,
+   "w": 200.281,
+   "h": 22,
+   "text": [
+    [
+     0,
+     0,
+     105.078,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>kbd:nth-child(2)",
+   "id": "ka",
+   "tag": "kbd",
+   "x": 224.281,
+   "y": 0,
+   "w": 29.766,
+   "h": 22,
+   "text": [
+    [
+     231.281,
+     1,
+     15.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(3)",
+   "id": "b",
+   "tag": "span",
+   "x": 0,
+   "y": 28,
+   "w": 200.281,
+   "h": 22,
+   "text": [
+    [
+     0,
+     28,
+     42.406,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>kbd:nth-child(4)",
+   "id": "kb",
+   "tag": "kbd",
+   "x": 224.281,
+   "y": 28,
+   "w": 61.672,
+   "h": 22,
+   "text": [
+    [
+     231.281,
+     29,
+     47.672,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(5)",
+   "id": "c",
+   "tag": "span",
+   "x": 0,
+   "y": 56,
+   "w": 200.281,
+   "h": 22,
+   "text": [
+    [
+     0,
+     56,
+     200.281,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>kbd:nth-child(6)",
+   "id": "kc",
+   "tag": "kbd",
+   "x": 224.281,
+   "y": 56,
+   "w": 41.938,
+   "h": 22,
+   "text": [
+    [
+     231.281,
+     57,
+     27.938,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui3_keybind_grid",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

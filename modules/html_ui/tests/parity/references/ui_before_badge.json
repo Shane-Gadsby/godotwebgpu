@@ -1,0 +1,107 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 140,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 140,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 220,
+   "h": 32,
+   "text": [
+    [
+     49.75,
+     6,
+     78.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 38,
+   "w": 220,
+   "h": 52,
+   "text": [
+    [
+     49.75,
+     44,
+     134.172,
+     20
+    ],
+    [
+     10,
+     64,
+     80.156,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>span:nth-child(3)",
+   "id": "c",
+   "tag": "span",
+   "x": 0,
+   "y": 96,
+   "w": 87.594,
+   "h": 20,
+   "text": [
+    [
+     5.844,
+     96,
+     75.906,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 116,
+   "w": 800,
+   "h": 24,
+   "text": [
+    [
+     0,
+     120,
+     104.016,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_before_badge",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

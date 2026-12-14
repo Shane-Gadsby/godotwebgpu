@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<link rel="stylesheet" href="style.css">
+<style>
+	body { margin: 0; background: transparent; color: var(--text); }
+	.page { padding: 16px; display: flex; flex-direction: column; gap: var(--gap); }
+	.row { display: flex; gap: var(--gap); align-items: center; }
+	h2 { margin: 0 0 4px; font-size: 24px; }
+	p { margin: 0; color: var(--muted); }
+	.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; box-shadow: 0 4px 12px #00000066; }
+	/* The reverse direction: the project theme's own items as custom properties, read out as labelled values. */
+	.readout { display: grid; grid-template-columns: 36px 1fr; gap: 8px 12px; align-items: center; margin-top: 10px; }
+	.swatch { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--border); }
+	.from-theme { background: var(--theme-Button-font_color); }
+	.from-theme-hover { background: var(--theme-Button-font_hover_color); }
+	.cap { display: flex; flex-direction: column; gap: 2px; color: var(--text); }
+	.cap small { color: var(--muted); font-family: monospace; font-size: 12px; }
+	.gaps { grid-column: 1 / 3; display: flex; gap: var(--theme-VBoxContainer-separation); }
+	.gaps div { width: 56px; height: 20px; border-radius: 4px; background: var(--accent); }
+</style>
+</head>
+<body>
+<div class="page">
+	<h2>The same sheet, in a page</h2>
+	<div class="card">
+		<p>These buttons are HTML. The ones on the left are native Controls. One file styles both.</p>
+		<div class="row" style="margin-top: 10px">
+			<button>Button</button>
+			<button class="accent">Accent</button>
+			<button class="danger">Danger</button>
+			<button disabled>Disabled</button>
+		</div>
+		<div class="row" style="margin-top: 10px">
+			<input type="text" value="A text field">
+		</div>
+	</div>
+	<div class="card">
+		<p>Read from the project theme, as <code>var(--theme-Type-item)</code>. The swatches, and the gaps between the blocks, are drawn from the theme's values.</p>
+		<div class="readout">
+			<div class="swatch from-theme"></div>
+			<div class="cap">Button font colour <small id="v-font">--theme-Button-font_color</small></div>
+			<div class="swatch from-theme-hover"></div>
+			<div class="cap">Button hover font colour <small id="v-hover">--theme-Button-font_hover_color</small></div>
+			<div class="gaps"><div></div><div></div><div></div></div>
+			<div class="cap" style="grid-column: 1 / 3">VBoxContainer separation, the gap between the blocks <small id="v-sep">--theme-VBoxContainer-separation</small></div>
+		</div>
+	</div>
+</div>
+</body>
+</html>

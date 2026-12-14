@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>t3d_cube</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:16px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden;background:radial-gradient(circle at 50% 40%,#2c3550,#12151f)}
+.stage{position:absolute;top:60px;width:380px;height:480px;perspective:900px}
+.s1{left:10px}.s2{left:410px}
+.cube{position:absolute;left:100px;top:140px;width:180px;height:180px;transform-style:preserve-3d}
+.s1 .cube{transform:rotateX(-24deg) rotateY(38deg)}
+.s2 .cube{transform:rotateX(18deg) rotateY(-52deg)}
+.face{position:absolute;inset:0;box-sizing:border-box;border:3px solid rgba(0,0,0,.5);color:#fff;font-weight:700;font-size:26px;line-height:32px;padding:14px;display:flex;align-items:flex-end}
+.face small{position:absolute;left:14px;top:12px;font-size:12px;font-weight:400;line-height:16px;opacity:.85}
+.front{background:#d6453d;transform:translateZ(90px)}
+.back{background:#e08b2c;transform:rotateY(180deg) translateZ(90px)}
+.right{background:#2f9e57;transform:rotateY(90deg) translateZ(90px)}
+.left{background:#2a8fb0;transform:rotateY(-90deg) translateZ(90px)}
+.top{background:#6a5acd;transform:rotateX(90deg) translateZ(90px)}
+.bottom{background:#c2528f;transform:rotateX(-90deg) translateZ(90px)}
+.cap{position:absolute;left:0;right:0;bottom:18px;text-align:center;color:#c8d0e8;font-size:14px}
+</style>
+</head>
+<body>
+<div class="stage s1"><div class=cube>
+<div class="face front">Front<small>translateZ(90px)</small></div><div class="face back">Back<small>rotateY(180deg)</small></div><div class="face right">Right<small>rotateY(90deg)</small></div>
+<div class="face left">Left<small>rotateY(-90deg)</small></div><div class="face top">Top<small>rotateX(90deg)</small></div><div class="face bottom">Bottom<small>rotateX(-90deg)</small></div></div>
+<div class=cap>preserve-3d, six faces, depth sorted</div></div>
+<div class="stage s2"><div class=cube>
+<div class="face front">Front<small>translateZ(90px)</small></div><div class="face back">Back<small>rotateY(180deg)</small></div><div class="face right">Right<small>rotateY(90deg)</small></div>
+<div class="face left">Left<small>rotateY(-90deg)</small></div><div class="face top">Top<small>rotateX(90deg)</small></div><div class="face bottom">Bottom<small>rotateX(-90deg)</small></div></div>
+<div class=cap>another angle</div></div>
+</body>
+</html>

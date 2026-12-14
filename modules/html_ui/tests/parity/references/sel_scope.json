@@ -1,0 +1,293 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 282,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 3,
+   "w": 800,
+   "h": 277,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "c1",
+   "tag": "div",
+   "x": 0,
+   "y": 3,
+   "w": 326,
+   "h": 140,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>p:nth-child(1)",
+   "id": "p1",
+   "tag": "p",
+   "x": 21,
+   "y": 10,
+   "w": 100,
+   "h": 24,
+   "text": [
+    [
+     21,
+     8,
+     28.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "in1",
+   "tag": "div",
+   "x": 21,
+   "y": 36,
+   "w": 300,
+   "h": 40,
+   "text": [
+    [
+     21,
+     36,
+     13.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "st",
+   "tag": "div",
+   "x": 21,
+   "y": 76,
+   "w": 300,
+   "h": 46,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>span:nth-child(1)",
+   "id": "s1",
+   "tag": "span",
+   "x": 21,
+   "y": 76,
+   "w": 19.047,
+   "h": 20,
+   "text": [
+    [
+     21,
+     76,
+     19.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>p:nth-child(2)",
+   "id": "p2",
+   "tag": "p",
+   "x": 21,
+   "y": 98,
+   "w": 100,
+   "h": 24,
+   "text": [
+    [
+     21,
+     96,
+     27.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(4)",
+   "id": "s2",
+   "tag": "span",
+   "x": 21,
+   "y": 124,
+   "w": 70,
+   "h": 14,
+   "text": [
+    [
+     21,
+     124,
+     26.453,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)",
+   "id": "out",
+   "tag": "p",
+   "x": 0,
+   "y": 146,
+   "w": 800,
+   "h": 24,
+   "text": [
+    [
+     0,
+     144,
+     24.297,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 172,
+   "w": 800,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 172,
+   "w": 800,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)>p:nth-child(1)",
+   "id": "x1",
+   "tag": "p",
+   "x": 0,
+   "y": 172,
+   "w": 170,
+   "h": 24,
+   "text": [
+    [
+     0,
+     170,
+     15.25,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 198,
+   "w": 800,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 198,
+   "w": 800,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(1)>p:nth-child(1)",
+   "id": "x2",
+   "tag": "p",
+   "x": 0,
+   "y": 198,
+   "w": 150,
+   "h": 24,
+   "text": [
+    [
+     0,
+     196,
+     18.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 224,
+   "w": 800,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>p:nth-child(1)",
+   "id": "n1",
+   "tag": "p",
+   "x": 0,
+   "y": 224,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     0,
+     222,
+     15.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 256,
+   "w": 800,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(6)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 20,
+   "y": 256,
+   "w": 780,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(6)>div:nth-child(1)>p:nth-child(1)",
+   "id": "w1",
+   "tag": "p",
+   "x": 20,
+   "y": 256,
+   "w": 120,
+   "h": 24,
+   "text": [
+    [
+     20,
+     254,
+     19.609,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "sel_scope",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

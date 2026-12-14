@@ -14,8 +14,8 @@
 	<tutorials>
 		<link title="Environment and post-processing">$DOCS_URL/tutorials/3d/environment_and_post_processing.html</link>
 		<link title="High dynamic range lighting">$DOCS_URL/tutorials/3d/high_dynamic_range.html</link>
-		<link title="3D Material Testers Demo">https://godotengine.org/asset-library/asset/2742</link>
-		<link title="Third Person Shooter (TPS) Demo">https://godotengine.org/asset-library/asset/2710</link>
+		<link title="3D Material Testers Demo">https://store.godotengine.org/asset/godot-foundation/material-testers-demo/</link>
+		<link title="Third Person Shooter (TPS) Demo">https://store.godotengine.org/asset/godot-foundation/third-person-shooter-demo/</link>
 	</tutorials>
 	<methods>
 		<method name="get_glow_level" qualifiers="const">
@@ -64,6 +64,104 @@
 		</member>
 		<member name="ambient_light_source" type="int" setter="set_ambient_source" getter="get_ambient_source" enum="Environment.AmbientSource" default="0">
 			The ambient light source to use for rendering materials and global illumination.
+		</member>
+		<member name="atmosphere_aerial_color" type="Color" setter="set_atmosphere_aerial_color" getter="get_atmosphere_aerial_color" default="Color(1, 1, 1, 1)">
+			A hue the aerial perspective haze is pulled towards, by [member atmosphere_aerial_color_mix]. Only the hue counts: the haze keeps the brightness the atmosphere gives it, so it still darkens at dusk. Set it to the horizon color of a custom sky to make far geometry fade into that sky rather than into the physical atmosphere's blue. Has no effect on the sky itself.
+		</member>
+		<member name="atmosphere_aerial_color_mix" type="float" setter="set_atmosphere_aerial_color_mix" getter="get_atmosphere_aerial_color_mix" default="0.0">
+			How far the aerial perspective haze is pulled towards [member atmosphere_aerial_color]: [code]0.0[/code] keeps the atmosphere's own color, [code]1.0[/code] uses the given hue entirely.
+		</member>
+		<member name="atmosphere_aerial_distance_scale" type="float" setter="set_atmosphere_aerial_distance_scale" getter="get_atmosphere_aerial_distance_scale" default="1.0">
+			How much atmosphere a meter of the world stands for in aerial perspective. At [code]1.0[/code] the haze covers 32 km of view distance, as on Earth. Raise it for a more hazy, more distant-looking world: at [code]8.0[/code] a ray gets the haze of 8 km of air per kilometer of distance, and the volume reaches 4 km. Haze beyond the volume stays at its last value.
+		</member>
+		<member name="atmosphere_aerial_perspective" type="float" setter="set_atmosphere_aerial_perspective" getter="get_atmosphere_aerial_perspective" default="1.0">
+			How much of the aerial perspective (the distance haze on everything the scene draws, from the same model as the sky) is applied. [code]0.0[/code] leaves the sky and the sun but draws no haze, and also skips the haze volume's cost.
+		</member>
+		<member name="atmosphere_affects_sky" type="bool" setter="set_atmosphere_affects_sky" getter="is_atmosphere_affecting_sky" default="true">
+			If [code]true[/code], the sky is seen through the atmosphere: the [Sky] material's output is dimmed by the air in front of it, the atmosphere's scattered light and the sun's disc are added, and the radiance map used for ambient light and reflections follows. This is what the built-in sky materials want. If [code]false[/code], the sky (and its radiance map) is drawn exactly as the [Sky] material draws it, for art-directed [code]shader_type sky[/code] skies; the aerial perspective haze on geometry and the sun's color through the air still apply. Pair with [member atmosphere_aerial_color] to match the haze to the sky's horizon.
+		</member>
+		<member name="atmosphere_enabled" type="bool" setter="set_atmosphere_enabled" getter="is_atmosphere_enabled" default="false">
+			If [code]true[/code], a physically based atmosphere (Hillaire, 2020) drives the sky, the colour of the sun reaching the scene, and distance haze (aerial perspective) on opaque and transparent surfaces, all from one model, so changing the sun's angle changes all three together. Needs [member background_mode] set to [constant BG_SKY]. With no [Sky] set, the atmosphere draws the sky by itself, so a new scene needs no sky set-up; with one, the sky's material is treated as what lies beyond the atmosphere (a stars shader, say), and an empty [Sky] shows black space. The sun is the brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only; without one the sky is dark.
+			The atmosphere composes with [member fog_enabled], [member volumetric_fog_enabled] and [member light_shafts_enabled]: the fogs are seen through it.
+			Only the Forward+ renderer has it. On the web it all works (the sky, the sun and moon, the stars, the aerial perspective haze with its light shafts and the moon's volume), including the volumetric clouds for a project that uses them (see [member volumetric_clouds_enabled]). The haze adds two textures to the scene shader, which a web export compiles in only when the project uses the atmosphere (it finds out by scanning the project's scenes, resources and scripts for [member atmosphere_enabled] or [method RenderingServer.environment_set_atmosphere], and records the answer in the exported project's [code]rendering/webgpu/scene_feature_textures[/code]), so an atmosphere switched on from a name the scan cannot see, say one built from a string, has a sky but no haze. Where [method RenderingServer.is_atmosphere_supported] is [code]false[/code] (Mobile, Compatibility) the sky and fog the environment already has are used and this does nothing. The quality is [member ProjectSettings.rendering/environment/atmosphere/quality], or [method RenderingServer.environment_set_atmosphere_quality] at run time.
+		</member>
+		<member name="atmosphere_ground_albedo" type="Color" setter="set_atmosphere_ground_albedo" getter="get_atmosphere_ground_albedo" default="Color(0.3, 0.3, 0.3, 1)">
+			The colour of the planet's surface as the sky sees it: the sunlit ground that bounces light up into the air, and what a ray that hits the ground sees. Geometry you draw covers it up; this only tints the sky near and below the horizon and the ambient light taken from it.
+		</member>
+		<member name="atmosphere_ground_altitude" type="float" setter="set_atmosphere_ground_altitude" getter="get_atmosphere_ground_altitude" default="0.0">
+			The height above sea level, in meters, of world [code]y = 0[/code]. The camera is that much plus its own height above the planet, which is what thins the air and the haze at altitude.
+		</member>
+		<member name="atmosphere_height" type="float" setter="set_atmosphere_height" getter="get_atmosphere_height" default="100000.0">
+			The thickness of the atmosphere in meters. Earth's is about [code]100000.0[/code] (100 km).
+		</member>
+		<member name="atmosphere_intensity" type="float" setter="set_atmosphere_intensity" getter="get_atmosphere_intensity" default="1.0">
+			Brightness multiplier of the light the atmosphere scatters, in the sky and in the haze. It does not change the sun's own light on surfaces.
+		</member>
+		<member name="atmosphere_mie_anisotropy" type="float" setter="set_atmosphere_mie_anisotropy" getter="get_atmosphere_mie_anisotropy" default="0.8">
+			The directionality of Mie scattering, the haze of dust and water around the sun. [code]0.0[/code] scatters evenly, values near [code]1.0[/code] gather light into a tight glow around the sun. Earth's is about [code]0.8[/code].
+		</member>
+		<member name="atmosphere_mie_color" type="Color" setter="set_atmosphere_mie_color" getter="get_atmosphere_mie_color" default="Color(1, 1, 1, 1)">
+			The color of the aerosols' (Mie) scattering and extinction. White on Earth; a reddish dust takes red out of the sun's path faster than blue, which is why a Martian sunset is blue. [member atmosphere_preset] sets it.
+		</member>
+		<member name="atmosphere_mie_density" type="float" setter="set_atmosphere_mie_density" getter="get_atmosphere_mie_density" default="1.0">
+			How much dust and water haze (Mie scattering) the air carries. Raise it for a hazy, pollen-heavy or dusty day with a big white halo around the sun; [code]0.0[/code] is perfectly clean air.
+		</member>
+		<member name="atmosphere_mie_scale_height" type="float" setter="set_atmosphere_mie_scale_height" getter="get_atmosphere_mie_scale_height" default="1200.0">
+			The height in meters over which the aerosols' (Mie) density falls to [code]1/e[/code]. Earth's is about [code]1200.0[/code].
+		</member>
+		<member name="atmosphere_milky_way_intensity" type="float" setter="set_atmosphere_milky_way_intensity" getter="get_atmosphere_milky_way_intensity" default="0.0">
+			The brightness of a procedural Milky Way along the galactic plane, with a bulge toward the galactic center and a dust lane. [code]0.0[/code] is off.
+		</member>
+		<member name="atmosphere_moon_disc_intensity" type="float" setter="set_atmosphere_moon_disc_intensity" getter="get_atmosphere_moon_disc_intensity" default="1.0">
+			Brightness multiplier of the moon's disc, like [member atmosphere_sun_disc_intensity] is for the sun's.
+		</member>
+		<member name="atmosphere_moon_enabled" type="bool" setter="set_atmosphere_moon_enabled" getter="is_atmosphere_moon_enabled" default="false">
+			If [code]true[/code], the second brightest [DirectionalLight3D] whose [member DirectionalLight3D.sky_mode] is not Light Only is a moon. Its light is scattered by the air as the sun's is (a bluish night sky and haze), it is drawn as a disc in the sky whose phase follows where the sun is, and, like any directional light, it is dimmed by the air and gone below the horizon. Set the light's color and energy for the moon; [AtmosphereTimeOfDay] moves it and scales its energy by the phase.
+		</member>
+		<member name="atmosphere_ozone_absorption" type="Color" setter="set_atmosphere_ozone_absorption" getter="get_atmosphere_ozone_absorption" default="Color(0.3455, 1, 0.0452, 1)">
+			The color the ozone layer absorbs, relative to its strongest channel, with [member atmosphere_ozone_density] as the amount. Earth's absorbs mostly green and red, which keeps twilight blue. Another absorber, another twilight.
+		</member>
+		<member name="atmosphere_ozone_density" type="float" setter="set_atmosphere_ozone_density" getter="get_atmosphere_ozone_density" default="1.0">
+			How much of the ozone layer, which absorbs red and keeps the sky blue as the sun sets and the light passes through it, is present. [code]0.0[/code] removes it, which makes twilight skies greener.
+		</member>
+		<member name="atmosphere_planet_radius" type="float" setter="set_atmosphere_planet_radius" getter="get_atmosphere_planet_radius" default="6360000.0">
+			The radius of the planet in meters. Earth's is about [code]6360000.0[/code]. A smaller planet has a closer, more curved horizon.
+		</member>
+		<member name="atmosphere_preset" type="AtmospherePreset" setter="set_atmosphere_preset" getter="get_atmosphere_preset">
+			An [AtmospherePreset] that supplies the planet and the air in place of [member atmosphere_planet_radius], [member atmosphere_height], [member atmosphere_ground_albedo], [member atmosphere_rayleigh_scattering], [member atmosphere_rayleigh_density], [member atmosphere_rayleigh_scale_height], [member atmosphere_mie_color], [member atmosphere_mie_density], [member atmosphere_mie_anisotropy], [member atmosphere_mie_scale_height], [member atmosphere_ozone_density] and [member atmosphere_ozone_absorption]. The other properties (the sun, the haze, the stars) stay yours. Changing the resource updates every environment that uses it.
+		</member>
+		<member name="atmosphere_rayleigh_density" type="float" setter="set_atmosphere_rayleigh_density" getter="get_atmosphere_rayleigh_density" default="1.0">
+			How much of the small-molecule (Rayleigh) scattering the air has, which makes the sky blue and the sunset red. Raise it for a thicker, bluer atmosphere.
+		</member>
+		<member name="atmosphere_rayleigh_scale_height" type="float" setter="set_atmosphere_rayleigh_scale_height" getter="get_atmosphere_rayleigh_scale_height" default="8000.0">
+			The height in meters over which the air's (Rayleigh) density falls to [code]1/e[/code]. Earth's is about [code]8000.0[/code].
+		</member>
+		<member name="atmosphere_rayleigh_scattering" type="Color" setter="set_atmosphere_rayleigh_scattering" getter="get_atmosphere_rayleigh_scattering" default="Color(0.1753, 0.4096, 1, 1)">
+			The colour of Rayleigh scattering, as the relative strength per colour channel. The default is Earth's: blue scatters about six times as much as red. Change it to make a sky of another colour.
+		</member>
+		<member name="atmosphere_shafts" type="float" setter="set_atmosphere_shafts" getter="get_atmosphere_shafts" default="0.0">
+			The strength of light shafts in the aerial perspective haze. If above [code]0.0[/code], the haze is lit by the sun only where the sun's shadow map lets light through, so a gap in a cloud of smoke or a row of towers draws beams in the air. [code]1.0[/code] takes the shadow map's own contrast. Needs a [DirectionalLight3D] with shadows enabled and [member atmosphere_aerial_perspective] above [code]0.0[/code]; the shadow comes from the light's cascades, so a sun whose shadows come from a shadow clipmap or ray tracing leaves the haze unshadowed. A shaft's edge is about as sharp as one cell of the haze volume (see [member ProjectSettings.rendering/environment/atmosphere/quality]).
+		</member>
+		<member name="atmosphere_stars_intensity" type="float" setter="set_atmosphere_stars_intensity" getter="get_atmosphere_stars_intensity" default="0.0">
+			The brightness of a procedural star field behind the sky. The stars are seen through the air and washed out by its light, so twilight and day hide them with no switch. [code]0.0[/code] is off.
+		</member>
+		<member name="atmosphere_stars_rotation" type="Vector3" setter="set_atmosphere_stars_rotation" getter="get_atmosphere_stars_rotation" default="Vector3(0, 0, 0)">
+			The orientation of the star sphere, as Euler angles in radians (degrees in the inspector). The celestial pole is [code]+Y[/code] when it is zero. [AtmosphereTimeOfDay] sets it from the local sidereal time.
+		</member>
+		<member name="atmosphere_sun_angular_size" type="float" setter="set_atmosphere_sun_angular_size" getter="get_atmosphere_sun_angular_size" default="0.0">
+			The sun's apparent size in the sky, in degrees across. [code]0.0[/code] takes the size of the brightest [DirectionalLight3D] ([member Light3D.light_angular_distance]), or the real sun's [code]0.533[/code] degrees when that has none. A larger sun also widens the penumbra at the planet's horizon.
+		</member>
+		<member name="atmosphere_sun_corona" type="float" setter="set_atmosphere_sun_corona" getter="get_atmosphere_sun_corona" default="0.0">
+			The strength of a glow around the sun's disc that falls off with distance from it, up to [member atmosphere_sun_corona_size]. Off on Earth, where the air's own forward scattering is the glow; for a view from space, an eclipse or a stylised sky.
+		</member>
+		<member name="atmosphere_sun_corona_size" type="float" setter="set_atmosphere_sun_corona_size" getter="get_atmosphere_sun_corona_size" default="4.0">
+			How far the corona reaches, in sun radii.
+		</member>
+		<member name="atmosphere_sun_disc_intensity" type="float" setter="set_atmosphere_sun_disc_intensity" getter="get_atmosphere_sun_disc_intensity" default="100.0">
+			The brightness of the sun's disc in the sky, as a multiple of the sun's light colour and energy after the air has dimmed and reddened it. The size of the disc is the light's [member Light3D.light_angular_distance], or the real sun's 0.53 degrees when that is [code]0.0[/code]. Real sun brightness is far above what a screen can show; this is the multiplier for glow and bloom to pick up.
+		</member>
+		<member name="atmosphere_sun_limb_darkening" type="float" setter="set_atmosphere_sun_limb_darkening" getter="get_atmosphere_sun_limb_darkening" default="1.0">
+			How much darker the sun's disc is toward its edge, as the real sun's is, and redder there (the edge is dimmer in blue). [code]0.0[/code] is a flat disc. The disc's total light does not change with it.
 		</member>
 		<member name="background_camera_feed_id" type="int" setter="set_camera_feed_id" getter="get_camera_feed_id" default="1">
 			The ID of the camera feed to show in the background.
@@ -270,7 +368,7 @@
 			Rotates the hue of every color by this many degrees.
 		</member>
 		<member name="grading_lift" type="Color" setter="set_grading_lift" getter="get_grading_lift" default="Color(0, 0, 0, 1)">
-			Raises the black level of each channel toward this color, leaving white unchanged: [code]v = gain * (x + lift * (1 - x))[/code]. Black ([code]Color(0, 0, 0)[/code]) leaves the image unchanged.
+			Raises the black level of each channel toward this color, leaving white unchanged: [code]v = gain * (x + lift * (1 - x))[/code]. Black ([code]Color(0, 0, 0)[/code]) leaves the image unchanged. Unlike [member grading_gain] and [member grading_gamma], whose neutral value is white, lift is neutral at black: it is a fraction of the way to white, not a multiplier, so a value near [code]1.0[/code] turns the whole image white.
 		</member>
 		<member name="grading_midtones" type="Color" setter="set_grading_midtones" getter="get_grading_midtones" default="Color(1, 1, 1, 1)">
 			Multiplies the midtones, the pixels that are neither shadows nor highlights, by this color (linear light). White leaves them unchanged.
@@ -497,6 +595,63 @@
 		<member name="veiling_glare_strength" type="float" setter="set_veiling_glare_strength" getter="get_veiling_glare_strength" default="1.0">
 			[code]1.0[/code] spreads 2% of the frame's light, typical of a modern camera lens; old or uncoated lenses reach 5-10.
 		</member>
+		<member name="volumetric_clouds_aerial_perspective" type="float" setter="set_volumetric_clouds_aerial_perspective" getter="get_volumetric_clouds_aerial_perspective" default="1.0">
+			How much of the atmosphere's aerial perspective (the haze of [member atmosphere_aerial_perspective], stretched by [member atmosphere_aerial_distance_scale]) the clouds take, from [code]0.0[/code] (none) to [code]1.0[/code] (as the terrain). It scales the clouds' haze on its own, so a scene that stretches the terrain's haze with a large distance scale can keep its clouds clear. When [member atmosphere_aerial_color_mix] is above [code]0.0[/code] the clouds' haze is tinted towards [member atmosphere_aerial_color] exactly as the scene's surfaces are, so clouds and terrain fade to the same colour.
+		</member>
+		<member name="volumetric_clouds_albedo" type="Color" setter="set_volumetric_clouds_albedo" getter="get_volumetric_clouds_albedo" default="Color(1, 1, 1, 1)">
+			The colour of the clouds themselves: it multiplies all the light they scatter, the sun's and the ambient. White leaves the physical look; a warmer or greyer colour tints every cloud.
+		</member>
+		<member name="volumetric_clouds_altitude" type="float" setter="set_volumetric_clouds_altitude" getter="get_volumetric_clouds_altitude" default="2000.0">
+			The height of the bottom of the cloud layer above the world's [code]y = 0[/code], in meters. The layer follows the curve of the planet described by [member atmosphere_planet_radius], so it meets the horizon.
+		</member>
+		<member name="volumetric_clouds_ambient_color" type="Color" setter="set_volumetric_clouds_ambient_color" getter="get_volumetric_clouds_ambient_color" default="Color(1, 1, 1, 1)">
+			The flat ambient light on the clouds, used when [member volumetric_clouds_ambient_source] is [constant CLOUDS_AMBIENT_SOURCE_COLOR]. It lights the cloud everywhere the sun does not, a little dimmer at the base than at the top. Use it when the scene's sky is not the atmosphere, so the clouds can match it.
+		</member>
+		<member name="volumetric_clouds_ambient_energy" type="float" setter="set_volumetric_clouds_ambient_energy" getter="get_volumetric_clouds_ambient_energy" default="0.5">
+			The brightness of [member volumetric_clouds_ambient_color], on the scale of a sun of energy [code]1.0[/code]. Only used when [member volumetric_clouds_ambient_source] is [constant CLOUDS_AMBIENT_SOURCE_COLOR].
+		</member>
+		<member name="volumetric_clouds_ambient_source" type="int" setter="set_volumetric_clouds_ambient_source" getter="get_volumetric_clouds_ambient_source" enum="Environment.CloudsAmbientSource" default="0">
+			Where the light on the clouds that does not come from the sun comes from: the physical sky of the atmosphere, or the flat colour of [member volumetric_clouds_ambient_color].
+		</member>
+		<member name="volumetric_clouds_brightness" type="float" setter="set_volumetric_clouds_brightness" getter="get_volumetric_clouds_brightness" default="1.0">
+			Multiplies the light the clouds scatter (the sun's and the sky's). It does not change how much light they let through or how dark their shadows are.
+		</member>
+		<member name="volumetric_clouds_coverage" type="float" setter="set_volumetric_clouds_coverage" getter="get_volumetric_clouds_coverage" default="0.5">
+			How much of the sky the clouds cover. [code]0.0[/code] is a clear sky, around [code]0.4[/code] scattered cumulus, [code]1.0[/code] a solid overcast. The pattern comes from a weather map that wraps every 48 km (times [member volumetric_clouds_scale]) and scrolls with the wind.
+		</member>
+		<member name="volumetric_clouds_density" type="float" setter="set_volumetric_clouds_density" getter="get_volumetric_clouds_density" default="1.0">
+			How opaque the clouds are, as a multiplier. Low values give thin, bright clouds that let the sun and the sky show through. High values give dense clouds with dark undersides and hard shadows.
+		</member>
+		<member name="volumetric_clouds_enabled" type="bool" setter="set_volumetric_clouds_enabled" getter="is_volumetric_clouds_enabled" default="false">
+			If [code]true[/code], a layer of raymarched volumetric clouds is drawn over the sky and in front of distant geometry. The clouds are lit by the sun and the sky of the physically based atmosphere and take its aerial perspective, so they need [member atmosphere_enabled] to be [code]true[/code]: without it nothing is drawn. They also cast a shadow on the world, from the brightest [DirectionalLight3D]. Only on Forward+ (see [method RenderingServer.is_volumetric_clouds_supported]); elsewhere the sky is drawn without them. On the web they work like the atmosphere's haze: a web export compiles the cloud passes and the cloud shadow's texture in only when the project uses clouds (it finds out by scanning the project's scenes, resources and scripts for [member volumetric_clouds_enabled] or [method RenderingServer.environment_set_volumetric_clouds], and records the answer in the exported project's [code]rendering/webgpu/scene_feature_textures[/code], which also turns the atmosphere's aerial perspective on), so clouds switched on from a name the scan cannot see are not drawn there. Add "Cloud Shadow" and "Aerial Perspective" to that setting by hand for such a project. The quality is set by [member ProjectSettings.rendering/environment/volumetric_clouds/quality].
+		</member>
+		<member name="volumetric_clouds_max_distance" type="float" setter="set_volumetric_clouds_max_distance" getter="get_volumetric_clouds_max_distance" default="80000.0">
+			The farthest distance at which clouds are drawn, in meters. They fade out over the last third of it. Rays that skim the horizon are the costly ones, so lowering this saves time at the price of a nearer horizon.
+		</member>
+		<member name="volumetric_clouds_scale" type="float" setter="set_volumetric_clouds_scale" getter="get_volumetric_clouds_scale" default="1.0">
+			Scales the size of the clouds' features and of the weather pattern. [code]2.0[/code] makes every cloud, and every gap between clouds, twice as large.
+		</member>
+		<member name="volumetric_clouds_shadow_distance" type="float" setter="set_volumetric_clouds_shadow_distance" getter="get_volumetric_clouds_shadow_distance" default="16000.0">
+			How far from the camera cloud shadows are drawn, in meters. The shadow map covers twice this across, so farther distances are blurrier. Beyond it the ground is lit as if there were no clouds.
+		</member>
+		<member name="volumetric_clouds_shadow_strength" type="float" setter="set_volumetric_clouds_shadow_strength" getter="get_volumetric_clouds_shadow_strength" default="1.0">
+			How strongly the clouds shadow the sun's light on the world. [code]0.0[/code] turns the shadows off and skips their cost. A thick cloud still lets some diffuse light through. Surfaces above the layer's base are shadowed less, and above its top not at all. Fog does not take the shadow into account.
+		</member>
+		<member name="volumetric_clouds_sun_energy" type="float" setter="set_volumetric_clouds_sun_energy" getter="get_volumetric_clouds_sun_energy" default="1.0">
+			Multiplies the sun's light on the clouds (their sunlit side, rim and silver lining), not the ambient light and not the shadows they cast. Raise it for a stylised scene whose sun has an energy around [code]1.0[/code] and whose clouds should read brighter.
+		</member>
+		<member name="volumetric_clouds_thickness" type="float" setter="set_volumetric_clouds_thickness" getter="get_volumetric_clouds_thickness" default="2500.0">
+			How tall the cloud layer is, in meters. Clouds fill it according to [member volumetric_clouds_type].
+		</member>
+		<member name="volumetric_clouds_type" type="float" setter="set_volumetric_clouds_type" getter="get_volumetric_clouds_type" default="0.6">
+			The shape clouds take through the layer. [code]0.0[/code] is a flat, low stratus that fills only the bottom of the layer. [code]1.0[/code] is a towering cumulus that fills all of it. The weather map varies this from place to place.
+		</member>
+		<member name="volumetric_clouds_wind_direction" type="float" setter="set_volumetric_clouds_wind_direction" getter="get_volumetric_clouds_wind_direction" default="0.0">
+			The direction the clouds drift toward, in degrees clockwise seen from above. [code]0.0[/code] drifts toward [code]-Z[/code], [code]90.0[/code] toward [code]+X[/code].
+		</member>
+		<member name="volumetric_clouds_wind_speed" type="float" setter="set_volumetric_clouds_wind_speed" getter="get_volumetric_clouds_wind_speed" default="10.0">
+			How fast the clouds drift, in meters per second. The drift is kept in double precision, so a long session does not make the clouds jitter.
+		</member>
 		<member name="volumetric_fog_albedo" type="Color" setter="set_volumetric_fog_albedo" getter="get_volumetric_fog_albedo" default="Color(1, 1, 1, 1)">
 			The [Color] of the volumetric fog when interacting with lights. Mist and fog have an albedo close to [code]Color(1, 1, 1, 1)[/code] while smoke has a darker albedo.
 		</member>
@@ -607,7 +762,7 @@
 			Uses an adjustable film-like tonemapping curve and desaturates bright values for a more realistic appearance. Better than other tonemappers at maintaining the hue of colors as they become brighter. The slowest tonemapping option.
 		</constant>
 		<constant name="TONE_MAPPER_CUSTOM" value="5" enum="ToneMapper">
-			A film-like curve shaped by [member tonemap_custom_slope], [member tonemap_custom_toe], [member tonemap_custom_shoulder], [member tonemap_custom_black_clip] and [member tonemap_custom_white_clip]: a straight line in logarithmic brightness joined to a smooth toe in the shadows and a shoulder in the highlights, which always maps mid gray ([code]0.18[/code]) to [code]0.18[/code]. The parameters are those of Unreal Engine's Film tonemapper, so its values can be carried over, and the defaults are its defaults, which match the ACES film curve. It is applied to each color channel, like [constant TONE_MAPPER_FILMIC], and does not use [member tonemap_white]. It is a curve for standard dynamic range output: its result is clipped to [code]1.0[/code].
+			A film-like curve shaped by [member tonemap_custom_slope], [member tonemap_custom_toe], [member tonemap_custom_shoulder], [member tonemap_custom_black_clip] and [member tonemap_custom_white_clip]: a straight line in logarithmic brightness joined to a smooth toe in the shadows and a shoulder in the highlights, which always maps mid gray ([code]0.18[/code]) to [code]0.18[/code]. The parameters are those of Unreal Engine's Film tonemapper, so its values can be carried over, and the defaults are its defaults, which match the ACES film curve. It is applied to each color channel, like [constant TONE_MAPPER_FILMIC], and does not use [member tonemap_white]. On a standard dynamic range output its result is clipped to [code]1.0[/code]. With HDR output (see [member Window.hdr_output_requested]) the curve is unchanged up to half of white, and above that the rest of its range is stretched to the display's peak, so highlights climb past [code]1.0[/code] instead of being capped at SDR white.
 			[b]Note:[/b] In the Mobile renderer, the scene is stored with values up to [code]2.0[/code], so the shoulder sees nothing brighter than that (about [code]0.86[/code] output with the defaults). In the Compatibility renderer, it is applied in the scene shader like the other tonemappers.
 		</constant>
 		<constant name="GLOW_BLEND_MODE_ADDITIVE" value="0" enum="GlowBlendMode">
@@ -631,6 +786,12 @@
 		</constant>
 		<constant name="FOG_MODE_DEPTH" value="1" enum="FogMode">
 			Use a simple fog model defined by start and end positions and a custom curve. While not physically accurate, this model can be useful when you need more artistic control.
+		</constant>
+		<constant name="CLOUDS_AMBIENT_SOURCE_ATMOSPHERE" value="0" enum="CloudsAmbientSource">
+			The clouds take their ambient light from the atmosphere's sky, so it follows the sun and the time of day.
+		</constant>
+		<constant name="CLOUDS_AMBIENT_SOURCE_COLOR" value="1" enum="CloudsAmbientSource">
+			The clouds take a flat ambient light, [member volumetric_clouds_ambient_color] times [member volumetric_clouds_ambient_energy].
 		</constant>
 		<constant name="SDFGI_Y_SCALE_50_PERCENT" value="0" enum="SDFGIYScale">
 			Use 50% scale for SDFGI on the Y (vertical) axis. SDFGI cells will be twice as short as they are wide. This allows providing increased GI detail and reduced light leaking with thin floors and ceilings. This is usually the best choice for scenes that don't feature much verticality.

@@ -30,12 +30,15 @@
 
 #include "resource_importer_scene.h"
 
+#include "core/config/project_settings.h"
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/os/thread.h"
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
 #include "editor/import/3d/scene_import_settings.h"
@@ -2187,7 +2190,7 @@ void ResourceImporterScene::_compress_animations(AnimationPlayer *anim, int p_pa
 	}
 }
 
-Error ResourceImporterScene::_save_scene_as_mesh_library(const String &p_source_file, const String &p_save_path, Node *p_godot_scene, const HashMap<StringName, Variant> &p_options, int p_flags) {
+Error ResourceImporterScene::_save_scene_as_mesh_library(const String &p_save_path, Node *p_godot_scene, const HashMap<StringName, Variant> &p_options, int p_flags) {
 	TypedArray<Node> mesh_instances = p_godot_scene->find_children("*", "MeshInstance3D", true, false);
 	const int mesh_inst_count = mesh_instances.size();
 
@@ -2244,8 +2247,8 @@ Error ResourceImporterScene::_save_scene_as_mesh_library(const String &p_source_
 		String category;
 		if (create_categories_from_hierarchy) {
 			Node *parent = mesh_inst->get_parent();
-			while (parent) {
-				category = category.path_join(parent->get_name());
+			while (parent && parent != p_godot_scene) {
+				category = String(parent->get_name()).path_join(category);
 				parent = parent->get_parent();
 			}
 		}
@@ -2364,22 +2367,23 @@ void ResourceImporterScene::get_internal_import_options(InternalImportCategory p
 		} break;
 		case INTERNAL_IMPORT_CATEGORY_MESH: {
 			r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "save_to_file/enabled", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), false));
-			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "save_to_file/path", PROPERTY_HINT_SAVE_FILE, "*.res,*.tres"), ""));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "save_to_file/path", PROPERTY_HINT_SAVE_FILE, "*.res,*.tres,*.mesh"), ""));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "save_to_file/fallback_path", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), ""));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/shadow_meshes", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/lightmap_uv", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "generate/lods", PROPERTY_HINT_ENUM, "Default,Enable,Disable"), 0));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "generate/virtual_geometry"), false));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::FLOAT, "lods/normal_merge_angle", PROPERTY_HINT_RANGE, "0,180,1,degrees"), 20.0f));
 		} break;
 		case INTERNAL_IMPORT_CATEGORY_MATERIAL: {
 			r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "use_external/enabled", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), false));
-			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "use_external/path", PROPERTY_HINT_FILE, "*.material,*.res,*.tres"), ""));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "use_external/path", PROPERTY_HINT_FILE, "*.res,*.tres,*.material"), ""));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "use_external/fallback_path", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), ""));
 		} break;
 		case INTERNAL_IMPORT_CATEGORY_ANIMATION: {
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "settings/loop_mode", PROPERTY_HINT_ENUM, "None,Linear,Pingpong"), 0));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "save_to_file/enabled", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), false));
-			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "save_to_file/path", PROPERTY_HINT_SAVE_FILE, "*.res,*.anim,*.tres"), ""));
+			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "save_to_file/path", PROPERTY_HINT_SAVE_FILE, "*.res,*.tres,*.anim"), ""));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::STRING, "save_to_file/fallback_path", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR), ""));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::BOOL, "save_to_file/keep_custom_tracks"), ""));
 			r_options->push_back(ImportOption(PropertyInfo(Variant::INT, "slices/amount", PROPERTY_HINT_RANGE, "0,256,1", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_UPDATE_ALL_IF_MODIFIED), 0));
@@ -2813,6 +2817,7 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 				//do mesh processing
 
 				bool generate_lods = p_generate_lods;
+				bool virtual_geometry = false;
 				float merge_angle = 20.0f;
 				bool create_shadow_meshes = p_create_shadow_meshes;
 				bool bake_lightmaps = p_light_bake_mode == LIGHT_BAKE_STATIC_LIGHTMAPS;
@@ -2859,6 +2864,8 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 							generate_lods = false;
 						}
 					}
+
+					virtual_geometry = bool(mesh_settings.get("generate/virtual_geometry", false));
 
 					if (mesh_settings.has("lods/normal_merge_angle")) {
 						merge_angle = mesh_settings["lods/normal_merge_angle"];
@@ -2915,6 +2922,8 @@ Node *ResourceImporterScene::_generate_meshes(Node *p_node, const Dictionary &p_
 					Array skin_pose_transform_array = _get_skinned_pose_transforms(src_mesh_node);
 					importer_mesh->generate_lods(merge_angle, skin_pose_transform_array);
 				}
+
+				importer_mesh->set_virtual_geometry(virtual_geometry);
 
 				if (create_shadow_meshes) {
 					importer_mesh->create_shadow_mesh();
@@ -3274,6 +3283,60 @@ Error ResourceImporterScene::_check_resource_save_paths(ResourceUID::ID p_source
 	return OK;
 }
 
+// The meshes of a scene that carry virtual geometry data and are saved inside it.
+static void _collect_virtual_geometry_meshes(Node *p_node, LocalVector<Ref<ArrayMesh>> &r_meshes) {
+	if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node)) {
+		Ref<ArrayMesh> mesh = mi->get_mesh();
+		// A mesh saved to a file of its own was saved before this: its data stays as it is.
+		if (mesh.is_valid() && (mesh->get_path().is_empty() || mesh->is_built_in()) && !r_meshes.has(mesh)) {
+			for (int i = 0; i < mesh->get_surface_count(); i++) {
+				if (mesh->surface_has_virtual_geometry(i)) {
+					r_meshes.push_back(mesh);
+					break;
+				}
+			}
+		}
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_collect_virtual_geometry_meshes(p_node->get_child(i), r_meshes);
+	}
+}
+
+// Writes the pages of the scene's meshes that have virtual geometry data to one page file beside the imported scene and makes
+// their data name it, so a game reads the pages as it needs them instead of keeping the meshes in memory (see
+// rendering/virtual_geometry/page_files). No file is written when nothing in the scene has the data.
+static void _write_virtual_geometry_page_file(Node *p_scene, const String &p_save_path, List<String> *r_gen_files) {
+	const String path = p_save_path + ".vgpages";
+	LocalVector<Ref<ArrayMesh>> meshes;
+	if (GLOBAL_GET("rendering/virtual_geometry/page_files")) {
+		_collect_virtual_geometry_meshes(p_scene, meshes);
+	}
+	int written = 0;
+	if (!meshes.is_empty()) {
+		Error err = OK;
+		Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE, &err);
+		if (file.is_null()) {
+			WARN_PRINT(vformat("Cannot write the virtual geometry page file '%s'; the meshes keep their pages in memory.", path));
+			return;
+		}
+		for (const Ref<ArrayMesh> &mesh : meshes) {
+			int count = 0;
+			if (mesh->write_virtual_geometry_pages(file, path, &count, true) != OK) {
+				WARN_PRINT(vformat("Writing the virtual geometry pages of a mesh to '%s' failed; its pages stay in the scene.", path));
+				break;
+			}
+			written += count;
+		}
+	}
+	if (written > 0) {
+		if (r_gen_files) {
+			r_gen_files->push_back(path);
+		}
+	} else if (FileAccess::exists(path)) {
+		DirAccess::remove_absolute(path);
+	}
+}
+
 Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p_source_file, const String &p_save_path, const HashMap<StringName, Variant> &p_options, List<String> *r_platform_variants, List<String> *r_gen_files, Variant *r_metadata) {
 	const String &src_path = p_source_file;
 
@@ -3521,6 +3584,10 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 		post_importer_plugins.write[i]->post_process(scene, p_options);
 	}
 
+	if (_scene_import_type == "PackedScene") {
+		_write_virtual_geometry_page_file(scene, p_save_path, r_gen_files);
+	}
+
 	progress.step(TTR("Saving..."), 104);
 
 	int flags = 0;
@@ -3555,11 +3622,13 @@ Error ResourceImporterScene::import(ResourceUID::ID p_source_id, const String &p
 		print_verbose("Saving scene to: " + p_save_path + ".scn");
 		err = ResourceSaver::save(packer, p_save_path + ".scn", flags); //do not take over, let the changed files reload themselves
 		ERR_FAIL_COND_V_MSG(err != OK, err, "Cannot save scene to file '" + p_save_path + ".scn'.");
-		EditorInterface::get_singleton()->make_scene_preview(p_source_file, scene, 1024);
+		if (Thread::is_main_thread()) {
+			EditorInterface::get_singleton()->make_scene_preview(p_source_file, scene, 1024);
+		}
 	} else if (_scene_import_type == "ArrayMesh") {
 		_save_scene_as_single_mesh(p_source_file, p_save_path, scene, p_options, flags);
 	} else if (_scene_import_type == "MeshLibrary") {
-		_save_scene_as_mesh_library(p_source_file, p_save_path, scene, p_options, flags);
+		_save_scene_as_mesh_library(p_save_path, scene, p_options, flags);
 	} else {
 		ERR_FAIL_V_MSG(ERR_FILE_UNRECOGNIZED, "Unknown scene import type: " + _scene_import_type);
 	}

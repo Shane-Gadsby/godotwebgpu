@@ -1,0 +1,93 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 170,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 162,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "c",
+   "tag": "div",
+   "x": 16,
+   "y": 0,
+   "w": 768,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 38,
+   "w": 410,
+   "h": 52,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 98,
+   "w": 276,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "row",
+   "tag": "div",
+   "x": 20,
+   "y": 142,
+   "w": 760,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 20,
+   "y": 142,
+   "w": 180,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 210,
+   "y": 142,
+   "w": 180,
+   "h": 20,
+   "text": []
+  }
+ ],
+ "fixture": "ui_calc_gutters",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

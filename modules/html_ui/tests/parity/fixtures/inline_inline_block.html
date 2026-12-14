@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_inline_block</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.ib{display:inline-block;background:#ddd}
+#a{width:500px}
+#a1{width:100px;height:30px}
+#a2{width:80px;height:50px;margin:0 10px}
+#a3{width:60px;height:20px;padding:5px;border:2px solid #000}
+#b{width:200px}
+#b1,#b2,#b3{width:80px;height:20px}
+</style>
+</head>
+<body>
+<div id="a">text <span class="ib" id="a1">1</span><span class="ib" id="a2">2</span> more <span class="ib" id="a3">3</span> end</div><div id="b"><span class="ib" id="b1">1</span><span class="ib" id="b2">2</span><span class="ib" id="b3">3</span></div>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_text_align_center_block</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#a{text-align:center;width:300px;border:1px solid #000}
+#b{text-align:right;width:300px;margin-top:6px}
+#c{text-align:center;width:300px;margin-top:6px}
+#c span{display:inline-block;width:60px;height:20px;background:#ccc}
+</style>
+</head>
+<body>
+<div id="a">Centered text line<br>Second line longer than first</div><div id="b">Right aligned text that goes on for a while and wraps to two lines</div><div id="c"><span id="s1"></span><span id="s2"></span> mix</div>
+</body>
+</html>

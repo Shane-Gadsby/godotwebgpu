@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlSoundTheme" inherits="Resource" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The named sounds an [HtmlView] plays for hover, press, focus, dialogs, value changes, drags and errors.
+	</brief_description>
+	<description>
+		A style sheet says [i]when[/i] a sound plays and which one: [code]button { -godot-sound-hover: tick; -godot-sound-press: click }[/code]. A sound theme says what [code]tick[/code] and [code]click[/code] are. Assign one to [member HtmlView.sound_theme], or set it for every view with the project setting [code]html_ui/audio/sound_theme[/code]. A view's theme is asked first; a name it does not have is looked up in the project's. A [code]url(res://sounds/tick.ogg)[/code] value skips the theme.
+		The sounds play on the bus named by [member bus], the view's [member HtmlView.sound_bus] or the project setting [code]html_ui/audio/bus[/code] ([code]"UI"[/code] by default, [code]Master[/code] if the project has no such bus), so a settings screen can offer a UI volume slider. They are played with [AudioStreamPlayer], which on a web export uses the Sample driver like any other sound.
+		The same sound is not started again within [member min_interval], and no more than [member max_polyphony] copies of it overlap, so a held D-pad or a pointer swept over a row of buttons does not machine-gun.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_default" qualifiers="static">
+			<return type="HtmlSoundTheme" />
+			<description>
+				The theme the project setting [code]html_ui/audio/sound_theme[/code] names, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_sound" qualifiers="const">
+			<return type="AudioStream" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The stream named [param name], or [code]null[/code]. A name whose value is a path is loaded when asked for.
+			</description>
+		</method>
+		<method name="get_sound_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names in the theme.
+			</description>
+		</method>
+		<method name="has_sound" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Whether the theme has a sound named [param name].
+			</description>
+		</method>
+		<method name="remove_sound">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Removes the sound named [param name].
+			</description>
+		</method>
+		<method name="set_sound">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="stream" type="AudioStream" />
+			<description>
+				Names [param stream] [param name]; [code]null[/code] removes it.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="bus" type="StringName" setter="set_bus" getter="get_bus" default="&amp;&quot;&quot;">
+			The bus the theme's sounds play on, when the view sets none and the project has a bus of that name. Empty uses the project setting [code]html_ui/audio/bus[/code].
+		</member>
+		<member name="max_polyphony" type="int" setter="set_max_polyphony" getter="get_max_polyphony" default="2">
+			How many copies of one sound may play at the same time; a request past that is dropped.
+		</member>
+		<member name="min_interval" type="float" setter="set_min_interval" getter="get_min_interval" default="0.08">
+			The shortest time, in seconds, between two plays of the same sound. A request sooner than that is dropped.
+		</member>
+		<member name="sounds" type="Dictionary" setter="set_sounds" getter="get_sounds" default="{}">
+			Sound names to [AudioStream]s (or to paths of them).
+		</member>
+		<member name="volume_db" type="float" setter="set_volume_db" getter="get_volume_db" default="0.0">
+			Gain added to every sound the theme plays, in decibels.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_try_vertical_child</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* A vertical box that is placed by a position-try fallback holds an absolutely positioned box: laying the box out again for the fallback
+   must lay the held one out again too. */
+.a{position:absolute;width:60px;height:30px;background:#ccc}
+.t{position:absolute;inset:auto;margin:0;width:40px;height:100px;background:#aaa;position-try-fallbacks:flip-inline}
+.k{position:absolute;width:10px;height:10px;background:#555;left:100%;top:10px}
+.k2{position:absolute;width:10px;height:10px;background:#777;top:anchor(center);left:-12px}
+.v{writing-mode:vertical-rl}
+.l{writing-mode:vertical-lr}
+</style>
+</head>
+<body>
+<div class="a" id="a0" style="left:740px;top:100px;anchor-name:--a0"></div><div class="t v" id="t0" style="position-anchor:--a0;position-area:right;position-try-fallbacks:flip-inline"><div class="k" id="k0"></div><div class="k2" id="m0" style="position-anchor:--a0"></div></div>
+<div class="a" id="a1" style="left:740px;top:260px;anchor-name:--a1"></div><div class="t l" id="t1" style="position-anchor:--a1;position-area:right;position-try-fallbacks:flip-inline"><div class="k" id="k1"></div><div class="k2" id="m1" style="position-anchor:--a1"></div></div>
+<div class="a" id="a2" style="left:100px;top:500px;anchor-name:--a2"></div><div class="t v" id="t2" style="position-anchor:--a2;position-area:bottom;position-try-fallbacks:flip-block"><div class="k" id="k2"></div><div class="k2" id="m2" style="position-anchor:--a2"></div></div>
+<div class="a" id="a3" style="left:20px;top:380px;anchor-name:--a3"></div><div class="t l" id="t3" style="position-anchor:--a3;position-area:left;position-try-fallbacks:flip-inline"><div class="k" id="k3"></div><div class="k2" id="m3" style="position-anchor:--a3"></div></div>
+
+</body></html>

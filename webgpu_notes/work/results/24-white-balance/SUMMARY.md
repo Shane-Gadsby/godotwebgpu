@@ -17,7 +17,7 @@ State: ready-for-integration (branch `work/24`, worker-24, 2026-10-26)
   of temperature T under a white balance of T matches the default light (checked numerically in `wb_check/model.py`).
 - **Plumbing**: the CPU computes 3 cone gains. The shaders apply constant RGB->LMS and LMS->RGB matrices, so only 12
   bytes cross; the full 3x3 does not fit in the Forward+ tonemap push constant (112 bytes, now exactly 128, with a
-  `static_assert`). It is applied in linear color after exposure, FXAA and pre-tonemap glow, and before tonemapping
+  `static_assert`). It is applied in linear colour after exposure, FXAA and pre-tonemap glow, and before tonemapping
   (softlight glow is balanced separately). It is skipped at exactly 6500/0:
   - Forward+: flag bit 7.
   - Mobile: spec constant 18; `TONEMAP_MOBILE_ADRENO_BUG` moves to bit 19.
@@ -34,7 +34,7 @@ State: ready-for-integration (branch `work/24`, worker-24, 2026-10-26)
     `dev_build=yes` was not built separately.
   - Web template: release, nothreads, non-dlink, raycast.
   - `pre-commit` is clean on all changed files.
-- **Scratch scene** (`wb_check/`): a gray card (albedo 0.5) under a white directional light, plus an unshaded patch
+- **Scratch scene** (`wb_check/`): a grey card (albedo 0.5) under a white directional light, plus an unshaded patch
   of linear (1, 0.5, 0.25), with linear tonemapping. The values below are the sRGB 0-255 output for card / patch:
 
   | setting | card | patch |
@@ -55,7 +55,7 @@ State: ready-for-integration (branch `work/24`, worker-24, 2026-10-26)
 - **Forward+ matrix**
   - `run_forward_plus.mjs --parity` full run: **83/83 PASS**, unbaked. `white_balance` delta 48.141, native diff
     off 0.002 / on 0.004.
-  - Neighbors run baked and unbaked (tonemap, tonemap_exposure, adjustments, glow, fxaa, debanding, auto_exposure,
+  - Neighbours run baked and unbaked (tonemap, tonemap_exposure, adjustments, glow, fxaa, debanding, auto_exposure,
     white_balance): 8/8 PASS each. The baked run used 442 baked shaders.
 - **smoke.sh**:
   ```

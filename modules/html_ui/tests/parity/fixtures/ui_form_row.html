@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_form_row</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.row{display:flex;align-items:center;gap:10px;margin-bottom:8px;width:360px}
+.row label{width:100px;flex:none}
+.row input{flex:1;min-width:0;box-sizing:border-box;height:28px;padding:0 6px}
+#chk{display:flex;align-items:center;gap:6px}
+#sel{width:140px;height:28px}
+</style>
+</head>
+<body>
+<div class="row" id="r1"><label id="l1">Name</label><input id="in1" type="text"></div><div class="row" id="r2"><label id="l2">Difficulty</label><button id="sel" type="button">Easy</button></div><div id="chk"><input id="cb" type="checkbox"><label id="l3">Enable sound effects</label></div>
+</body>
+</html>

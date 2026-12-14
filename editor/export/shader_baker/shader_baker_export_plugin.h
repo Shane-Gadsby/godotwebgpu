@@ -78,6 +78,11 @@ public:
 	// existing bakers are unaffected.
 	virtual void get_target_feature_overrides(HashMap<int, bool> &r_overrides) const {}
 
+	// Optional, with get_target_feature_overrides(): the RendererRD::SceneFeatureTextures mask the exported project
+	// runs with, so the scene shader is baked with the feature textures the target will compile in. -1 leaves it
+	// to the target's capability answers alone.
+	virtual int64_t get_target_scene_feature_textures(const Ref<EditorExportPreset> &p_preset) const { return -1; }
+
 	// Optional: convert every compiled stage in one batched step before any
 	// container is built from them, instead of inside each container's
 	// set_code_from_spirv(). A platform whose container format does expensive

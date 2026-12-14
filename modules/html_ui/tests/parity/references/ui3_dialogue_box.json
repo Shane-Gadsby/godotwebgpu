@@ -1,0 +1,147 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "box",
+   "tag": "div",
+   "x": 40,
+   "y": 414,
+   "w": 720,
+   "h": 166,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "port",
+   "tag": "div",
+   "x": 58,
+   "y": 432,
+   "w": 96,
+   "h": 96,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "txt",
+   "tag": "div",
+   "x": 170,
+   "y": 432,
+   "w": 572,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(1)",
+   "id": "name",
+   "tag": "div",
+   "x": 170,
+   "y": 432,
+   "w": 572,
+   "h": 20,
+   "text": [
+    [
+     170,
+     432,
+     87.594,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(2)",
+   "id": "line",
+   "tag": "div",
+   "x": 170,
+   "y": 458,
+   "w": 572,
+   "h": 40,
+   "text": [
+    [
+     170,
+     458,
+     547.688,
+     20
+    ],
+    [
+     170,
+     478,
+     72.344,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)",
+   "id": "opts",
+   "tag": "div",
+   "x": 170,
+   "y": 506,
+   "w": 572,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)>div:nth-child(1)",
+   "id": "o1",
+   "tag": "div",
+   "x": 170,
+   "y": 506,
+   "w": 572,
+   "h": 26,
+   "text": [
+    [
+     179,
+     509,
+     79.25,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)>div:nth-child(2)",
+   "id": "o2",
+   "tag": "div",
+   "x": 170,
+   "y": 536,
+   "w": 572,
+   "h": 26,
+   "text": [
+    [
+     179,
+     539,
+     89.188,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui3_dialogue_box",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

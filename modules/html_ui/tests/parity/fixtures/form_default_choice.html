@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_default_choice</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,select,textarea{font-family:Parity}
+body{margin:0}
+.r{height:34px}
+.m{height:56px}
+.l{height:84px}
+</style>
+</head>
+<body>
+<div class="r" id="r0">A <input id="a" type="checkbox"> <input id="b" type="checkbox" checked> <input id="c" type="radio"> <input id="d" type="radio" checked> <input id="e" type="checkbox" disabled> <input id="f" type="radio" disabled></div>
+<div class="r" id="r1"><input id="g" type="range"> <input id="h" type="range" min="0" max="10" value="3" style="width:200px"> <input id="i" type="range" disabled></div>
+<div class="r" id="r2"><progress id="j"></progress> <progress id="k" value="30" max="100"></progress> <meter id="l" value="0.5"></meter> <meter id="m" value="0.1" low="0.3" high="0.7" optimum="0.9"></meter></div>
+<div class="l" id="r3">A <select id="n"><option>One</option><option>Two longer</option></select> <select id="o" size="3"><option>One</option><option>Two</option><option>Three</option></select> <select id="p" multiple><option>A</option><option>B</option><option>C</option><option>D</option></select> <select id="q" size="4"></select></div>
+<div class="r" id="r4">A <select id="r" disabled><option>Off</option></select> <select id="t" style="width:200px"><option>Wide</option></select></div>
+<div class="r" id="r5"><select id="s" style="font-size:20px"><option>Big</option></select></div>
+</body>
+</html>

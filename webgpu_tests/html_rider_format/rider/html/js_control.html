@@ -1,0 +1,70 @@
+<script>
+    if (a) {
+        b()
+    } else if (c) {
+        d()
+    } else {
+        e()
+    }
+    if (a) b();
+    if (a) return;
+    if (a)
+        b();
+    else
+        c();
+    for (var i = 0; i < 10; i++) {
+        sum += i
+    }
+    for (let i = 0, n = a.length; i < n; ++i) {
+    }
+    for (; ;) {
+        break
+    }
+    for (var k in obj) {
+        if (obj.hasOwnProperty(k)) continue
+    }
+    for (const v of list) {
+        use(v)
+    }
+    while (x) {
+        x--
+    }
+    do {
+        x++
+    } while (x < 5)
+    switch (a) {
+        case 1:
+            b();
+            break;
+        case 2: {
+            c();
+            break
+        }
+        default:
+            d()
+    }
+    switch (x) {
+        case 'a':
+        case 'b':
+            go();
+            break;
+        default:
+            stop();
+    }
+    try {
+        risky()
+    } catch (e) {
+        console.error(e)
+    } finally {
+        done()
+    }
+    try {
+        a()
+    } catch {
+        b()
+    }
+    throw new Error('x');
+    outer: for (; ;) {
+        break outer
+    }
+</script>

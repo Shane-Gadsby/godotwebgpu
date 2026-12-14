@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_overflow_scroll_dims</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#a{width:200px;height:60px;overflow:scroll;border:1px solid #000}
+#b{width:200px;height:60px;overflow-y:auto;margin-top:6px}
+#b>div{height:200px}
+#c{display:flex;width:200px;height:60px;overflow:hidden;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="a">short content</div><div id="b"><div id="t">tall</div></div><div id="c"><div id="x" style="flex:none;width:300px">wide</div></div>
+</body>
+</html>

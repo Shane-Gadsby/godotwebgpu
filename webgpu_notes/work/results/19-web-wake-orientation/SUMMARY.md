@@ -1,4 +1,4 @@
-# Task 19: web keep-screen-on, orientation lock, fullscreen on first tap, performance hint — SUMMARY
+# Task 19: web keep-screen-on, orientation lock, fullscreen on first tap, performance hint: SUMMARY
 
 State: ready-for-integration (branch work/19; worktree ../godotwebgpu-19)
 
@@ -13,9 +13,9 @@ State: ready-for-integration (branch work/19; worktree ../godotwebgpu-19)
   `lock()` exists and `(any-pointer: coarse)` (desktops have `lock()` but always reject it); `keep_screen_on` applied
   at startup as on X11/Wayland/Windows.
 - `platform/web/export/export_plugin.{h,cpp}`: `html/orientation` (Project Setting / the 7 ScreenOrientations; default
-  Project Setting) — explicit values override `display/window/handheld/orientation` in the exported project.binary
+  Project Setting). Explicit values override `display/window/handheld/orientation` in the exported project.binary
   (`get_custom_project_settings()`, as iOS does), which main.cpp applies at startup; the PWA manifest follows the same
-  orientation; `progressive_web_app/orientation` hidden, honored for old presets. `html/fullscreen_on_first_tap`
+  orientation; `progressive_web_app/orientation` hidden, honoured for old presets. `html/fullscreen_on_first_tap`
   (default on) → `fullscreenOnFirstTap` (config.js + GodotConfig; Engine API default off so hand-written shells are
   unchanged). Manifest `display` CLAMP read past its 4-entry array: fixed.
 - `engine.js`: the worker capability probe's `requestAdapter()` also asks for `high-performance`; every other adapter
@@ -27,7 +27,7 @@ State: ready-for-integration (branch work/19; worktree ../godotwebgpu-19)
 
 ## Verified
 - Native editor + web template (release, nothreads, no dlink) build in the worktree (`scons` directly with
-  build-linux.sh's flags, 14 GB scope, -j12 — not build-linux.sh itself, which installs into the shared
+  build-linux.sh's flags, 14 GB scope, -j12, not build-linux.sh itself, which installs into the shared
   `godot-editors/editors` and `templates` dirs, i.e. the user's editor).
 - `pre-commit` on all changed files: pass. Driver unit tests: 379 passed, 0 failed.
 - smoke.sh on the final tree: `identical interface: 276/276`, `validation: 276 modules, 0 invalid, 0 of them expected`,
@@ -54,14 +54,14 @@ State: ready-for-integration (branch work/19; worktree ../godotwebgpu-19)
   does not enter fullscreen (first tap is touch-only). Console: one 404, which is `/favicon.ico` (the export has no
   icon; the test server logged it), nothing else.
 - Firefox 155 (Playwright's build): same probe answers, same click result. Console: Firefox's wasm `try` deprecation
-  warning and the known `float32-blendable` notice — both pre-existing, nothing from this change.
+  warning and the known `float32-blendable` notice. Both pre-existing, nothing from this change.
 - No orientation-lock or wake-lock messages in either (refusals are verbose-only, as intended).
 
 ## Risks
-- Default behavior changes (both as the user decided 2026-10-25): phones now go fullscreen on the first tap, and
+- Default behaviour changes (both as the user decided 2026-10-25): phones now go fullscreen on the first tap, and
   projects left at the default `handheld/orientation` (Landscape) then lock landscape, like native Android; their PWA
   manifest says `landscape-primary` instead of `any`. `html/fullscreen_on_first_tap` off / orientation Sensor restore
-  the old behavior.
+  the old behaviour.
 - A feature-tag override of `handheld/orientation` (e.g. `.web_android`) still beats `html/orientation` at run time.
 - The first-tap listener is on the canvas: a shell overlay that swallows touches before the canvas would stop it (the
   stock shells have none once loaded).

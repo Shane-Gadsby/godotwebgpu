@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>units_var</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+html{--w:120px;--gap:10px;--c:#eee;--n:3;--pad:calc(var(--gap) * 2)}
+div{height:20px;margin-bottom:var(--gap)}
+#a{width:var(--w)}
+#b{width:calc(var(--w) * 2);padding:0 var(--pad)}
+#c{width:var(--missing,77px)}
+#d{--w:50px;width:var(--w)}
+#e{width:calc(var(--w) * var(--n))}
+#f{margin-left:var(--gap)}
+#g{--inner:30px;width:var(--inner)}
+#g1{width:var(--inner,5px);height:10px;margin:0}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div><div id="g"><div id="g1">g</div></div>
+</body>
+</html>

@@ -253,6 +253,9 @@ void TextServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("font_set_disable_embedded_bitmaps", "font_rid", "disable_embedded_bitmaps"), &TextServer::font_set_disable_embedded_bitmaps);
 	ClassDB::bind_method(D_METHOD("font_get_disable_embedded_bitmaps", "font_rid"), &TextServer::font_get_disable_embedded_bitmaps);
 
+	ClassDB::bind_method(D_METHOD("font_set_bitmap_scale_by_ppem", "font_rid", "bitmap_scale_by_ppem"), &TextServer::font_set_bitmap_scale_by_ppem);
+	ClassDB::bind_method(D_METHOD("font_get_bitmap_scale_by_ppem", "font_rid"), &TextServer::font_get_bitmap_scale_by_ppem);
+
 	ClassDB::bind_method(D_METHOD("font_set_generate_mipmaps", "font_rid", "generate_mipmaps"), &TextServer::font_set_generate_mipmaps);
 	ClassDB::bind_method(D_METHOD("font_get_generate_mipmaps", "font_rid"), &TextServer::font_get_generate_mipmaps);
 

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_auto_tracks</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;width:400px;margin-bottom:10px}
+#a{grid-template-columns:auto auto auto}
+#b{grid-template-columns:auto 1fr}
+#c{grid-auto-columns:80px;grid-auto-flow:column}
+#c>div{height:20px}
+#d{grid-template-columns:100px;grid-auto-rows:minmax(30px,auto)}
+#e{grid-auto-rows:20px;grid-template-columns:1fr 1fr}
+#f{grid-template-columns:auto auto;width:auto}
+</style>
+</head>
+<body>
+<div class="g" id="a"><div id="a1">short</div><div id="a2">a longer item here</div><div id="a3">mid</div></div><div class="g" id="b"><div id="b1">label</div><div id="b2">The quick brown fox jumps over the lazy dog</div></div><div class="g" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div><div id="c4">4</div></div><div class="g" id="d"><div id="d1">The quick brown fox jumps over the lazy dog The quick brown fox jumps over the lazy dog The quick brown fox jumps over the lazy dog The quick brown fox jumps over the lazy dog The quick brown fox jumps over the lazy dog</div><div id="d2">x</div></div><div class="g" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div><div id="e4">4</div><div id="e5">5</div></div><div class="g" id="f"><div id="f1">The quick brown fox jumps over the lazy dog</div><div id="f2">end</div></div>
+</body>
+</html>

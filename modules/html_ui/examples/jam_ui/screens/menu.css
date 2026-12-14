@@ -1,0 +1,62 @@
+.menu {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 2.5rem;
+	height: 100%;
+	background: radial-gradient(circle at center, rgba(14, 18, 32, 0.35), rgba(14, 18, 32, 0.88));
+}
+
+.title {
+	text-align: center;
+}
+
+.eyebrow {
+	margin-bottom: 0.5rem;
+	font-size: 0.875rem;
+	letter-spacing: 0.3em;
+	text-transform: uppercase;
+	color: var(--accent);
+}
+
+h1 {
+	font-size: 4.5rem;
+	line-height: 1;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	text-shadow: 0 0.25rem 1.75rem rgba(255, 176, 46, 0.55);
+}
+
+.buttons {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	width: 18rem;
+}
+
+/* The buttons rise in one after the other. "both" keeps each at its start state until its delay is over. */
+.buttons .btn {
+	animation: rise 0.4s ease-out both;
+}
+
+.buttons .btn:nth-child(2) { animation-delay: 0.06s; }
+.buttons .btn:nth-child(3) { animation-delay: 0.12s; }
+.buttons .btn:nth-child(4) { animation-delay: 0.18s; }
+.buttons .btn:nth-child(5) { animation-delay: 0.24s; }
+
+@keyframes rise {
+	from {
+		opacity: 0;
+		transform: translateY(1rem);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.hint {
+	font-size: 0.8125rem;
+	color: var(--muted);
+}

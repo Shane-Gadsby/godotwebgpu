@@ -1,20 +1,20 @@
-# Task 42: Web loading screen progress bar toggle and colors (TASKS.md §2.49), summary
+# Task 42: Web loading screen progress bar toggle and colours (TASKS.md §2.49), summary
 
 ## What changed
 
 - `platform/web/export/export_plugin.cpp`: four new Web export options. `loading_screen/progress_bar/enabled` (bool, default
   on, refreshes the dialog's visibility when changed), plus `border_color` / `background_color` / `fill_color` (Color),
-  which are shown only while it is ticked (`get_export_option_visibility()`). The color defaults are the colors Chrome
+  which are shown only while it is ticked (`get_export_option_visibility()`). The colour defaults are the colours Chrome
   draws an unstyled `<progress>` with, measured: border `#b2b2b2`, background `#efefef`, fill `#0075ff`. `_fix_html()` writes
   them to a **new sibling placeholder** `$GODOT_PROGRESS_BAR`: `{"enabled", "borderColor", "backgroundColor", "fillColor",
-  "customColors"}`. The colors are CSS hex, `#rrggbbaa` when alpha < 1. `customColors` is true when any color's HTML string
+  "customColors"}`. The colors are CSS hex, `#rrggbbaa` when alpha < 1. `customColors` is true when any colour's HTML string
   differs from its default. The bar is not added to `$GODOT_LOADING_SCREEN`, so a custom shell that walks that object
   as a list of stages is unaffected.
 - `misc/dist/html/full-size.html` (the shell the template ships) and `webgpu-full-size.html`: `enabled: false` keeps the bar
   at `display: none`, and in full-size the column closes up. With `customColors`, the shell adds class `custom-colors` and sets
   `--progress-*-color` custom properties: `appearance: none`, 1px border, rounded, 1rem high, `::-webkit-progress-value`
-  / `::-moz-progress-bar` for the fill, and a CSS sweep of the fill color while indeterminate. Without it the bar is untouched,
-  so each browser keeps its native look. Firefox's own colors are not Chrome's (`#8f8f9d` / `#e9e9ed` / `#3584e4`).
+  / `::-moz-progress-bar` for the fill, and a CSS sweep of the fill colour while indeterminate. Without it the bar is untouched,
+  so each browser keeps its native look. Firefox's own colours are not Chrome's (`#8f8f9d` / `#e9e9ed` / `#3584e4`).
   That is why "defaults" means "unstyled" and not "draw these three colors".
 - `platform/web/eslint.config.cjs`: `$GODOT_PROGRESS_BAR` added as a global (otherwise eslint fails on the shells).
 - `platform/web/doc_classes/EditorExportPlatformWeb.xml`: the four members. `--doctool` leaves the file unchanged.
@@ -31,7 +31,7 @@
   Chrome. In Firefox it differs only by the phase of the browser's native indeterminate animation.
 - **Real exports, both browsers.** System Chrome headed with the required flags, adapter asserted as nvidia/lovelace,
   not fallback, maxSampledTexturesPerShaderStage 48. Firefox headed with `FIREFOX_WEBGPU_PREFS`, adapter asserted non-null.
-  7 exports per browser: default / custom colors / off, the base (old) `full-size.html` as a custom shell, and
+  7 exports per browser: default / custom colours / off, the base (old) `full-size.html` as a custom shell, and
   `webgpu-full-size.html` default / custom / off as a custom shell. **14/14 PASS:** the game starts, there are no page or
   console errors, and the bar state while loading is as expected. Default and old shell: unstyled native. Custom:
   `custom-colors`, red 1px border, green background, `--progress-fill-color #0000ff`. Off: `display: none` throughout.
@@ -53,11 +53,11 @@ on a wrong adapter. Every number above comes from the redone runs.
 
 ## What the lead must still run / risks
 
-- By hand in a windowed editor: unticking `Loading Screen > Progress Bar > Enabled` hides the three color pickers. Not
+- By hand in a windowed editor: unticking `Loading Screen > Progress Bar > Enabled` hides the three colour pickers. Not
   driven here: headless, no UI. The option is declared with `update_visibility = true`, the same as `variant/thread_support`.
 - An export needs a template built from this tree. An old template's shell has no `$GODOT_PROGRESS_BAR`, so the options do
   nothing there. Nothing breaks: placeholder replacement is a no-op. A **new** template exported by an **old** editor
   would leave `$GODOT_PROGRESS_BAR` literal and throw a ReferenceError. That is the same as for every existing placeholder,
   since editor and template must match.
-- Picking exactly the three default colors means "native look". In Firefox that is Firefox's own colors, not those three.
+- Picking exactly the three default colours means "native look". In Firefox that is Firefox's own colours, not those three.
   This is documented in the class reference and in for-docs.md.

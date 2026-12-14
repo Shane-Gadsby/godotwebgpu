@@ -1376,6 +1376,38 @@ void AccessibilityServerAccessKit::update_set_popup_type(const RID &p_id, Access
 	}
 }
 
+void AccessibilityServerAccessKit::update_set_current(const RID &p_id, AccessibilityServerEnums::AccessibilityCurrent p_current) {
+	ERR_FAIL_COND_MSG(!in_accessibility_update, "Accessibility updates are only allowed inside the NOTIFICATION_ACCESSIBILITY_UPDATE notification.");
+
+	AccessibilityElement *ae = rid_owner.get_or_null(p_id);
+	ERR_FAIL_NULL(ae);
+	_ensure_node(p_id, ae);
+
+	switch (p_current) {
+		case AccessibilityServerEnums::CURRENT_NONE: {
+			accesskit_node_clear_aria_current(ae->node);
+		} break;
+		case AccessibilityServerEnums::CURRENT_TRUE: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_TRUE);
+		} break;
+		case AccessibilityServerEnums::CURRENT_PAGE: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_PAGE);
+		} break;
+		case AccessibilityServerEnums::CURRENT_STEP: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_STEP);
+		} break;
+		case AccessibilityServerEnums::CURRENT_LOCATION: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_LOCATION);
+		} break;
+		case AccessibilityServerEnums::CURRENT_DATE: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_DATE);
+		} break;
+		case AccessibilityServerEnums::CURRENT_TIME: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_TIME);
+		} break;
+	}
+}
+
 void AccessibilityServerAccessKit::update_set_checked(const RID &p_id, bool p_checekd) {
 	ERR_FAIL_COND_MSG(!in_accessibility_update, "Accessibility updates are only allowed inside the NOTIFICATION_ACCESSIBILITY_UPDATE notification.");
 
@@ -1657,6 +1689,18 @@ void AccessibilityServerAccessKit::update_set_flag(const RID &p_id, Accessibilit
 				accesskit_node_clear_clips_children(ae->node);
 			}
 		} break;
+		case AccessibilityServerEnums::AccessibilityFlags::FLAG_INVALID: {
+			if (p_value) {
+				accesskit_node_set_invalid(ae->node, ACCESSKIT_INVALID_TRUE);
+			} else {
+				accesskit_node_clear_invalid(ae->node);
+			}
+		} break;
+		case AccessibilityServerEnums::AccessibilityFlags::FLAG_CHECKED_MIXED: {
+			if (p_value) {
+				accesskit_node_set_toggled(ae->node, ACCESSKIT_TOGGLED_MIXED);
+			}
+		} break;
 	}
 }
 
@@ -1887,6 +1931,29 @@ AccessibilityServerAccessKit::AccessibilityServerAccessKit() {
 	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_TOOLTIP] = ACCESSKIT_ROLE_TOOLTIP;
 	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_REGION] = ACCESSKIT_ROLE_REGION;
 	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_TEXT_RUN] = ACCESSKIT_ROLE_TEXT_RUN;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_HEADING] = ACCESSKIT_ROLE_HEADING;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_COMBO_BOX] = ACCESSKIT_ROLE_COMBO_BOX;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_ALERT] = ACCESSKIT_ROLE_ALERT;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_STATUS] = ACCESSKIT_ROLE_STATUS;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_METER] = ACCESSKIT_ROLE_METER;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_NAVIGATION] = ACCESSKIT_ROLE_NAVIGATION;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_MAIN] = ACCESSKIT_ROLE_MAIN;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_BANNER] = ACCESSKIT_ROLE_BANNER;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_CONTENT_INFO] = ACCESSKIT_ROLE_CONTENT_INFO;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_COMPLEMENTARY] = ACCESSKIT_ROLE_COMPLEMENTARY;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_FORM] = ACCESSKIT_ROLE_FORM;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_SEARCH] = ACCESSKIT_ROLE_SEARCH;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_ARTICLE] = ACCESSKIT_ROLE_ARTICLE;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_GROUP] = ACCESSKIT_ROLE_GROUP;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_PARAGRAPH] = ACCESSKIT_ROLE_PARAGRAPH;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_TOOLBAR] = ACCESSKIT_ROLE_TOOLBAR;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_DOCUMENT] = ACCESSKIT_ROLE_DOCUMENT;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_FIGURE] = ACCESSKIT_ROLE_FIGURE;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_ALERT_DIALOG] = ACCESSKIT_ROLE_ALERT_DIALOG;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_PASSWORD_FIELD] = ACCESSKIT_ROLE_PASSWORD_INPUT;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_SEARCH_FIELD] = ACCESSKIT_ROLE_SEARCH_INPUT;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_NUMBER_FIELD] = ACCESSKIT_ROLE_NUMBER_INPUT;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_LIST_MARKER] = ACCESSKIT_ROLE_LIST_MARKER;
 
 	action_map[AccessibilityServerEnums::AccessibilityAction::ACTION_CLICK] = ACCESSKIT_ACTION_CLICK;
 	action_map[AccessibilityServerEnums::AccessibilityAction::ACTION_FOCUS] = ACCESSKIT_ACTION_FOCUS;

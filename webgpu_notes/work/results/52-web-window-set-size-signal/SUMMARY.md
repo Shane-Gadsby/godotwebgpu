@@ -19,7 +19,7 @@ the old canvas with the new viewport, and `window_get_size()` would lag one fram
 problem. Re-entrancy is safe: `Window::set_size()` on the root updates `size` before it calls `window_set_size()`,
 so the callback finds the same size and returns early.
 
-Startup does not depend on the old synchronous behavior. `godot_js_display_setup_canvas()` sizes the canvas with
+Startup does not depend on the old synchronous behaviour. `godot_js_display_setup_canvas()` sizes the canvas with
 its own `updateSize()` call, and `main.cpp`'s `window_set_size` at init is editor-only (`TOOLS_ENABLED`).
 
 Threaded builds were worse than the task described. With the render thread (OffscreenCanvas), `window_set_size()`

@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlScreenStack" inherits="Control" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A stack of [HtmlView] screens: the top one is active, the ones below are inert and keep their focus.
+	</brief_description>
+	<description>
+		Pushes, pops and replaces screens, each an [HtmlView] with its own document, focus and scroll state, the way a game UI's stack of activatable screens works. The top screen takes input; the screens below are made inert (unless pushed with [code]blocks_input: false[/code], for overlays such as a HUD) and keep what they had focused, which comes back when the screen above is popped.
+		A screen is an [HtmlView], an [HtmlDocument], the path of a [code].html[/code] file or the tag of a registered component. The stack is a node of its own, rather than a role of one [HtmlView], so every screen keeps its own DOM, focus and scroll position and its own transition, screens built from documents and components work unchanged, and overlays are plain Godot controls drawn in tree order.
+		[b]Transitions.[/b] The document element of every screen carries a class and a [code]data-state[/code] attribute: [code]-godot-screen-entering[/code] ([code]entering[/code]) for the first frames after a push, [code]-godot-screen-active[/code] ([code]active[/code]) for the top screen, [code]-godot-screen-inactive[/code] ([code]inactive[/code]) for a screen that is covered, and [code]-godot-screen-leaving[/code] ([code]leaving[/code]) for one that was popped. CSS transitions on them are the enter and leave animations (for example [code]html.-godot-screen-entering { opacity: 0 } html { transition: opacity 0.2s }[/code]). A popped screen stays until its transition has finished, or until [member transition_timeout]. The document element also receives [code]screen-enter[/code] when the screen becomes the active one (pushed, or revealed again by a pop) and [code]screen-leave[/code] when it stops being it.
+		[b]Input.[/b] Input actions are routed to the top screen first and then down through the active screens, until a handler stops one (see [method HtmlView.route_action]). [code]ui_cancel[/code] and the Android back button go back: [method back] closes a modal dialog on the top screen first, then gives the screen a cancelable [code]cancel[/code] event (a screen that handles [code]cancel[/code] by calling [method HtmlEvent.prevent_default] stays), and pops it otherwise.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="back">
+			<return type="bool" />
+			<description>
+				Goes back one step: closes the top screen's modal dialog, else fires [code]cancel[/code] at the top screen, else pops it. The bottom screen is only popped when [member allow_pop_root] is set; otherwise [signal back_requested] is emitted instead. Returns [code]true[/code] when something happened.
+			</description>
+		</method>
+		<method name="clear">
+			<return type="void" />
+			<description>
+				Removes every screen at once, without transitions.
+			</description>
+		</method>
+		<method name="get_depth" qualifiers="const">
+			<return type="int" />
+			<description>
+				The number of screens on the stack (screens that are leaving are not counted).
+			</description>
+		</method>
+		<method name="get_screen_state" qualifiers="const">
+			<return type="int" enum="HtmlScreenStack.State" />
+			<param index="0" name="screen" type="HtmlView" />
+			<description>
+				The state of a screen: entering, active, inactive or leaving.
+			</description>
+		</method>
+		<method name="get_screens" qualifiers="const">
+			<return type="HtmlView[]" />
+			<description>
+				The screens from the bottom to the top.
+			</description>
+		</method>
+		<method name="get_top" qualifiers="const">
+			<return type="HtmlView" />
+			<description>
+				The active screen, or [code]null[/code].
+			</description>
+		</method>
+		<method name="pop">
+			<return type="HtmlView" />
+			<param index="0" name="result" type="Variant" default="null" />
+			<description>
+				Pops the top screen: it becomes inert and leaves with its transition, the screen below becomes active again and gets its focus back. [param result] is passed to [signal screen_popped]. Returns the popped screen (it is freed after its transition).
+			</description>
+		</method>
+		<method name="push">
+			<return type="HtmlView" />
+			<param index="0" name="screen" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Pushes a screen: an [HtmlView], an [HtmlDocument], the path of a [code].html[/code] file, or the tag of a registered component. The screen below becomes inert and its focus is remembered. [param options] may hold [code]blocks_input[/code] ([code]true[/code] by default; [code]false[/code] leaves the screen below active) and [code]hide_below[/code] ([code]false[/code] by default; [code]true[/code] stops drawing and updating the screens under this one once its enter transition is over, for a full screen menu that covers them, and shows them again as soon as it is popped). Returns the new screen's view.
+			</description>
+		</method>
+		<method name="replace">
+			<return type="HtmlView" />
+			<param index="0" name="screen" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Pops the top screen and pushes [param screen] in its place; the screen below stays covered throughout.
+			</description>
+		</method>
+		<method name="route_action">
+			<return type="bool" />
+			<param index="0" name="action" type="StringName" />
+			<param index="1" name="pressed" type="bool" default="true" />
+			<param index="2" name="strength" type="float" default="1.0" />
+			<description>
+				Routes an action as if the player pressed or released it, top screen first. A [code]ui_cancel[/code] press that nothing handled goes back ([method back]) when [member handle_back] is set. The stack does this for the input events it receives; call it to drive the stack from script.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="allow_pop_root" type="bool" setter="set_allow_pop_root" getter="get_allow_pop_root" default="false">
+			Whether [method back] may pop the bottom screen.
+		</member>
+		<member name="handle_back" type="bool" setter="set_handle_back" getter="get_handle_back" default="true">
+			Whether [code]ui_cancel[/code] and the Android back button call [method back].
+		</member>
+		<member name="stylesheets" type="CssStyleSheet[]" setter="set_stylesheets" getter="get_stylesheets" default="[]">
+			Style sheets added to every screen the stack creates, for the look the screens share (and the screen transitions).
+		</member>
+		<member name="transition_timeout" type="float" setter="set_transition_timeout" getter="get_transition_timeout" default="1.0">
+			The longest a popped screen is kept for its leave transition, in seconds.
+		</member>
+	</members>
+	<signals>
+		<signal name="back_requested">
+			<param index="0" name="screen" type="HtmlView" />
+			<description>
+				Emitted when [method back] was asked of the bottom screen and [member allow_pop_root] is off.
+			</description>
+		</signal>
+		<signal name="screen_popped">
+			<param index="0" name="screen" type="HtmlView" />
+			<param index="1" name="result" type="Variant" />
+			<description>
+				Emitted when a screen leaves the stack, with the [code skip-lint]result[/code] given to [method pop]. The screen is freed once its leave transition has finished ([signal screen_removed]).
+			</description>
+		</signal>
+		<signal name="screen_pushed">
+			<param index="0" name="screen" type="HtmlView" />
+			<description>
+				Emitted when a screen is pushed (also by [method replace]).
+			</description>
+		</signal>
+		<signal name="screen_removed">
+			<param index="0" name="screen" type="HtmlView" />
+			<description>
+				Emitted just before a popped screen is freed.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="STATE_ENTERING" value="0" enum="State">
+			Just pushed: the entering class is on for the first frames.
+		</constant>
+		<constant name="STATE_ACTIVE" value="1" enum="State">
+			The top screen.
+		</constant>
+		<constant name="STATE_INACTIVE" value="2" enum="State">
+			Covered by another screen: inert, with its focus remembered.
+		</constant>
+		<constant name="STATE_LEAVING" value="3" enum="State">
+			Popped, waiting for its leave transition.
+		</constant>
+	</constants>
+</class>

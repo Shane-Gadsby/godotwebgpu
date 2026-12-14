@@ -236,6 +236,9 @@ class RenderingDeviceDriverWebGPU : public RenderingDeviceDriver {
 	// sampled as Float in WebGPU, unlike Vulkan).
 	WGPUTexture fallback_float_texture = nullptr;
 	WGPUTextureView fallback_float_texture_view = nullptr;
+	// The same texture seen as a one layer 2D array, for entries expecting TextureViewDimension::2DArray (a depth array the
+	// shader stripped, so its layout entry kept the default Float type: the shadow clipmap in the depth passes).
+	WGPUTextureView fallback_float_array_view = nullptr;
 	// Cube variant (6 layers) for BGL entries expecting TextureViewDimension::Cube.
 	WGPUTexture fallback_cube_texture = nullptr;
 	WGPUTextureView fallback_cube_texture_view = nullptr;

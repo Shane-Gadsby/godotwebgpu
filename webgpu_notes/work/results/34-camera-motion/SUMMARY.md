@@ -18,7 +18,7 @@
   `shaders/effects/camera_motion_blur.glsl` (own 128-byte push constant; tonemap push constant and CameraEffects UBO
   untouched): prep (velocity buffer + depth -> motion in output px + linear depth; sky gets camera motion from depth via
   the MotionVectorsStore reprojection) -> tile max (workgroup reduction, tile = max blur radius, so resolution-relative)
-  -> 3x3 neighbor max -> gather (rolling shutter by fixed-point iteration, then McGuire 2012 tiles with Jimenez 2014
+  -> 3x3 neighbour max -> gather (rolling shutter by fixed-point iteration, then McGuire 2012 tiles with Jimenez 2014
   tap weights) -> copy back. MSAA uses a `resolved_z_source` variant (BokehDOF's trick). RGBA16F everywhere (WebGPU
   storage-legal). Created on first use; nothing runs when off.
 - **Wiring**: `renderer_scene_render_rd.cpp` runs it after DOF, before auto exposure/glow (Forward+ only: needs
@@ -33,7 +33,7 @@
 ## Two filter fixes found by measurement (worth keeping)
 
 - McGuire's cone/cylinder weights are not energy-exact: the moving edge stepped 0.39 -> 0.87 instead of ramping through
-  0.5. Jimenez's weighting (behind x own spread + in front x tap spread, unclaimed shares to the center, fixed N) gives
+  0.5. Jimenez's weighting (behind x own spread + in front x tap spread, unclaimed shares to the centre, fixed N) gives
   the exact box-shutter result.
 - McGuire's tap spacing (i+1)/(S+1) shortens every blur to S/(S+1): measured 0.941 at S=16. Stratified (i+0.5+j)/S fixes it.
 
@@ -87,7 +87,7 @@ GPU cost, in-process A/B (effect toggled every 50 frames, 1920x1080 lit scene; `
 210 MHz of 3150 under this light load, so absolute times are inflated; TAA measured the same way is the yardstick:
 TAA +3.01 ms; motion blur Low +4.07, Medium +4.25, High +6.24; blur + rolling +5.14; rolling only +2.62 (each includes
 the motion vectors it turns on). So Medium is about 1.4x TAA's cost. Most of it is the fixed passes (prep, tiles, gather,
-copy), not the taps; merging prep into the tile pass and dropping the copy are the obvious optimizations if needed.
+copy), not the taps; merging prep into the tile pass and dropping the copy are the obvious optimisations if needed.
 
 Smoke (`webgpu_notes/work/smoke.sh`), last lines:
 

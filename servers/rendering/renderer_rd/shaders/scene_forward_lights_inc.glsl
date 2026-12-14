@@ -282,50 +282,49 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #endif
 		}
 
-		if (roughness > half(0.0)) {
+		// Clamp roughness to avoid NaNs.
+		roughness = clamp(roughness, ROUGHNESS_MIN, half(1.0));
 #if defined(SPECULAR_SCHLICK_GGX)
-			half cNdotH = clamp(A + dot(N, H), half(0.0), half(1.0));
+		half cNdotH = clamp(A + dot(N, H), half(0.0), half(1.0));
 #endif
-			// Apply specular light.
-			// FIXME: roughness == 0 should not disable specular light entirely
+		// Apply specular light.
 #if defined(SPECULAR_TOON)
-			hvec3 R = normalize(-reflect(L, N));
-			half RdotV = dot(R, V);
-			half mid = half(1.0) - roughness;
-			mid *= mid;
-			half intensity = smoothstep(mid - roughness * half(0.5), mid + roughness * half(0.5), RdotV) * mid;
-			diffuse_light += light_color * intensity * attenuation * specular_amount; // write to diffuse_light, as in toon shading you generally want no reflection
+		hvec3 R = normalize(-reflect(L, N));
+		half RdotV = dot(R, V);
+		half mid = half(1.0) - roughness;
+		mid *= mid;
+		half intensity = smoothstep(mid - roughness * half(0.5), mid + roughness * half(0.5), RdotV) * mid;
+		diffuse_light += light_color * intensity * attenuation * specular_amount; // write to diffuse_light, as in toon shading you generally want no reflection
 
 #elif defined(SPECULAR_DISABLED)
-			// Do nothing.
+		// Do nothing.
 
 #elif defined(SPECULAR_SCHLICK_GGX)
-			// shlick+ggx as default
-			half alpha_ggx = min(roughness * roughness + light_specular_alpha_widen, half(1.0));
+		// shlick+ggx as default
+		half alpha_ggx = min(roughness * roughness + light_specular_alpha_widen, half(1.0));
 #if defined(LIGHT_ANISOTROPY_USED)
-			half aspect = sqrt(half(1.0) - anisotropy * half(0.9));
-			half ax = alpha_ggx / aspect;
-			half ay = alpha_ggx * aspect;
-			half XdotH = dot(T, H);
-			half YdotH = dot(B, H);
-			half D = D_GGX_anisotropic(cNdotH, ax, ay, XdotH, YdotH);
-			half G = V_GGX_anisotropic(ax, ay, dot(T, V), dot(T, L), dot(B, V), dot(B, L), cNdotV, cNdotL);
+		half aspect = sqrt(half(1.0) - anisotropy * half(0.9));
+		half ax = alpha_ggx / aspect;
+		half ay = alpha_ggx * aspect;
+		half XdotH = dot(T, H);
+		half YdotH = dot(B, H);
+		half D = D_GGX_anisotropic(cNdotH, ax, ay, XdotH, YdotH);
+		half G = V_GGX_anisotropic(ax, ay, dot(T, V), dot(T, L), dot(B, V), dot(B, L), cNdotV, cNdotL);
 #else // LIGHT_ANISOTROPY_USED
-			half D = D_GGX(cNdotH, alpha_ggx, N, H);
-			half G = V_GGX(cNdotL, cNdotV, alpha_ggx);
+		half D = D_GGX(cNdotH, alpha_ggx, N, H);
+		half G = V_GGX(cNdotL, cNdotV, alpha_ggx);
 #endif // LIGHT_ANISOTROPY_USED
 	   // F
 #if !defined(LIGHT_CLEARCOAT_USED)
-			half cLdotH5 = SchlickFresnel(cLdotH);
+		half cLdotH5 = SchlickFresnel(cLdotH);
 #endif
-			// Calculate Fresnel using specular occlusion term from Filament:
-			// https://google.github.io/filament/Filament.html#lighting/occlusion/specularocclusion
-			half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
-			hvec3 F = f0 + (f90 - f0) * cLdotH5;
-			hvec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
-			specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
+		// Calculate Fresnel using specular occlusion term from Filament:
+		// https://google.github.io/filament/Filament.html#lighting/occlusion/specularocclusion
+		half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
+		hvec3 F = f0 + (f90 - f0) * cLdotH5;
+		hvec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
+		specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
 #endif
-		}
 
 #ifdef USE_SHADOW_TO_OPACITY
 		alpha = min(alpha, clamp(half(1.0 - attenuation), half(0.0), half(1.0)));
@@ -532,8 +531,13 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 	half shadow = half(1.0);
 #ifndef SHADOWS_DISABLED
+#ifdef RT_POSITIONAL_SHADOWS
+	bool rt_shadow = omni_lights.data[idx].rt_shadow_index != 0xFFFFFFFFu && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS);
+#else
+	const bool rt_shadow = false;
+#endif
 	// Omni light shadow.
-	if (omni_attenuation > HALF_FLT_MIN && omni_lights.data[idx].shadow_opacity > 0.001) {
+	if (omni_attenuation > HALF_FLT_MIN && omni_lights.data[idx].shadow_opacity > 0.001 && !rt_shadow) {
 		// there is a shadowmap
 		vec2 texel_size = scene_data_block.data.shadow_atlas_pixel_size;
 		vec4 base_uv_rect = omni_lights.data[idx].atlas_rect;
@@ -660,6 +664,13 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			shadow = mix(half(1.0), sample_omni_pcf_shadow(shadow_atlas, omni_lights.data[idx].soft_shadow_scale / shadow_sample.z, pos, uv_rect, flip_offset, depth, taa_frame_count), half(omni_lights.data[idx].shadow_opacity));
 		}
 	}
+#ifdef RT_POSITIONAL_SHADOWS
+	if (rt_shadow && omni_attenuation > HALF_FLT_MIN && omni_lights.data[idx].shadow_opacity > 0.001) {
+		// A ray traced shadow, in place of the shadow map's.
+		half rt_value = half(textureLod(sampler2DArray(sscs_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, float(omni_lights.data[idx].rt_shadow_index)), 0.0).r);
+		shadow = mix(half(1.0), rt_value, half(omni_lights.data[idx].shadow_opacity));
+	}
+#endif
 #endif
 
 	vec3 color = omni_lights.data[idx].color;
@@ -850,8 +861,13 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 	half shadow = half(1.0);
 #ifndef SHADOWS_DISABLED
+#ifdef RT_POSITIONAL_SHADOWS
+	bool rt_shadow = spot_lights.data[idx].rt_shadow_index != 0xFFFFFFFFu && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS);
+#else
+	const bool rt_shadow = false;
+#endif
 	// Spot light shadow.
-	if (spot_attenuation > HALF_FLT_MIN && spot_lights.data[idx].shadow_opacity > 0.001) {
+	if (spot_attenuation > HALF_FLT_MIN && spot_lights.data[idx].shadow_opacity > 0.001 && !rt_shadow) {
 		vec3 normal_bias = vec3(normal) * light_length * spot_lights.data[idx].shadow_normal_bias * (1.0 - abs(dot(normal, light_rel_vec_norm)));
 
 		//there is a shadowmap
@@ -922,6 +938,12 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			shadow = mix(half(1.0), sample_pcf_shadow(shadow_atlas, spot_lights.data[idx].soft_shadow_scale * scene_data_block.data.shadow_atlas_pixel_size, shadow_uv, taa_frame_count), half(spot_lights.data[idx].shadow_opacity));
 		}
 	}
+#ifdef RT_POSITIONAL_SHADOWS
+	if (rt_shadow && spot_attenuation > HALF_FLT_MIN && spot_lights.data[idx].shadow_opacity > 0.001) {
+		half rt_value = half(textureLod(sampler2DArray(sscs_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, float(spot_lights.data[idx].rt_shadow_index)), 0.0).r);
+		shadow = mix(half(1.0), rt_value, half(spot_lights.data[idx].shadow_opacity));
+	}
+#endif
 #endif // SHADOWS_DISABLED
 
 	vec3 color = spot_lights.data[idx].color;

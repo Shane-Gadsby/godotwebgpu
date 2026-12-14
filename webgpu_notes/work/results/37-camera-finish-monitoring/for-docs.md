@@ -18,13 +18,13 @@ sensor noise of **Grain** (and the LUT's output). Both live on `CameraAttributes
 |---|---|---|
 | `noise_reduction_enabled` | off | Turns it on. |
 | `noise_reduction_strength` | 1.0 | 0-4 (more allowed). How hard it smooths. |
-| `noise_reduction_chroma_only` | off | Reduce only color noise, keep luma detail. |
+| `noise_reduction_chroma_only` | off | Reduce only colour noise, keep luma detail. |
 
 It is an edge-preserving (bilateral) filter on Y'CbCr: small fluctuations are averaged away, large steps (edges) are
 kept. Strength scales both how large a fluctuation counts as noise (about 10 8-bit code values at 1.0, 40 at 4.0) and
 how far it averages (1.5 pixels of a 1080-line frame at 1.0, 3 at 4.0). At high strength fine texture smears, the waxy
 look of a phone at high ISO, as real in-camera NR does. Color noise is reduced twice as hard as luma noise, as cameras
-do; **Chroma Only** leaves luma alone, which keeps texture and removes the colored speckle of high-ISO digital noise.
+do; **Chroma Only** leaves luma alone, which keeps texture and removes the coloured speckle of high-ISO digital noise.
 
 Example: an ISO 6400 night look.
 
@@ -47,7 +47,7 @@ $Camera3D.attributes = attrs
 | `sharpening_radius` | 1.0 | In pixels of a 1080-line frame: scaled with the output, so it looks the same at every resolution. |
 | `sharpening_halo` | 0.25 | 0-1. How far past the local range an edge may overshoot. 0 = no halos at all, 1 = a plain unsharp mask. |
 
-An unsharp mask on luma (no color fringes), with the ringing limit of AMD's contrast adaptive sharpening. Small radii
+An unsharp mask on luma (no colour fringes), with the ringing limit of AMD's contrast adaptive sharpening. Small radii
 (0.5-1) give crisp detail; large radii (3-5) give local contrast. Keep halo low to avoid the bright/dark outlines of an
 over-sharpened video camera, or raise it for exactly that look.
 
@@ -62,7 +62,7 @@ over-sharpened video camera, or raise it for exactly that look.
 ## Monitoring overlays (Camera3D)
 
 The exposure and focus aids of a camera's monitor, in Camera3D's **Monitoring** group: zebras, focus peaking, false
-color and a histogram. They are drawn over this camera's image, last, under the 2D UI.
+colour and a histogram. They are drawn over this camera's image, last, under the 2D UI.
 
 **Visible in Output** (default off) decides where they show:
 - **Off**: only in the editor, where the editor renders through this camera: the 3D viewport's camera **Preview** and the
@@ -83,19 +83,19 @@ Edges that are in focus are painted in `monitoring_focus_peaking_color` (default
 camera peaking does, so it shows what depth of field leaves sharp; very low-contrast surfaces show no peaking even in
 focus.
 
-### False color
+### False colour
 
-Replaces the image with an exposure map, the ARRI ALEXA false color table:
+Replaces the image with an exposure map, the ARRI ALEXA false colour table:
 
 | IRE | Color | Meaning |
 |---|---|---|
 | 0-2.5 | purple | black clipping |
 | 2.5-4 | blue | just above black |
-| 38-42 | green | 18% middle gray |
-| 52-56 | pink | one stop over middle gray (light skin) |
+| 38-42 | green | 18% middle grey |
+| 52-56 | pink | one stop over middle grey (light skin) |
 | 97-99 | yellow | just below clipping |
 | 99-100 | red | clipped |
-| other | gray | the image's own luma |
+| other | grey | the image's own luma |
 
 ### Histogram
 
@@ -115,7 +115,7 @@ $Camera3D.monitoring_histogram_enabled = true
 ### Limits per renderer
 
 - **Forward+, Mobile, WebGPU (web)**: everything.
-- **Compatibility**: zebras, focus peaking and false color; **no histogram** (it needs compute shaders, which this
+- **Compatibility**: zebras, focus peaking and false colour; **no histogram** (it needs compute shaders, which this
   renderer does not have).
 - Overlays are measured on the display image (after tonemapping, LUT, noise reduction and sharpening). Single-view
   rendering only (not in XR).

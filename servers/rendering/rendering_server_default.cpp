@@ -29,15 +29,23 @@
 /**************************************************************************/
 
 #include "rendering_server_default.h"
+#ifdef RD_ENABLED
+#include "servers/rendering/renderer_rd/effects/fsr3_frame_generation.h"
+#endif
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+#include "servers/rendering/renderer_rd/effects/dlss_frame_generation.h"
+#endif
 
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "servers/display/display_server.h"
+#include "servers/rendering/rd_hitch_stats.h"
 #include "servers/rendering/renderer_canvas_cull.h"
 #include "servers/rendering/renderer_scene_cull.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/rendering_streaming_budget.h"
 
 #ifndef XR_DISABLED
 #include "servers/xr/xr_server.h"
@@ -67,6 +75,38 @@ void RenderingServerDefault::_free(RID p_rid) {
 	}
 }
 
+/* STREAMING */
+
+void RenderingServerDefault::_pace_queued_upload(uint64_t p_bytes) {
+	// Small resources are not worth a wait, as in RenderingDevice's own pacing. The main thread never waits: nothing
+	// would advance the frame while it did.
+	if (p_bytes < 16384 || Thread::is_main_thread()) {
+		return;
+	}
+	RenderingStreamingBudget *budget = RenderingStreamingBudget::get_singleton();
+	if (budget && budget->is_upload_pacing_active()) {
+		budget->wait_for_upload(p_bytes);
+	}
+}
+
+uint64_t RenderingServerDefault::_images_size(const Vector<Ref<Image>> &p_images) {
+	uint64_t bytes = 0;
+	for (const Ref<Image> &image : p_images) {
+		if (image.is_valid()) {
+			bytes += image->get_data_size();
+		}
+	}
+	return bytes;
+}
+
+uint64_t RenderingServerDefault::_surface_size(const RenderingServerTypes::SurfaceData &p_surface) {
+	uint64_t bytes = p_surface.vertex_data.size() + p_surface.attribute_data.size() + p_surface.skin_data.size() + p_surface.index_data.size() + p_surface.blend_shape_data.size();
+	for (const RenderingServerTypes::SurfaceData::LOD &lod : p_surface.lods) {
+		bytes += lod.index_data.size();
+	}
+	return bytes;
+}
+
 /* EVENT QUEUING */
 
 void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_callable) {
@@ -75,7 +115,10 @@ void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_call
 
 void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
-	RSG::rasterizer->begin_frame(frame_step);
+	{
+		RD_HITCH_SCOPE(SLOT_RS_BEGIN_FRAME);
+		RSG::rasterizer->begin_frame(frame_step);
+	}
 
 	TIMESTAMP_BEGIN()
 
@@ -93,7 +136,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 #endif // XR_DISABLED
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
-	RSG::scene->update(); //update scenes stuff before updating instances
+	{
+		RD_HITCH_SCOPE(SLOT_RS_SCENE_UPDATE);
+		RSG::scene->update(); //update scenes stuff before updating instances
+	}
 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
 	RSG::canvas->update();
 
@@ -106,7 +152,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	RSG::scene->render_probes();
 
 	GodotProfileZoneGrouped(_profile_zone, "viewport->draw_viewports");
-	RSG::viewport->draw_viewports(p_swap_buffers);
+	{
+		RD_HITCH_SCOPE(SLOT_RS_VIEWPORTS);
+		RSG::viewport->draw_viewports(p_swap_buffers);
+	}
 
 	if (!texture_readbacks.is_empty()) {
 		// After the viewports, so a readback requested during this frame sees what this frame drew.
@@ -121,7 +170,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	RSG::canvas_render->update();
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
-	RSG::rasterizer->end_frame(p_swap_buffers);
+	{
+		RD_HITCH_SCOPE(SLOT_RS_END_FRAME);
+		RSG::rasterizer->end_frame(p_swap_buffers);
+	}
 
 #ifndef XR_DISABLED
 	if (xr_server != nullptr) {
@@ -318,6 +370,7 @@ void RenderingServerDefault::finish() {
 		command_queue.push(this, &RenderingServerDefault::_finish);
 		command_queue.push_and_sync(this, &RenderingServerDefault::_thread_exit);
 		server_thread = Thread::MAIN_ID;
+		_return_rendering_device_to_main_thread();
 	} else if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_finish);
 		command_queue.push(this, &RenderingServerDefault::_thread_exit);
@@ -326,6 +379,7 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+		_return_rendering_device_to_main_thread();
 	} else {
 		_finish();
 	}
@@ -350,15 +404,15 @@ uint64_t RenderingServerDefault::get_rendering_info(RSE::RenderingInfo p_info) {
 		return RSG::canvas_render->get_pipeline_compilations(RSE::PIPELINE_SOURCE_DRAW) + RSG::scene->get_pipeline_compilations(RSE::PIPELINE_SOURCE_DRAW);
 	} else if (p_info == RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION) {
 		return RSG::canvas_render->get_pipeline_compilations(RSE::PIPELINE_SOURCE_SPECIALIZATION) + RSG::scene->get_pipeline_compilations(RSE::PIPELINE_SOURCE_SPECIALIZATION);
+	} else if (p_info == RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING) {
+		return RSG::scene->get_pipeline_compilations_pending();
 	}
 	return RSG::utilities->get_rendering_info(p_info);
 }
 
-#ifdef RD_ENABLED
 RenderingDeviceEnums::DeviceType RenderingServerDefault::get_video_adapter_type() const {
 	return RSG::utilities->get_video_adapter_type();
 }
-#endif // RD_ENABLED
 
 void RenderingServerDefault::set_frame_profiling_enabled(bool p_enable) {
 	RSG::utilities->capturing_timestamps = p_enable;
@@ -420,6 +474,81 @@ bool RenderingServerDefault::is_low_end() const {
 	return RendererCompositor::is_low_end();
 }
 
+bool RenderingServerDefault::is_pipeline_precompile_supported() const {
+	return RSG::scene->is_pipeline_precompile_supported();
+}
+
+bool RenderingServerDefault::is_dlss_supported() const {
+	// The renderer's Utilities answers; "dlss" is a feature tag beside "s3tc", "bptc" and the other texture formats.
+	return has_os_feature("dlss");
+}
+
+bool RenderingServerDefault::is_fsr3_supported() const {
+	return has_os_feature("fsr3");
+}
+
+bool RenderingServerDefault::is_dlss_frame_generation_supported() const {
+	return has_os_feature("dlss_frame_generation");
+}
+
+bool RenderingServerDefault::is_dlss_ray_reconstruction_supported() const {
+	return has_os_feature("dlss_ray_reconstruction");
+}
+
+Dictionary RenderingServerDefault::get_dlss_frame_generation_statistics() const {
+	Dictionary stats;
+#if defined(RD_ENABLED) && defined(DLSS_ENABLED)
+	float presented = 0.0f;
+	float real = 0.0f;
+	float latency = 0.0f;
+	if (RendererRD::DLSSFrameGeneration::get_statistics(presented, real, latency)) {
+		stats["presented_fps"] = presented;
+		stats["real_fps"] = real;
+		stats["latency_ms"] = latency;
+	}
+#endif
+	return stats;
+}
+
+bool RenderingServerDefault::is_fsr3_frame_generation_supported() const {
+	return has_os_feature("fsr3_frame_generation");
+}
+
+Dictionary RenderingServerDefault::get_fsr3_frame_generation_statistics() const {
+	Dictionary stats;
+#ifdef RD_ENABLED
+	float presented = 0.0f;
+	float real = 0.0f;
+	float latency = 0.0f;
+	if (RendererRD::FSR3FrameGeneration::get_statistics(presented, real, latency)) {
+		stats["presented_fps"] = presented;
+		stats["real_fps"] = real;
+		stats["latency_ms"] = latency;
+	}
+#endif
+	return stats;
+}
+
+bool RenderingServerDefault::is_volumetric_clouds_supported() const {
+	return RSG::scene != nullptr && RSG::scene->volumetric_clouds_is_supported();
+}
+
+bool RenderingServerDefault::is_atmosphere_supported() const {
+	return RSG::scene != nullptr && RSG::scene->atmosphere_is_supported();
+}
+
+bool RenderingServerDefault::is_particle_lights_supported() const {
+	return RSG::scene != nullptr && RSG::scene->particle_lights_is_supported();
+}
+
+bool RenderingServerDefault::is_raytracing_supported() const {
+	return RSG::scene != nullptr && RSG::scene->raytracing_is_supported();
+}
+
+bool RenderingServerDefault::is_shadow_clipmap_supported() const {
+	return RSG::scene != nullptr && RSG::scene->shadow_clipmap_is_supported();
+}
+
 Size2i RenderingServerDefault::get_maximum_viewport_size() const {
 	if (RSG::utilities) {
 		return RSG::utilities->get_maximum_viewport_size();
@@ -436,6 +565,18 @@ void RenderingServerDefault::_assign_mt_ids(WorkerThreadPool::TaskID p_pump_task
 	RenderingDevice *rd = RenderingDevice::get_singleton();
 	if (rd) {
 		// This is needed because the main RD is created on the main thread.
+		rd->make_current();
+	}
+#endif // RD_ENABLED
+}
+
+void RenderingServerDefault::_return_rendering_device_to_main_thread() {
+#ifdef RD_ENABLED
+	// _assign_mt_ids() made the main RenderingDevice current on the render thread, which has stopped by now. The display
+	// server destroys the device on the calling (main) thread, where finalize() would fail its render thread guard
+	// (the abort on every quit under the Separate thread model).
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd) {
 		rd->make_current();
 	}
 #endif // RD_ENABLED
@@ -480,9 +621,9 @@ void RenderingServerDefault::sync() {
 
 void RenderingServerDefault::sync_previous_draw() {
 	if (create_thread && external_render_thread_start) {
-		// The platform's main loop normally waits for the previous frame before iterating (see
-		// DisplayServerWeb::render_thread_wait_for_draw()), so this is a counter comparison; the
-		// full sync is the fallback for a loop that did not.
+		// Called after process(), so game logic has run while the render thread drew the previous
+		// frame. Wait only if it is still drawing (a counter comparison, no round trip otherwise).
+		// On the web's main thread the wait spins, but only while rendering is the bottleneck.
 		if (external_render_thread_draw_pending()) {
 			command_queue.sync();
 		}
@@ -507,11 +648,27 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 }
 
 void RenderingServerDefault::tick() {
+	if (Thread::get_caller_id() != server_thread) {
+		command_queue.push(this, &RenderingServerDefault::_tick);
+	} else {
+		_tick();
+	}
+}
+
+void RenderingServerDefault::_tick() {
 	RSG::canvas->tick();
 	RSG::scene->tick();
 }
 
 void RenderingServerDefault::pre_draw(bool p_will_draw) {
+	if (Thread::get_caller_id() != server_thread) {
+		command_queue.push(this, &RenderingServerDefault::_pre_draw, p_will_draw);
+	} else {
+		_pre_draw(p_will_draw);
+	}
+}
+
+void RenderingServerDefault::_pre_draw(bool p_will_draw) {
 	RSG::scene->pre_draw(p_will_draw);
 }
 

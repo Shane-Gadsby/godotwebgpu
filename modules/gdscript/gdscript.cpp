@@ -315,7 +315,6 @@ void GDScript::get_script_method_list(List<MethodInfo> *r_list) const {
 
 void GDScript::_get_script_property_list(List<PropertyInfo> *r_list, bool p_include_base) const {
 	const GDScript *sptr = this;
-	List<PropertyInfo> props;
 
 	while (sptr) {
 		Vector<_GDScriptMemberSort> msort;
@@ -330,24 +329,19 @@ void GDScript::_get_script_property_list(List<PropertyInfo> *r_list, bool p_incl
 		}
 
 		msort.sort();
-		msort.reverse();
-		for (int i = 0; i < msort.size(); i++) {
-			props.push_front(sptr->member_indices[msort[i].name].property_info);
-		}
 
 #ifdef TOOLS_ENABLED
 		r_list->push_back(sptr->get_class_category());
 #endif // TOOLS_ENABLED
 
-		for (const PropertyInfo &E : props) {
-			r_list->push_back(E);
+		for (const _GDScriptMemberSort &member : msort) {
+			r_list->push_back(sptr->member_indices[member.name].property_info);
 		}
 
 		if (!p_include_base) {
 			break;
 		}
 
-		props.clear();
 		sptr = sptr->base.ptr();
 	}
 }
@@ -1417,13 +1411,14 @@ GDScript::UpdatableFuncPtr::UpdatableFuncPtr(GDScriptFunction *p_function) {
 }
 
 GDScript::UpdatableFuncPtr::~UpdatableFuncPtr() {
+	if (!list_element) {
+		return;
+	}
 	ERR_FAIL_NULL(script);
 
-	if (list_element) {
-		MutexLock script_lock(script->func_ptrs_to_update_mutex);
-		list_element->erase();
-		list_element = nullptr;
-	}
+	MutexLock script_lock(script->func_ptrs_to_update_mutex);
+	list_element->erase();
+	list_element = nullptr;
 }
 
 void GDScript::_recurse_replace_function_ptrs(const HashMap<GDScriptFunction *, GDScriptFunction *> &p_replacements) const {
@@ -1450,19 +1445,26 @@ void GDScript::clear() {
 	clearing = true;
 	ERR_FAIL_NULL_MSG(GDScriptLanguage::singleton, vformat("GDScript bug (please report): GDScript '%s' was not cleared before language shutdown.", fully_qualified_name));
 
-	RBSet<GDScriptFunction *> functions_to_clear;
-
 	{
+		// GDScriptLambdaSelfCallable doesn't keep the script alive, so it could outlive it.
+		// Detach it so its destructor doesn't access this script after free.
 		MutexLock lock(func_ptrs_to_update_mutex);
 		for (UpdatableFuncPtr *updatable : func_ptrs_to_update) {
 			updatable->ptr = nullptr;
+			updatable->list_element = nullptr;
+			updatable->script = nullptr;
 		}
+		func_ptrs_to_update.clear();
 	}
+
+	RBSet<GDScriptFunction *> functions_to_clear;
 
 	for (const KeyValue<StringName, GDScriptFunction *> &E : member_functions) {
 		functions_to_clear.insert(E.value);
 	}
 	member_functions.clear();
+	_get_function = nullptr;
+	_set_function = nullptr;
 
 	for (KeyValue<StringName, MemberInfo> &E : member_indices) {
 		E.value.data_type.script_type_ref = Ref<Script>();
@@ -1607,13 +1609,12 @@ bool GDScriptInstance::set(const StringName &p_name, const Variant &p_value) {
 		}
 
 		if (likely(sptr->valid)) {
-			HashMap<StringName, GDScriptFunction *>::Iterator E = sptr->member_functions.find(GDScriptLanguage::get_singleton()->strings._set);
-			if (E) {
+			if (sptr->_set_function) {
 				Variant name = p_name;
 				const Variant *args[2] = { &name, &p_value };
 
 				Callable::CallError err;
-				Variant ret = E->value->call(this, (const Variant **)args, 2, err);
+				Variant ret = sptr->_set_function->call(this, (const Variant **)args, 2, err);
 				if (err.error == Callable::CallError::CALL_OK && ret.get_type() == Variant::BOOL && ret.operator bool()) {
 					return true;
 				}
@@ -1690,13 +1691,12 @@ bool GDScriptInstance::get(const StringName &p_name, Variant &r_ret) const {
 		}
 
 		if (likely(sptr->valid)) {
-			HashMap<StringName, GDScriptFunction *>::ConstIterator E = sptr->member_functions.find(GDScriptLanguage::get_singleton()->strings._get);
-			if (E) {
+			if (sptr->_get_function) {
 				Variant name = p_name;
 				const Variant *args[1] = { &name };
 
 				Callable::CallError err;
-				Variant ret = E->value->call(const_cast<GDScriptInstance *>(this), (const Variant **)args, 1, err);
+				Variant ret = sptr->_get_function->call(const_cast<GDScriptInstance *>(this), (const Variant **)args, 1, err);
 				if (err.error == Callable::CallError::CALL_OK && ret.get_type() != Variant::NIL) {
 					r_ret = ret;
 					return true;
@@ -1745,12 +1745,32 @@ void GDScriptInstance::validate_property(PropertyInfo &p_property) const {
 }
 
 void GDScriptInstance::get_property_list(List<PropertyInfo> *r_properties) const {
-	// exported members, not done yet!
-
 	const GDScript *sptr = script.ptr();
-	List<PropertyInfo> props;
 
 	while (sptr) {
+#ifdef TOOLS_ENABLED
+		r_properties->push_back(sptr->get_class_category());
+#endif
+
+		LocalVector<_GDScriptMemberSort> msort;
+		for (const KeyValue<StringName, GDScript::MemberInfo> &F : sptr->member_indices) {
+			if (!sptr->members.has(F.key)) {
+				continue; // Skip base class members.
+			}
+			_GDScriptMemberSort ms;
+			ms.index = F.value.index;
+			ms.name = F.key;
+			msort.push_back(ms);
+		}
+
+		msort.sort();
+		for (const _GDScriptMemberSort &E : msort) {
+			PropertyInfo pinfo = sptr->member_indices[E.name].property_info;
+			validate_property(pinfo);
+			r_properties->push_back(pinfo);
+		}
+
+		// Call `_get_property_list`.
 		if (likely(sptr->valid)) {
 			HashMap<StringName, GDScriptFunction *>::ConstIterator E = sptr->member_functions.find(GDScriptLanguage::get_singleton()->strings._get_property_list);
 			if (E) {
@@ -1823,41 +1843,12 @@ void GDScriptInstance::get_property_list(List<PropertyInfo> *r_properties) const
 						ERR_CONTINUE(pinfo.name.is_empty() && (pinfo.usage & PROPERTY_USAGE_STORAGE));
 						ERR_CONTINUE(pinfo.type < 0 || pinfo.type >= Variant::VARIANT_MAX);
 
-						props.push_back(pinfo);
+						validate_property(pinfo);
+						r_properties->push_back(pinfo);
 					}
 				}
 			}
 		}
-
-		//instance a fake script for editing the values
-
-		Vector<_GDScriptMemberSort> msort;
-		for (const KeyValue<StringName, GDScript::MemberInfo> &F : sptr->member_indices) {
-			if (!sptr->members.has(F.key)) {
-				continue; // Skip base class members.
-			}
-			_GDScriptMemberSort ms;
-			ms.index = F.value.index;
-			ms.name = F.key;
-			msort.push_back(ms);
-		}
-
-		msort.sort();
-		msort.reverse();
-		for (int i = 0; i < msort.size(); i++) {
-			props.push_front(sptr->member_indices[msort[i].name].property_info);
-		}
-
-#ifdef TOOLS_ENABLED
-		r_properties->push_back(sptr->get_class_category());
-#endif // TOOLS_ENABLED
-
-		for (PropertyInfo &prop : props) {
-			validate_property(prop);
-			r_properties->push_back(prop);
-		}
-
-		props.clear();
 
 		sptr = sptr->base.ptr();
 	}
@@ -1986,31 +1977,38 @@ void GDScriptInstance::notification(int p_notification, bool p_reversed) {
 		return;
 	}
 
-	//notification is not virtual, it gets called at ALL levels just like in C.
+	// Notification is not virtual, it gets called at ALL levels just like in C.
 	Variant value = p_notification;
 	const Variant *args[1] = { &value };
 	const StringName &notification_str = GDScriptLanguage::get_singleton()->strings._notification;
 
-	LocalVector<GDScript *> script_stack;
-	uint32_t script_count = 0;
-	for (GDScript *sptr = script.ptr(); sptr; sptr = sptr->base.ptr(), ++script_count) {
-		script_stack.push_back(sptr);
+	// TODO: Print error about failed `_notification` calls.
+
+	if (likely(!p_reversed)) {
+		for (GDScript *scr = script.ptr(); scr != nullptr; scr = scr->base.ptr()) {
+			if (likely(scr->valid)) {
+				GDScriptFunction **fn = scr->member_functions.getptr(notification_str);
+				if (fn) {
+					Callable::CallError err;
+					(*fn)->call(this, args, 1, err);
+				}
+			}
+		}
+		return;
 	}
 
-	const int start = p_reversed ? 0 : script_count - 1;
-	const int end = p_reversed ? script_count : -1;
-	const int step = p_reversed ? 1 : -1;
+	LocalVector<GDScript *> script_stack;
+	for (GDScript *scr = script.ptr(); scr != nullptr; scr = scr->base.ptr()) {
+		script_stack.push_back(scr);
+	}
 
-	for (int idx = start; idx != end; idx += step) {
-		GDScript *sc = script_stack[idx];
-		if (likely(sc->valid)) {
-			HashMap<StringName, GDScriptFunction *>::Iterator E = sc->member_functions.find(notification_str);
-			if (E) {
+	for (int i = script_stack.size() - 1; i >= 0; i--) {
+		GDScript *scr = script_stack.ptr()[i];
+		if (likely(scr->valid)) {
+			GDScriptFunction **fn = scr->member_functions.getptr(notification_str);
+			if (fn != nullptr) {
 				Callable::CallError err;
-				E->value->call(this, args, 1, err);
-				if (err.error != Callable::CallError::CALL_OK) {
-					//print error about notification call
-				}
+				(*fn)->call(this, args, 1, err);
 			}
 		}
 	}

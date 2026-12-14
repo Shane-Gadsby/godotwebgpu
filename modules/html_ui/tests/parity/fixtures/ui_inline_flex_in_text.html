@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_inline_flex_in_text</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.k{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid #000;margin:0 4px}
+#p{width:300px}
+.k2{display:inline-flex;padding:2px 6px;border:1px solid #444}
+</style>
+</head>
+<body>
+<div id="p">Press <span class="k" id="k1">E</span> to interact or <span class="k" id="k2">Esc</span> to close the menu and <span class="k2" id="k3">continue</span> playing for a while longer.</div>
+</body>
+</html>

@@ -1,0 +1,162 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 270,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 20,
+   "w": 800,
+   "h": 230,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "o",
+   "tag": "div",
+   "x": 20,
+   "y": 20,
+   "w": 430,
+   "h": 230,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 45,
+   "y": 35,
+   "w": 50,
+   "h": 30,
+   "text": [
+    [
+     45,
+     35,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 375,
+   "y": 205,
+   "w": 50,
+   "h": 30,
+   "text": [
+    [
+     375,
+     205,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 25,
+   "y": 25,
+   "w": 420,
+   "h": 220,
+   "text": [
+    [
+     25,
+     25,
+     9.141,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 125,
+   "y": 75,
+   "w": 220,
+   "h": 20,
+   "text": [
+    [
+     125,
+     75,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 325,
+   "y": 125,
+   "w": 40,
+   "h": 110,
+   "text": [
+    [
+     325,
+     125,
+     9.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(6)",
+   "id": "f",
+   "tag": "div",
+   "x": 175,
+   "y": 105,
+   "w": 5.922,
+   "h": 20,
+   "text": [
+    [
+     175,
+     105,
+     5.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(7)",
+   "id": "g",
+   "tag": "div",
+   "x": 309,
+   "y": 45,
+   "w": 126,
+   "h": 22,
+   "text": [
+    [
+     309,
+     45,
+     9.813,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "pos_absolute_insets",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

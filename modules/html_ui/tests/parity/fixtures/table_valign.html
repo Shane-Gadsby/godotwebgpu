@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_valign</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+table{margin:6px;border-spacing:2px}td{padding:2px;width:90px;background:#eee}
+</style>
+</head>
+<body>
+<table id="t"><tr id="r1" style="height:60px"><td id="a" style="vertical-align:top">Top</td><td id="b" style="vertical-align:middle">Middle</td><td id="c" style="vertical-align:bottom">Bottom</td><td id="d" style="vertical-align:baseline">Base</td><td id="e" style="vertical-align:baseline;font-size:24px;line-height:30px">Big</td></tr><tr id="r2"><td id="f">Long text that wraps over more lines here</td><td id="g">Default</td></tr></table>
+</body>
+</html>

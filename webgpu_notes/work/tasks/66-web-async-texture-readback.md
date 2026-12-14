@@ -20,7 +20,7 @@ on web with no error: before camera-sim worked around it, its two download butto
 builds crashed with `null function`.
 
 Every web project that reads pixels back has to guess. camera-sim's workaround (`scripts/main.gd` `read_back()`)
-calls `get_image()` up to 30 frames in a row until the center pixel's alpha is non-zero. That only works because
+calls `get_image()` up to 30 frames in a row until the centre pixel's alpha is non-zero. That only works because
 its images are opaque, and it can't tell a black frame from one that hasn't arrived. Its histogram reads the
 previous request's image every 0.25 s for the same reason.
 

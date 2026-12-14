@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_card_hover_flex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.card{display:flex;flex-direction:column;width:180px;border:1px solid #888;margin:0 8px 8px 0;float:none;display:inline-flex;vertical-align:top}
+.card img{width:100%;display:block}
+.card .b{padding:8px;flex:1}
+.card .f{padding:8px;border-top:1px solid #ccc}
+</style>
+</head>
+<body>
+<div class="card" id="a"><img id="i1" src="img_40x30.png"><div class="b" id="b1">Short</div><div class="f" id="f1">Footer</div></div><div class="card" id="b"><img id="i2" src="img_40x30.png"><div class="b" id="b2">A longer description that takes several lines inside the card body</div><div class="f" id="f2">Footer</div></div><div class="card" id="c"><div class="b" id="b3">No image</div><div class="f" id="f3">Footer</div></div>
+</body>
+</html>

@@ -1,0 +1,19 @@
+<!doctype html><html><head>
+<meta name="vt-navigate" content="look_vt_nav_b">
+<meta name="vt-duration" content="1300">
+<style>
+@view-transition{navigation:auto}
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:18px;line-height:26px;color:#263238}
+html,body{margin:0;height:100%}
+body{background:#fff3e0}
+h1{position:absolute;left:40px;top:24px;margin:0;font-size:26px}
+.item{position:absolute;width:220px;height:150px;border-radius:12px}
+#hero{left:40px;top:100px;background:linear-gradient(135deg,#ff7043,#ffca28);view-transition-name:hero}
+.i2{left:290px;top:100px;background:#80cbc4}
+.i3{left:540px;top:100px;background:#9fa8da}
+p{position:absolute;left:40px;top:280px;margin:0;width:500px}
+::view-transition-group(*){animation-duration:0.9s;animation-timing-function:ease-in-out}
+::view-transition-old(*),::view-transition-new(*){animation-duration:0.9s;animation-timing-function:ease-in-out}
+</style></head><body><h1>Gallery</h1><div id="hero" class="item"></div><div class="item i2"></div><div class="item i3"></div><p>Open the first picture: the next page is loaded into the same view.</p></body></html>

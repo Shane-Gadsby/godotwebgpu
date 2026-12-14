@@ -1,0 +1,47 @@
+def can_build(env, platform):
+    # <lottie> calls modules/svg's LottieRenderer and dotLottie reads zip archives: list them so their libraries link after
+    # this one, which a single-pass linker (GNU ld for the Switch, mingw) needs.
+    env.module_add_dependencies("html_ui", ["svg", "zip"], True)
+    return True
+
+
+def get_opts(platform):
+    from SCons.Variables import BoolVariable
+
+    return [
+        BoolVariable(
+            "html_ui_fuzz",
+            "Instrument the html_ui module and lexbor for libFuzzer and link its driver (tests/fuzz/README.md); needs clang",
+            False,
+        ),
+        BoolVariable(
+            "html_ui_input_glyphs",
+            "Bundle the vector button and key glyphs <godot-input> draws (Kenney's Input Prompts, CC0; 24 KB gzipped on the web). "
+            'Off, a prompt is text ("Enter", "Cross") unless the project supplies its own glyph set',
+            True,
+        ),
+        (
+            "html_ui_emoji_font",
+            "Build a colour emoji face into HtmlView's fallback fonts (about 10 MB, so off by default): yes (Noto Color Emoji, the bitmap build a distribution installs), a path to one, or no. html_ui/text/emoji_font and HtmlView.set_emoji_font() still win",
+            "no",
+        ),
+    ]
+
+
+def configure(env):
+    pass
+
+
+def get_doc_classes():
+    return [
+        "HtmlView",
+        "HtmlElement",
+        "HtmlEvent",
+        "HtmlDocument",
+        "CssStyleSheet",
+        "HtmlUITester",
+    ]
+
+
+def get_doc_path():
+    return "doc_classes"

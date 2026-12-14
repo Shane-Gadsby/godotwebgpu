@@ -107,6 +107,10 @@ public:
 		void free_parameters_uniform_set(RID p_uniform_set);
 		RID material_feedback_rid;
 
+		// For the ray traced scene's alpha test, which looks for the albedo texture among the material's textures.
+		RID get_material_rid() const { return self; }
+		const Vector<RID> &get_texture_cache() const { return texture_cache; }
+
 	private:
 		friend class MaterialStorage;
 

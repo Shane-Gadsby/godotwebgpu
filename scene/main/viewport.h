@@ -107,7 +107,46 @@ public:
 		SCALING_3D_MODE_METALFX_SPATIAL,
 		SCALING_3D_MODE_METALFX_TEMPORAL,
 		SCALING_3D_MODE_NEAREST,
+		SCALING_3D_MODE_DLSS,
+		SCALING_3D_MODE_FSR3,
 		SCALING_3D_MODE_MAX
+	};
+
+	enum DLSSFrameGeneration {
+		DLSS_FRAME_GENERATION_DISABLED,
+		DLSS_FRAME_GENERATION_2X,
+		DLSS_FRAME_GENERATION_MAX
+	};
+
+	enum FSR3FrameGeneration {
+		FSR3_FRAME_GENERATION_DISABLED,
+		FSR3_FRAME_GENERATION_2X,
+		FSR3_FRAME_GENERATION_MAX
+	};
+
+	enum GPUDrivenQuality {
+		GPU_DRIVEN_QUALITY_FRUSTUM,
+		GPU_DRIVEN_QUALITY_OCCLUSION,
+		GPU_DRIVEN_QUALITY_MAX_CULLING,
+		GPU_DRIVEN_QUALITY_MAX,
+	};
+
+	enum FSR3Quality {
+		FSR3_QUALITY_NATIVE_AA,
+		FSR3_QUALITY_QUALITY,
+		FSR3_QUALITY_BALANCED,
+		FSR3_QUALITY_PERFORMANCE,
+		FSR3_QUALITY_ULTRA_PERFORMANCE,
+		FSR3_QUALITY_MAX
+	};
+
+	enum DLSSQuality {
+		DLSS_QUALITY_DLAA,
+		DLSS_QUALITY_QUALITY,
+		DLSS_QUALITY_BALANCED,
+		DLSS_QUALITY_PERFORMANCE,
+		DLSS_QUALITY_ULTRA_PERFORMANCE,
+		DLSS_QUALITY_MAX
 	};
 
 	enum Scaling3DDynamicState {
@@ -163,6 +202,32 @@ public:
 		SCREEN_SPACE_AA_MAX
 	};
 
+	enum RaytracingFeature {
+		RAYTRACING_SHADOWS,
+		RAYTRACING_AMBIENT_OCCLUSION,
+		RAYTRACING_REFLECTIONS,
+		RAYTRACING_GLOBAL_ILLUMINATION,
+		RAYTRACING_FEATURE_MAX
+	};
+
+	enum RaytracingQuality {
+		RAYTRACING_QUALITY_OFF,
+		RAYTRACING_QUALITY_LOW,
+		RAYTRACING_QUALITY_MEDIUM,
+		RAYTRACING_QUALITY_HIGH,
+		RAYTRACING_QUALITY_ULTRA,
+		RAYTRACING_QUALITY_MAX
+	};
+
+	enum ShadowClipmapQuality {
+		SHADOW_CLIPMAP_QUALITY_OFF,
+		SHADOW_CLIPMAP_QUALITY_LOW,
+		SHADOW_CLIPMAP_QUALITY_MEDIUM,
+		SHADOW_CLIPMAP_QUALITY_HIGH,
+		SHADOW_CLIPMAP_QUALITY_ULTRA,
+		SHADOW_CLIPMAP_QUALITY_MAX
+	};
+
 	enum RenderInfo {
 		RENDER_INFO_OBJECTS_IN_FRAME,
 		RENDER_INFO_PRIMITIVES_IN_FRAME,
@@ -207,6 +272,9 @@ public:
 		DEBUG_DRAW_INTERNAL_BUFFER,
 		DEBUG_DRAW_CLUSTER_AREA_LIGHTS,
 		DEBUG_DRAW_AREA_LIGHT_ATLAS,
+		DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS,
+		DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS,
+		DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES,
 	};
 
 	enum DefaultCanvasItemTextureFilter {
@@ -339,6 +407,8 @@ private:
 	MSAA msaa_3d = MSAA_DISABLED;
 	ScreenSpaceAA screen_space_aa = SCREEN_SPACE_AA_DISABLED;
 	bool use_taa = false;
+	RaytracingQuality raytracing_quality[RAYTRACING_FEATURE_MAX] = {};
+	ShadowClipmapQuality shadow_clipmap_quality = SHADOW_CLIPMAP_QUALITY_OFF;
 
 	Scaling3DMode scaling_3d_mode = SCALING_3D_MODE_BILINEAR;
 	float scaling_3d_scale = 1.0;
@@ -356,10 +426,20 @@ private:
 	Size2i scaling_3d_dynamic_window_size; // The display window's size at the last mode check.
 	uint32_t scaling_3d_dynamic_mode_polls = 0;
 	float fsr_sharpness = 0.2f;
+	DLSSQuality dlss_quality = DLSS_QUALITY_QUALITY;
+	FSR3Quality fsr3_quality = FSR3_QUALITY_QUALITY;
+	DLSSFrameGeneration dlss_frame_generation = DLSS_FRAME_GENERATION_DISABLED;
+	FSR3FrameGeneration fsr3_frame_generation = FSR3_FRAME_GENERATION_DISABLED;
+	bool dlss_ray_reconstruction = false;
 	float texture_mipmap_bias = 0.0f;
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
 	bool use_debanding = false;
 	float mesh_lod_threshold = 1.0;
+	bool gpu_driven_enabled = false;
+	int gpu_driven_quality = 1;
+	bool virtual_geometry_enabled = true;
+	float virtual_geometry_error_threshold = 1.0;
+	float virtual_geometry_shadow_error_threshold = 2.0;
 	bool use_occlusion_culling = false;
 
 	Ref<ViewportTexture> default_texture;
@@ -632,6 +712,12 @@ public:
 	ScreenSpaceAA get_screen_space_aa() const;
 
 	void set_use_taa(bool p_use_taa);
+	void set_raytracing_quality(RaytracingFeature p_feature, RaytracingQuality p_quality);
+	RaytracingQuality get_raytracing_quality(RaytracingFeature p_feature) const;
+	bool is_raytracing_supported() const;
+	void set_shadow_clipmap_quality(ShadowClipmapQuality p_quality);
+	ShadowClipmapQuality get_shadow_clipmap_quality() const;
+	bool is_shadow_clipmap_supported() const;
 	bool is_using_taa() const;
 
 	void set_use_oversampling(bool p_oversampling);
@@ -667,6 +753,19 @@ public:
 	void set_fsr_sharpness(float p_fsr_sharpness);
 	float get_fsr_sharpness() const;
 
+	void set_dlss_quality(DLSSQuality p_quality);
+	DLSSQuality get_dlss_quality() const;
+	void set_fsr3_quality(FSR3Quality p_quality);
+	FSR3Quality get_fsr3_quality() const;
+	void set_dlss_ray_reconstruction(bool p_enabled);
+	bool is_dlss_ray_reconstruction_enabled() const;
+	void set_dlss_frame_generation(DLSSFrameGeneration p_mode);
+	DLSSFrameGeneration get_dlss_frame_generation() const;
+
+	void set_fsr3_frame_generation(FSR3FrameGeneration p_mode);
+	FSR3FrameGeneration get_fsr3_frame_generation() const;
+	void reset_temporal_history();
+
 	void set_texture_mipmap_bias(float p_texture_mipmap_bias);
 	float get_texture_mipmap_bias() const;
 
@@ -677,6 +776,16 @@ public:
 	bool is_using_debanding() const;
 
 	void set_mesh_lod_threshold(float p_pixels);
+	void set_gpu_driven_enabled(bool p_enabled);
+	bool is_gpu_driven_enabled() const;
+	void set_gpu_driven_quality(GPUDrivenQuality p_quality);
+	GPUDrivenQuality get_gpu_driven_quality() const;
+	void set_virtual_geometry_enabled(bool p_enabled);
+	bool is_virtual_geometry_enabled() const;
+	void set_virtual_geometry_error_threshold(float p_pixels);
+	float get_virtual_geometry_error_threshold() const;
+	void set_virtual_geometry_shadow_error_threshold(float p_texels);
+	float get_virtual_geometry_shadow_error_threshold() const;
 	float get_mesh_lod_threshold() const;
 
 	void set_use_occlusion_culling(bool p_us_occlusion_culling);
@@ -1018,6 +1127,11 @@ public:
 	SubViewport();
 };
 VARIANT_ENUM_CAST(Viewport::Scaling3DMode);
+VARIANT_ENUM_CAST(Viewport::DLSSQuality);
+VARIANT_ENUM_CAST(Viewport::FSR3Quality);
+VARIANT_ENUM_CAST(Viewport::GPUDrivenQuality);
+VARIANT_ENUM_CAST(Viewport::DLSSFrameGeneration);
+VARIANT_ENUM_CAST(Viewport::FSR3FrameGeneration);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicState);
 VARIANT_ENUM_CAST(Viewport::Scaling3DDynamicSource);
 VARIANT_ENUM_CAST(SubViewport::UpdateMode);
@@ -1025,6 +1139,9 @@ VARIANT_ENUM_CAST(Viewport::PositionalShadowAtlasQuadrantSubdiv);
 VARIANT_ENUM_CAST(Viewport::MSAA);
 VARIANT_ENUM_CAST(Viewport::AnisotropicFiltering);
 VARIANT_ENUM_CAST(Viewport::ScreenSpaceAA);
+VARIANT_ENUM_CAST(Viewport::RaytracingFeature);
+VARIANT_ENUM_CAST(Viewport::RaytracingQuality);
+VARIANT_ENUM_CAST(Viewport::ShadowClipmapQuality);
 VARIANT_ENUM_CAST(Viewport::DebugDraw);
 VARIANT_ENUM_CAST(Viewport::SDFScale);
 VARIANT_ENUM_CAST(Viewport::SDFOversize);

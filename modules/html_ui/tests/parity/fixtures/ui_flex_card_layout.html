@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_flex_card_layout</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#card{display:flex;flex-direction:column;width:320px;border:1px solid #444;border-radius:6px}
+#head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px}
+#title{font-weight:700}
+#body{padding:12px;flex:1}
+#foot{display:flex;gap:8px;padding:8px 12px;justify-content:flex-end}
+#foot>div{padding:4px 10px;border:1px solid #666}
+</style>
+</head>
+<body>
+<div id="card"><div id="head"><div id="title">Quest log</div><div id="close">x</div></div><div id="body">Collect twelve mushrooms from the forest and bring them back to the old woman by sundown.</div><div id="foot"><div id="cancel">Cancel</div><div id="ok">Accept quest</div></div></div>
+</body>
+</html>

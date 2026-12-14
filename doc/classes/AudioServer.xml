@@ -8,9 +8,9 @@
 	</description>
 	<tutorials>
 		<link title="Audio buses">$DOCS_URL/tutorials/audio/audio_buses.html</link>
-		<link title="Audio Device Changer Demo">https://godotengine.org/asset-library/asset/2758</link>
-		<link title="Audio Microphone Record Demo">https://godotengine.org/asset-library/asset/2760</link>
-		<link title="Audio Spectrum Visualizer Demo">https://godotengine.org/asset-library/asset/2762</link>
+		<link title="Audio Device Changer Demo">https://store.godotengine.org/asset/godot-foundation/audio-device-changer-demo/</link>
+		<link title="Audio Microphone Record Demo">https://store.godotengine.org/asset/godot-foundation/audio-mic-record-demo/</link>
+		<link title="Audio Spectrum Visualizer Demo">https://store.godotengine.org/asset/godot-foundation/audio-spectrum-demo/</link>
 	</tutorials>
 	<methods>
 		<method name="add_bus">
@@ -164,6 +164,32 @@
 				Returns the sample rate at the output of the [AudioServer].
 			</description>
 		</method>
+		<method name="get_reverb_impulse" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="zone" type="int" default="0" />
+			<description>
+				Returns the impulse response of a reverb zone, as the reverb tracer last made it. Zone [code]0[/code] is the room the listener is in; zones 1 to 3 are other rooms that have a sound the listener cannot see (see [member AudioStreamPlayer3D.reverb_send]). It is a [Dictionary] with the keys [code]"rate"[/code] (the mix rate), [code]"left"[/code] and [code]"right"[/code] (a [PackedFloat32Array] each, the two ears). It is empty until the first one. Useful for looking at what the tracer found, or for saving it.
+			</description>
+		</method>
+		<method name="get_reverb_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the reverb tracer did in its last update, as a [Dictionary] with the keys [code]"paths"[/code] (how many paths it followed), [code]"rays"[/code] (how many rays that took), [code]"usec"[/code] (the time it spent on the main thread, in microseconds, over all the frames the update was spread across), [code]"impulse_seconds"[/code] (the length of the impulse response in use), [code]"impulses"[/code] (how many impulse responses it has handed over since the game started; an estimate that sounds like the last is not handed over), [code]"zones"[/code] (how many reverb zones the last update looked at: the listener's room and the rooms of sounds it cannot see), [code]"estimates"[/code] (how many updates have finished, handed over or not), [code]"total_usec"[/code] (the time all of them spent on the main thread) [code]"assign_usec"[/code] (the part of the last update that found which room each sound is in) and [code]"assign_rays"[/code] (the rays that part cast to probe rooms: a sound seen through a door, and the rooms that share zones when there are more rooms than zones; at most 256 an update, and a probe is kept while nothing moves).
+			</description>
+		</method>
+		<method name="get_occlusion_layer_material" qualifiers="const">
+			<return type="AcousticMaterial" />
+			<param index="0" name="layer_number" type="int" />
+			<description>
+				Returns the acoustic material that colliders on the physics layer [param layer_number] (from 1 to 32) use for dynamic occlusion, or [code]null[/code] if the layer has none and uses [member occlusion_default_material].
+			</description>
+		</method>
+		<method name="get_occlusion_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the occlusion tracer did in its last update, as a [Dictionary] with the keys [code]"sources"[/code] (how many sounds it traced), [code]"rays"[/code] (how many rays that took) and [code]"usec"[/code] (how long the update took, in microseconds, including waiting for the worker threads). All are [code]0[/code] before the first update and while occlusion is not active. Updates come once per physics frame and only trace the sounds that are due at the rate of [member occlusion_quality], so read it over several frames.
+			</description>
+		</method>
 		<method name="get_output_device_list">
 			<return type="PackedStringArray" />
 			<description>
@@ -222,6 +248,42 @@
 			<param index="0" name="bus_idx" type="int" />
 			<description>
 				If [code]true[/code], the bus at index [param bus_idx] is in solo mode.
+			</description>
+		</method>
+		<method name="is_hrtf_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [AudioStreamPlayer3D] nodes are being panned with HRTF filters right now: [member hrtf_enabled] is [code]true[/code], the platform supports it (see [method is_hrtf_supported]) and the output is stereo ([method get_speaker_mode] is [constant SPEAKER_MODE_STEREO]). HRTF is not used with surround speakers, which keep their own panning.
+			</description>
+		</method>
+		<method name="is_hrtf_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this platform can do HRTF panning. It always can natively; on the web it needs [code]AudioWorklet[/code], which every current browser has. Use it to hide the option from a graphics or audio menu when it would do nothing.
+			</description>
+		</method>
+		<method name="is_reverb_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [AudioStreamPlayer3D] nodes get the traced reverb right now: [member reverb_enabled] is [code]true[/code] and [method is_reverb_supported] is too.
+			</description>
+		</method>
+		<method name="is_reverb_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this platform can do the path-traced reverb. It needs 3D physics, which the build has unless it was made without.
+			</description>
+		</method>
+		<method name="is_occlusion_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [AudioStreamPlayer3D] nodes are being occluded right now: [member occlusion_enabled] is [code]true[/code] and the platform supports it (see [method is_occlusion_supported]).
+			</description>
+		</method>
+		<method name="is_occlusion_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this platform can do dynamic occlusion. It needs 3D physics, which the build has unless it was made without it, and the audio driver to apply a filter and a gain to each sound, which the native drivers and the web's Sample playback both do. Use it to hide the option from an audio menu when it would do nothing.
 			</description>
 		</method>
 		<method name="is_stream_registered_as_sample" experimental="">
@@ -359,6 +421,15 @@
 				If [param active] is [code]false[/code], stops the input stream if it is running.
 			</description>
 		</method>
+		<method name="set_occlusion_layer_material">
+			<return type="void" />
+			<param index="0" name="layer_number" type="int" />
+			<param index="1" name="material" type="AcousticMaterial" />
+			<description>
+				Sets the acoustic material that colliders on the physics layer [param layer_number] (from 1 to 32) use for dynamic occlusion. Passing [code]null[/code] takes the layer out of the table, so its colliders use [member occlusion_default_material]. The project settings [code]audio/acoustics/layer_materials/layer_1[/code] to [code]layer_32[/code] set the table at startup.
+				An [AcousticSurface3D] child overrides this for one collider. A collider on several layers uses the most blocking material of the ones that have an entry.
+			</description>
+		</method>
 		<method name="swap_bus_effects">
 			<return type="void" />
 			<param index="0" name="bus_idx" type="int" />
@@ -379,9 +450,45 @@
 		<member name="bus_count" type="int" setter="set_bus_count" getter="get_bus_count" default="1">
 			Number of available audio buses.
 		</member>
+		<member name="hrtf_enabled" type="bool" setter="set_hrtf_enabled" getter="is_hrtf_enabled" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes are panned with HRTF filters instead of the stereo pan, as long as the output is stereo (see [method is_hrtf_active]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_hrtf]. A node can opt out with [member AudioStreamPlayer3D.use_hrtf]. Switching it on or off while sounds play crossfades over one mixing block (about 10 ms).
+			HRTF (head-related transfer function) panning gives each ear its own filtered and delayed copy of a 3D sound, so a sound seems to come from a direction around the head, including above, below and behind, which plain stereo panning cannot do. It is meant for headphones. The filters are built in (the SADIE II database, subject D1, a Neumann KU100 dummy head), and every platform uses the same ones, so a sound pans the same natively and in a web export.
+			[b]Note:[/b] On the web it applies to [AudioStreamPlayer3D] nodes that use Sample playback as well as Stream playback, and sounds the same in both.
+		</member>
+		<member name="hrtf_quality" type="int" setter="set_hrtf_quality" getter="get_hrtf_quality" enum="AudioServer.HRTFQuality" default="1">
+			How much work HRTF panning does for each sound, see [enum HRTFQuality]. A lower quality uses shorter filters and does not blend the filters of neighbouring directions. Changing it while sounds play crossfades to the new filters. See also [member ProjectSettings.audio/general/3d_hrtf_quality].
+		</member>
 		<member name="input_device" type="String" setter="set_input_device" getter="get_input_device" default="&quot;Default&quot;">
 			Name of the current device for audio input (see [method get_input_device_list]). On systems with multiple audio inputs (such as analog, USB and HDMI audio), this can be used to select the audio input device. The value [code]"Default"[/code] will record audio on the system-wide default audio input. If an invalid device name is set, the value will be reverted back to [code]"Default"[/code].
 			[b]Note:[/b] [member ProjectSettings.audio/driver/enable_input] must be [code]true[/code] for audio input to work. See also that setting's description for caveats related to permissions and operating system privacy settings.
+		</member>
+		<member name="reverb_enabled" type="bool" setter="set_reverb_enabled" getter="is_reverb_enabled" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes get the reverb of the room the listener is in. Rays from the listener bounce off the colliders (with the absorption of their [AcousticMaterial], the same lookup occlusion uses), and what they find becomes an impulse response that the sounds are convolved with: a small tiled room rings brightly for a second, a hall for several, open ground not at all. It is recomputed a few times a second (see [member reverb_quality]) and crossfaded when it changes, and a listener who stands still costs a trace and nothing else.
+			The reverb is mixed into the bus named by [member reverb_bus] ([code]Master[/code] by default), on native platforms and in web exports (Sample and Stream playback do it the same way). It needs a physics engine that can ray cast.
+		</member>
+		<member name="reverb_per_room" type="bool" setter="set_reverb_per_room" getter="is_reverb_per_room" default="true">
+			If [code]true[/code], a 3D sound that cannot see the listener (it is in another room, behind a wall) rings with the tail of the room it is in instead of the listener's. The reverb tracer puts such sounds in a zone of their own, up to one, two or three zones at Low, Medium and High [member reverb_quality], and traces that zone's impulse response from where the sound is. What the listener hears is that tail through the same occlusion as the sound, so it is as muffled and as quiet as the wall makes it. Sounds that can see the listener, and rooms that sound like the listener's, share the listener's impulse response and cost nothing extra. Set it to [code]false[/code] for the one reverb of the listener's room for every sound. Does nothing while [member reverb_enabled] is [code]false[/code]. See [method AudioStreamPlayer3D.get_reverb_zone].
+		</member>
+		<member name="reverb_bus" type="StringName" setter="set_reverb_bus" getter="get_reverb_bus" default="&amp;&quot;Master&quot;">
+			The bus the reverb is mixed into. It is [code]Master[/code] unless you choose another, and then the effects, the volume, the mute and the send of that bus apply to the reverb alone, so a game can have a reverb volume slider or put a low-pass filter on the wet signal. The dry sound keeps going to the bus of its node. A name that no bus has means [code]Master[/code], and the reverb finds its bus again by name when buses are added, moved or renamed. Works the same for Stream and Sample playback, but a bus effect on this bus does not reach a Sample playback's reverb on the web, which has no effects (the volume, mute and send do).
+		</member>
+		<member name="reverb_level_db" type="float" setter="set_reverb_level_db" getter="get_reverb_level_db" default="0.0">
+			Makes the reverb louder or quieter, in decibels. At [code]0.0[/code] a sound is as reverberant as the room says it is, relative to the same sound heard from 1 m away.
+		</member>
+		<member name="reverb_quality" type="int" setter="set_reverb_quality" getter="get_reverb_quality" enum="AudioServer.ReverbQuality" default="1">
+			How much work the reverb does: [constant REVERB_QUALITY_LOW] follows 64 paths of 3 bounces once a second (impulse responses up to 1 s), [constant REVERB_QUALITY_MEDIUM] 160 paths of 6 bounces twice a second (up to 2 s), [constant REVERB_QUALITY_HIGH] 384 paths of 10 bounces four times a second (up to 3.5 s). The work is spread over the physics frames.
+		</member>
+		<member name="occlusion_default_material" type="AcousticMaterial" setter="set_occlusion_default_material" getter="get_occlusion_default_material">
+			The acoustic material that colliders use when their physics layer has none in the table, and that have no [AcousticSurface3D]. If it is [code]null[/code], they use a built-in material with a [member AcousticMaterial.transmission] of [code]0.3[/code] and a [member AcousticMaterial.cutoff_frequency] of [code]1500[/code], about what a closed wall does. The project setting [code]audio/acoustics/default_material[/code] sets it at startup.
+		</member>
+		<member name="occlusion_enabled" type="bool" setter="set_occlusion_enabled" getter="is_occlusion_enabled" default="false">
+			If [code]true[/code], [AudioStreamPlayer3D] nodes are made quieter and duller by the colliders between them and the listener (see [method is_occlusion_active]). Set the default for new runs of the game with [member ProjectSettings.audio/general/3d_occlusion].
+			Each physics frame the engine casts rays from the listener to the sounds that are due, through the physics colliders (see [member ProjectSettings.audio/acoustics/collision_mask]), and takes what they cross from the colliders' [AcousticMaterial]s. A ray that crosses a wall of [member AcousticMaterial.transmission] [code]0.3[/code] and [member AcousticMaterial.cutoff_frequency] [code]1500[/code] gives a sound a third of its level and a low-pass at 1500 Hz. Several rays around each source make a sound that is half behind a corner half as quiet, and the result is smoothed over time, so a sound walking out from behind a wall fades in over about a tenth of a second. The sound's own body and the listener's body are not counted.
+			[b]Note:[/b] It needs a physics engine that can ray cast. Sounds are only traced while they play and within the listener's reach ([member AudioStreamPlayer3D.max_distance]). A sound that opts out with [member AudioStreamPlayer3D.use_occlusion] is not traced.
+			[b]Note:[/b] On the web it applies to [AudioStreamPlayer3D] nodes that use Sample playback as well as Stream playback, and sounds the same in both: the tracing is the engine's own on both, and the web applies the result with a [code]BiquadFilterNode[/code] and a [code]GainNode[/code].
+		</member>
+		<member name="occlusion_quality" type="int" setter="set_occlusion_quality" getter="get_occlusion_quality" enum="AudioServer.OcclusionQuality" default="1">
+			How much work occlusion does for each sound: [constant OCCLUSION_QUALITY_LOW] casts one ray, 15 times a second; [constant OCCLUSION_QUALITY_MEDIUM] five rays, 30 times a second; [constant OCCLUSION_QUALITY_HIGH] nine rays, 60 times a second (at the default physics rate; it never traces faster than the physics frame). More rays make a sound at the edge of a wall change more smoothly. The cost is in [method get_occlusion_stats]. The project setting [member ProjectSettings.audio/general/3d_occlusion_quality] sets the default.
 		</member>
 		<member name="output_device" type="String" setter="set_output_device" getter="get_output_device" default="&quot;Default&quot;">
 			Name of the current device for audio output (see [method get_output_device_list]). On systems with multiple audio outputs (such as analog, USB and HDMI audio), this can be used to select the audio output device. The value [code]"Default"[/code] will play audio on the system-wide default audio output. If an invalid device name is set, the value will be reverted back to [code]"Default"[/code].
@@ -431,6 +538,33 @@
 		</constant>
 		<constant name="PLAYBACK_TYPE_MAX" value="3" enum="PlaybackType" experimental="">
 			Represents the size of the [enum PlaybackType] enum.
+		</constant>
+		<constant name="HRTF_QUALITY_LOW" value="0" enum="HRTFQuality">
+			Short filters (about 1 ms), each direction takes the nearest filter of the built-in set. Cheapest. The filters change in steps as a sound moves from one direction of the set to the next (crossfaded, so without clicks). Meant for many voices on weak hardware.
+		</constant>
+		<constant name="HRTF_QUALITY_MEDIUM" value="1" enum="HRTFQuality">
+			Medium filters (about 2 ms), the filters of the four nearest directions of the built-in set are blended. The default.
+		</constant>
+		<constant name="HRTF_QUALITY_HIGH" value="2" enum="HRTFQuality">
+			Long filters (about 2.7 ms) and blending of the four nearest directions. The most accurate, at a third more work than [constant HRTF_QUALITY_MEDIUM].
+		</constant>
+		<constant name="OCCLUSION_QUALITY_LOW" value="0" enum="OcclusionQuality">
+			One ray for each sound, traced 15 times a second.
+		</constant>
+		<constant name="OCCLUSION_QUALITY_MEDIUM" value="1" enum="OcclusionQuality">
+			Five rays for each sound, traced 30 times a second. This is the default.
+		</constant>
+		<constant name="OCCLUSION_QUALITY_HIGH" value="2" enum="OcclusionQuality">
+			Nine rays for each sound, traced 60 times a second.
+		</constant>
+		<constant name="REVERB_QUALITY_LOW" value="0" enum="ReverbQuality">
+			Few paths, a short impulse response and an update once a second.
+		</constant>
+		<constant name="REVERB_QUALITY_MEDIUM" value="1" enum="ReverbQuality">
+			The default: an update twice a second, for impulse responses up to 2 seconds.
+		</constant>
+		<constant name="REVERB_QUALITY_HIGH" value="2" enum="ReverbQuality">
+			The most paths and bounces, an update four times a second, for impulse responses up to 3.5 seconds.
 		</constant>
 	</constants>
 </class>

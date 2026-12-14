@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_justify_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.f{display:flex;width:400px;margin-bottom:6px}
+.f>div{height:20px;width:60px}
+#a{justify-content:flex-start}
+#b{justify-content:flex-end}
+#c{justify-content:center}
+#d{justify-content:space-between}
+#e{justify-content:space-around}
+#f{justify-content:space-evenly}
+#g{justify-content:center;flex-direction:row-reverse}
+#h{justify-content:space-between}
+#h>div{width:200px;flex-shrink:0}
+#i{justify-content:flex-end;gap:10px}
+#j{justify-content:space-between}
+</style>
+</head>
+<body>
+<div class="f" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div></div><div class="f" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></div><div class="f" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div></div><div class="f" id="d"><div id="d1">1</div><div id="d2">2</div><div id="d3">3</div></div><div class="f" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div></div><div class="f" id="f"><div id="f1">1</div><div id="f2">2</div><div id="f3">3</div></div><div class="f" id="g"><div id="g1">1</div><div id="g2">2</div><div id="g3">3</div></div><div class="f" id="h"><div id="h1">1</div><div id="h2">2</div><div id="h3">3</div></div><div class="f" id="i"><div id="i1">1</div><div id="i2">2</div><div id="i3">3</div></div><div class="f" id="j"><div id="j1">1</div></div>
+</body>
+</html>

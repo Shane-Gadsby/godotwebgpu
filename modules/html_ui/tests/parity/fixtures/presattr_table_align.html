@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_table_align</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body>
+<table id="t1" align="left" border="1"><tr><td id="a1">Left</td></tr></table>
+<table id="t2" align="right" border="1"><tr><td id="a2">Right</td></tr></table>
+<table id="t3" align="center" border="1"><tr><td id="a3">Center</td></tr></table>
+<table id="t4" align="middle" border="1"><tr><td id="a4">Middle ignored</td></tr></table>
+<div style="clear:both"></div>
+<table id="t5" width="400"><caption id="cap1" align="bottom">Caption</caption><tr><td id="a5">One</td></tr></table>
+<table id="t6" width="400"><caption id="cap2" align="top">Caption</caption><tr><td id="a6">One</td></tr></table>
+<table id="t7" width="400"><caption id="cap3" align="left">Caption</caption><tr><td id="a7">One</td></tr></table>
+</body>
+</html>

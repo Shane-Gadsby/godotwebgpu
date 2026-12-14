@@ -82,6 +82,7 @@
 #include "scene/gui/texture_rect.h"
 #include "scene/main/node.h"
 #include "scene/main/scene_tree.h"
+#include "scene/main/timer.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
 
@@ -668,6 +669,13 @@ void DocumentOutline::_tree_selected() {
 		return;
 	}
 	Control *active_editor = document_editor_container->get_active_editor();
+	if (built_from_provider) { // HTML UI
+		DocumentOutlineProvider *provider = Object::cast_to<DocumentOutlineProvider>(ObjectDB::get_instance(built_provider_id));
+		if (provider && tree->get_selected()) {
+			provider->go_to_outline_entry(tree->get_selected()->get_metadata(0));
+		}
+		return;
+	}
 	int line = tree->get_selected()->get_metadata(0);
 	if (TextEditorBase *teb = Object::cast_to<TextEditorBase>(active_editor)) {
 		teb->goto_line_centered(line);
@@ -685,12 +693,128 @@ void DocumentOutline::update_editor_settings() {
 	members_overview_enabled = EDITOR_GET("text_editor/script_list/show_members_overview");
 	help_overview_enabled = EDITOR_GET("text_editor/help/show_help_index");
 	update_visibility();
+	update_outline(); // HTML UI: a structure outline switched on has rows to make.
+}
+
+// HTML UI (task 285): the outline of an editor that has a structure (an element tree, the rules of a style sheet).
+
+void DocumentOutline::_provider_event(int64_t p_provider_id, int p_event) {
+	Node *provider = Object::cast_to<Node>(ObjectDB::get_instance(ObjectID(p_provider_id)));
+	if (!provider || !current_editor || !current_editor->is_ancestor_of(provider)) {
+		// Not the editor on show: a changed provider that has just left it still means the panel may have to give up its rows.
+		if (p_event == DocumentOutlineProvider::EVENT_CHANGED && (!provider || ObjectID(p_provider_id) == built_provider_id)) {
+			provider_timer->start();
+		}
+		return;
+	}
+	if (p_event == DocumentOutlineProvider::EVENT_CHANGED) {
+		// A burst of document changes makes one rebuild, later on a page of thousands of rows (a rebuild is some tens of ms there).
+		provider_timer->start(provider_items.size() > 1500 ? 0.5 : 0.15);
+	} else if (provider_timer->is_stopped()) {
+		// The row follows the caret once it has rested: a caret held down the file would select and scroll a row at every frame.
+		caret_provider_id = provider->get_instance_id();
+		caret_timer->start();
+	}
+}
+
+void DocumentOutline::_caret_timeout() {
+	_select_provider_caret(Object::cast_to<DocumentOutlineProvider>(ObjectDB::get_instance(caret_provider_id)));
+}
+
+void DocumentOutline::_provider_timeout() {
+	update_outline();
+	update_visibility();
+}
+
+void DocumentOutline::_select_provider_caret(DocumentOutlineProvider *p_provider) {
+	if (!p_provider || !built_from_provider || ObjectID(p_provider->get_instance_id()) != built_provider_id) {
+		return;
+	}
+	const int entry = p_provider->get_outline_caret_entry();
+	TreeItem *item = (entry >= 0 && entry < provider_items.size()) ? provider_items[entry] : nullptr;
+	if (!item) {
+		return;
+	}
+	if (tree->get_selected() == item) {
+		return;
+	}
+	updating_outline = true;
+	for (TreeItem *parent = item->get_parent(); parent; parent = parent->get_parent()) {
+		if (parent->is_collapsed()) {
+			parent->set_collapsed(false);
+		}
+	}
+	item->select(0);
+	tree->scroll_to_item(item, true);
+	updating_outline = false;
+}
+
+bool DocumentOutline::_update_from_provider(DocumentOutlineProvider *p_provider) {
+	const String filter_text = filter->get_text();
+	const uint32_t signature = p_provider->get_outline_signature();
+
+	filter->set_placeholder(p_provider->get_outline_placeholder());
+	sort_button->hide();
+	tree->set_hide_folding(false);
+
+	if (built_from_provider && built_provider_id == p_provider->get_instance_id() && built_signature == signature && built_filter == filter_text) {
+		_select_provider_caret(p_provider); // Nothing the panel shows has changed: the entries point at the new document by themselves.
+		return false;
+	}
+	Vector<DocumentOutlineProvider::Row> rows;
+	p_provider->get_outline_rows(filter_text, rows);
+	built_from_provider = true;
+	built_provider_id = p_provider->get_instance_id();
+	built_signature = signature;
+	built_filter = filter_text;
+
+	updating_outline = true;
+	tree->clear();
+	TreeItem *root = tree->create_item();
+	provider_items.clear();
+	const Color disabled_color = get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor));
+	// Icons by name: looking one up in the theme for every row of a 9,000 element page costs more than the rows.
+	HashMap<StringName, Ref<Texture2D>> icons;
+	Vector<TreeItem *> stack;
+	int max_entry = -1;
+	for (const DocumentOutlineProvider::Row &row : rows) {
+		max_entry = MAX(max_entry, row.entry);
+	}
+	provider_items.resize(max_entry + 1);
+	provider_items.fill(nullptr);
+	for (const DocumentOutlineProvider::Row &row : rows) {
+		while (stack.size() > row.depth) {
+			stack.resize(stack.size() - 1);
+		}
+		TreeItem *parent = stack.is_empty() ? root : stack[stack.size() - 1];
+		TreeItem *item = tree->create_item(parent);
+		item->set_text(0, row.label);
+		if (!row.icon.is_empty()) {
+			HashMap<StringName, Ref<Texture2D>>::Iterator it = icons.find(row.icon);
+			if (!it) {
+				it = icons.insert(row.icon, get_editor_theme_icon(row.icon));
+			}
+			item->set_icon(0, it->value);
+		}
+		if (!row.tooltip.is_empty()) {
+			item->set_tooltip_text(0, row.tooltip);
+		}
+		item->set_metadata(0, row.entry);
+		if (row.dimmed) {
+			item->set_custom_color(0, disabled_color);
+		}
+		provider_items.write[row.entry] = item;
+		stack.push_back(item);
+	}
+	updating_outline = false;
+	_select_provider_caret(p_provider);
+	return true;
 }
 
 void DocumentOutline::update_outline() {
 	String selected;
 	if (tree->is_anything_selected()) {
-		selected = tree->get_selected()->get_meta("function");
+		selected = tree->get_selected()->get_meta("function", String());
 	}
 
 	Control *active_editor = document_editor_container->get_active_editor();
@@ -698,6 +822,26 @@ void DocumentOutline::update_outline() {
 		selected = ""; // Script/doc changed, forget the last selection.
 	}
 	current_editor = active_editor;
+
+	// HTML UI: an editor with a structure of its own.
+	if (ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(active_editor)) {
+		DocumentOutlineProvider *provider = seb->get_outline_provider();
+		if (provider && provider->is_outline_active()) {
+			// A hidden panel (the setting is off) costs nothing; it catches up when it is switched on.
+			if (members_overview_enabled) {
+				_update_from_provider(provider);
+			}
+			return;
+		}
+	}
+	if (built_from_provider) {
+		built_from_provider = false;
+		built_provider_id = ObjectID();
+		provider_items.clear();
+		filter->set_placeholder(TTRC("Filter Methods"));
+		sort_button->show();
+		tree->set_hide_folding(true);
+	}
 
 	updating_outline = true;
 
@@ -865,6 +1009,24 @@ DocumentOutline::DocumentOutline(DocumentEditorContainer *p_document_editor_cont
 	tree->set_v_size_flags(SIZE_EXPAND_FILL);
 	tree->connect(SceneStringName(item_selected), callable_mp(this, &DocumentOutline::_tree_selected));
 	add_child(tree);
+
+	// HTML UI: the structure providers of text editors tell the panel when their rows or caret change.
+	provider_timer = memnew(Timer);
+	provider_timer->set_one_shot(true);
+	provider_timer->set_wait_time(0.15);
+	provider_timer->connect("timeout", callable_mp(this, &DocumentOutline::_provider_timeout));
+	add_child(provider_timer);
+	caret_timer = memnew(Timer);
+	caret_timer->set_one_shot(true);
+	caret_timer->set_wait_time(0.08);
+	caret_timer->connect("timeout", callable_mp(this, &DocumentOutline::_caret_timeout));
+	add_child(caret_timer);
+	provider_listener = callable_mp(this, &DocumentOutline::_provider_event);
+	DocumentOutlineProvider::add_listener(provider_listener);
+}
+
+DocumentOutline::~DocumentOutline() {
+	DocumentOutlineProvider::remove_listener(provider_listener);
 }
 
 /*** SCRIPT EDITOR ******/
@@ -1431,8 +1593,6 @@ void DocumentEditorContainer::_resave_scripts(const String &p_str) {
 		if (scr->is_built_in()) {
 			continue; // Internal script, who cares.
 		}
-
-		_auto_format_text(seb);
 
 		Ref<TextFile> text_file = scr;
 		if (text_file.is_valid()) {
@@ -2435,7 +2595,15 @@ Ref<TextFile> DocumentEditorContainer::_load_text_file(const String &p_path, Err
 	ERR_FAIL_COND_V_MSG(err != OK, Ref<Resource>(), "Cannot load text file '" + path + "'.");
 
 	text_file->set_file_path(local_path);
-	text_file->set_path(local_path, true);
+	const String resource_type = ResourceLoader::get_resource_type(local_path);
+	if (resource_type == "CssStyleSheet" || resource_type == "HtmlDocument") {
+		// A style sheet or an HTML document is also a resource loaded from this path by HtmlViews, Themes and the inspector's
+		// pickers: it keeps the cache slot. Taking it would hand them this TextFile, so a picker refuses the file and an edit
+		// here never reaches them. (Other text files, .json included, keep upstream's behaviour.)
+		text_file->set_path_cache(local_path);
+	} else {
+		text_file->set_path(local_path, true);
+	}
 
 	if (ResourceLoader::get_timestamp_on_load()) {
 		text_file->set_last_modified_time(FileAccess::get_modified_time(path));
@@ -2471,6 +2639,16 @@ Error DocumentEditorContainer::_save_text_file(Ref<TextFile> p_text_file, const 
 	}
 
 	EditorFileSystem::get_singleton()->update_file(p_path);
+
+	// A file edited as text can also be a resource something else holds (a style sheet a Theme or an HtmlView uses): tell it, as an
+	// edit from outside would (the running game is told through the same signal).
+	Ref<Resource> cached = ResourceCache::get_ref(p_path);
+	if (cached.is_valid() && cached != p_text_file && cached->editor_can_reload_from_file()) {
+		cached->reload_from_file();
+		PackedStringArray reloaded;
+		reloaded.push_back(p_path);
+		EditorFileSystem::get_singleton()->emit_signal(SNAME("resources_reload"), reloaded);
+	}
 
 	_res_saved_callback(sqscr);
 	return OK;
@@ -2845,6 +3023,7 @@ void DocumentEditorContainer::apply_scripts() const {
 			continue;
 		}
 
+		_auto_format_text(seb);
 		if (TextEditorBase *teb = Object::cast_to<TextEditorBase>(seb)) {
 			teb->insert_final_newline();
 		}
@@ -2936,10 +3115,15 @@ void DocumentEditorContainer::_reload_scripts(bool p_refresh_only) {
 	disk_changed->hide();
 }
 
-void DocumentEditorContainer::_auto_format_text(ScriptEditorBase *p_seb) {
+void DocumentEditorContainer::_auto_format_text(ScriptEditorBase *p_seb) const {
 	if (reformat_code_on_save) {
 		if (ScriptTextEditor *ste = Object::cast_to<ScriptTextEditor>(p_seb)) {
 			ste->reformat_code(false); // GDB
+		}
+	}
+	if (reformat_code_on_save) {
+		if (TextEditor *text_editor = Object::cast_to<TextEditor>(p_seb)) {
+			text_editor->reformat_code(false); // HTML UI: .html and .css.
 		}
 	}
 	if (TextEditorBase *teb = Object::cast_to<TextEditorBase>(p_seb)) {
@@ -4684,6 +4868,12 @@ void ScriptEditorPlugin::edit(Object *p_object) {
 		script_editor->edit(p_script);
 	} else if (Object::cast_to<JSON>(p_object) || Object::cast_to<TextFile>(p_object)) {
 		script_editor->edit(Object::cast_to<Resource>(p_object));
+	} else if (p_object->is_class("CssStyleSheet")) {
+		// HTML UI: a .css file is text; open it as a TextFile here instead of in the inspector.
+		const Resource *res = Object::cast_to<Resource>(p_object);
+		if (res && !res->get_path().is_empty()) {
+			script_editor->open_file(res->get_path());
+		}
 	}
 }
 
@@ -4698,6 +4888,8 @@ bool ScriptEditorPlugin::handles(Object *p_object) const {
 		}
 	} else if (Object::cast_to<TextFile>(p_object)) {
 		return true;
+	} else if (p_object->is_class("CssStyleSheet")) {
+		return true; // HTML UI, see edit().
 	}
 
 	return p_object->is_class("Script");

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display_visibility</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{height:20px;margin-bottom:5px}
+#b{visibility:hidden}
+#c{visibility:hidden}
+#c1{visibility:visible}
+#d{opacity:0}
+#e{height:0;overflow:hidden}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">hidden still takes space</div><div id="c">c<div id="c1">visible child</div></div><div id="d">transparent takes space</div><div id="e">e</div><div id="f">f</div>
+</body>
+</html>

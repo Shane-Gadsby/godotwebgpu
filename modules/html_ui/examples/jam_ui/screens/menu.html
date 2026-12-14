@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Main menu</title>
+	<link rel="stylesheet" href="../css/theme.css">
+	<link rel="stylesheet" href="menu.css">
+</head>
+<body>
+	<main class="menu">
+		<header class="title">
+			<p class="eyebrow">A game jam game</p>
+			<h1>Lantern Run</h1>
+		</header>
+
+		<nav class="buttons">
+			<button id="play" class="btn" on:click="_on_play">Play</button>
+			<button class="btn" on:click="_on_inventory">Inventory</button>
+			<button class="btn" on:click="_on_leaderboard">Leaderboard</button>
+			<button class="btn" on:click="_on_options">Options</button>
+			<button class="btn danger" on:click="_on_quit">Quit</button>
+		</nav>
+
+		<footer class="hint">Arrow keys or D-pad to move, Enter or A to pick</footer>
+	</main>
+</body>
+</html>

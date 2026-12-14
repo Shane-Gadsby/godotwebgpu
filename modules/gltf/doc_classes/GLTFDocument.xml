@@ -136,6 +136,9 @@
 		<member name="texture_map_mode" type="int" setter="set_texture_map_mode" getter="get_texture_map_mode" enum="GLTFDocument.TextureMapMode" default="1">
 			How to handle texture maps during import. The default and recommended value is [constant TEXTURE_MAP_MODE_REMAP_TO_STANDARD_MATERIAL], which automatically remaps from glTF's flexible texture map system to the more specific texture map slots in Godot's [StandardMaterial3D] class. Alternatively, [constant TEXTURE_MAP_MODE_DO_NOT_REMAP] can be used to preserve the original texture maps from the glTF file, which may be desirable if using the glTF file with custom shaders, but may not display correctly with Godot's built-in materials.
 		</member>
+		<member name="transmission_mode" type="int" setter="set_transmission_mode" getter="get_transmission_mode" enum="GLTFDocument.TransmissionMode" default="1">
+			How to handle the [code]KHR_materials_transmission[/code] extension during import. Godot has no thin-surface transmission, so this is an approximation. See [enum TransmissionMode]. The default is [constant TRANSMISSION_MODE_ALPHA].
+		</member>
 		<member name="visibility_mode" type="int" setter="set_visibility_mode" getter="get_visibility_mode" enum="GLTFDocument.VisibilityMode" default="0">
 			How to deal with node visibility during export. This setting does nothing if all nodes are visible. The default and recommended value is [constant VISIBILITY_MODE_INCLUDE_REQUIRED], which uses the [code]KHR_node_visibility[/code] extension.
 		</member>
@@ -164,6 +167,15 @@
 		</constant>
 		<constant name="VISIBILITY_MODE_EXCLUDE" value="2" enum="VisibilityMode">
 			If the scene contains any non-visible nodes, do not include them in the export. This is the same as the behavior in Godot 4.4 and earlier. Downside: Invisible nodes will not exist in the exported file.
+		</constant>
+		<constant name="TRANSMISSION_MODE_IGNORE" value="0" enum="TransmissionMode">
+			Ignore [code]KHR_materials_transmission[/code]. The material keeps the opacity of its base color.
+		</constant>
+		<constant name="TRANSMISSION_MODE_ALPHA" value="1" enum="TransmissionMode">
+			Approximate transmission with transparency: the base color alpha becomes [code]1 - transmissionFactor * (1 - alpha)[/code] and the material uses alpha blending, with its roughness kept. Good for glass canopies and windows. The transmission texture is ignored.
+		</constant>
+		<constant name="TRANSMISSION_MODE_REFRACTION" value="2" enum="TransmissionMode">
+			Approximate transmission with [member BaseMaterial3D.refraction_enabled], using the same opacity as [constant TRANSMISSION_MODE_ALPHA]. The transmission texture is ignored.
 		</constant>
 		<constant name="IMPORT_FLAG_GENERATE_TANGENT_ARRAYS" value="8" enum="ImportFlags" is_bitfield="true">
 			If [code]true[/code], generate vertex tangents using [url=http://www.mikktspace.com/]Mikktspace[/url] if the input meshes don't have tangent data. When possible, it's recommended to let the 3D modeling software generate tangents on export instead of relying on this option. Tangents are required for correct display of normal and height maps, along with any material/shader features that require tangents.

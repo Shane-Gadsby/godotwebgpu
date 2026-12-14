@@ -7,7 +7,7 @@ on the branch.
 
 ## Camera lens optics
 
-A real lens is not a perfect pinhole: it darkens the corners, bends straight lines, fringes edges with color and, at
+A real lens is not a perfect pinhole: it darkens the corners, bends straight lines, fringes edges with colour and, at
 small apertures, softens the whole image. `CameraAttributes` can now do all of this, and `CameraAttributesPhysical`
 derives it from the camera you describe (sensor, focal length, aperture, focus distance) instead of from free
 sliders. Every effect is off by default, and a project that does not turn one on renders exactly as before.
@@ -45,14 +45,14 @@ ND and transmission loss need **Physical Light Units** (Project Settings > Rende
 - **Physical**: natural vignetting (the cos⁴ law of the field angle; wide lenses darken more) plus optical vignetting
   (the barrel clipping the aperture off-axis: about half a stop at the corners wide open, none two stops down).
   `vignetting_strength` scales it in stops (1 = physical).
-- **Practical**: `vignetting_strength` stops of darkening at the corners, growing with distance from the center to the
+- **Practical**: `vignetting_strength` stops of darkening at the corners, growing with distance from the centre to the
   power `vignetting_falloff`.
 
 ### Distortion (both)
 
 `distortion_enabled`, `distortion_automatic` (Physical), `distortion_k1`, `distortion_k2`, `distortion_auto_crop`.
 
-The Brown-Conrady radial model: a point at distance r from the center (1 at the corners) moves to
+The Brown-Conrady radial model: a point at distance r from the centre (1 at the corners) moves to
 r·(1 + k1·r² + k2·r⁴). Negative k1 = barrel (wide angle), positive = pincushion (telephoto). **Automatic** takes a
 typical lens of the focal length and sensor: about 5% barrel at 14 mm on full frame, 2% at 24 mm, nothing around 50-60
 mm, slight pincushion on short telephotos. Anamorphic lenses distort more horizontally. **Auto Crop** zooms in just
@@ -60,9 +60,9 @@ enough that no black border shows, as in-camera lens correction does.
 
 ### Chromatic aberration (both)
 
-`chromatic_aberration_enabled`, `chromatic_aberration_strength`. Lateral color: each color is imaged at a slightly
+`chromatic_aberration_enabled`, `chromatic_aberration_strength`. Lateral colour: each colour is imaged at a slightly
 different size, so edges get red and blue/cyan fringes that grow toward the frame's edges. Strength 1 = 0.1% red-blue
-spread (a moderate real lens, about a pixel at the corner of a 1080p image); negative swaps the colors. Like on a real
+spread (a moderate real lens, about a pixel at the corner of a 1080p image); negative swaps the colours. Like on a real
 lens, stopping down does not reduce it.
 
 ### Diffraction (CameraAttributesPhysical)

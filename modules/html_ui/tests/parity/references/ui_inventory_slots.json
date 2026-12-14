@@ -1,0 +1,164 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 150,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 150,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "inv",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 354,
+   "h": 150,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "s1",
+   "tag": "div",
+   "x": 9,
+   "y": 9,
+   "w": 64,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>span:nth-child(1)",
+   "id": "c1",
+   "tag": "span",
+   "x": 57.797,
+   "y": 56,
+   "w": 12.203,
+   "h": 14,
+   "text": [
+    [
+     57.797,
+     55,
+     12.203,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "s2",
+   "tag": "div",
+   "x": 77,
+   "y": 9,
+   "w": 64,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "s3",
+   "tag": "div",
+   "x": 145,
+   "y": 9,
+   "w": 64,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>span:nth-child(1)",
+   "id": "c3",
+   "tag": "span",
+   "x": 198.578,
+   "y": 56,
+   "w": 7.422,
+   "h": 14,
+   "text": [
+    [
+     198.578,
+     55,
+     7.422,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "s4",
+   "tag": "div",
+   "x": 213,
+   "y": 9,
+   "w": 64,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)",
+   "id": "s5",
+   "tag": "div",
+   "x": 281,
+   "y": 9,
+   "w": 64,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(6)",
+   "id": "s6",
+   "tag": "div",
+   "x": 9,
+   "y": 77,
+   "w": 64,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(7)",
+   "id": "s7",
+   "tag": "div",
+   "x": 77,
+   "y": 77,
+   "w": 64,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(7)>span:nth-child(1)",
+   "id": "c7",
+   "tag": "span",
+   "x": 123.109,
+   "y": 124,
+   "w": 14.891,
+   "h": 14,
+   "text": [
+    [
+     123.109,
+     123,
+     14.891,
+     15
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_inventory_slots",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

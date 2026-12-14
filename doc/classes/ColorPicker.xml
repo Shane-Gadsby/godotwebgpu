@@ -8,9 +8,23 @@
 		[b]Note:[/b] This control is the color picker widget itself. You can use a [ColorPickerButton] instead if you need a button that brings up a [ColorPicker] in a popup.
 	</description>
 	<tutorials>
-		<link title="Tween Interpolation Demo">https://godotengine.org/asset-library/asset/2733</link>
+		<link title="Tween Interpolation Demo">https://store.godotengine.org/asset/godot-foundation/tween-interpolation-demo/</link>
 	</tutorials>
 	<methods>
+		<method name="add_global_named_color_source" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="source" type="NamedColorSource" />
+			<description>
+				Offers the entries of [param source] in every [ColorPicker] that has [member use_global_named_color_sources] set (the default), the ones created later and the ones that already exist (they ask again when they are next shown). The editor uses this for the stylesheet variables of the project. A global source is held until [method remove_global_named_color_source] is called or the engine shuts down.
+			</description>
+		</method>
+		<method name="add_named_color_source">
+			<return type="void" />
+			<param index="0" name="source" type="NamedColorSource" />
+			<description>
+				Offers the entries of [param source] in this color picker only. See [NamedColorSource].
+			</description>
+		</method>
 		<method name="add_preset">
 			<return type="void" />
 			<param index="0" name="color" type="Color" />
@@ -41,6 +55,18 @@
 				Removes the given color from the list of color recent presets of this color picker.
 			</description>
 		</method>
+		<method name="get_global_named_color_sources" qualifiers="static">
+			<return type="NamedColorSource[]" />
+			<description>
+				Returns the sources added with [method add_global_named_color_source].
+			</description>
+		</method>
+		<method name="get_named_color_sources" qualifiers="const">
+			<return type="NamedColorSource[]" />
+			<description>
+				Returns the sources added to this color picker with [method add_named_color_source]. The global ones are not included.
+			</description>
+		</method>
 		<method name="get_presets" qualifiers="const">
 			<return type="PackedColorArray" />
 			<description>
@@ -51,6 +77,20 @@
 			<return type="PackedColorArray" />
 			<description>
 				Returns the list of colors in the recent presets of the color picker.
+			</description>
+		</method>
+		<method name="remove_global_named_color_source" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="source" type="NamedColorSource" />
+			<description>
+				Stops offering [param source] in every color picker.
+			</description>
+		</method>
+		<method name="remove_named_color_source">
+			<return type="void" />
+			<param index="0" name="source" type="NamedColorSource" />
+			<description>
+				Stops offering [param source] in this color picker.
 			</description>
 		</method>
 	</methods>
@@ -83,7 +123,7 @@
 			The shape of the color space view.
 		</member>
 		<member name="presets_visible" type="bool" setter="set_presets_visible" getter="are_presets_visible" default="true">
-			If [code]true[/code], the Swatches and Recent Colors presets are visible.
+			If [code]true[/code], the Swatches and Recent Colors presets are visible, and the sections of the [NamedColorSource]s with them.
 		</member>
 		<member name="sampler_visible" type="bool" setter="set_sampler_visible" getter="is_sampler_visible" default="true">
 			If [code]true[/code], the color sampler and color preview are visible.
@@ -91,12 +131,23 @@
 		<member name="sliders_visible" type="bool" setter="set_sliders_visible" getter="are_sliders_visible" default="true">
 			If [code]true[/code], the color sliders are visible.
 		</member>
+		<member name="use_global_named_color_sources" type="bool" setter="set_use_global_named_color_sources" getter="is_using_global_named_color_sources" default="true">
+			If [code]true[/code], this color picker also offers the sources added with [method add_global_named_color_source].
+		</member>
 	</members>
 	<signals>
 		<signal name="color_changed">
 			<param index="0" name="color" type="Color" />
 			<description>
 				Emitted when the color is changed.
+			</description>
+		</signal>
+		<signal name="named_color_picked">
+			<param index="0" name="name" type="String" />
+			<param index="1" name="source" type="NamedColorSource" />
+			<param index="2" name="entry" type="Dictionary" />
+			<description>
+				Emitted when the user chooses an entry of a [NamedColorSource], just before [signal color_changed] reports the entry's color. [param entry] is the dictionary the source returned, so a listener that edits text can write the name (a [code]var(--name)[/code] in a style sheet) instead of the color.
 			</description>
 		</signal>
 		<signal name="preset_added">

@@ -1,0 +1,13 @@
+<!doctype html><html style="overflow:hidden"><head><style>
+/* html is not visible, so body's overflow:hidden clips body itself; the abs boxes' containing block is the initial one */
+body{margin:0;overflow:hidden;width:150px;height:100px;background:#eee}
+.p{position:absolute;left:20px;top:20px;width:60px;height:60px;background:#555}
+.c{position:absolute;left:100px;top:10px;width:80px;height:40px;background:#0a0}
+.s{position:absolute;left:200px;top:10px;width:80px;height:40px;background:#08c}
+.r{position:relative;left:10px;top:200px;width:80px;height:50px;background:#e90}
+.r .c2{position:absolute;left:60px;top:10px;width:60px;height:20px;background:#a0a}
+</style></head><body>
+<div class=p><div class=c></div></div>
+<div class=s></div>
+<div style="position:relative;left:200px;top:200px;width:60px;height:60px;background:#555"><div class=c2 style="position:absolute;left:10px;top:10px;width:40px;height:20px;background:#a0a"></div></div>
+</body></html>

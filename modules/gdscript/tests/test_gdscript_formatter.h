@@ -465,6 +465,23 @@ TEST_CASE("[Modules][GDScript] Converter between .gd and .gdb") {
 		CHECK(GDScriptFormatter::convert("func f(:\n", "res://a.gd", true, GDScriptFormatter::get_preset("godot")).error != OK);
 		CHECK(GDScriptFormatter::convert("func f() {\n", "res://a.gdb", false, GDScriptFormatter::get_preset("godot")).error != OK);
 	}
+
+	SUBCASE("A negative number pattern after a branch") {
+		// The block's "}" ends a statement, so `-1` after it is one number however the braces are laid out; it used
+		// to read as a minus and a number after `r = 1 }`, and the formatter refused the conversion.
+		const String source =
+				"func f(v):\n"
+				"\tvar r = 0\n"
+				"\tmatch v:\n"
+				"\t\t3.0:\n"
+				"\t\t\tr = 1\n"
+				"\t\t-1:\n"
+				"\t\t\tr = 2\n"
+				"\treturn r\n";
+		const GDScriptFormatter::Result result = GDScriptFormatter::convert(source, "res://a.gd", false, GDScriptFormatter::get_preset("godot"));
+		CHECK_MESSAGE(result.error == OK, result.message);
+		CHECK(result.output.contains("\t\t-1 {\n"));
+	}
 }
 
 #ifdef TOOLS_ENABLED
@@ -561,6 +578,20 @@ TEST_CASE("[Modules][GDScript] Script editor hooks for braced GDScript") {
 		CHECK(language->adapt_template_for_path(braced, "res://new.gd").contains("func _ready() -> void:"));
 	}
 
+	SUBCASE("A comment ending a block's last line stays on that line (task 239)") {
+		const String indented = "extends Node\n\n\nfunc _ready() -> void:\n\tpass # Replace with function body.\n\n\nfunc f(a):\n\tif a:\n\t\tprint(a) # said\n\telse:\n\t\tpass # nothing\n";
+		const String braced = language->adapt_template_for_path(indented, "res://new.gdb");
+		CHECK(braced.contains("Replace with function body.\n}"));
+		CHECK_FALSE(braced.contains("} # Replace"));
+		CHECK_FALSE(braced.contains("}  # Replace"));
+		CHECK(braced.contains("# said\n\t}"));
+		CHECK(braced.contains("# nothing\n\t}\n}"));
+		// And back: the comments are where they were.
+		const String back = language->adapt_template_for_path(braced, "res://new.gd");
+		CHECK(back.contains("# Replace with function body.\n\n"));
+		CHECK(back.contains("# said\n\telse:"));
+	}
+
 	SUBCASE("Reformat Code") {
 		String formatted;
 		int error_line = 0;
@@ -589,5 +620,476 @@ TEST_CASE("[Modules][GDScript] Script editor hooks for braced GDScript") {
 	}
 }
 #endif // TOOLS_ENABLED
+
+// The `rider` preset (board task 308): what Rider's own GDScript formatter makes of a `.gd` file. Every expected text below
+// is Rider's output for that source, recorded by `webgpu_tests/gdscript_rider_format/record.sh`; the corpus tier there holds
+// many more files.
+TEST_CASE("[Modules][GDScript] Formatter: the rider preset lays code out as Rider does") {
+	SUBCASE("Spacing: `a: int=1`, `{a: 1}`, `if (x)`, one space inside calls") {
+		const String source =
+				"extends Node\n"
+				"var table={\"a\":1,\"b\":[1,2,3]}\n"
+				"enum E {A,B}\n"
+				"signal sig(a,b)\n"
+				"func f(a:int=1,b:=2,c=3)->int:\n"
+				"\tvar x=a+b*c\n"
+				"\tvar y = foo( 1,2 )[ 0 ]\n"
+				"\tif(x>1):\n"
+				"\t\treturn (x)\n"
+				"\twhile (x):\n"
+				"\t\tx-=1\n"
+				"\tassert( x )\n"
+				"\treturn x\n";
+		const String expected =
+				"extends Node\n"
+				"\n"
+				"var table = {\"a\": 1, \"b\": [1, 2, 3]}\n"
+				"enum E {A, B}\n"
+				"signal sig(a, b)\n"
+				"func f(a: int=1, b:=2, c=3) -> int:\n"
+				"\tvar x = a + b * c\n"
+				"\tvar y = foo(1, 2)[0]\n"
+				"\tif (x > 1):\n"
+				"\t\treturn (x)\n"
+				"\twhile (x):\n"
+				"\t\tx -= 1\n"
+				"\tassert(x)\n"
+				"\treturn x\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+
+	SUBCASE("Comments: two spaces before a trailing one, own-line comments between the blocks around them") {
+		const String source =
+				"extends Node\n"
+				"var a = 1 # one space\n"
+				"var b = 2 #no space\n"
+				"var c = 3    # many spaces\n"
+				"func f(): # after colon\n"
+				"\tpass # after pass\n"
+				"\t# own line\n"
+				"\t\t# deeper own line\n"
+				"\tvar x = 1\n"
+				"\t# col one comment\n"
+				"# col zero comment in the function\n"
+				"\treturn x\n"
+				"# col zero after the function\n";
+		const String expected =
+				"extends Node\n"
+				"\n"
+				"var a = 1  # one space\n"
+				"var b = 2  #no space\n"
+				"var c = 3  # many spaces\n"
+				"func f():  # after colon\n"
+				"\tpass  # after pass\n"
+				"\t# own line\n"
+				"\t# deeper own line\n"
+				"\tvar x = 1\n"
+				"\t# col one comment\n"
+				"\t# col zero comment in the function\n"
+				"\treturn x\n"
+				"# col zero after the function\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+
+	SUBCASE("Blank lines around members: only the excess goes, the header gets one, annotations keep their member") {
+		const String source =
+				"extends Node\n"
+				"class_name Foo\n"
+				"var a = 1\n"
+				"var b = 2\n"
+				"func f():\n"
+				"\tpass\n"
+				"func g():\n"
+				"\tpass\n"
+				"\n"
+				"\n"
+				"\n"
+				"func h():\n"
+				"\tpass\n"
+				"var c = 3\n"
+				"signal s\n"
+				"enum E {A}\n"
+				"class Inner:\n"
+				"\n"
+				"\tvar x = 1\n"
+				"\tfunc m():\n"
+				"\t\tpass\n"
+				"\n"
+				"\n"
+				"\tfunc n():\n"
+				"\t\tpass\n"
+				"\tvar y = 2\n"
+				"@export_group(\"G\")\n"
+				"\n"
+				"@export var z = 3\n"
+				"@export var tail = 4\n";
+		const String expected =
+				"extends Node\n"
+				"class_name Foo\n"
+				"\n"
+				"var a = 1\n"
+				"var b = 2\n"
+				"func f():\n"
+				"\tpass\n"
+				"func g():\n"
+				"\tpass\n"
+				"\n"
+				"\n"
+				"func h():\n"
+				"\tpass\n"
+				"var c = 3\n"
+				"signal s\n"
+				"enum E {A}\n"
+				"class Inner:\n"
+				"\tvar x = 1\n"
+				"\tfunc m():\n"
+				"\t\tpass\n"
+				"\n"
+				"\tfunc n():\n"
+				"\t\tpass\n"
+				"\tvar y = 2\n"
+				"@export_group(\"G\")\n"
+				"@export var z = 3\n"
+				"@export var tail = 4\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+
+	SUBCASE("Blank lines in code: one in a block, two inside brackets") {
+		const String source =
+				"func f():\n"
+				"\n"
+				"\tvar a = 1\n"
+				"\n"
+				"\n"
+				"\tvar b = 2\n"
+				"\tif a:\n"
+				"\n"
+				"\t\tpass\n"
+				"\tvar c = [\n"
+				"\t\t1,\n"
+				"\n"
+				"\n"
+				"\t\t2,\n"
+				"\t]\n"
+				"\treturn b\n";
+		const String expected =
+				"func f():\n"
+				"\n"
+				"\tvar a = 1\n"
+				"\n"
+				"\tvar b = 2\n"
+				"\tif a:\n"
+				"\n"
+				"\t\tpass\n"
+				"\tvar c = [\n"
+				"\t\t1,\n"
+				"\n"
+				"\n"
+				"\t\t2,\n"
+				"\t]\n"
+				"\treturn b\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+
+	SUBCASE("Continuation lines: two levels in calls, parameter lists and after a backslash, the closing bracket at the opener") {
+		const String source =
+				"func f(a, b):\n"
+				"\tvar x = foo(\n"
+				"\t1,\n"
+				"\t2\n"
+				"\t)\n"
+				"\tvar y = foo(1,\n"
+				"\t2)\n"
+				"\tvar v = 1 + \\\n"
+				"\t2\n"
+				"\tif (a and\n"
+				"\tb):\n"
+				"\t\tpass\n"
+				"\treturn foo(bar(\n"
+				"\t1,\n"
+				"\t2))\n"
+				"func g(\n"
+				"a,\n"
+				"b\n"
+				") -> void:\n"
+				"\tpass\n";
+		const String expected =
+				"func f(a, b):\n"
+				"\tvar x = foo(\n"
+				"\t\t\t1,\n"
+				"\t\t\t2\n"
+				"\t)\n"
+				"\tvar y = foo(1,\n"
+				"\t\t\t2)\n"
+				"\tvar v = 1 + \\\n"
+				"\t\t\t2\n"
+				"\tif (a and\n"
+				"\t\t\tb):\n"
+				"\t\tpass\n"
+				"\treturn foo(bar(\n"
+				"\t\t\t1,\n"
+				"\t\t\t2))\n"
+				"func g(\n"
+				"\t\ta,\n"
+				"\t\tb\n"
+				") -> void:\n"
+				"\tpass\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+
+	SUBCASE("Continuation lines: one level in arrays, dictionaries and enums") {
+		const String source =
+				"func f(a, b):\n"
+				"\tvar z = [\n"
+				"1,\n"
+				"[\n"
+				"2,\n"
+				"3\n"
+				"]\n"
+				"]\n"
+				"\tvar w = {\n"
+				"\"a\": 1,\n"
+				"\"b\": [\n"
+				"1,\n"
+				"],\n"
+				"}\n"
+				"\treturn z\n"
+				"enum E {\n"
+				"A,\n"
+				"B\n"
+				"}\n";
+		const String expected =
+				"func f(a, b):\n"
+				"\tvar z = [\n"
+				"\t\t1,\n"
+				"\t\t[\n"
+				"\t\t\t2,\n"
+				"\t\t\t3\n"
+				"\t\t]\n"
+				"\t]\n"
+				"\tvar w = {\n"
+				"\t\t\"a\": 1,\n"
+				"\t\t\"b\": [\n"
+				"\t\t\t1,\n"
+				"\t\t],\n"
+				"\t}\n"
+				"\treturn z\n"
+				"enum E {\n"
+				"\tA,\n"
+				"\tB\n"
+				"}\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+
+	SUBCASE("Continuation lines: annotation arguments are indented like an array") {
+		const String source =
+				"@export_custom(\n"
+				"PROPERTY_HINT_ENUM,\n"
+				"\"a,b\") var p\n";
+		const String expected =
+				"@export_custom(\n"
+				"\tPROPERTY_HINT_ENUM,\n"
+				"\t\"a,b\") var p\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+
+	SUBCASE("Long lines (120 columns): filled item by item, a trailing comment counts, strings and operators are not broken") {
+		const String source =
+				"func very_long_function_name_with_many_parameters(first_parameter: int, second_parameter: String, third_parameter: Array, fourth: Dictionary) -> void:\n"
+				"\tpass\n"
+				"func f():\n"
+				"\tvar result = some_object.some_method(first_argument_value, second_argument_value, third_argument_value, fourth_argument_value)\n"
+				"\tvar arr = [first_element_value, second_element_value, third_element_value, fourth_element_value, fifth_element_value]\n"
+				"\tvar d = {\"first_key\": first_value_expression, \"second_key\": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], \"third\": 3}\n"
+				"\tvar cond = first_condition_is_true and second_condition_is_true and third_condition_is_true and fourth_condition_is_true\n"
+				"\tvar s = \"a very long string literal that goes on and on and on and on and on and on and on and on and on and on and on\"\n"
+				"\tsome_function_call(arg1, other_function_call(arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12), arg13)\n"
+				"\tvar t = foo(first_argument_value_to_the_function, second_argument_value_to_the_function)  # a comment that makes the line longer\n"
+				"\treturn\n"
+				"static func flat(p_color: Color, p_radius:=0, p_border:=Color(0, 0, 0, 0), p_border_w:=0, p_pad:=Vector4(0, 0, 0, 0)) -> StyleBoxFlat:\n"
+				"\tpass\n";
+		const String expected =
+				"func very_long_function_name_with_many_parameters(first_parameter: int, second_parameter: String,\n"
+				"\t\tthird_parameter: Array, fourth: Dictionary) -> void:\n"
+				"\tpass\n"
+				"func f():\n"
+				"\tvar result = some_object.some_method(first_argument_value, second_argument_value, third_argument_value,\n"
+				"\t\t\tfourth_argument_value)\n"
+				"\tvar arr = [first_element_value, second_element_value, third_element_value, fourth_element_value,\n"
+				"\t\tfifth_element_value]\n"
+				"\tvar d = {\"first_key\": first_value_expression,\n"
+				"\t\t\"second_key\": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], \"third\": 3}\n"
+				"\tvar cond = first_condition_is_true and second_condition_is_true and third_condition_is_true and fourth_condition_is_true\n"
+				"\tvar s = \"a very long string literal that goes on and on and on and on and on and on and on and on and on and on and on\"\n"
+				"\tsome_function_call(arg1, other_function_call(arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12),\n"
+				"\t\t\targ13)\n"
+				"\tvar t = foo(first_argument_value_to_the_function,\n"
+				"\t\t\tsecond_argument_value_to_the_function)  # a comment that makes the line longer\n"
+				"\treturn\n"
+				"static func flat(p_color: Color, p_radius:=0, p_border:=Color(0, 0, 0, 0), p_border_w:=0,\n"
+				"\t\tp_pad:=Vector4(0, 0, 0, 0)) -> StyleBoxFlat:\n"
+				"\tpass\n";
+		CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+	}
+}
+
+TEST_CASE("[Modules][GDScript] Formatter: the rider preset keeps what Rider's own output gets wrong") {
+	// Rider writes `! a`, `a< b`, `a%b`, ` ;` and `~ a`, drops the indentation of an inner class's first `enum` or `const` (which
+	// no longer parses) and splits `a ??= 1`. None of that is copied.
+	const String source =
+			"func f(a, b):\n"
+			"\tvar x = !a\n"
+			"\tvar y = a<b\n"
+			"\tvar z = a%b\n"
+			"\tvar w = ~a\n"
+			"\tprint(x); print(y)\n"
+			"class A:\n"
+			"\tenum E {A}\n"
+			"\tconst C = 1\n";
+	const String expected =
+			"func f(a, b):\n"
+			"\tvar x = !a\n"
+			"\tvar y = a < b\n"
+			"\tvar z = a % b\n"
+			"\tvar w = ~a\n"
+			"\tprint(x); print(y)\n"
+			"class A:\n"
+			"\tenum E {A}\n"
+			"\tconst C = 1\n";
+	CHECK(_format_or_fail(source, "res://a.gd", "rider") == expected);
+}
+
+TEST_CASE("[Modules][GDScript] Formatter: the rider preset follows Rider's code style settings") {
+	// The settings a Rider plugin sends (`.editorconfig` spelling), one at a time against the defaults. A setting that
+	// changed nothing would fail here.
+	const String path = OS::get_singleton()->get_user_data_dir().path_join("rider_style_test").path_join("a.gd");
+	auto format = [&](const String &p_source, const HashMap<String, String> &p_settings) {
+		const GDScriptFormatter::Options options = GDScriptFormatter::get_options_for_path(path, String(), p_settings);
+		const GDScriptFormatter::Result result = GDScriptFormatter::format(p_source, path, options);
+		CHECK_MESSAGE(result.error == OK, vformat("Formatting failed at line %d: %s", result.line, result.message));
+		return result.output;
+	};
+	auto with = [](const String &p_key, const String &p_value) {
+		HashMap<String, String> settings;
+		settings[p_key] = p_value;
+		return settings;
+	};
+	const HashMap<String, String> none;
+
+	const String parameters = "func f(a: int=1, b:=2):\n\tpass\n";
+	CHECK(format(parameters, none) == parameters);
+	CHECK(format(parameters, with("gdscript_space_around_eq_in_parameter", "true")) == "func f(a: int = 1, b := 2):\n\tpass\n");
+
+	const String braces = "var d = {\"a\": 1}\n";
+	CHECK(format(braces, none) == braces);
+	CHECK(format(braces, with("gdscript_spaces_in_braces", "true")) == "var d = { \"a\": 1 }\n");
+
+	const String spacing = "var a = [1, 2]\nvar b = f(1+2*3)\nvar c = 1<2\nfunc g() -> int:\n\treturn 1\n";
+	CHECK(format(spacing, none).contains("var b = f(1 + 2 * 3)"));
+	CHECK(format(spacing, with("gdscript_space_around_additive", "false")).contains("var b = f(1+2 * 3)"));
+	CHECK(format(spacing, with("gdscript_space_around_multiplicative", "false")).contains("var b = f(1 + 2*3)"));
+	CHECK(format(spacing, with("gdscript_space_around_relational", "false")).contains("var c = 1<2"));
+	CHECK(format(spacing, with("gdscript_space_around_arrow", "false")).contains("func g()->int:"));
+	CHECK(format(spacing, with("gdscript_space_after_comma", "false")).contains("var a = [1,2]"));
+	CHECK(format(spacing, with("gdscript_space_within_brackets", "true")).contains("var a = [ 1, 2 ]"));
+	CHECK(format(spacing, with("gdscript_space_within_parentheses", "true")).contains("var b = f( 1 + 2 * 3 )"));
+	CHECK(format("var a=1\n", with("gdscript_space_around_assignment", "false")) == "var a=1\n");
+
+	const String blanks = "var a = 1\nfunc f():\n\tpass\n\n\n\n\nfunc g():\n\tpass\n";
+	CHECK(format(blanks, none) == "var a = 1\nfunc f():\n\tpass\n\n\nfunc g():\n\tpass\n");
+	CHECK(format(blanks, with("gdscript_blank_max_around_top_level", "1")) == "var a = 1\nfunc f():\n\tpass\n\nfunc g():\n\tpass\n");
+	CHECK(format(blanks, with("gdscript_blank_min_around_top_level", "1")) == "var a = 1\n\nfunc f():\n\tpass\n\n\nfunc g():\n\tpass\n");
+	const String variables = "var a = 1\n\n\nvar b = 2\n";
+	CHECK(format(variables, none) == "var a = 1\n\nvar b = 2\n");
+	CHECK(format(variables, with("gdscript_blank_max_between_variables", "2")) == variables);
+	const String suite = "func f():\n\tvar a = 1\n\n\n\tvar b = 2\n\treturn [\n\t\ta,\n\n\n\n\t\tb]\n";
+	CHECK(format(suite, none) == "func f():\n\tvar a = 1\n\n\tvar b = 2\n\treturn [\n\t\ta,\n\n\n\t\tb]\n");
+	CHECK(format(suite, with("gdscript_blank_max_in_suite", "2")).contains("var a = 1\n\n\n\tvar b = 2"));
+	CHECK(format(suite, with("gdscript_blank_max_in_brackets", "1")).contains("a,\n\n\t\tb]"));
+	CHECK(format("extends Node\nvar a = 1\n", none) == "extends Node\n\nvar a = 1\n");
+	CHECK(format("extends Node\nvar a = 1\n", with("gdscript_blank_min_after_header", "0")) == "extends Node\nvar a = 1\n");
+
+	const String continuation = "var a = f(\n1,\n2\n)\nvar b = [\n1,\n2\n]\n";
+	CHECK(format(continuation, none) == "var a = f(\n\t\t1,\n\t\t2\n)\nvar b = [\n\t1,\n\t2\n]\n");
+	CHECK(format(continuation, with("gdscript_paren_continuation", "1")) == "var a = f(\n\t1,\n\t2\n)\nvar b = [\n\t1,\n\t2\n]\n");
+	CHECK(format(continuation, with("gdscript_bracket_continuation", "2")).contains("var b = [\n\t\t1,"));
+
+	const String longer = "var a = f(first_argument_value, second_argument_value, third_argument_value, fourth_argument_value, fifth_argument_value)\n";
+	CHECK(format(longer, none).count("\n") == 2); // Wrapped once, at 120.
+	CHECK(format(longer, with("max_line_length", "off")) == longer);
+	CHECK(format(longer, with("max_line_length", "60")).count("\n") > 2);
+	CHECK(format("var a = 1 # c\n", with("gdscript_comment_gap", "1")) == "var a = 1 # c\n");
+	CHECK(format("var a = 1 # c\n", none) == "var a = 1  # c\n");
+
+	CHECK(format("func f():\n\tpass\n", with("indent_style", "space")) == "func f():\n    pass\n");
+	CHECK(format("func f():\n\tpass\n", with("indent_size", "2")) == "func f():\n\tpass\n");
+	// Another preset replaces the layout as a whole.
+	CHECK(format("var a = 1\nfunc f(a: int=1):\n\tpass\n", with("gdscript_preset", "godot")) == "var a = 1\n\n\nfunc f(a: int = 1):\n\tpass\n");
+
+	// `.editorconfig` is above the settings an editor passes.
+	const String directory = path.get_base_dir();
+	DirAccess::make_dir_recursive_absolute(directory);
+	{
+		Ref<FileAccess> file = FileAccess::open(directory.path_join(".editorconfig"), FileAccess::WRITE);
+		REQUIRE(file.is_valid());
+		file->store_string("root = true\n[*.gd]\ngdscript_space_around_eq_in_parameter = true\ngdscript_blank_max_around_top_level = 1\n");
+	}
+	HashMap<String, String> editor;
+	editor["gdscript_space_around_eq_in_parameter"] = "false";
+	editor["gdscript_blank_max_around_top_level"] = "2";
+	editor["gdscript_space_around_additive"] = "false";
+	const GDScriptFormatter::Options options = GDScriptFormatter::get_options_for_path(path, String(), editor);
+	CHECK(options.space_around_eq_in_parameter);
+	CHECK(options.blank_max_around_top_level == 1);
+	CHECK(!options.space_around_additive); // Not in `.editorconfig`: the editor's stays.
+	DirAccess::remove_absolute(directory.path_join(".editorconfig"));
+	DirAccess::remove_absolute(directory);
+}
+
+TEST_CASE("[Modules][GDScript] Formatter: the rider preset on braced GDScript") {
+	if (!GDScriptTokenizer::is_braced_path("a.gdb")) {
+		return; // Built without braced GDScript.
+	}
+	// The same layout as `.gd`, with the braces on the header line. The spellings (`&&`, `//`) are the file's own.
+	const String source =
+			"extends Node\n"
+			"var table={\"a\":1}\n"
+			"func f(a:int=1,b:=2)->int{\n"
+			"if a&&b{return 1}\n"
+			"var x=[\n1,\n2\n]\n"
+			"foo(1,\n2) // trailing\n"
+			"return x\n"
+			"}\n";
+	const String expected =
+			"extends Node\n"
+			"\n"
+			"var table = {\"a\": 1}\n"
+			"func f(a: int=1, b:=2) -> int {\n"
+			"\tif a && b { return 1 }\n"
+			"\tvar x = [\n"
+			"\t\t1,\n"
+			"\t\t2\n"
+			"\t]\n"
+			"\tfoo(1,\n"
+			"\t\t\t2)  // trailing\n"
+			"\treturn x\n"
+			"}\n";
+	CHECK(_format_or_fail(source, "res://a.gdb", "rider") == expected);
+	// Long lines fill and blank lines are clamped as in `.gd`.
+	const String longer =
+			"func f() {\n"
+			"var a = f(first_argument_value, second_argument_value, third_argument_value, fourth_argument_value, fifth_argument_value)\n"
+			"\n\n\n"
+			"var b = 1\n"
+			"}\n";
+	const String expected_longer =
+			"func f() {\n"
+			"\tvar a = f(first_argument_value, second_argument_value, third_argument_value, fourth_argument_value,\n"
+			"\t\t\tfifth_argument_value)\n"
+			"\n"
+			"\tvar b = 1\n"
+			"}\n";
+	CHECK(_format_or_fail(longer, "res://a.gdb", "rider") == expected_longer);
+}
 
 } // namespace GDScriptTests

@@ -58,6 +58,52 @@ Patches:
   an alpha-swizzled view, since WebGPU texture views cannot swizzle)
 
 
+## amd-fsr3
+
+- Upstream: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+- Version: 1.1.4 (tag v1.1.4, 2025)
+- License: MIT
+
+Files extracted from upstream source (the FSR 3 upscaler, frame interpolation and optical flow):
+
+- `sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp` and `ffx_fsr3upscaler_private.h`
+- `sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp` and `ffx_frameinterpolation_private.h`
+- `sdk/src/components/opticalflow/ffx_opticalflow.cpp` and `ffx_opticalflow_private.h`
+- `sdk/src/shared/ffx_assert.cpp` (not compiled: it is the same file as `amd-fsr2`'s), `ffx_message.cpp`,
+  `ffx_object_management.cpp` and `ffx_object_management.h`
+- `sdk/include/FidelityFX/host/{ffx_assert,ffx_error,ffx_frameinterpolation,ffx_fsr3upscaler,ffx_interface,ffx_message,ffx_opticalflow,ffx_types,ffx_util}.h`
+  into `include/FidelityFX/host`
+- `sdk/include/FidelityFX/gpu/*.h` and its `fsr1`, `fsr3upscaler`, `frameinterpolation`, `opticalflow` and `spd`
+  folders, flattened into `shaders`, with the Vulkan GLSL passes from `sdk/src/backends/vk/shaders/fsr3upscaler`,
+  `frameinterpolation` and `opticalflow`
+- `LICENSE.txt`
+
+Patches:
+
+- `0001-flat-shaders-godot-bindings.patch` (the shaders in one folder, since Godot's GLSL builder resolves an include
+  relative to the including file; the passes lose their `#version` line, which Godot's own wrappers carry; the samplers
+  move from binding 1000 and 1001 to 100 and 101)
+- `0002-linux-build-fixes.patch` (`_countof` and `wcscpy_s`, which are MSVC's; a context twice the size, since `wchar_t` is four bytes here; `FFX_UNUSED` in the message helper)
+- `0003-godot-reactive-mask-from-alpha.patch` (`FFX_FSR3UPSCALER_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA`: the reactivity is read
+  from the alpha of the colour buffer Godot binds, as in `amd-fsr2`'s 0007)
+- `0004-luma-history-format.patch` (`rw_luma_history` is declared `rgba8` and the resource is `R16G16B16A16_FLOAT`; the
+  declaration follows the resource)
+- `0005-rcas-single-include.patch` (RCAS's pass included `ffx_fsr1.h` in both branches of an `#if`; Godot's GLSL builder
+  inlines an include wherever it sits and a file only once, so the branch taken lacked the filter)
+- `0006-frame-interpolation-flat-shaders-godot-bindings.patch` (0001 for the frame interpolation and optical flow
+  shaders: flat includes, no `#version` line, the linear sampler at binding 101)
+- `0007-frame-interpolation-linux-build-fixes.patch` (0002 for the frame interpolation and optical flow host code)
+- `0008-jobs-without-whole-struct-copies.patch` (a GPU job description is about 72 KB here, a whole `FfxPipelineState`
+  with a 64 character name for every binding slot, and `= {}` zeroed and `=` copied all of it several times for each job;
+  the jobs are built in place with only what a backend reads. 0.17 ms of CPU a frame under frame generation)
+- `0009-mingw-swprintf.patch` (standard `swprintf` instead of MSVC's `swprintf_s`, which MinGW does not declare)
+- `0010-optical-flow-luma-clamp.patch` (the optical flow stores its luma as `uint(luma * 255)` in an `r8ui` image; HDR colour
+  above the luminance range given could wrap it, so it is clamped to 0..1 first. Identical for SDR, whose luma never leaves it)
+
+The backend that runs it on `RenderingDevice` is `servers/rendering/renderer_rd/effects/fsr3/fsr3.cpp`, written after the one in
+godotengine/godot#111631 (HydrogenC, MIT), which integrates the same SDK version.
+
+
 ## angle
 
 - Upstream: https://chromium.googlesource.com/angle/angle/
@@ -102,6 +148,7 @@ Patches:
 - `0004-clang-warning-exclude.patch` ([GH-111346](https://github.com/godotengine/godot/pull/111346))
 - `0005-unused-typedef.patch` ([GH-111445](https://github.com/godotengine/godot/pull/111445))
 - `0006-explicit-includes.patch` ([GH-111767](https://github.com/godotengine/godot/pull/111767))
+- `0007-unused-value.patch` ([GH-125561](https://github.com/godotengine/godot/pull/125561))
 
 
 ## box3d
@@ -558,6 +605,60 @@ Patches:
 - `0001-backport-upstream-commit-63f2f57.patch` ([GH-121974](https://github.com/godotengine/godot/pull/121974))
 
 
+## kenney_input_prompts
+
+- Upstream: https://kenney.nl/assets/input-prompts
+- Version: 1.5A (2026)
+- License: CC0 1.0
+
+Used by `modules/html_ui` for the built-in glyphs of `<godot-input>` (button prompts for the keyboard, mouse and Xbox,
+PlayStation and Switch pads), turned into path data at build time by `modules/html_ui/view/input_glyphs/input_glyphs_gen.py`
+and drawn as inline SVG in the element's colour. Only the files that script's table names are kept.
+
+Files extracted from upstream source:
+
+- `License.txt`
+- `Keyboard & Mouse/Vector/keyboard_*.svg` and `mouse_*.svg` as `keyboard/`, `Xbox Series/Vector/xbox_*.svg` as `xbox/`,
+  `PlayStation Series/Vector/playstation*.svg` as `playstation/` and `Nintendo Switch/Vector/switch_*.svg` as `switch/`: the
+  filled variants, not the `_outline` ones, unchanged. The folder names in the pack are different, so the build reads the
+  short names
+
+Notes:
+
+- The pack was taken from a mirror of Kenney's zip (https://github.com/Maaack/Kenney-Input-Prompts, its `License.txt` intact),
+  because the zip on kenney.nl is only served through a signed download link. The files are the ones in his zip
+
+## lexbor
+
+- Upstream: https://github.com/lexbor/lexbor
+- Version: 3.0.1 (7e278c0188489bfce6b71ced0cc900cbb31e6244, 2026)
+- License: Apache 2.0
+
+Used by `modules/html_ui` to parse HTML (the WHATWG tree builder). Only what the HTML parser needs is extracted.
+
+Files extracted from upstream source:
+
+- `source/lexbor/core/`, `dom/`, `html/`, `ns/` and `tag/` folders as `lexbor/core/` and so on, without the `config.cmake` files
+- The headers of `source/lexbor/encoding/` as `lexbor/encoding/` (the parser takes UTF-8 and never calls the module, whose
+  tables are 11 MB of source, so no `.c` file of it is built)
+- `LICENSE` and `NOTICE`
+
+Added files (not upstream):
+
+- `ports/godot/memory.c`: the portable part of upstream's `source/lexbor/ports/posix/lexbor/core/memory.c` (plain
+  malloc/realloc/calloc/free), built on every platform instead of one of upstream's port layers (`perf` and `fs`, which
+  need POSIX or Win32 and which the HTML parser never calls, are not built)
+- `lexbor/html/source_spans.h`, see the patch below
+
+Patches:
+
+- `patches/0001-source-spans.patch`: records the input positions a node was made from. `lxb_dom_node_t` gets
+  `src_begin`, `src_end`, `src_aux_begin` and `src_aux_end` (pointers into the parsed buffer; the tree builder sets them
+  for elements, attributes, text and comments made from a token, and `lxb_dom_document_t::user` points at a
+  `lxb_html_source_spans_t` that says which token text is being inserted), which `modules/html_ui` turns into source
+  spans for its editor. Nothing changes when `user` is NULL, except that positions stay NULL
+
+
 ## libbacktrace
 
 - Upstream: https://github.com/ianlancetaylor/libbacktrace
@@ -722,7 +823,7 @@ Patches:
 ## mbedtls
 
 - Upstream: https://github.com/Mbed-TLS/mbedtls
-- Version: 4.1.1 (0a8fda272a5a0abef3b47c91bed37185d5a726b1, 2026)
+- Version: 4.1.2 (8808d31cdffb1a2c82645a531a96a0f26dd3e8c3, 2026)
 - License: Apache 2.0
 
 Update instructions:
@@ -868,10 +969,6 @@ Collection of single-file libraries used in Godot components.
   * License: MIT
   * Patches:
     - `FastNoiseLite-0001-namespace-warnings.patch` ([GH-88526](https://github.com/godotengine/godot/pull/88526))
-- `gamemode_client.h`
-  * Upstream: https://github.com/FeralInteractive/gamemode (`lib/gamemode_client.h`)
-  * Version: 1.8.2 (c54d6d4243b0dd0afcb49f2c9836d432da171a2b, 2024)
-  * License: BSD-3-Clause
 - `ifaddrs-android.{cc,h}`
   * Upstream: https://chromium.googlesource.com/external/webrtc/stable/talk/+/master/base/ifaddrs-android.h
   * Version: git (fbb1efa61417540336cf52976d4ff4394bfa795b, 2013)
@@ -920,6 +1017,8 @@ Collection of single-file libraries used in Godot components.
   * Version: 1.6.2 (69ba68f1ea666c9136cf56e0105b0cbbe9cd1534, 2026)
   * License: Public Domain or Unlicense
   * Modifications: Added implementation through `r128.c`.
+  * Patches:
+    - `r128-0001-uint32-overflow.patch` ([GH-125958](https://github.com/godotengine/godot/pull/125958))
 - `smaz.{c,h}`
   * Upstream: https://github.com/antirez/smaz
   * Version: git (2f625846a775501fb69456567409a8b12f10ea25, 2012)
@@ -1100,6 +1199,32 @@ Important: Nearly all files have Godot-made changes and renames
 to make the 2D and 3D rvo libraries compatible with each other
 and solve conflicts and also enrich the feature set originally
 proposed by these libraries and better integrate them with Godot.
+
+
+## sadie_ii
+
+- Upstream: https://www.york.ac.uk/sadie-project/database.html
+- Version: SADIE II V2-2 (2024-06-18), https://zenodo.org/records/12092466 (DOI 10.5281/zenodo.12092466), subject D1
+  (Neumann KU100 dummy head), `D1_48K_24bit_256tap_FIR_SOFA.sofa` from `D1_HRIR_SOFA.zip`
+  (SHA-256 `9af7cb19531e52fb7ae8ec92621e6ab62b1d5fe584b3742be36699a0ddb0ccd4`)
+- License: Apache 2.0
+
+Notice that goes with every copy of the data (also in `COPYRIGHT.txt` and `NOTICE.txt`):
+
+> SADIE Database Copyright 2018 The University of York
+> This product includes data developed at The Audio Lab, University of York, UK (Cal Armstrong, Lewis Thresh, Gavin Kearney)
+> as part of the SADIE Project.
+
+**The data was modified.** `sadie_d1_hrtf.h` is not the measurement: `misc/scripts/build_hrtf_table.py` turned
+the 8802 measured head-related impulse responses into minimum-phase filters with separate interaural delays, resampled
+them onto a 412-direction grid, cut them to 128 taps, rescaled and quantised them to 16 bits. The script lists every
+step and rebuilds the file from the downloaded SOFA file (`python3 misc/scripts/build_hrtf_table.py <file>.sofa`).
+
+Files extracted from upstream source:
+
+- Nothing is copied: `sadie_d1_hrtf.h` is generated from the SOFA file as above, `LICENSE.txt` is the Apache
+  License 2.0 text from https://www.apache.org/licenses/LICENSE-2.0.txt and `NOTICE.txt` is the notice above
+  (the download carries no separate `NOTICE` file; the SOFA file's own `License` attribute is the licence text above).
 
 
 ## sdl
@@ -1285,6 +1410,23 @@ Files extracted from upstream source:
 Patches:
 
 - `0001-let-delete-be-delete.patch` ([GH-116024](https://github.com/godotengine/godot/pull/116024))
+- `0002-lottie-no-external-image-files.patch` (this fork: a Lottie animation never reads an image file by path, so a page cannot
+  make one show a file outside its sandbox; embedded base64 images work. Define `THORVG_LOTTIE_EXTERNAL_ASSETS` to undo it.)
+- `0003-lottie-glyph-children-checked.patch` (this fork: a text layer's glyph outline ("chars") that holds anything but groups of
+  paths, a fill for one, crashed `LottieBuilder::textShape()` on an unchecked `static_cast`; such a child is skipped now.)
+- `0004-lottie-no-external-font-files.patch` (this fork: a Lottie font list entry that names a font file by path no longer loads it from
+  disk, so a page cannot make ThorVG open a file of its own choosing; the application supplies such a font through the asset resolver
+  (`modules/svg/lottie_renderer.cpp`, a dotLottie's f/ folder). Embedded base64 fonts work. Define `THORVG_LOTTIE_EXTERNAL_ASSETS` to undo it.)
+- `0005-lottie-merge-paths.patch` (this fork: Lottie merge paths (`mm`), which ThorVG skips as "not supported yet". The parser reads the
+  mode, the builder collects the group's paths after the item as sub paths and hands them to `LottieAnimation::mergePaths()`'s function,
+  which `modules/svg/lottie_renderer.cpp` implements with Clipper2.)
+
+`src/loaders/sfnt` (the TrueType reader, `tvgSfntLoader`, `tvgSfntReader`, `tvgTtfReader`, no OpenType) is copied from the upstream tag
+as well, for text layers in a font held in the file; `update-thorvg.sh` copies it and `modules/svg/SCsub` builds it with the `lottie` option.
+
+The Lottie loader (`src/loaders/lottie`, `inc/thorvg_lottie.h`, this fork) is extracted without `jerryscript`, so there is no
+expression engine and `THORVG_LOTTIE_EXPRESSIONS_SUPPORT` stays undefined: a layer that uses an expression renders its
+static value. `modules/svg` builds it unless `lottie=no`. After a ThorVG update re-apply the patches (the script does not).
 
 
 ## tinyexr
@@ -1495,6 +1637,10 @@ Files extracted from upstream source:
 
 - `source/xatlas/xatlas.{cpp,h}`
 - `LICENSE`
+
+Patches:
+
+- `0001-missing-stdlib-include.patch` ([GH-126238](https://github.com/godotengine/godot/pull/126238))
 
 
 ## zlib

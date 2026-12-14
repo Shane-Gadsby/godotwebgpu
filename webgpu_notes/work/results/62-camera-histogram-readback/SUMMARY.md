@@ -93,7 +93,7 @@ the code (only `buffer_get_data_async`) and the frame times above.
 ## Risks
 
 - A WebGPU readback whose map has not completed when RD waits for its frame still returns the block's previous shadow
-  contents, not zeros (pre-existing driver behavior). The histogram rejects anything whose sums do not match the pixel
+  contents, not zeros (pre-existing driver behaviour). The histogram rejects anything whose sums do not match the pixel
   count, so a stale result from a camera of a different size is dropped; one of the same size could pass (one interval
   late; the same camera in practice, since offsets repeat). Not seen in testing.
 - A camera rendered into two viewports in one frame (editor preview and a SubViewport) returns whichever was read back

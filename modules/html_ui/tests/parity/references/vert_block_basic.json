@@ -1,0 +1,162 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "v",
+   "tag": "div",
+   "x": 300,
+   "y": 20,
+   "w": 200,
+   "h": 300,
+   "text": [
+    [
+     478,
+     132,
+     20,
+     4.5
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)",
+   "id": "a",
+   "tag": "span",
+   "x": 478,
+   "y": 20,
+   "w": 20,
+   "h": 112,
+   "text": [
+    [
+     478,
+     20,
+     20,
+     112
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)",
+   "id": "b",
+   "tag": "span",
+   "x": 478,
+   "y": 136.5,
+   "w": 20,
+   "h": 58.578,
+   "text": [
+    [
+     478,
+     136.5,
+     20,
+     58.578
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "lr",
+   "tag": "div",
+   "x": 520,
+   "y": 20,
+   "w": 200,
+   "h": 300,
+   "text": [
+    [
+     522,
+     132,
+     20,
+     4.5
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>span:nth-child(1)",
+   "id": "c",
+   "tag": "span",
+   "x": 522,
+   "y": 20,
+   "w": 20,
+   "h": 112,
+   "text": [
+    [
+     522,
+     20,
+     20,
+     112
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>span:nth-child(2)",
+   "id": "d",
+   "tag": "span",
+   "x": 522,
+   "y": 136.5,
+   "w": 20,
+   "h": 58.578,
+   "text": [
+    [
+     522,
+     136.5,
+     20,
+     58.578
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "h",
+   "tag": "div",
+   "x": 0,
+   "y": 400,
+   "w": 300,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>span:nth-child(1)",
+   "id": "e",
+   "tag": "span",
+   "x": 0,
+   "y": 402,
+   "w": 48.016,
+   "h": 20,
+   "text": [
+    [
+     0,
+     402,
+     48.016,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "vert_block_basic",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

@@ -1,0 +1,188 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 82,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 82,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "r1",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 36,
+   "text": [
+    [
+     79.844,
+     9,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)",
+   "id": "b1",
+   "tag": "span",
+   "x": 0,
+   "y": 0,
+   "w": 79.844,
+   "h": 34,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)>span:nth-child(1)",
+   "id": "i1",
+   "tag": "span",
+   "x": 13,
+   "y": 9,
+   "w": 16,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)>span:nth-child(2)",
+   "id": "l1",
+   "tag": "span",
+   "x": 35,
+   "y": 7,
+   "w": 31.844,
+   "h": 20,
+   "text": [
+    [
+     35,
+     7,
+     31.844,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)",
+   "id": "b2",
+   "tag": "span",
+   "x": 84.344,
+   "y": 2,
+   "w": 109.656,
+   "h": 34,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)>span:nth-child(1)",
+   "id": "l2",
+   "tag": "span",
+   "x": 97.344,
+   "y": 9,
+   "w": 61.656,
+   "h": 20,
+   "text": [
+    [
+     97.344,
+     9,
+     61.656,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)>span:nth-child(2)",
+   "id": "i2",
+   "tag": "span",
+   "x": 165,
+   "y": 11,
+   "w": 16,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "r2",
+   "tag": "div",
+   "x": 0,
+   "y": 46,
+   "w": 800,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>button:nth-child(1)",
+   "id": "b3",
+   "tag": "button",
+   "x": 0,
+   "y": 46,
+   "w": 132.172,
+   "h": 36,
+   "text": [
+    [
+     30,
+     54,
+     88.172,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>button:nth-child(1)>span:nth-child(1)",
+   "id": "i3",
+   "tag": "span",
+   "x": 14,
+   "y": 57.625,
+   "w": 16,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>span:nth-child(2)",
+   "id": "bt",
+   "tag": "span",
+   "x": 132.172,
+   "y": 47,
+   "w": 78.813,
+   "h": 34,
+   "text": [
+    [
+     167.172,
+     54,
+     30.813,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>span:nth-child(2)>span:nth-child(1)",
+   "id": "i4",
+   "tag": "span",
+   "x": 145.172,
+   "y": 57.625,
+   "w": 16,
+   "h": 16,
+   "text": []
+  }
+ ],
+ "fixture": "ui_button_icon_text",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

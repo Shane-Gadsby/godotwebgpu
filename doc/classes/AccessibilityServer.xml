@@ -777,6 +777,75 @@
 			Unifor text run.
 			Note: This role is used for internal text elements, and should not be assigned to nodes.
 		</constant>
+		<constant name="ROLE_HEADING" value="48" enum="AccessibilityRole">
+			Heading. Set the level with [method update_set_list_item_level].
+		</constant>
+		<constant name="ROLE_COMBO_BOX" value="49" enum="AccessibilityRole">
+			Combo box (a drop-down selection).
+		</constant>
+		<constant name="ROLE_ALERT" value="50" enum="AccessibilityRole">
+			Alert: important, time-sensitive information. Screen readers announce changes at once.
+		</constant>
+		<constant name="ROLE_STATUS" value="51" enum="AccessibilityRole">
+			Status region: advisory information announced politely when it changes.
+		</constant>
+		<constant name="ROLE_METER" value="52" enum="AccessibilityRole">
+			Meter: a scalar measurement within a known range.
+		</constant>
+		<constant name="ROLE_NAVIGATION" value="53" enum="AccessibilityRole">
+			Navigation landmark.
+		</constant>
+		<constant name="ROLE_MAIN" value="54" enum="AccessibilityRole">
+			Main content landmark.
+		</constant>
+		<constant name="ROLE_BANNER" value="55" enum="AccessibilityRole">
+			Banner (page header) landmark.
+		</constant>
+		<constant name="ROLE_CONTENT_INFO" value="56" enum="AccessibilityRole">
+			Content information (page footer) landmark.
+		</constant>
+		<constant name="ROLE_COMPLEMENTARY" value="57" enum="AccessibilityRole">
+			Complementary (aside) landmark.
+		</constant>
+		<constant name="ROLE_FORM" value="58" enum="AccessibilityRole">
+			Form landmark.
+		</constant>
+		<constant name="ROLE_SEARCH" value="59" enum="AccessibilityRole">
+			Search landmark.
+		</constant>
+		<constant name="ROLE_ARTICLE" value="60" enum="AccessibilityRole">
+			Article, a self-contained piece of content.
+		</constant>
+		<constant name="ROLE_GROUP" value="61" enum="AccessibilityRole">
+			Group of related elements, named by its label.
+		</constant>
+		<constant name="ROLE_PARAGRAPH" value="62" enum="AccessibilityRole">
+			Paragraph of text.
+		</constant>
+		<constant name="ROLE_TOOLBAR" value="63" enum="AccessibilityRole">
+			Toolbar.
+		</constant>
+		<constant name="ROLE_DOCUMENT" value="64" enum="AccessibilityRole">
+			Document: the root of a page of content.
+		</constant>
+		<constant name="ROLE_FIGURE" value="65" enum="AccessibilityRole">
+			Figure with an optional caption.
+		</constant>
+		<constant name="ROLE_ALERT_DIALOG" value="66" enum="AccessibilityRole">
+			Alert dialog: a dialog that interrupts with an urgent message.
+		</constant>
+		<constant name="ROLE_PASSWORD_FIELD" value="67" enum="AccessibilityRole">
+			Password field. Its value is never exposed.
+		</constant>
+		<constant name="ROLE_SEARCH_FIELD" value="68" enum="AccessibilityRole">
+			Search text field.
+		</constant>
+		<constant name="ROLE_NUMBER_FIELD" value="69" enum="AccessibilityRole">
+			Number text field.
+		</constant>
+		<constant name="ROLE_LIST_MARKER" value="70" enum="AccessibilityRole">
+			List marker: the bullet or number in front of a list item's content.
+		</constant>
 		<constant name="POPUP_MENU" value="0" enum="AccessibilityPopupType">
 			Popup menu.
 		</constant>
@@ -818,6 +887,12 @@
 		</constant>
 		<constant name="FLAG_CLIPS_CHILDREN" value="9" enum="AccessibilityFlags">
 			Element clips children.
+		</constant>
+		<constant name="FLAG_INVALID" value="10" enum="AccessibilityFlags">
+			Element's value is invalid.
+		</constant>
+		<constant name="FLAG_CHECKED_MIXED" value="11" enum="AccessibilityFlags">
+			Element is checked in a mixed (indeterminate) state; call after [method update_set_checked].
 		</constant>
 		<constant name="ACTION_CLICK" value="0" enum="AccessibilityAction">
 			Single click action, callback argument is not set.

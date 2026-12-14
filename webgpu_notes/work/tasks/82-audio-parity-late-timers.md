@@ -32,14 +32,14 @@ timers were ~0.8-1.2 s late, so every such check went negative. Commit `b82368e4
 2. **Make every timing check in `main.gd` valid whatever the lateness**, without loosening what it checks: compute the
    expected position from the loop model (plain clamp, forward, ping-pong, backward loop, pitch, seek offset) at the
    *actual* elapsed time, instead of subtracting the overshoot from a wrapped or clamped position; where a non-looping
-   stream has already ended, the measurement cannot say anything — use a longer stream for the plain/seek checks (as
+   stream has already ended, the measurement cannot say anything. Use a longer stream for the plain/seek checks (as
    `b82368e42e` did) rather than skipping. Audit every `_check_near` / `_check_finish` / `late` use in the file, plus the
    streaming (`stream_position_*`) checks, for the same flaw. Keep the native AudioServer side meaningful: the same file
    runs natively (`webgpu_tests/web_audio/run_e2e.mjs`, `export.sh`).
 3. **Prove it**: the scene passes repeatedly (≥ 8 runs) under the two-core CI-like setup in Chrome and Firefox (Firefox
    as CI runs it: `xvfb-run`, null-sink sound server), still passes on the real GPU, and still **fails** when the audio is
    actually wrong (e.g. temporarily break `getPlaybackPosition()`'s loop wrap or pitch in `library_godot_audio.js` in a
-   scratch export, or fake a wrong expectation) — show both.
+   scratch export, or fake a wrong expectation): show both.
 4. **Was the runner just slow, or did frames get slower?** Compare the scene's frame time / timer lateness under the
    same local CI-like setup between the current template and one from `508f4ed3b2` *only if* step 1 shows lateness
    near CI's (~1 s); building an old template takes a worktree + ~40 min, so say first what you measured. If frames
@@ -50,7 +50,7 @@ Also run `webgpu_tests/web_audio/run_tests.mjs` (offline) and `run_e2e.mjs` if t
 ## Rules (lead)
 
 - Read `webgpu_notes/work/README.md` (leases, browser launch rule, **never `git stash`**) and CLAUDE.md first. Real-GPU
-  runs use the browser launch rule; the CI-like runs deliberately use the fallback adapter the way CI does — say which
+  runs use the browser launch rule; the CI-like runs deliberately use the fallback adapter the way CI does: say which
   is which in the results.
 - Test scope (user): this task's checks only. No engine source change is expected; if one is needed, the dev_mode
   editor and web `template_release` compiles too.

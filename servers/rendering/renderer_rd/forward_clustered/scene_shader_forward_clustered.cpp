@@ -32,6 +32,9 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
+#include "servers/rendering/renderer_rd/environment/atmosphere.h"
+#include "servers/rendering/renderer_rd/environment/clouds.h"
+#include "servers/rendering/renderer_rd/environment/weather.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -59,6 +62,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	int cull_modei = RSE::CULL_MODE_BACK;
 
 	uses_point_size = false;
+	uses_instance_id = false;
 	uses_alpha = false;
 	uses_alpha_clip = false;
 	uses_alpha_antialiasing = false;
@@ -139,6 +143,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["NORMAL_MAP"] = &uses_normal_map;
 	actions.usage_flag_pointers["BENT_NORMAL_MAP"] = &uses_bent_normal_map;
 
+	actions.usage_flag_pointers["INSTANCE_ID"] = &uses_instance_id;
 	actions.usage_flag_pointers["POINT_SIZE"] = &uses_point_size;
 	actions.usage_flag_pointers["POINT_COORD"] = &uses_point_size;
 
@@ -286,6 +291,8 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS + ubershader_base;
 		case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI:
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI + ubershader_base;
+		case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE:
+			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE + ubershader_base;
 		case PIPELINE_VERSION_DEPTH_PASS_MULTIVIEW:
 			return ShaderVersion::SHADER_VERSION_DEPTH_PASS_MULTIVIEW + ubershader_base;
 		case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_MULTIVIEW:
@@ -466,6 +473,10 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 			case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI:
 			case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW:
 				blend_state = blend_state_depth_normal_roughness_giprobe;
+				break;
+			case PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE:
+				// Normal and roughness, diffuse albedo and specular albedo.
+				blend_state = RD::PipelineColorBlendState::create_disabled(3);
 				break;
 			case PIPELINE_VERSION_DEPTH_PASS_WITH_MATERIAL:
 				// Writes to normal and roughness in opaque way.
@@ -667,6 +678,18 @@ String SceneShaderForwardClustered::_sdf_variant_define(const String &p_base_def
 	return p_base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_SDF\n" + no_image_atomics_define + needs_dummy_attachment_define;
 }
 
+String SceneShaderForwardClustered::_raytracing_define() {
+	// Also the define for the physically based atmosphere's aerial perspective, which only a native device has.
+	return String(RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY) ? "\n#define RT_SHADOWS_SUPPORTED\n" : "") + RendererRD::Atmosphere::shader_define() + RendererRD::Clouds::shader_define() + RendererRD::Weather::shader_define() + RendererRD::ShadowClipmapRD::shader_define();
+}
+
+void SceneShaderForwardClustered::_refresh_general_defines() {
+	if (singleton == nullptr) {
+		return;
+	}
+	singleton->shader.set_general_defines(singleton->base_general_defines + _raytracing_define());
+}
+
 void SceneShaderForwardClustered::_refresh_sdf_variant_defines() {
 	if (singleton == nullptr) {
 		return;
@@ -730,6 +753,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED_MULTIVIEW, base_define + "\n#define USE_MULTIVIEW\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n#define MODE_RENDER_VOXEL_GI\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW
 			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED, base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_MATERIAL\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL
 			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_ADVANCED, _sdf_variant_define(base_define), false)); // SHADER_VERSION_DEPTH_PASS_WITH_SDF
+			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_RAYTRACING_GUIDES, base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n#define MODE_RENDER_RR_GUIDE\n", false)); // SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_RR_GUIDE
 		}
 
 		Vector<String> color_pass_flags = {
@@ -765,15 +789,19 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		Vector<uint64_t> dynamic_buffers;
 		dynamic_buffers.push_back(ShaderRD::DynamicBuffer::encode(RenderForwardClustered::RENDER_PASS_UNIFORM_SET, 2));
-		shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
+		base_general_defines = p_defines;
+		shader.initialize(shader_versions, p_defines + _raytracing_define(), Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
 		shader.set_group_bake_requirements(SHADER_GROUP_ADVANCED, ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED);
 		shader.set_group_bake_requirements(SHADER_GROUP_MULTIVIEW, ShaderRD::GROUP_BAKE_REQUIRES_XR);
 		shader.set_group_bake_requirements(SHADER_GROUP_ADVANCED_MULTIVIEW, ShaderRD::GROUP_BAKE_REQUIRES_ADVANCED | ShaderRD::GROUP_BAKE_REQUIRES_XR);
+		// Only ever enabled for a viewport that uses DLSS Ray Reconstruction (native Vulkan, ray queries): never baked for WebGPU.
+		shader.set_group_bake_requirements(SHADER_GROUP_RAYTRACING_GUIDES, ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY);
 
 		// The SDF variant's defines come from device capabilities, so the shader
 		// baker has to be able to recompute them for the export target rather than
 		// bake the editor's flavor. See TASKS.md Task 31.
 		ShaderRD::add_general_defines_refresh_callback(&SceneShaderForwardClustered::_refresh_sdf_variant_defines);
+		ShaderRD::add_general_defines_refresh_callback(&SceneShaderForwardClustered::_refresh_general_defines);
 
 		if (RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			shader.enable_group(SHADER_GROUP_MULTIVIEW);
@@ -991,6 +1019,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.render_mode_defines["debug_shadow_splits"] = "#define DEBUG_DRAW_PSSM_SPLITS\n";
 		actions.render_mode_defines["fog_disabled"] = "#define FOG_DISABLED\n";
+		actions.render_mode_defines["no_wetness"] = "#define WETNESS_DISABLED\n";
 
 		actions.render_mode_defines["specular_occlusion_disabled"] = "#define SPECULAR_OCCLUSION_DISABLED\n";
 
@@ -1126,6 +1155,10 @@ void SceneShaderForwardClustered::enable_advanced_shader_group(bool p_needs_mult
 		shader.enable_group(SHADER_GROUP_ADVANCED_MULTIVIEW);
 	}
 	shader.enable_group(SHADER_GROUP_ADVANCED);
+}
+
+void SceneShaderForwardClustered::enable_raytracing_guides_shader_group() {
+	shader.enable_group(SHADER_GROUP_RAYTRACING_GUIDES);
 }
 
 bool SceneShaderForwardClustered::is_multiview_shader_group_enabled() const {

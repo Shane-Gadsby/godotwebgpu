@@ -254,6 +254,7 @@ private:
 	void _video_mem_export();
 
 	void _resources_reimported(const PackedStringArray &p_resources);
+	void _resources_reloaded(const PackedStringArray &p_resources);
 
 	int _get_node_path_cache(const NodePath &p_path);
 

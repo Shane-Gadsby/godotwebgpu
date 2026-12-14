@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/io/resource.h"
+#include "core/templates/hash_set.h"
 #include "scene/resources/audio/audio_stream.h"
 #include "scene/resources/font.h"
 #include "scene/resources/style_box.h"
@@ -65,6 +66,60 @@ public:
 		DATA_TYPE_SOUND,
 		DATA_TYPE_MAX
 	};
+
+	// A Theme can take items from a style sheet (the `stylesheet` property, a CssStyleSheet). The items it made are "linked": they are
+	// not saved with the theme (the style sheet is the single source, a dependency of the theme resource), and the style sheet
+	// makes them again whenever it changes. Setting, renaming or clearing a linked item by hand unlinks it: it then is an ordinary
+	// item the style sheet leaves alone (relink_theme_item() gives it back). What reads the style sheet is not in this class: the
+	// html_ui module installs `stylesheet_resolver`; a build without it leaves the theme with no linked items and a warning.
+	struct ItemLink {
+		String path; // The style sheet the item came from.
+		int line = 0; // 1-based, of the declaration that decided it.
+		String selector; // The rule's selector text.
+		String declaration; // The declaration as written ("background: var(--card)").
+	};
+	struct StylesheetItem {
+		DataType data_type = DATA_TYPE_COLOR;
+		StringName theme_type;
+		StringName name;
+		Variant value; // Color, int, Ref<Font>, Ref<Texture2D>, Ref<StyleBox> or Ref<AudioStream>.
+		ItemLink link;
+	};
+	struct StylesheetVariation {
+		StringName name;
+		StringName base;
+		ItemLink link;
+	};
+	struct StylesheetResult {
+		Vector<StylesheetItem> items;
+		Vector<StylesheetVariation> variations;
+		Ref<Font> default_font;
+		ItemLink default_font_link;
+		int default_font_size = -1;
+		ItemLink default_font_size_link;
+		// Every custom property of the sheet as a value other things can read: Color, float (a number or a length in px) or
+		// String (any other value as CSS text), keyed by its name with the dashes ("--accent").
+		HashMap<String, Variant> variables;
+		// The same values as CSS text with their units (`1.5rem`, `50%`, `#fff`): what a link needs to tell a length from a number.
+		HashMap<String, String> variable_texts;
+		// An input: custom properties to read as if the sheet ended with `:root { --name: text !important }`, so every item and
+		// variable that uses one follows it. Set by the theme (its own overrides over the project-wide ones); text is CSS.
+		HashMap<String, String> variable_overrides;
+		// Inputs: the theme variant in force (ThemeDB::set_theme_variant) and what its words mean for the sheet's conditions:
+		// `variant` is the stand-in root element's data-theme, `color_scheme` (-1 not said, 0 light, 1 dark) is what
+		// prefers-color-scheme reads, `contrast` (-1 not said, 0 none, 1 more, 2 less) what prefers-contrast reads, and
+		// `root_font_scale` multiplies every font size and the root font size that rem is.
+		String variant;
+		int color_scheme = -1;
+		int contrast = -1;
+		float root_font_scale = 1.0f;
+		// An output: the variant names the sheet has rules for ([data-theme="x"] blocks, prefers-color-scheme and
+		// prefers-contrast conditions), sorted.
+		Vector<String> variants;
+		Vector<String> warnings; // "path:line: message"
+	};
+	typedef void (*StylesheetResolver)(const Ref<Resource> &p_sheet, StylesheetResult &r_result);
+	static inline StylesheetResolver stylesheet_resolver = nullptr;
 
 private:
 	bool no_change_propagation = false;
@@ -112,7 +167,36 @@ protected:
 	HashMap<StringName, StringName> variation_map;
 	HashMap<StringName, List<StringName>> variation_base_map;
 
+	// The style sheet link.
+	Ref<Resource> stylesheet;
+	HashMap<String, ItemLink> item_links; // "<data type>/<theme type>/<name>"
+	HashMap<StringName, ItemLink> variation_links;
+	bool default_font_linked = false;
+	bool default_font_size_linked = false;
+	bool default_base_scale_linked = false; // From `--godot-default-base-scale`.
+	ItemLink default_font_link;
+	ItemLink default_font_size_link;
+	HashMap<String, Variant> stylesheet_variables;
+	HashMap<String, String> stylesheet_variable_texts;
+	Vector<String> stylesheet_variants;
+	String stylesheet_variant; // This theme's own variant (empty: the project's, ThemeDB::get_effective_theme_variant()).
+	// Runtime overrides of this theme's variables (set_stylesheet_variable_override): not saved, kept over a reload of the sheet.
+	HashMap<String, Variant> stylesheet_variable_overrides;
+	HashMap<String, String> stylesheet_variable_override_texts;
+	Vector<String> stylesheet_warnings;
+	bool stylesheet_applying = false;
+	bool stylesheet_registered = false;
+
+	static String _link_key(DataType p_data_type, const StringName &p_theme_type, const StringName &p_name);
+	void _item_edited(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
+	void _type_edited(DataType p_data_type, const StringName &p_theme_type);
+	void _stylesheet_changed();
+	void _remove_linked_items();
+	void _apply_stylesheet(bool p_announce = false, HashSet<String> *p_collect = nullptr);
+	void _register_stylesheet_theme(bool p_register);
+
 	static void _bind_methods();
+	void _validate_property(PropertyInfo &p_property) const;
 
 	void _freeze_change_propagation();
 	void _unfreeze_and_propagate_changes();
@@ -248,6 +332,53 @@ public:
 
 	void merge_with(const Ref<Theme> &p_other);
 	void clear();
+
+	void set_stylesheet(const Ref<Resource> &p_stylesheet);
+	Ref<Resource> get_stylesheet() const { return stylesheet; }
+	// Reads the style sheet again (a theme does it itself when the sheet emits `changed`).
+	void reload_stylesheet();
+	bool is_theme_item_linked(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type) const;
+	const ItemLink *get_theme_item_link_data(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type) const;
+	// {path, line, selector, declaration}; empty when the item is not linked.
+	Dictionary get_theme_item_link(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type) const;
+	// Keeps the item as it is and stops the style sheet from deciding it.
+	void unlink_theme_item(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
+	// Drops the item and lets the style sheet make it again (nothing is left when no rule gives it).
+	void relink_theme_item(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
+	bool is_type_variation_linked(const StringName &p_theme_type) const { return variation_links.has(p_theme_type); }
+	bool is_default_font_linked() const { return default_font_linked; }
+	bool is_default_font_size_linked() const { return default_font_size_linked; }
+	const ItemLink &get_default_font_link() const { return default_font_link; }
+	const ItemLink &get_default_font_size_link() const { return default_font_size_link; }
+	PackedStringArray get_stylesheet_warnings() const;
+	// The sheet's custom properties (see StylesheetResult::variables).
+	bool has_stylesheet_variable(const String &p_name) const;
+	Variant get_stylesheet_variable(const String &p_name) const;
+	// The value as CSS text, with its units; empty when the variable is not there.
+	String get_stylesheet_variable_text(const String &p_name) const;
+	PackedStringArray get_stylesheet_variable_names() const;
+	// The variants the sheet has rules for, as the last resolve found them.
+	PackedStringArray get_stylesheet_variants() const;
+	static void collect_stylesheet_variants(HashSet<String> &r_variants);
+	// The theme's own variant: the sheet of this theme (and so the Controls and pages it styles) answers to it in place of the
+	// project's (ThemeDB::set_theme_variant()) while it is not empty. A theme given to one Control gives its whole subtree a variant.
+	void set_stylesheet_variant(const String &p_variant);
+	String get_stylesheet_variant() const { return stylesheet_variant; }
+	const HashMap<String, Variant> &get_stylesheet_variables() const { return stylesheet_variables; }
+	const HashMap<String, String> &get_stylesheet_variable_texts() const { return stylesheet_variable_texts; }
+
+	// Runtime overrides: a value of the theme's own for a custom property (`--accent`), read before the sheet's and the project-wide
+	// one (ThemeDB::set_style_variable). Everything the sheet derives from it follows. A Color, int, float or CSS text (String).
+	static bool style_variable_to_text(const Variant &p_value, String &r_text);
+	void set_stylesheet_variable_override(const String &p_name, const Variant &p_value);
+	void clear_stylesheet_variable_override(const String &p_name);
+	bool has_stylesheet_variable_override(const String &p_name) const { return stylesheet_variable_overrides.has(p_name); }
+	Dictionary get_stylesheet_variable_overrides() const;
+	const HashMap<String, Variant> &get_stylesheet_variable_override_map() const { return stylesheet_variable_overrides; }
+	const HashMap<String, String> &get_stylesheet_variable_override_text_map() const { return stylesheet_variable_override_texts; }
+	// The project-wide values changed (ThemeDB): every theme with a style sheet reads them again. The names of the variables that
+	// changed in any of them are added to r_changed (nothing is announced from here).
+	static void reapply_all_stylesheets(HashSet<String> &r_changed);
 
 	Theme();
 	~Theme();

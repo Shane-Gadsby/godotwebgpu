@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Options</title>
+	<link rel="stylesheet" href="../css/theme.css">
+	<link rel="stylesheet" href="options.css">
+</head>
+<body>
+	<main class="page">
+		<section class="panel">
+			<header class="screen-head">
+				<h1>Options</h1>
+				<button class="btn" on:click="_on_back">Back</button>
+			</header>
+
+			<!-- Each row is a flex line: label on the left, control on the right. -->
+			<div class="row">
+				<div class="label">
+					<h2>Fullscreen</h2>
+					<p class="muted">Fill the whole screen.</p>
+				</div>
+				<button class="toggle" data-option="fullscreen" on:click="_on_toggle">Off</button>
+			</div>
+
+			<div class="row">
+				<div class="label">
+					<h2>Screen shake</h2>
+					<p class="muted">Camera kicks on hits and explosions.</p>
+				</div>
+				<button class="toggle" data-option="screen_shake" on:click="_on_toggle">Off</button>
+			</div>
+
+			<div class="row">
+				<div class="label">
+					<h2>Subtitles</h2>
+					<p class="muted">Show what characters say.</p>
+				</div>
+				<button class="toggle" data-option="subtitles" on:click="_on_toggle">Off</button>
+			</div>
+
+			<div class="row">
+				<div class="label">
+					<h2>Music volume</h2>
+				</div>
+				<div class="choices" data-option="music">
+					<button class="toggle" data-value="off" on:click="_on_choice">Off</button>
+					<button class="toggle" data-value="low" on:click="_on_choice">Low</button>
+					<button class="toggle" data-value="med" on:click="_on_choice">Medium</button>
+					<button class="toggle" data-value="high" on:click="_on_choice">High</button>
+				</div>
+			</div>
+
+			<div class="row">
+				<div class="label">
+					<h2>Difficulty</h2>
+				</div>
+				<div class="choices" data-option="difficulty">
+					<button class="toggle" data-value="easy" on:click="_on_choice">Easy</button>
+					<button class="toggle" data-value="normal" on:click="_on_choice">Normal</button>
+					<button class="toggle" data-value="hard" on:click="_on_choice">Hard</button>
+				</div>
+			</div>
+		</section>
+	</main>
+</body>
+</html>

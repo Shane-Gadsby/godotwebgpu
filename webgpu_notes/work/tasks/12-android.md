@@ -12,7 +12,7 @@ Results: webgpu_notes/work/results/12-android/
 User bar (2026-10-25): Chrome on Android and Firefox must work, ideally as fast as or faster than with Tint. The phone
 recipe (reverse port + raw CDP, worker instrumentation, screencap traps) is in TASKS.md §2.9 and the memory "Android
 phone profiling". Mobile GPUs are where WGSL shape (private-variable stage I/O, helper functions, `const` arrays vs
-`var<private>` — task 06's finding) is most likely to cost time.
+`var<private>`: task 06's finding) is most likely to cost time.
 
 ## Goal
 

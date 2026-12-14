@@ -1,0 +1,232 @@
+/*
+ * Theme variants: one style sheet, for the project's Theme and for an HtmlView page, in several looks.
+ *
+ * The :root block is light. The project starts in the "light" variant (gui/theme/variant), so the native Controls and the pages are
+ * light together whatever the operating system is in. A @media (prefers-color-scheme: dark) block is the dark variant, and a
+ * [data-theme="..."] block is a variant of its own. ThemeDB.set_theme_variant("dark") (or "high-contrast", "colour-blind", ""
+ * for none) switches the native Controls and every HtmlView at once; ThemeDB.set_root_font_scale(1.5) makes every rem, and
+ * the font sizes, one and a half times larger in both. The sizes below are in rem so they follow it.
+ *
+ *   dark            @media (prefers-color-scheme: dark): the word "dark" is the colour scheme, as the operating system's is
+ *   high-contrast   :root[data-theme="high-contrast"]; the word is also prefers-contrast: more
+ *   colour-blind    :root[data-theme="colour-blind"]: a palette that holds for the common kinds of colour blindness
+ *
+ * `gui/theme/follow_os_color_scheme` makes the operating system's dark mode pick "dark" or "light" while no variant is set.
+ */
+
+:root {
+	--bg: #e9edf4;
+	--surface: #ffffff;
+	--surface-hi: #e3e8f1;
+	--surface-lo: #f4f6fa;
+	--border: #b9c2d3;
+	--text: #1a2130;
+	--muted: #586174;
+	--accent: #2660d6;
+	--accent-hi: #3b75ea;
+	--on-accent: #ffffff;
+	--danger: #c8302b;
+	--radius: 0.5rem;
+	--gap: 0.5rem;
+	--rim: 1px;
+
+	/* The theme's default font and size, and what rem is. */
+	font-family: "Noto Sans", "Inter", sans-serif;
+	font-size: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #14161c;
+		--surface: #1e222b;
+		--surface-hi: #2a303c;
+		--surface-lo: #171a21;
+		--border: #3a4252;
+		--text: #e6e9ef;
+		--muted: #98a1b3;
+		--accent: #5b92ff;
+		--accent-hi: #7aa6ff;
+		--on-accent: #0b1020;
+		--danger: #ef5a5f;
+	}
+}
+
+/* Everything black and white with one loud colour, thick rims and no soft fills. */
+:root[data-theme="high-contrast"] {
+	--bg: #000000;
+	--surface: #000000;
+	--surface-hi: #000000;
+	--surface-lo: #000000;
+	--border: #ffffff;
+	--text: #ffffff;
+	--muted: #ffffff;
+	--accent: #ffe600;
+	--accent-hi: #ffffff;
+	--on-accent: #000000;
+	--danger: #ff7a7a;
+	--rim: 3px;
+}
+
+/* The Okabe-Ito palette: blue and orange stay apart for red-green and blue-yellow colour blindness. */
+:root[data-theme="colour-blind"] {
+	--accent: #0072b2;
+	--accent-hi: #2a92d2;
+	--on-accent: #ffffff;
+	--danger: #d55e00;
+	--rim: 2px;
+}
+
+/* ---- Buttons: the same rule styles <button> in the page and Button in the scene ---- */
+
+button {
+	background: var(--surface-hi);
+	color: var(--text);
+	border: var(--rim) solid var(--border);
+	border-radius: var(--radius);
+	padding: 0.3rem 0.9rem 0.45rem;
+	font-size: 1rem;
+}
+button:hover {
+	border-color: var(--accent);
+}
+button:active {
+	background: var(--surface-lo);
+}
+button:disabled {
+	background: var(--surface);
+	color: var(--muted);
+}
+button:focus {
+	background: transparent;
+	border: 3px solid var(--accent);
+}
+
+button.accent {
+	background: var(--accent);
+	color: var(--on-accent);
+	border-color: var(--accent-hi);
+}
+button.accent:hover {
+	background: var(--accent-hi);
+}
+button.danger {
+	background: var(--danger);
+	color: #ffffff;
+	border-color: transparent;
+}
+/* A cue that is not a colour: the dangerous button has a dashed rim in the variants made for colour vision and contrast. */
+:root[data-theme="colour-blind"] button.danger,
+:root[data-theme="high-contrast"] button.danger {
+	border: 3px dashed #ffffff;
+	color: #ffffff;
+	background: var(--danger);
+}
+:root[data-theme="high-contrast"] button.danger {
+	color: #000000;
+}
+
+/* ---- Controls with no HTML twin ---- */
+
+LineEdit {
+	background: var(--surface-lo);
+	color: var(--text);
+	border: var(--rim) solid var(--border);
+	border-radius: 0.4rem;
+	padding: 0.4rem 0.65rem;
+	font-size: 1rem;
+}
+LineEdit:focus {
+	background: transparent;
+	border: 3px solid var(--accent);
+}
+LineEdit:read-only {
+	background: var(--surface);
+	color: var(--muted);
+}
+
+PanelContainer,
+Panel {
+	background: var(--surface);
+	border: var(--rim) solid var(--border);
+	border-radius: 0.75rem;
+	padding: 0.75rem;
+}
+
+Label {
+	color: var(--text);
+	font-size: 1rem;
+}
+Label.muted {
+	color: var(--muted);
+	font-size: 0.875rem;
+}
+Label.title {
+	color: var(--accent);
+	font-size: 1.5rem;
+	font-weight: 700;
+}
+
+CheckBox,
+CheckButton {
+	background: none;
+	border: none;
+	padding: 0.25rem 0.4rem;
+	color: var(--text);
+	font-size: 1rem;
+	--checkbox_checked_color: var(--accent);
+	--checkbox_unchecked_color: var(--muted);
+}
+CheckBox:hover {
+	background: none;
+	border: none;
+	color: var(--accent);
+}
+CheckBox:active {
+	background: none;
+	border: none;
+}
+CheckBox:disabled {
+	background: none;
+	border: none;
+	color: var(--muted);
+}
+
+ProgressBar {
+	background: var(--surface-lo);
+	border-radius: 0.4rem;
+	border: var(--rim) solid var(--border);
+}
+ProgressBar[item="fill"] {
+	background: var(--accent);
+	border-radius: 0.4rem;
+}
+
+HSlider {
+	background: var(--border);
+	border-radius: 3px;
+	padding: 2px;
+}
+HSlider[item="grabber_area"],
+HSlider[item="grabber_area_highlight"] {
+	background: var(--accent);
+	border-radius: 3px;
+}
+
+VBoxContainer,
+HBoxContainer {
+	gap: var(--gap);
+}
+
+/* ---- Only the page: a context in the selector is for HtmlView alone ---- */
+
+.page button,
+.page input {
+	font: inherit;
+}
+.page input[type="text"] {
+	background: var(--surface-lo);
+	color: var(--text);
+	border: var(--rim) solid var(--border);
+	border-radius: 0.4rem;
+	padding: 0.4rem 0.65rem;
+}

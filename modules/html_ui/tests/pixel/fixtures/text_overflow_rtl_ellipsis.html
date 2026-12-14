@@ -1,0 +1,15 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Px;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Px;font-size:16px;line-height:24px}
+body{margin:0;background:#fff;color:#102040}
+/* text-overflow: ellipsis cuts a line at its end edge: the right for left-to-right text, the left for right-to-left, where the ellipsis is
+   drawn before what is left. A left-to-right run in a right-to-left box loses the start of its text. */
+.e{position:absolute;left:10px;width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#e8eefc;border:1px solid #6b7fb5;padding:0 4px}
+</style></head><body>
+<div class=e style="top:8px" dir=rtl>Hello world foo bar baz qux</div>
+<div class=e style="top:44px" dir=ltr>Hello world foo bar baz qux</div>
+<div class=e style="top:80px;left:200px" dir=rtl>Hello world foo bar baz qux</div>
+<div class=e style="top:116px;left:200px;direction:rtl;text-align:left">Hello world foo bar baz qux</div>
+<div class=e style="top:152px;direction:rtl">Fits in the box</div>
+<div class=e style="top:188px;direction:rtl;font-weight:normal;letter-spacing:1px">Hello world foo bar baz qux</div>
+</body></html>

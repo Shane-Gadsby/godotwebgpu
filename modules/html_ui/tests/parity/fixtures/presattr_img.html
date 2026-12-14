@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_img</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body>
+<div id="d1"><img id="i1" width="40" height="30"><img id="i2" src="img_40x30.png" width="80"><img id="i3" src="img_40x30.png" height="60"></div>
+<div id="d2"><img id="i4" src="img_40x30.png" hspace="10" vspace="5"><img id="i5" src="img_40x30.png" border="3"><img id="i6" src="img_40x30.png" border="0" width="20" height="20"></div>
+<div id="d3" style="width:300px"><img id="i7" src="img_40x30.png" align="left" hspace="4"><img id="i8" src="img_40x30.png" align="right" vspace="2">Text flowing around the floated images, long enough to wrap across a few lines of the box.</div>
+<div style="clear:both"></div>
+<div id="d4"><span id="s1">text</span><img id="i9" src="img_40x30.png" align="top"><span id="s2">text</span><img id="i10" src="img_40x30.png" align="bottom"><span id="s3">text</span><img id="i11" src="img_40x30.png" align="absmiddle"><span id="s4">text</span><img id="i12" src="img_40x30.png" align="texttop"></div>
+<div id="d5" style="width:400px"><img id="i13" src="img_40x30.png" width="50%"><img id="i14" width="25%" height="20"></div>
+</body>
+</html>

@@ -124,6 +124,10 @@ RSE::EnvironmentBG RendererEnvironmentStorage::environment_get_background(RID p_
 RID RendererEnvironmentStorage::environment_get_sky(RID p_env) const {
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, RID());
+	if (env->sky.is_null() && env->background == RSE::ENV_BG_SKY && env->atmosphere.enabled) {
+		// No Sky to draw, but an atmosphere to draw it with: a new scene needs no sky set-up.
+		return atmosphere_fallback_sky;
+	}
 	return env->sky;
 }
 
@@ -835,6 +839,149 @@ RendererEnvironmentStorage::LightShafts RendererEnvironmentStorage::environment_
 	LightShafts shafts = env->light_shafts;
 	shafts.sample_count = light_shafts_sample_count;
 	return shafts;
+}
+
+// ATMOSPHERE
+
+void RendererEnvironmentStorage::environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.enabled = p_enable;
+	env->atmosphere.planet_radius = CLAMP(p_planet_radius, 1000.0f, 1.0e8f);
+	env->atmosphere.atmosphere_height = CLAMP(p_atmosphere_height, 1000.0f, 1.0e7f);
+	env->atmosphere.ground_altitude = MAX(p_ground_altitude, 0.0f);
+	env->atmosphere.ground_albedo = p_ground_albedo;
+	env->atmosphere.intensity = MAX(p_intensity, 0.0f);
+	env->atmosphere.sun_disc_intensity = MAX(p_sun_disc_intensity, 0.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.rayleigh_scattering = p_rayleigh_scattering;
+	env->atmosphere.rayleigh_density = MAX(p_rayleigh_density, 0.0f);
+	env->atmosphere.mie_density = MAX(p_mie_density, 0.0f);
+	env->atmosphere.mie_anisotropy = CLAMP(p_mie_anisotropy, -0.99f, 0.99f);
+	env->atmosphere.ozone_density = MAX(p_ozone_density, 0.0f);
+	env->atmosphere.aerial_perspective = CLAMP(p_aerial_perspective, 0.0f, 1.0f);
+	env->atmosphere.aerial_distance_scale = MAX(p_aerial_distance_scale, 0.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.affects_sky = p_affects_sky;
+	// Only the hue is used: the inscatter keeps its own brightness.
+	Color linear = p_aerial_color.srgb_to_linear();
+	float luminance = linear.r * 0.2126f + linear.g * 0.7152f + linear.b * 0.0722f;
+	if (luminance > 1e-4f) {
+		env->atmosphere.aerial_color = Color(linear.r / luminance, linear.g / luminance, linear.b / luminance);
+		env->atmosphere.aerial_color_mix = CLAMP(p_aerial_color_mix, 0.0f, 1.0f);
+	} else {
+		env->atmosphere.aerial_color = Color(1, 1, 1);
+		env->atmosphere.aerial_color_mix = 0.0f; // Black has no hue to mix towards.
+	}
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.sun_angular_size = CLAMP(p_angular_size, 0.0f, 90.0f);
+	env->atmosphere.sun_limb_darkening = CLAMP(p_limb_darkening, 0.0f, 1.0f);
+	env->atmosphere.sun_corona = MAX(p_corona, 0.0f);
+	env->atmosphere.sun_corona_size = CLAMP(p_corona_size, 1.0f, 64.0f);
+	env->atmosphere.shafts = CLAMP(p_shafts, 0.0f, 4.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.moon_enabled = p_moon_enabled;
+	env->atmosphere.moon_disc_intensity = MAX(p_moon_disc_intensity, 0.0f);
+	env->atmosphere.stars_intensity = MAX(p_stars_intensity, 0.0f);
+	env->atmosphere.milky_way_intensity = MAX(p_milky_way_intensity, 0.0f);
+	env->atmosphere.stars_rotation = p_stars_rotation.orthonormalized();
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->atmosphere.mie_color = Color(MAX(p_mie_color.r, 0.0f), MAX(p_mie_color.g, 0.0f), MAX(p_mie_color.b, 0.0f));
+	env->atmosphere.ozone_absorption = Color(MAX(p_ozone_absorption.r, 0.0f), MAX(p_ozone_absorption.g, 0.0f), MAX(p_ozone_absorption.b, 0.0f));
+	env->atmosphere.rayleigh_scale_height = CLAMP(p_rayleigh_scale_height, 100.0f, 1.0e6f);
+	env->atmosphere.mie_scale_height = CLAMP(p_mie_scale_height, 100.0f, 1.0e6f);
+}
+
+void RendererEnvironmentStorage::environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality) {
+	atmosphere_quality = CLAMP(int(p_quality), 0, int(RSE::ENV_ATMOSPHERE_QUALITY_ULTRA));
+}
+
+RSE::EnvironmentAtmosphereQuality RendererEnvironmentStorage::environment_get_atmosphere_quality() const {
+	return RSE::EnvironmentAtmosphereQuality(atmosphere_quality);
+}
+
+RendererEnvironmentStorage::Atmosphere RendererEnvironmentStorage::environment_get_atmosphere(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	if (!env) {
+		return Atmosphere(); // No Environment: no atmosphere.
+	}
+	Atmosphere atmosphere = env->atmosphere;
+	atmosphere.quality = atmosphere_quality;
+	return atmosphere;
+}
+
+// VOLUMETRIC CLOUDS
+
+void RendererEnvironmentStorage::environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->volumetric_clouds.enabled = p_enable;
+	env->volumetric_clouds.coverage = CLAMP(p_coverage, 0.0f, 1.0f);
+	env->volumetric_clouds.density = MAX(p_density, 0.0f);
+	env->volumetric_clouds.altitude = MAX(p_altitude, 0.0f);
+	env->volumetric_clouds.thickness = CLAMP(p_thickness, 100.0f, 50000.0f);
+	env->volumetric_clouds.scale = CLAMP(p_scale, 0.05f, 100.0f);
+	env->volumetric_clouds.cloud_type = CLAMP(p_cloud_type, 0.0f, 1.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->volumetric_clouds.brightness = MAX(p_brightness, 0.0f);
+	env->volumetric_clouds.wind_direction = p_wind_direction;
+	env->volumetric_clouds.wind_speed = p_wind_speed;
+	env->volumetric_clouds.shadow_strength = CLAMP(p_shadow_strength, 0.0f, 1.0f);
+	env->volumetric_clouds.shadow_distance = CLAMP(p_shadow_distance, 500.0f, 500000.0f);
+	env->volumetric_clouds.max_distance = CLAMP(p_max_distance, 2000.0f, 1.0e6f);
+}
+
+void RendererEnvironmentStorage::environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->volumetric_clouds.albedo = Color(MAX(p_albedo.r, 0.0f), MAX(p_albedo.g, 0.0f), MAX(p_albedo.b, 0.0f));
+	env->volumetric_clouds.ambient_source = p_ambient_source;
+	env->volumetric_clouds.ambient_color = Color(MAX(p_ambient_color.r, 0.0f), MAX(p_ambient_color.g, 0.0f), MAX(p_ambient_color.b, 0.0f));
+	env->volumetric_clouds.ambient_energy = MAX(p_ambient_energy, 0.0f);
+	env->volumetric_clouds.aerial_perspective = CLAMP(p_aerial_perspective, 0.0f, 1.0f);
+	env->volumetric_clouds.sun_energy = MAX(p_sun_energy, 0.0f);
+}
+
+void RendererEnvironmentStorage::environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality) {
+	volumetric_clouds_quality = CLAMP(int(p_quality), 0, int(RSE::ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA));
+}
+
+RSE::EnvironmentVolumetricCloudsQuality RendererEnvironmentStorage::environment_get_volumetric_clouds_quality() const {
+	return RSE::EnvironmentVolumetricCloudsQuality(volumetric_clouds_quality);
+}
+
+RendererEnvironmentStorage::VolumetricClouds RendererEnvironmentStorage::environment_get_volumetric_clouds(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	if (!env) {
+		return VolumetricClouds(); // No Environment: no clouds.
+	}
+	VolumetricClouds clouds = env->volumetric_clouds;
+	clouds.quality = volumetric_clouds_quality;
+	return clouds;
 }
 
 // GLOW

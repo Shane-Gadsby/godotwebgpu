@@ -89,6 +89,16 @@ class ScriptCreateDialog : public ConfirmationDialog {
 	Vector<ScriptLanguage::ScriptTemplate> template_list;
 	ScriptLanguage *language = nullptr;
 
+	// GDB: One Language item per source format, so a language with several (GDScript, Braced GDScript) lists each.
+	struct LanguageItem {
+		int language_index = 0;
+		String extension; // Empty when the language has one source format.
+	};
+	Vector<LanguageItem> language_items;
+	int _get_selected_language_index() const;
+	String _get_selected_extension() const;
+	int _find_language_item(int p_language_index, const String &p_extension) const;
+
 	String base_type;
 
 	void _path_hbox_sorted();

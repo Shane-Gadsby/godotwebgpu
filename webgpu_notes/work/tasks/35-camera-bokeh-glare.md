@@ -24,7 +24,7 @@ CameraAttributes:
    frame, strength; pairs with the film grain type (default off; suggest on for the film look in docs).
 
 Environment (scene look, next to glow):
-6. **Lens flare**: ghosts along the line from bright sources through the frame center (screen-space ghosting from the
+6. **Lens flare**: ghosts along the line from bright sources through the frame centre (screen-space ghosting from the
    bright pass, e.g. the John Chapman / Kawase approach), with chromatic tint, halo; strength, ghost count.
 7. **Veiling glare**: contrast loss from scattered light, scaled by the image's bright energy.
 8. **Diffusion filter** (Pro-Mist / Black Pro-Mist style): wide soft glow and lifted blacks; strength, and a "black"
@@ -37,4 +37,4 @@ parameters in the CameraEffects UBO glare region (task 33) and in the glow push 
 
 Default bit-identical. Bokeh: render a point light out of focus and compare the bokeh polygon (vertex count, rotation)
 with the settings; cat's eye eccentricity vs position; tilt-shift: focus band orientation vs tilt. Starburst spike
-count. Flare ghost positions on the line through the center. WebGPU vs native, smoke, frames for the user to judge.
+count. Flare ghost positions on the line through the centre. WebGPU vs native, smoke, frames for the user to judge.

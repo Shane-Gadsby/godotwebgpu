@@ -18,7 +18,9 @@
 # macOS-native path avoids several workarounds needed there: real Vulkan/
 # MoltenVK works, real codesign works, no osxcross/clang-version juggling).
 #
-# Usage: ./build-macos.sh [--skip-install] [--skip-web] [--jobs N]
+# Usage: ./build-macos.sh [--skip-install] [--skip-web] [--skip-webgl] [--jobs N]
+#   --skip-webgl leaves out the WebGL 2 web templates (web_webgl_*), which the Web export's
+#   "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers use.
 #
 # Env overrides:
 #   EMSDK_DIR=path       Emscripten SDK location (default: ~/emsdk)
@@ -46,6 +48,8 @@ JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 EMSDK_VERSION="${EMSDK_VERSION:-6.0.12}"
 
+SKIP_WEBGL=0
+
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--skip-install)
@@ -54,6 +58,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--skip-web)
 			SKIP_WEB=1
+			shift
+			;;
+		--skip-webgl)
+			SKIP_WEBGL=1
 			shift
 			;;
 		--jobs)
@@ -170,29 +178,19 @@ fi
 # --- Version string + output dir -------------------------------------------
 
 get_version() {
-	python3 - "$REPO_ROOT/version.py" << 'PYEOF'
-import sys
-ns = {}
-with open(sys.argv[1]) as f:
-    exec(f.read(), ns)
-parts = [str(ns["major"]), str(ns["minor"])]
-if ns.get("patch"):
-    parts.append(str(ns["patch"]))
-print(".".join(parts) + "." + ns["status"])
-PYEOF
+	# <x.y[.z]>.<status>.webgpu: version_fork.py, the one place that spells it.
+	python3 "$REPO_ROOT/version_fork.py"
 }
 
 VERSION="$(get_version)"
 OUT_DIR="$REPO_ROOT/builds/$VERSION"
 
-# Packages whatever template dirs currently exist under $OUT_DIR
-# (templates/, templates_linux/, templates_windows/, templates_macos/ --
-# useful if this is a shared builds/ dir with output from build.sh's
-# Windows/macOS cross-builds too) into a single .tpz -- the format Godot's
-# Export Template Manager (editor/export/export_template_manager.cpp's
+# Packages $OUT_DIR/templates/, where every platform's templates go (web,
+# Linux, Windows, macOS, overlays; a builds/ dir shared with build.sh's
+# cross-builds collects theirs there too), into a single .tpz -- the format
+# Godot's Export Template Manager (editor/export/export_template_manager.cpp's
 # _tpz_file_selected) expects: a zip containing one "templates/" directory
-# holding version.txt (the raw version string) alongside every template
-# file, flattened.
+# holding version.txt (the raw version string) alongside every template file.
 package_tpz() {
 	if ! command -v zip > /dev/null 2>&1; then
 		warn "'zip' not found -- skipping .tpz packaging."
@@ -205,7 +203,7 @@ package_tpz() {
 
 	local found=0
 	local d f
-	for d in "$OUT_DIR/templates" "$OUT_DIR/templates_linux" "$OUT_DIR/templates_windows" "$OUT_DIR/templates_macos"; do
+	for d in "$OUT_DIR/templates"; do
 		[[ -d "$d" ]] || continue
 		for f in "$d"/*; do
 			[[ -f "$f" ]] || continue
@@ -294,28 +292,42 @@ ok "wgsl_convert_cli -> $dest/$(basename "$app")/Contents/MacOS/"
 # macOS emsdk can ship and put first a Python of its own, without SCons).
 NATIVE_PATH="$PATH"
 
-# Builds one threads=no web/WebGPU template, with or without GDExtension
+# Builds one threads=no web template, with or without GDExtension
 # support (dlink), and installs it into builds/<version>/templates under the name
 # Godot's export templates folder expects (export_plugin.h's
 # _get_template_name(): "web" + ["_dlink"] + "_nothreads" + "_debug.zip"/
-# "_release.zip"). The scons output name is spelled out rather than taken as the
-# newest bin/ zip, which would pick up whichever variant was built last.
+# "_release.zip"; "web_webgl" for the WebGL 2 templates, built with webgpu=no
+# opengl3=yes, which platform/web/detect.py gives a ".webgl" suffix). The scons
+# output name is spelled out rather than taken as the newest bin/ zip, which
+# would pick up whichever variant was built last.
 build_web_template() {
-	local dlink="$1" target="$2"
+	local dlink="$1" target="$2" renderer="${3:-webgpu}"
 	local label="debug"
 	[[ "$target" == "template_release" ]] && label="release"
-	step "Building web/WebGPU export template ($label, dlink=$dlink, threads=no)..."
-	scons platform=web target="$target" dlink_enabled="$dlink" webgpu=yes opengl3=no threads=no -j"$JOBS"
+	local renderer_args=(webgpu=yes opengl3=no) dest_name="web"
+	if [[ "$renderer" == "webgl" ]]; then
+		renderer_args=(webgpu=no opengl3=yes)
+		dest_name="web_webgl"
+	fi
+	step "Building web/$renderer export template ($label, dlink=$dlink, threads=no)..."
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" threads=no -j"$JOBS"
 
 	local scons_zip="bin/godot.web.$target.wasm32.nothreads"
 	[[ "$dlink" == "yes" ]] && scons_zip+=".dlink"
+	[[ "$renderer" == "webgl" ]] && scons_zip+=".webgl"
 	scons_zip+=".zip"
 	[[ -f "$scons_zip" ]] || die "Web template build succeeded but $scons_zip wasn't found."
-	local dest_name="web"
 	[[ "$dlink" == "yes" ]] && dest_name+="_dlink"
 	dest_name+="_nothreads_$label.zip"
 	cp "$scons_zip" "$WEB_DEST/$dest_name"
 	ok "Web template -> $WEB_DEST/$dest_name"
+}
+
+# Both WebGL 2 templates of a dlink setting, unless --skip-webgl.
+build_webgl_pair() {
+	[[ "$SKIP_WEBGL" -eq 1 ]] && return 0
+	build_web_template "$1" template_debug webgl
+	build_web_template "$1" template_release webgl
 }
 
 # Where the editor looks for this version's export templates when exporting.
@@ -348,6 +360,7 @@ if [[ "$SKIP_WEB" -eq 0 ]]; then
 	mkdir -p "$WEB_DEST"
 	build_web_template no template_debug
 	build_web_template no template_release
+	build_webgl_pair no
 	echo
 	ok "${BOLD}==> Ready to export: web_nothreads_debug.zip + web_nothreads_release.zip installed in $WEB_DEST${NC}"
 	if [[ "$(cd "$WEB_DEST" && pwd -P)" != "$(cd "$EDITOR_TEMPLATES_DIR" 2> /dev/null && pwd -P || echo "$EDITOR_TEMPLATES_DIR")" ]]; then
@@ -368,7 +381,7 @@ env PATH="$NATIVE_PATH" scons platform=macos target=template_release arch=x86_64
 	vulkan="$VULKAN_ENABLED" angle="$ANGLE_ENABLED" accesskit="$ACCESSKIT_ENABLED" \
 	generate_bundle=yes -j"$JOBS"
 
-dest="$OUT_DIR/templates_macos"
+dest="$OUT_DIR/templates"
 mkdir -p "$dest"
 zip="$(ls -t bin/godot_macos*.zip 2> /dev/null | head -1 || true)"
 [[ -n "$zip" ]] || die "macOS template build succeeded but a .zip wasn't found in bin/."
@@ -378,6 +391,7 @@ ok "Templates -> $dest"
 if [[ "$SKIP_WEB" -eq 0 ]]; then
 	build_web_template yes template_debug
 	build_web_template yes template_release
+	build_webgl_pair yes
 fi
 
 package_tpz

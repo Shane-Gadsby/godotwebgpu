@@ -543,6 +543,14 @@ void EditorThemeManager::_populate_text_editor_styles(const Ref<EditorTheme> &p_
 			colors["text_editor/theme/highlighting/warning_underline_color"] = Color(0.89, 0.7, 0.2);
 			colors["text_editor/theme/highlighting/error_underline_color"] = Color(1.0, 0.0, 0.0);
 
+			// HTML UI: tokens of .html and .css that have no GDScript counterpart (modules/html_ui/editor/html_code_editor.cpp).
+			colors["text_editor/theme/highlighting/html/property_color"] = p_config.dark_icon_and_font ? Color(0.42, 0.71, 1.0) : Color(0, 0.4, 0.68);
+			colors["text_editor/theme/highlighting/html/binding_color"] = p_config.dark_icon_and_font ? Color(0.25, 0.88, 0.75) : Color(0, 0.55, 0.5);
+			colors["text_editor/theme/highlighting/html/class_color"] = p_config.dark_icon_and_font ? Color(1.0, 0.71, 0.33) : Color(0.78, 0.4, 0);
+			colors["text_editor/theme/highlighting/html/id_color"] = p_config.dark_icon_and_font ? Color(0.95, 0.82, 0.4) : Color(0.6, 0.45, 0);
+			colors["text_editor/theme/highlighting/html/pseudo_color"] = p_config.dark_icon_and_font ? Color(0.85, 0.62, 1.0) : Color(0.55, 0.2, 0.75);
+			colors["text_editor/theme/highlighting/html/custom_property_color"] = p_config.dark_icon_and_font ? Color(0.72, 0.64, 1.0) : Color(0.4, 0.25, 0.75);
+
 			if (p_config.dark_icon_and_font) {
 				colors["text_editor/theme/highlighting/gdscript/function_definition_color"] = Color(0.4, 0.9, 1.0);
 				colors["text_editor/theme/highlighting/gdscript/global_function_color"] = Color(0.64, 0.64, 0.96);

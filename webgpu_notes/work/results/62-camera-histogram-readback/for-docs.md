@@ -39,7 +39,7 @@ func _on_histogram():
 ```
 
 **What is counted.** The display-encoded image (the values as they are shown, nonlinear), after tonemapping and the
-CameraAttributes noise reduction and sharpening, and **before** the monitoring overlays: zebras, false color, focus
+CameraAttributes noise reduction and sharpening, and **before** the monitoring overlays: zebras, false colour, focus
 peaking and the histogram itself never change the counts. Bin `i` counts the pixels whose value rounds to `i / 255`.
 Luma is Rec. 709 Y' of the display-encoded R'G'B'. Every channel adds up to the width x height of the viewport's 3D
 render (divide by it for fractions of the frame).

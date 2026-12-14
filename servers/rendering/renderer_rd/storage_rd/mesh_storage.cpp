@@ -30,9 +30,14 @@
 
 #include "mesh_storage.h"
 
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/gpu_driven/gpu_driven_rd.h"
+#include "servers/rendering/renderer_rd/virtual_geometry/virtual_geometry_rd.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/virtual_geometry_data.h"
 
 using namespace RendererRD;
 
@@ -430,9 +435,12 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 
 	ERR_FAIL_COND(mesh->surface_count == RSE::MAX_MESH_SURFACES);
 
+	// A surface saved without its arrays (its data names the page file they are in, and holds no payload).
+	const bool external = VirtualGeometry::is_external(p_surface.virtual_geometry);
+
 #ifdef DEBUG_ENABLED
 	//do a validation, to catch errors first
-	{
+	if (!external) {
 		uint32_t stride = 0;
 		uint32_t attrib_stride = 0;
 		uint32_t skin_stride = 0;
@@ -543,7 +551,84 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	const BitField<RD::BufferCreationBits> as_storage_flag = (use_as_storage || requested_storage_buffer) ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
 	const BitField<RD::BufferCreationBits> requested_storage_flag = requested_storage_buffer ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
 
-	if (new_surface.vertex_data.size()) {
+	VirtualGeometry::PageFile *external_file = nullptr;
+	if (external) {
+		// Its arrays are in the file. When the pages stream from it they stay there; when they do not (the renderer does not
+		// stream, the surface is deformed, the file is unusable), the arrays are read in and the surface is an ordinary one.
+		external_file = _virtual_geometry_open_external(new_surface);
+		if (external_file && !_mesh_surface_can_defer(new_surface, new_surface.virtual_geometry, use_as_storage || requested_storage_buffer)) {
+			memdelete(external_file);
+			external_file = nullptr;
+		}
+		if (external_file == nullptr) {
+			if (!_virtual_geometry_materialise(new_surface)) {
+				memdelete(s);
+				ERR_FAIL_MSG("Virtual geometry: the mesh was saved without its arrays and its page file is missing or changed. Reimport the scene.");
+			}
+		}
+	}
+
+	s->virtual_geometry = _virtual_geometry_current(new_surface.virtual_geometry);
+	if (external_file) {
+		s->virtual_geometry_page_file = external_file;
+	} else {
+		s->virtual_geometry_page_file = _virtual_geometry_open_page_file(new_surface, s->virtual_geometry);
+		if (s->virtual_geometry_page_file) {
+			// The pages are read from the file: the payload need not stay in memory.
+			s->virtual_geometry = VirtualGeometry::without_payload(s->virtual_geometry);
+		}
+	}
+	if (_mesh_surface_can_defer(new_surface, s->virtual_geometry, use_as_storage || requested_storage_buffer)) {
+		// Virtual geometry streams this surface's vertices: keep the data and make the buffers when something needs them.
+		// With a page file the arrays are in the file as well, and only their sizes are kept.
+		const bool in_file = s->virtual_geometry_page_file != nullptr;
+		Mesh::Surface::Deferred *d = memnew(Mesh::Surface::Deferred);
+		s->deferred = d;
+		const bool padded = _virtual_geometry_pad_vertex_data(new_surface.format);
+		// The arrays' sizes: from the surface, or from the file's table when the surface came without them.
+		const uint64_t vertex_bytes = external_file ? external_file->vertex_bytes : new_surface.vertex_data.size();
+		const uint64_t attribute_bytes = external_file ? external_file->attribute_bytes : new_surface.attribute_data.size();
+		const uint64_t index_bytes = external_file ? external_file->index_bytes : new_surface.index_data.size();
+		const uint32_t lod_count = external_file ? external_file->lod_sizes.size() : new_surface.lods.size();
+		if (!in_file) {
+			d->vertex_data = new_surface.vertex_data;
+			if (padded) {
+				d->vertex_data.resize_initialized(new_surface.vertex_data.size() + sizeof(uint16_t) * 2); // The padding, as below.
+			}
+			d->attribute_data = new_surface.attribute_data;
+			// The leaf clusters of the data held here have every triangle: the index data is made from them when the
+			// surface needs buffers of its own, and not kept (the LODs, which no cluster has, are).
+			VirtualGeometry::View view;
+			if (!OS::get_singleton()->has_environment("GODOT_VG_KEEP_INDEX") && VirtualGeometry::parse(s->virtual_geometry, view) && VirtualGeometry::can_rebuild_index_data(view, new_surface.index_count, new_surface.vertex_count)) {
+				d->index_in_blob = true;
+			} else {
+				d->index_data = new_surface.index_data;
+			}
+		}
+		s->vertex_buffer_size = vertex_bytes + (padded ? sizeof(uint16_t) * 2 : 0);
+		s->attribute_buffer_size = attribute_bytes;
+		s->vertex_count = new_surface.vertex_count;
+		s->index_buffer_size = index_bytes;
+		s->index_count = new_surface.index_count;
+		const bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
+		if (lod_count) {
+			s->lods = memnew_arr(Mesh::Surface::LOD, lod_count);
+			s->lod_count = lod_count;
+			for (uint32_t i = 0; i < lod_count; i++) {
+				const uint64_t lod_bytes = external_file ? external_file->lod_sizes[i].bytes : new_surface.lods[i].index_data.size();
+				if (!in_file) {
+					d->lod_index_data.push_back(new_surface.lods[i].index_data);
+				}
+				s->lods[i].index_buffer_size = lod_bytes;
+				s->lods[i].edge_length = external_file ? external_file->lod_sizes[i].edge_length : new_surface.lods[i].edge_length;
+				s->lods[i].index_count = lod_bytes / (is_index_16 ? 2 : 4);
+			}
+		}
+	}
+
+	if (s->deferred) {
+		// Made in _mesh_surface_make_buffers().
+	} else if (new_surface.vertex_data.size()) {
 		// If we have an uncompressed surface that contains normals, but not tangents, we need to differentiate the array
 		// from a compressed array in the shader. To do so, we allow the normal to read 4 components out of the buffer
 		// But only give it 2 components per normal. So essentially, each vertex reads the next normal in normal.zw.
@@ -563,7 +648,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		}
 	}
 
-	if (new_surface.attribute_data.size()) {
+	if (new_surface.attribute_data.size() && !s->deferred) {
 		s->attribute_buffer = RD::get_singleton()->vertex_buffer_create(new_surface.attribute_data.size(), new_surface.attribute_data, requested_storage_flag);
 		s->attribute_buffer_size = new_surface.attribute_data.size();
 	}
@@ -578,7 +663,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		mesh->has_bone_weights = true;
 	}
 
-	if (new_surface.index_count) {
+	if (new_surface.index_count && !s->deferred) {
 		bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
 
 		s->index_buffer = RD::get_singleton()->index_buffer_create(new_surface.index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, new_surface.index_data, false, requested_storage_flag);
@@ -680,6 +765,77 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->material_cache.clear();
 }
 
+// A surface defers its buffers when virtual geometry will stream its vertices: it has valid virtual geometry data for its
+// vertex count, is made of triangles and is not deformed (skinned or blend shaped meshes deform their vertex buffer).
+bool MeshStorage::_mesh_surface_can_defer(const RenderingServerTypes::SurfaceData &p_surface, const Vector<uint8_t> &p_virtual_geometry, bool p_use_as_storage) const {
+	if (p_virtual_geometry.is_empty() || p_use_as_storage || p_surface.primitive != RSE::PRIMITIVE_TRIANGLES || p_surface.vertex_count == 0 || p_surface.index_count == 0) {
+		return false;
+	}
+	if (p_surface.format & (RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS | RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
+		return false;
+	}
+	const VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton();
+	if (vg == nullptr || !vg->is_streaming_vertices()) {
+		return false;
+	}
+	VirtualGeometry::View view;
+	if (!VirtualGeometry::parse(p_virtual_geometry, view) || !view.is_valid() || view.header.page_count == 0 || view.header.source_vertex_count != (uint32_t)p_surface.vertex_count) {
+		return false;
+	}
+	for (uint32_t i = 0; i < view.header.page_count; i++) {
+		if (view.pages[i].vertex_count > VirtualGeometry::PAGE_VERTICES) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void MeshStorage::_mesh_surface_make_buffers(Mesh::Surface *s) {
+	MutexLock lock(deferred_mutex);
+	Mesh::Surface::Deferred *d = s->deferred;
+	if (d == nullptr || d->buffers_made.is_set()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	const bool requested_storage_buffer = (s->format & RSE::ARRAY_FLAG_USE_STORAGE_BUFFER);
+	const BitField<RD::BufferCreationBits> requested_storage_flag = requested_storage_buffer ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
+	// A surface whose pages are in a page file keeps none of its arrays: they are read from the file now, and not kept.
+	VirtualGeometry::PageFileArrays file_arrays;
+	if (s->virtual_geometry_page_file) {
+		if (!s->virtual_geometry_page_file->read_arrays(file_arrays)) {
+			ERR_PRINT("Virtual geometry: the mesh's arrays could not be read from its page file '" + s->virtual_geometry_page_file->path + "' (it changed since the scene was imported). Reimport the scene.");
+		}
+		if (_virtual_geometry_pad_vertex_data(s->format)) {
+			file_arrays.vertex_data.resize_initialized(file_arrays.vertex_data.size() + sizeof(uint16_t) * 2); // The padding, as in mesh_add_surface().
+		}
+	}
+	const bool in_file = s->virtual_geometry_page_file != nullptr;
+	const Vector<uint8_t> &vertex_data = in_file ? file_arrays.vertex_data : d->vertex_data;
+	const Vector<uint8_t> &attribute_data = in_file ? file_arrays.attribute_data : d->attribute_data;
+	if (vertex_data.size()) {
+		s->vertex_buffer = rd->vertex_buffer_create(vertex_data.size(), vertex_data, requested_storage_flag);
+	}
+	if (attribute_data.size()) {
+		s->attribute_buffer = rd->vertex_buffer_create(attribute_data.size(), attribute_data, requested_storage_flag);
+	}
+	const bool is_index_16 = s->vertex_count <= 65536 && s->vertex_count > 0;
+	if (s->index_count) {
+		const Vector<uint8_t> index_data = in_file ? file_arrays.index_data : _mesh_surface_index_data(*s);
+		s->index_buffer = rd->index_buffer_create(s->index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, index_data, false, requested_storage_flag);
+		s->index_array = rd->index_array_create(s->index_buffer, 0, s->index_count);
+		for (uint32_t i = 0; i < s->lod_count; i++) {
+			const Vector<uint8_t> lod_data = in_file ? (i < (uint32_t)file_arrays.lods.size() ? file_arrays.lods[i].index_data : Vector<uint8_t>()) : d->lod_index_data[i];
+			s->lods[i].index_buffer = rd->index_buffer_create(s->lods[i].index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, lod_data);
+			s->lods[i].index_array = rd->index_array_create(s->lods[i].index_buffer, 0, s->lods[i].index_count);
+		}
+	}
+	// The index data has no other use; the vertex data stays for the pages virtual geometry still loads (unless they are in a file).
+	d->index_data.clear();
+	d->index_in_blob = false;
+	d->lod_index_data.clear();
+	d->buffers_made.set();
+}
+
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
 
@@ -702,13 +858,23 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 
 	if (s.lod_count) {
 		for (uint32_t j = 0; j < s.lod_count; j++) {
-			RD::get_singleton()->free_rid(s.lods[j].index_buffer);
+			if (s.lods[j].index_buffer.is_valid()) {
+				RD::get_singleton()->free_rid(s.lods[j].index_buffer);
+			}
 		}
 		memdelete_arr(s.lods);
 	}
 
 	if (s.blend_shape_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.blend_shape_buffer);
+	}
+
+	VirtualGeometryRD::free_surface_data(s.virtual_geometry_gpu); // Waits for its reads of the page file.
+	if (s.virtual_geometry_page_file) {
+		memdelete(s.virtual_geometry_page_file);
+	}
+	if (s.deferred) {
+		memdelete(s.deferred);
 	}
 
 	memdelete(p_mesh->surfaces[p_surface]);
@@ -734,17 +900,314 @@ RSE::BlendShapeMode MeshStorage::mesh_get_blend_shape_mode(RID p_mesh) const {
 	return mesh->blend_shape_mode;
 }
 
+// Whether the vertex buffer of a format gets two dummy normals after it (see mesh_add_surface()).
+bool MeshStorage::_virtual_geometry_pad_vertex_data(uint64_t p_format) {
+	return !(p_format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (p_format & RSE::ARRAY_FORMAT_NORMAL) && !(p_format & RSE::ARRAY_FORMAT_TANGENT);
+}
+
+// A surface's virtual geometry data names a page file (see VirtualGeometry::PageFile) when the mesh was imported or saved with
+// one. Pages are read from it, instead of kept in memory, when it is there, was written for this very data and these very
+// vertices, and the renderer streams pages at all. Otherwise (a missing file, a mesh edited since, a project that turned the
+// setting off) the data is still whole in the resource and the surface keeps it, as ever.
+VirtualGeometry::PageFile *MeshStorage::_virtual_geometry_open_page_file(const RenderingServerTypes::SurfaceData &p_surface, const Vector<uint8_t> &p_virtual_geometry) const {
+	VirtualGeometry::View view;
+	if (p_virtual_geometry.is_empty() || !VirtualGeometry::parse(p_virtual_geometry, view) || !view.source || !view.has_payload()) {
+		return nullptr;
+	}
+	if (!virtual_geometry_uses_page_files()) {
+		return nullptr;
+	}
+	if (p_surface.primitive != RSE::PRIMITIVE_TRIANGLES || p_surface.vertex_count == 0 || view.header.source_vertex_count != (uint32_t)p_surface.vertex_count) {
+		return nullptr;
+	}
+	VirtualGeometry::PageFile *file = memnew(VirtualGeometry::PageFile);
+	if (!file->open(view, p_surface.format, VirtualGeometry::vertex_data_hash(p_surface.vertex_data.ptr(), p_surface.vertex_data.size(), p_surface.attribute_data.ptr(), p_surface.attribute_data.size()))) {
+		WARN_PRINT_ONCE("Virtual geometry: the page file '" + view.get_source_path() + "' is missing or was written for other data (reimport the scene); the mesh keeps its pages in memory.");
+		memdelete(file);
+		return nullptr;
+	}
+	return file;
+}
+
+bool MeshStorage::virtual_geometry_uses_page_files() const {
+	const VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton();
+	if (vg == nullptr || !vg->is_streaming() || !GLOBAL_GET("rendering/virtual_geometry/page_files")) {
+		return false;
+	}
+	return !(OS::get_singleton()->has_environment("GODOT_VG_PAGE_FILES") && OS::get_singleton()->get_environment("GODOT_VG_PAGE_FILES") == "0");
+}
+
+// The section of a surface that was saved without its arrays (nothing of them is in p_surface), open and checked against the
+// surface's counts; null when the pages do not stream from files here or the file does not match.
+VirtualGeometry::PageFile *MeshStorage::_virtual_geometry_open_external(const RenderingServerTypes::SurfaceData &p_surface) const {
+	VirtualGeometry::View view;
+	if (!virtual_geometry_uses_page_files() || !VirtualGeometry::parse(p_surface.virtual_geometry, view) || !view.source || view.has_payload()) {
+		return nullptr;
+	}
+	if (p_surface.primitive != RSE::PRIMITIVE_TRIANGLES || p_surface.vertex_count == 0 || view.header.source_vertex_count != (uint32_t)p_surface.vertex_count) {
+		return nullptr;
+	}
+	VirtualGeometry::PageFile *file = memnew(VirtualGeometry::PageFile);
+	if (!file->open(view, p_surface.format, 0, false) || !file->arrays_match(p_surface.vertex_count, p_surface.index_count)) {
+		WARN_PRINT_ONCE("Virtual geometry: the page file '" + view.get_source_path() + "' is missing or was written for other data (reimport the scene).");
+		memdelete(file);
+		return nullptr;
+	}
+	return file;
+}
+
+// Gives a surface that was saved without its arrays (see ArrayMesh.save_virtual_geometry_pages()) them again, and its data its
+// payload, out of its page file: it is then the ordinary surface it would have been. False when the file cannot do that.
+bool MeshStorage::_virtual_geometry_materialise(RenderingServerTypes::SurfaceData &r_surface) const {
+	VirtualGeometry::PageFileArrays arrays;
+	Vector<uint8_t> whole;
+	if (!VirtualGeometry::read_external(r_surface.virtual_geometry, r_surface.format, r_surface.vertex_count, r_surface.index_count, whole, arrays)) {
+		return false;
+	}
+	r_surface.virtual_geometry = whole;
+	r_surface.vertex_data = arrays.vertex_data;
+	r_surface.attribute_data = arrays.attribute_data;
+	r_surface.index_data = arrays.index_data;
+	r_surface.lods.clear();
+	for (int i = 0; i < arrays.lods.size(); i++) {
+		RenderingServerTypes::SurfaceData::LOD lod;
+		lod.edge_length = arrays.lods[i].edge_length;
+		lod.index_data = arrays.lods[i].index_data;
+		r_surface.lods.push_back(lod);
+	}
+	return !r_surface.virtual_geometry.is_empty();
+}
+
+// The index data of a deferred surface that is not in a file and does not keep its own: made again from the data's leaf clusters.
+Vector<uint8_t> MeshStorage::_mesh_surface_index_data(const Mesh::Surface &s) const {
+	if (s.deferred == nullptr || !s.deferred->index_in_blob) {
+		return s.deferred ? s.deferred->index_data : Vector<uint8_t>();
+	}
+	VirtualGeometry::View view;
+	Vector<uint8_t> index_data;
+	if (!VirtualGeometry::parse(s.virtual_geometry, view) || !VirtualGeometry::rebuild_index_data(view, s.index_count, s.vertex_count, index_data)) {
+		ERR_PRINT("Virtual geometry: the mesh's indices could not be made from its data.");
+	}
+	return index_data;
+}
+
+void MeshStorage::_mesh_surface_keep_index_data(Mesh::Surface *s) {
+	MutexLock lock(deferred_mutex);
+	if (s->deferred && s->deferred->index_in_blob) {
+		if (!s->deferred->buffers_made.is_set()) {
+			s->deferred->index_data = _mesh_surface_index_data(*s);
+		}
+		s->deferred->index_in_blob = false;
+	}
+}
+
+// The data as it is saved: with its payload, which is read out of the page file when the surface does not keep it.
+Vector<uint8_t> MeshStorage::_virtual_geometry_whole(const Mesh::Surface &s) const {
+	if (s.virtual_geometry_page_file == nullptr) {
+		return s.virtual_geometry;
+	}
+	VirtualGeometry::View view;
+	LocalVector<uint32_t> payload;
+	if (!VirtualGeometry::parse(s.virtual_geometry, view) || !s.virtual_geometry_page_file->read_payload(view, payload)) {
+		ERR_PRINT("Virtual geometry: the pages could not be read from the page file '" + s.virtual_geometry_page_file->path + "' (it changed since the scene was imported). Reimport the scene.");
+		return Vector<uint8_t>();
+	}
+	return VirtualGeometry::with_payload(s.virtual_geometry, payload.ptr());
+}
+
+// Brings a surface back to keeping its data and arrays in memory (it is about to change, or to be replaced).
+void MeshStorage::_virtual_geometry_detach_page_file(Mesh::Surface *s) {
+	if (s->virtual_geometry_page_file == nullptr) {
+		return;
+	}
+	const Vector<uint8_t> whole = _virtual_geometry_whole(*s);
+	VirtualGeometry::PageFileArrays arrays;
+	const bool have_arrays = s->deferred != nullptr && s->virtual_geometry_page_file->read_arrays(arrays);
+	ERR_FAIL_COND_MSG(whole.is_empty() || (s->deferred != nullptr && !have_arrays), "Virtual geometry: the surface's page file could not be read.");
+	// The renderer's copy reads the file on its worker threads: it lets go first.
+	VirtualGeometryRD::free_surface_data(s->virtual_geometry_gpu);
+	s->virtual_geometry_gpu = nullptr;
+	if (s->deferred) {
+		MutexLock lock(deferred_mutex);
+		s->deferred->vertex_data = arrays.vertex_data;
+		if (_virtual_geometry_pad_vertex_data(s->format)) {
+			s->deferred->vertex_data.resize_initialized(arrays.vertex_data.size() + sizeof(uint16_t) * 2);
+		}
+		s->deferred->attribute_data = arrays.attribute_data;
+		if (!s->deferred->buffers_made.is_set()) {
+			s->deferred->index_data = arrays.index_data;
+			s->deferred->lod_index_data.clear();
+			for (int i = 0; i < arrays.lods.size(); i++) {
+				s->deferred->lod_index_data.push_back(arrays.lods[i].index_data);
+			}
+		}
+	}
+	memdelete(s->virtual_geometry_page_file);
+	s->virtual_geometry_page_file = nullptr;
+	s->virtual_geometry = whole;
+}
+
+// Data saved in an earlier format is rewritten in the current one as it arrives (the hierarchy and whatever else the
+// newer format adds are built here, from the clusters), so the rest of the renderer only ever sees one format. Saving the
+// mesh again stores the new one.
+Vector<uint8_t> MeshStorage::_virtual_geometry_current(const Vector<uint8_t> &p_data) {
+	if (!VirtualGeometry::is_upgradable(p_data)) {
+		return p_data;
+	}
+	Vector<uint8_t> upgraded = VirtualGeometry::upgrade(p_data);
+	if (upgraded.is_empty()) {
+		WARN_PRINT_ONCE("Virtual geometry data in an older format could not be converted; the mesh draws normally. Reimport it, or call ArrayMesh.generate_virtual_geometry() again.");
+		return Vector<uint8_t>();
+	}
+	WARN_PRINT_ONCE("Virtual geometry data in an older format was converted when the mesh loaded (a one-off cost at every load). Reimport the scene, or call ArrayMesh.generate_virtual_geometry() and save the mesh, to store the new format.");
+	return upgraded;
+}
+
+void MeshStorage::mesh_surface_set_virtual_geometry(RID p_mesh, int p_surface, const Vector<uint8_t> &p_data) {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL(mesh);
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+
+	Mesh::Surface &s = *mesh->surfaces[p_surface];
+	_virtual_geometry_detach_page_file(&s); // The new data replaces what the file's pages belonged to.
+	_mesh_surface_keep_index_data(&s); // And the old data's leaf clusters are what the indices come from.
+	VirtualGeometryRD::free_surface_data(s.virtual_geometry_gpu);
+	s.virtual_geometry_gpu = nullptr;
+	s.virtual_geometry = _virtual_geometry_current(p_data);
+
+	// Instances cache what they draw per surface; this makes them look again.
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+}
+
+Vector<uint8_t> MeshStorage::mesh_surface_get_virtual_geometry(RID p_mesh, int p_surface) const {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL_V(mesh, Vector<uint8_t>());
+	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, Vector<uint8_t>());
+	return _virtual_geometry_whole(*mesh->surfaces[p_surface]);
+}
+
+bool MeshStorage::mesh_surface_has_virtual_geometry(RID p_mesh, int p_surface) const {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL_V(mesh, false);
+	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, false);
+	// The blob a file-backed surface keeps names its file and is not empty; only reading its payload out is costly.
+	return !mesh->surfaces[p_surface]->virtual_geometry.is_empty();
+}
+
+bool MeshStorage::is_virtual_geometry_supported() const {
+	return VirtualGeometryRD::is_supported();
+}
+
+void MeshStorage::virtual_geometry_set_streaming_budget(double p_megabytes) {
+	VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton();
+	if (vg) {
+		vg->set_streaming_budget((uint64_t)(MAX(p_megabytes, 0.0) * 1024.0 * 1024.0));
+	}
+}
+
+double MeshStorage::virtual_geometry_get_streaming_budget() const {
+	const VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton();
+	return vg ? (double)vg->get_streaming_budget() / (1024.0 * 1024.0) : 0.0;
+}
+
+void MeshStorage::virtual_geometry_set_streaming_upload_rate(double p_megabytes_per_frame) {
+	VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton();
+	if (vg) {
+		vg->set_streaming_upload_rate((uint64_t)(MAX(p_megabytes_per_frame, 0.0) * 1024.0 * 1024.0));
+	}
+}
+
+double MeshStorage::virtual_geometry_get_streaming_upload_rate() const {
+	const VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton();
+	return vg ? (double)vg->get_streaming_upload_rate() / (1024.0 * 1024.0) : 0.0;
+}
+
+Dictionary MeshStorage::virtual_geometry_get_streaming_info() const {
+	Dictionary info;
+	const VirtualGeometryRD *vg = VirtualGeometryRD::get_singleton();
+	if (vg == nullptr) {
+		return info;
+	}
+	const VirtualGeometryRD::StreamingStats st = vg->get_streaming_stats();
+	info["enabled"] = vg->is_streaming();
+	info["vertices"] = vg->is_streaming_vertices();
+	info["resident_pages"] = (int64_t)st.resident_pages;
+	info["total_pages"] = (int64_t)st.total_pages;
+	info["pool_slots"] = (int64_t)st.pool_slots;
+	info["pool_slots_used"] = (int64_t)st.pool_slots_used;
+	info["pool_bytes"] = (int64_t)st.pool_bytes;
+	info["pool_bytes_used"] = (int64_t)st.pool_bytes_used;
+	info["vertex_pool_bytes"] = (int64_t)st.vertex_pool_bytes;
+	info["pools"] = (int64_t)st.pools;
+	info["budget_bytes"] = (int64_t)st.budget_bytes;
+	info["upload_bytes_per_frame"] = (int64_t)st.upload_bytes_per_frame;
+	info["loads"] = (int64_t)st.loads;
+	info["evictions"] = (int64_t)st.evictions;
+	info["disk_reads"] = (int64_t)st.disk_reads;
+	info["disk_bytes"] = (int64_t)st.disk_bytes;
+	info["disk_failures"] = (int64_t)st.disk_failures;
+	info["cache_bytes"] = (int64_t)st.cache_bytes;
+	info["vertex_capacity"] = (int64_t)st.vertex_capacity;
+	info["vertices_used"] = (int64_t)st.vertices_used;
+	info["word_capacity"] = (int64_t)st.word_capacity;
+	info["words_used"] = (int64_t)st.words_used;
+	info["vertex_largest_free"] = (int64_t)st.vertex_largest_free;
+	info["vertex_free_runs"] = (int64_t)st.vertex_free_runs;
+	info["compactions"] = (int64_t)st.compactions;
+	// The meshes whose vertices stream and whose own buffers do not exist (none have been made for an ordinary draw).
+	int64_t deferred = 0;
+	int64_t deferred_bytes = 0;
+	{
+		LocalVector<RID> meshes = mesh_owner.get_owned_list();
+		for (const RID &rid : meshes) {
+			const Mesh *mesh = mesh_owner.get_or_null(rid);
+			for (uint32_t i = 0; mesh && i < mesh->surface_count; i++) {
+				const Mesh::Surface *s = mesh->surfaces[i];
+				if (s->deferred && !s->deferred->buffers_made.is_set()) {
+					deferred++;
+					deferred_bytes += s->vertex_buffer_size + s->attribute_buffer_size + s->index_buffer_size;
+				}
+			}
+		}
+	}
+	info["surfaces_without_buffers"] = deferred;
+	info["surface_buffer_bytes_saved"] = deferred_bytes;
+	return info;
+}
+
+bool MeshStorage::is_gpu_driven_supported() const {
+	return GpuDrivenRD::is_supported();
+}
+
+// A region update of a deferred surface: its buffers are made (whatever changes it is drawn from them at least once more
+// in all likelihood), the kept copy follows, and virtual geometry gathers its pages from the new data.
+void MeshStorage::_mesh_surface_update_deferred(Mesh::Surface *s, Vector<uint8_t> Mesh::Surface::Deferred::*p_data, int p_offset, const Vector<uint8_t> &p_update) {
+	if (s->deferred == nullptr) {
+		return;
+	}
+	_mesh_surface_ensure_buffers(s);
+	_virtual_geometry_detach_page_file(s); // The kept copy is what changes: it comes out of the file first.
+	Vector<uint8_t> &kept = s->deferred->*p_data;
+	ERR_FAIL_COND(p_offset < 0 || (int64_t)p_offset + p_update.size() > kept.size());
+	// Virtual geometry lets go first: its vertex copies, which may be running on the worker threads, read the kept data.
+	VirtualGeometryRD::free_surface_data(s->virtual_geometry_gpu);
+	s->virtual_geometry_gpu = nullptr;
+	memcpy(kept.ptrw() + p_offset, p_update.ptr(), p_update.size());
+}
+
 void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_COND(p_data.is_empty());
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	_mesh_surface_update_deferred(mesh->surfaces[p_surface], &Mesh::Surface::Deferred::vertex_data, p_offset, p_data);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->vertex_buffer.is_null());
 
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	mesh->surfaces[p_surface]->geometry_version++;
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -752,6 +1215,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	_mesh_surface_update_deferred(mesh->surfaces[p_surface], &Mesh::Surface::Deferred::attribute_data, p_offset, p_data);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->attribute_buffer.is_null());
 
 	uint64_t data_size = p_data.size();
@@ -778,6 +1242,7 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->index_buffer.is_null());
 
 	uint64_t data_size = p_data.size();
@@ -790,6 +1255,7 @@ RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
 	return mesh->surfaces[p_surface]->vertex_buffer;
 }
 
@@ -797,6 +1263,7 @@ RID MeshStorage::mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surf
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
 	return mesh->surfaces[p_surface]->attribute_buffer;
 }
 
@@ -811,6 +1278,7 @@ RID MeshStorage::mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface)
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_mesh_surface_ensure_buffers(mesh->surfaces[p_surface]);
 	return mesh->surfaces[p_surface]->index_buffer;
 }
 
@@ -847,6 +1315,45 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
+	if (s.deferred && !s.deferred->buffers_made.is_set()) {
+		VirtualGeometry::PageFileArrays file_arrays;
+		if (s.virtual_geometry_page_file) {
+			if (!s.virtual_geometry_page_file->read_arrays(file_arrays)) {
+				ERR_PRINT("Virtual geometry: the mesh's arrays could not be read from its page file '" + s.virtual_geometry_page_file->path + "' (it changed since the scene was imported). Reimport the scene.");
+			}
+			sd.vertex_data = file_arrays.vertex_data; // Saved without the padding.
+			sd.attribute_data = file_arrays.attribute_data;
+			sd.index_data = file_arrays.index_data;
+		} else {
+			sd.vertex_data = s.deferred->vertex_data;
+			if (_virtual_geometry_pad_vertex_data(s.format)) {
+				sd.vertex_data.resize(sd.vertex_data.size() - sizeof(uint16_t) * 2);
+			}
+			sd.attribute_data = s.deferred->attribute_data;
+			sd.index_data = _mesh_surface_index_data(s);
+		}
+		sd.vertex_count = s.vertex_count;
+		sd.index_count = s.index_count;
+		sd.primitive = s.primitive;
+		sd.aabb = s.aabb;
+		sd.uv_scale = s.uv_scale;
+		sd.virtual_geometry = _virtual_geometry_whole(s);
+		for (uint32_t i = 0; i < s.lod_count; i++) {
+			RenderingServerTypes::SurfaceData::LOD lod;
+			lod.edge_length = s.lods[i].edge_length;
+			if (s.virtual_geometry_page_file) {
+				if (i < (uint32_t)file_arrays.lods.size()) {
+					lod.index_data = file_arrays.lods[i].index_data;
+				}
+			} else {
+				lod.index_data = s.deferred->lod_index_data[i];
+			}
+			sd.lods.push_back(lod);
+		}
+		sd.bone_aabbs = s.bone_aabbs;
+		sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
+		return sd;
+	}
 	if (s.vertex_buffer.is_valid()) {
 		sd.vertex_data = RD::get_singleton()->buffer_get_data(s.vertex_buffer, 0, 0, &not_ready);
 		// When using an uncompressed buffer with normals, but without tangents, we have to trim the padding.
@@ -869,6 +1376,7 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	}
 	sd.aabb = s.aabb;
 	sd.uv_scale = s.uv_scale;
+	sd.virtual_geometry = _virtual_geometry_whole(s);
 	for (uint32_t i = 0; i < s.lod_count; i++) {
 		RenderingServerTypes::SurfaceData::LOD lod;
 		lod.edge_length = s.lods[i].edge_length;
@@ -1374,6 +1882,7 @@ void MeshStorage::update_mesh_instances() {
 	//process skeletons and blend shapes
 	uint64_t frame = RSG::rasterizer->get_frame_number();
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
+	RENDER_TIMESTAMP("Skin Mesh Instances");
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
 	while (dirty_mesh_instance_arrays.first()) {
@@ -1474,6 +1983,7 @@ void MeshStorage::update_mesh_instances() {
 	}
 
 	RD::get_singleton()->compute_list_end();
+	RENDER_TIMESTAMP("Skin Mesh Instances Done");
 }
 
 RD::VertexFormatID MeshStorage::_mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride) {
@@ -1669,8 +2179,21 @@ RD::VertexFormatID MeshStorage::_mesh_surface_generate_vertex_format(uint64_t p_
 }
 
 void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis, uint32_t p_current_buffer, uint32_t p_previous_buffer) {
+	_mesh_surface_ensure_buffers(s);
+	const RID vertex_buffer = mis != nullptr ? mis->vertex_buffer[p_current_buffer] : s->vertex_buffer;
+	const RID vertex_buffer_previous = mis != nullptr ? mis->vertex_buffer[p_previous_buffer] : RID();
+	v.vertex_array = _mesh_vertex_array_create(s->format, vertex_buffer, vertex_buffer_previous, s->attribute_buffer, s->skin_buffer, s->vertex_count, p_input_mask, mis != nullptr, p_input_motion_vectors, p_point_size_emulated, v.vertex_format);
+	v.input_mask = p_input_mask;
+	v.current_buffer = p_current_buffer;
+	v.previous_buffer = p_previous_buffer;
+	v.input_motion_vectors = p_input_motion_vectors;
+	v.point_size_emulated = p_point_size_emulated;
+}
+
+// A null p_vertex_buffer_previous means the motion vector inputs read the current vertices.
+RID MeshStorage::_mesh_vertex_array_create(uint64_t p_format, RID p_vertex_buffer, RID p_vertex_buffer_previous, RID p_attribute_buffer, RID p_skin_buffer, uint32_t p_vertex_count, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, RD::VertexFormatID &r_vertex_format) {
 	uint32_t position_stride = 0;
-	v.vertex_format = _mesh_surface_generate_vertex_format(s->format, p_input_mask, mis != nullptr, p_input_motion_vectors, p_point_size_emulated, position_stride);
+	r_vertex_format = _mesh_surface_generate_vertex_format(p_format, p_input_mask, p_instanced_surface, p_input_motion_vectors, p_point_size_emulated, position_stride);
 
 	Vector<RID> buffers;
 	Vector<uint64_t> offsets;
@@ -1679,7 +2202,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 	for (int i = 0; i < RSE::ARRAY_INDEX; i++) {
 		offset = 0;
 
-		if (!(s->format & (1ULL << i))) {
+		if (!(p_format & (1ULL << i))) {
 			// Not supplied by surface, use default buffers.
 			buffer = mesh_default_rd_buffers[i];
 		} else {
@@ -1687,8 +2210,8 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 			switch (i) {
 				case RSE::ARRAY_VERTEX:
 				case RSE::ARRAY_NORMAL:
-					offset = i == RSE::ARRAY_NORMAL ? position_stride * s->vertex_count : 0;
-					buffer = mis != nullptr ? mis->vertex_buffer[p_current_buffer] : s->vertex_buffer;
+					offset = i == RSE::ARRAY_NORMAL ? (uint64_t)position_stride * p_vertex_count : 0;
+					buffer = p_vertex_buffer;
 					break;
 				case RSE::ARRAY_TANGENT:
 					buffer = mesh_default_rd_buffers[i];
@@ -1700,11 +2223,11 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 				case RSE::ARRAY_CUSTOM1:
 				case RSE::ARRAY_CUSTOM2:
 				case RSE::ARRAY_CUSTOM3:
-					buffer = s->attribute_buffer;
+					buffer = p_attribute_buffer;
 					break;
 				case RSE::ARRAY_BONES:
 				case RSE::ARRAY_WEIGHTS:
-					buffer = s->skin_buffer;
+					buffer = p_skin_buffer;
 					break;
 			}
 		}
@@ -1719,8 +2242,8 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 		if (p_input_motion_vectors) {
 			// Push the buffer for motion vector inputs.
 			if (i == RSE::ARRAY_VERTEX || i == RSE::ARRAY_NORMAL || i == RSE::ARRAY_TANGENT) {
-				if (mis && buffer != mesh_default_rd_buffers[i]) {
-					buffers.push_back(mis->vertex_buffer[p_previous_buffer]);
+				if (p_vertex_buffer_previous.is_valid() && buffer != mesh_default_rd_buffers[i]) {
+					buffers.push_back(p_vertex_buffer_previous);
 				} else {
 					buffers.push_back(buffer);
 				}
@@ -1730,12 +2253,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 		}
 	}
 
-	v.input_mask = p_input_mask;
-	v.current_buffer = p_current_buffer;
-	v.previous_buffer = p_previous_buffer;
-	v.input_motion_vectors = p_input_motion_vectors;
-	v.point_size_emulated = p_point_size_emulated;
-	v.vertex_array = RD::get_singleton()->vertex_array_create(p_point_size_emulated ? 0 : s->vertex_count, v.vertex_format, buffers, offsets);
+	return RD::get_singleton()->vertex_array_create(p_point_size_emulated ? 0 : p_vertex_count, r_vertex_format, buffers, offsets);
 }
 
 ////////////////// MULTIMESH
@@ -1873,6 +2391,12 @@ void MeshStorage::_multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_
 		multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
 	}
 	r_prev_offset = multimesh->motion_vectors_previous_offset;
+}
+
+uint32_t MeshStorage::_multimesh_get_stride(RID p_multimesh) const {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, 0);
+	return multimesh->stride_cache;
 }
 
 bool MeshStorage::_multimesh_uses_motion_vectors_offsets(RID p_multimesh) {
@@ -2686,6 +3210,19 @@ void MeshStorage::skeleton_bone_set_transform(RID p_skeleton, int p_bone, const 
 	dataptr[9] = p_transform.basis.rows[2][1];
 	dataptr[10] = p_transform.basis.rows[2][2];
 	dataptr[11] = p_transform.origin.z;
+
+	_skeleton_make_dirty(skeleton);
+}
+
+void MeshStorage::skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) {
+	Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
+
+	ERR_FAIL_NULL(skeleton);
+	ERR_FAIL_COND(skeleton->use_2d);
+	ERR_FAIL_COND(p_transforms.size() % 12 != 0);
+	ERR_FAIL_COND(p_transforms.size() > (int)skeleton->data.size());
+
+	memcpy(skeleton->data.ptr(), p_transforms.ptr(), p_transforms.size() * sizeof(float));
 
 	_skeleton_make_dirty(skeleton);
 }

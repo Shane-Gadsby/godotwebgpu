@@ -1,0 +1,10 @@
+<!doctype html><html><head>
+<style>
+@view-transition{navigation:auto}
+html,body{margin:0;height:100%}
+body{background:#1e88e5}
+#box{position:absolute;left:240px;top:150px;width:100px;height:100px;background:#ffeb3b;view-transition-name:box}
+#bar{position:absolute;left:0;top:0;bottom:0;width:20px;background:#d81b60}
+::view-transition-group(*){animation-duration:0.4s;animation-timing-function:linear}
+::view-transition-old(*),::view-transition-new(*){animation-duration:0.4s;animation-timing-function:linear}
+</style></head><body><div id="box"><div id="bar"></div></div></body></html>

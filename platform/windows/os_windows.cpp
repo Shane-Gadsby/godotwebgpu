@@ -1365,6 +1365,15 @@ Dictionary OS_Windows::execute_with_pipe(const String &p_path, const List<String
 	}
 
 	DWORD creation_flags = NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
+#ifndef WINDOWS_SUBSYSTEM_CONSOLE
+	if (is_using_con_wrapper()) {
+		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		ERR_FAIL_COND_V(da.is_null(), ret);
+		if (!da->is_equivalent(p_path, get_executable_path())) {
+			creation_flags |= CREATE_BREAKAWAY_FROM_JOB;
+		}
+	}
+#endif
 
 	Char16String current_dir_name;
 	size_t str_len = GetCurrentDirectoryW(0, nullptr);
@@ -1463,6 +1472,16 @@ Error OS_Windows::execute(const String &p_path, const List<String> &p_arguments,
 		inherit_handles = true;
 	}
 	DWORD creation_flags = NORMAL_PRIORITY_CLASS;
+#ifndef WINDOWS_SUBSYSTEM_CONSOLE
+	if (is_using_con_wrapper()) {
+		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		ERR_FAIL_COND_V(da.is_null(), ERR_CANT_FORK);
+		if (!da->is_equivalent(p_path, get_executable_path())) {
+			creation_flags |= CREATE_BREAKAWAY_FROM_JOB;
+		}
+	}
+#endif
+
 	if (inherit_handles) {
 		creation_flags |= EXTENDED_STARTUPINFO_PRESENT;
 	}
@@ -1565,6 +1584,16 @@ Error OS_Windows::create_process(const String &p_path, const List<String> &p_arg
 	LPSTARTUPINFOW si_w = (LPSTARTUPINFOW)&pi.si.StartupInfo;
 
 	DWORD creation_flags = NORMAL_PRIORITY_CLASS;
+#ifndef WINDOWS_SUBSYSTEM_CONSOLE
+	if (is_using_con_wrapper()) {
+		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		ERR_FAIL_COND_V(da.is_null(), ERR_CANT_FORK);
+		if (!da->is_equivalent(p_path, get_executable_path())) {
+			creation_flags |= CREATE_BREAKAWAY_FROM_JOB;
+		}
+	}
+#endif
+
 	if (p_open_console) {
 		creation_flags |= CREATE_NEW_CONSOLE;
 	} else {
@@ -2108,7 +2137,10 @@ PackedByteArray OS_Windows::get_stdin_buffer(int64_t p_buffer_size) {
 	Vector<uint8_t> data;
 	data.resize(p_buffer_size);
 	DWORD count = 0;
-	if (ReadFile(GetStdHandle(STD_INPUT_HANDLE), data.ptrw(), data.size(), &count, nullptr)) {
+	if (ReadFile(GetStdHandle(STD_INPUT_HANDLE), data.ptrw(), data.size(), &count, nullptr) && count > 0) {
+		// A pipe gives what has arrived, not what was asked for: the rest of the buffer is not input (the other platforms' fread
+		// waits for all of it or the end). Without this a message longer than one write reads as itself followed by garbage.
+		data.resize(count);
 		return data;
 	}
 

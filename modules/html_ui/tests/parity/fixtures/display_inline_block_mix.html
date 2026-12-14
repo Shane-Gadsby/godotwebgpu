@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display_inline_block_mix</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{width:300px}
+#a>*{background:#eee}
+.b{display:block}
+.i{display:inline}
+.ib{display:inline-block}
+.ib{width:40px;height:20px}
+</style>
+</head>
+<body>
+<div id="a"><span class="b" id="s1">block span</span><div class="i" id="d1">inline div</div><div class="ib" id="d2">ib</div><span class="ib" id="s2">ib2</span><div class="i" id="d3">more inline text here</div><span class="b" id="s3">block again</span></div>
+</body>
+</html>

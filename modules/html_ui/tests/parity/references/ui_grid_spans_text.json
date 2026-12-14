@@ -1,0 +1,163 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 174,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 174,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 480,
+   "h": 174,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 236,
+   "h": 50,
+   "text": [
+    [
+     5,
+     5,
+     189.156,
+     20
+    ],
+    [
+     5,
+     25,
+     170.344,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 244,
+   "y": 0,
+   "w": 114,
+   "h": 58,
+   "text": [
+    [
+     249,
+     5,
+     25.891,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 122,
+   "y": 66,
+   "w": 236,
+   "h": 30,
+   "text": [
+    [
+     127,
+     71,
+     161.688,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 366,
+   "y": 66,
+   "w": 114,
+   "h": 30,
+   "text": [
+    [
+     371,
+     71,
+     11.547,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 104,
+   "w": 114,
+   "h": 70,
+   "text": [
+    [
+     5,
+     109,
+     83.234,
+     20
+    ],
+    [
+     5,
+     129,
+     70.844,
+     20
+    ],
+    [
+     5,
+     149,
+     95.672,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(6)",
+   "id": "f",
+   "tag": "div",
+   "x": 122,
+   "y": 104,
+   "w": 114,
+   "h": 70,
+   "text": [
+    [
+     127,
+     109,
+     9.453,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_grid_spans_text",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

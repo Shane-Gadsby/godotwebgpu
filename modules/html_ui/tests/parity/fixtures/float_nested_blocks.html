@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>float_nested_blocks</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#o{width:300px;padding:4px;border:1px solid #000}
+#a{float:left;width:70px;height:50px}
+.m{margin:6px 0;padding:2px}
+#w{overflow:hidden}
+</style>
+</head>
+<body>
+<div id="o"><div id="a"></div><div class="m" id="m1">First block with text that flows around the float on its left side</div><div class="m" id="m2"><div id="deep">Nested block with more words that also wraps</div></div><div id="w">Overflow hidden sibling beside the float or below it</div></div>
+</body>
+</html>

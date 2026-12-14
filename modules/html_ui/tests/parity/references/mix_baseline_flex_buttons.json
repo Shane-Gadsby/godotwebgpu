@@ -1,0 +1,94 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 39,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 39,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "r",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 39,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(1)",
+   "id": "b1",
+   "tag": "button",
+   "x": 0,
+   "y": 7,
+   "w": 65.016,
+   "h": 32,
+   "text": [
+    [
+     12,
+     13,
+     41.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)",
+   "id": "s",
+   "tag": "span",
+   "x": 73.016,
+   "y": 0,
+   "w": 45.297,
+   "h": 36,
+   "text": [
+    [
+     73.016,
+     0,
+     45.297,
+     36
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(3)",
+   "id": "b2",
+   "tag": "button",
+   "x": 126.313,
+   "y": 5,
+   "w": 88.406,
+   "h": 32,
+   "text": [
+    [
+     138.313,
+     6,
+     64.406,
+     29
+    ]
+   ]
+  }
+ ],
+ "fixture": "mix_baseline_flex_buttons",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

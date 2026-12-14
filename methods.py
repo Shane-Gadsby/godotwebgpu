@@ -140,6 +140,7 @@ def get_version_info(module_version_string="", silent=False):
             print_info(f"Using custom build name: '{build_name}'.")
 
     import version
+    import version_fork  # Godot WebGPU: ".webgpu" after the status (version_fork.py says why).
 
     version_info = {
         "short_name": str(version.short_name),
@@ -149,7 +150,7 @@ def get_version_info(module_version_string="", silent=False):
         "patch": int(version.patch),
         "status": str(version.status),
         "build": str(build_name),
-        "module_config": str(version.module_config) + module_version_string,
+        "module_config": str(version.module_config) + version_fork.module_config + module_version_string,
         "website": str(version.website),
         "docs_branch": str(version.docs),
     }

@@ -1,0 +1,24 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:16px;line-height:22px;background:#fafafa;color:#222}
+body{margin:0}
+h1{margin:0;font-size:15px;font-weight:700;color:#555}
+p{position:absolute;margin:0;width:330px}
+.cap{position:absolute;font-size:12px;color:#777;line-height:16px;width:330px}
+.a{left:30px;top:50px} .a::first-line{background:#ffd54f;font-weight:700}
+.b{left:420px;top:50px} .b::first-line{background:linear-gradient(90deg,#4fc3f7,#aed581);font-size:26px;color:#102a43}
+.c{left:30px;top:200px;text-align:center} .c::first-line{background:#e1bee7;text-decoration:underline;text-decoration-color:#8e24aa}
+.d{left:420px;top:200px;direction:rtl} .d::first-line{background:#ffab91;text-transform:uppercase}
+.e{left:30px;top:350px;background:#cfd8dc;padding:8px;width:314px} .e::first-line{background:#80cbc4} .e span{background:#fff59d}
+.f{left:420px;top:350px;background:#eceff1;padding:8px;width:314px;text-transform:uppercase} .f::first-line{background:rgba(63,81,181,.25);text-transform:lowercase}
+.t{position:absolute;left:30px;top:14px;font-size:15px;font-weight:700;color:#555}
+</style></head><body>
+<div class="t">::first-line backgrounds (and text-transform on the first line)</div>
+<p class="a">A flat yellow behind the first line only, in bold, and the lines after it are plain text like any other paragraph.</p>
+<p class="b">A gradient behind a taller first line, then ordinary lines of the paragraph below it that carry on.</p>
+<p class="c">Centred first line with a purple background and an underline, the rest of the paragraph is untouched.</p>
+<p class="d">abc def ghi jkl mno pqr stu vwx yz abc def ghi jkl mno pqr stu vwx yz abc def ghi jkl mno.</p>
+<p class="e">An inline <span>span with its own</span> background lies over the first line's background, inside a padded block.</p>
+<p class="f">Mixed Case Words In An Upper Case Block: the first line says lower case, the others stay.</p>
+</body></html>

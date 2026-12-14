@@ -933,6 +933,11 @@ public:
 	static void remove_inspector_plugin(const Ref<EditorInspectorPlugin> &p_plugin);
 	static void cleanup_plugins();
 
+	// Called for every property editor the inspector makes, once it is set up and before it shows (a module adds a control to the
+	// row: html_ui's link to a style sheet variable). It must not free or replace the editor.
+	typedef void (*PropertyEditorDecorator)(EditorProperty *p_editor, Object *p_object, const PropertyInfo &p_info);
+	static inline PropertyEditorDecorator property_editor_decorator = nullptr;
+
 	static EditorProperty *instantiate_property_editor(Object *p_object, const Variant::Type p_type, const String &p_path, const PropertyHint p_hint, const String &p_hint_text, const uint32_t p_usage, const bool p_wide = false);
 
 	static void initialize_section_theme(EditorInspectorSection::ThemeCache &p_cache, Control *p_control);
@@ -989,6 +994,9 @@ public:
 
 	void set_scroll_offset(int p_offset);
 	int get_scroll_offset() const;
+
+	void set_scroll_cache(ObjectID p_id, int p_offset);
+	void remove_scroll_cache(ObjectID p_id);
 
 	void set_property_prefix(const String &p_prefix);
 	String get_property_prefix() const;

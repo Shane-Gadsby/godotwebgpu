@@ -1,0 +1,385 @@
+/**************************************************************************/
+/*  css_types.h                                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../dom/html_dom.h"
+
+#include "core/object/ref_counted.h"
+#include "core/templates/vector.h"
+
+// CSS syntax (CSS Syntax Level 3) tokens, the stylesheet AST and parsed selectors.
+// Contract file: changing a declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
+
+namespace HtmlUI {
+
+enum CssTokenType : uint8_t {
+	CSS_TOKEN_IDENT,
+	CSS_TOKEN_FUNCTION, // value = name, without "(". The function's arguments follow as tokens up to the matching CSS_TOKEN_CLOSE_PAREN.
+	CSS_TOKEN_AT_KEYWORD,
+	CSS_TOKEN_HASH, // value without '#'; hash_is_id per spec.
+	CSS_TOKEN_STRING,
+	CSS_TOKEN_BAD_STRING,
+	CSS_TOKEN_URL,
+	CSS_TOKEN_BAD_URL,
+	CSS_TOKEN_DELIM, // value = the one code point.
+	CSS_TOKEN_NUMBER,
+	CSS_TOKEN_PERCENTAGE,
+	CSS_TOKEN_DIMENSION, // number + unit (lower-cased).
+	CSS_TOKEN_WHITESPACE,
+	CSS_TOKEN_CDO,
+	CSS_TOKEN_CDC,
+	CSS_TOKEN_COLON,
+	CSS_TOKEN_SEMICOLON,
+	CSS_TOKEN_COMMA,
+	CSS_TOKEN_OPEN_SQUARE,
+	CSS_TOKEN_CLOSE_SQUARE,
+	CSS_TOKEN_OPEN_PAREN,
+	CSS_TOKEN_CLOSE_PAREN,
+	CSS_TOKEN_OPEN_CURLY,
+	CSS_TOKEN_CLOSE_CURLY,
+	CSS_TOKEN_EOF,
+};
+
+struct CssToken {
+	CssTokenType type = CSS_TOKEN_EOF;
+	bool number_is_integer = false;
+	bool hash_is_id = false;
+	double number = 0.0;
+	String value; // Ident/function/at-keyword name, string contents, url, unit, delim code point; for NUMBER and PERCENTAGE the number as written ("+5", "1.50").
+	SourceSpan span;
+};
+
+typedef Vector<CssToken> CssTokenList;
+
+struct CssDeclaration {
+	StringName name; // Lower-cased, except custom properties ("--foo"), which keep their case.
+	CssTokenList value; // Trimmed of whitespace and of "!important".
+	bool important = false;
+	SourceSpan span; // Whole declaration, through its ';' if present.
+	SourceSpan value_span;
+};
+
+// ---- Selectors (Selectors Level 4 subset) ----
+
+enum SimpleSelectorType : uint8_t {
+	SEL_UNIVERSAL,
+	SEL_TYPE, // name = tag
+	SEL_ID,
+	SEL_CLASS,
+	SEL_ATTRIBUTE, // name, attr_op, value, case_insensitive
+	SEL_PSEUDO_CLASS, // pseudo, plus argument for nth-*, :not(), :is(), :where(), :lang(), :dir()
+	SEL_PSEUDO_ELEMENT, // ::before, ::after, ::placeholder, ::selection, ::marker (on the compound's subject)
+};
+
+enum AttributeOp : uint8_t {
+	ATTR_EXISTS,
+	ATTR_EQUALS, // =
+	ATTR_INCLUDES, // ~=
+	ATTR_DASH_MATCH, // |=
+	ATTR_PREFIX, // ^=
+	ATTR_SUFFIX, // $=
+	ATTR_SUBSTRING, // *=
+};
+
+enum PseudoClass : uint8_t {
+	PSEUDO_NONE,
+	PSEUDO_ROOT,
+	PSEUDO_EMPTY,
+	PSEUDO_FIRST_CHILD,
+	PSEUDO_LAST_CHILD,
+	PSEUDO_ONLY_CHILD,
+	PSEUDO_FIRST_OF_TYPE,
+	PSEUDO_LAST_OF_TYPE,
+	PSEUDO_ONLY_OF_TYPE,
+	PSEUDO_NTH_CHILD,
+	PSEUDO_NTH_LAST_CHILD,
+	PSEUDO_NTH_OF_TYPE,
+	PSEUDO_NTH_LAST_OF_TYPE,
+	PSEUDO_HOVER,
+	PSEUDO_ACTIVE,
+	PSEUDO_FOCUS,
+	PSEUDO_FOCUS_VISIBLE,
+	PSEUDO_FOCUS_WITHIN,
+	PSEUDO_CHECKED,
+	PSEUDO_DISABLED,
+	PSEUDO_ENABLED,
+	PSEUDO_TARGET,
+	PSEUDO_NOT,
+	PSEUDO_IS,
+	PSEUDO_WHERE,
+	PSEUDO_LINK,
+	PSEUDO_VISITED,
+	PSEUDO_PLACEHOLDER_SHOWN,
+	PSEUDO_LANG,
+	PSEUDO_DIR,
+	PSEUDO_GAMEPAD, // -godot-gamepad: focus moved by gamepad navigation (extension, prefixed in CSS as :-godot-gamepad).
+	PSEUDO_DRAGGING, // -godot-dragging: the source element of a drag.
+	PSEUDO_DROP_TARGET, // -godot-drop-target: the element a dragover was accepted on.
+	PSEUDO_DRAG_IMAGE, // -godot-drag-image: matches while the drag image of the source is captured, to style the ghost.
+	PSEUDO_INERT, // -godot-inert: the element, or an ancestor, is inert (the `inert` attribute, a modal dialog, a covered screen).
+	PSEUDO_MODAL, // modal: a dialog shown with showModal().
+	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
+	PSEUDO_DEVICE, // -godot-device(keyboard | mouse | gamepad | touch | xbox | playstation | switch | generic): the input device last used, and the family of the pad (the document element's STATE_DEVICE_* and STATE_FAMILY_* bits).
+	PSEUDO_ACTIVE_VT, // :active-view-transition: the document element (and the elements of the transition's pseudo-elements) while a view transition is active.
+	PSEUDO_ACTIVE_VT_TYPE, // :active-view-transition-type(a, b): the same, when the transition has one of the types.
+	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
+	PSEUDO_HAS, // :has(<relative selector list>): argument's selectors are relative, compounds[0].combinator relates to the anchor.
+	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
+	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
+	PSEUDO_NATIVE_BASE, // :-godot-native-base: the look of appearance: base-select only
+	PSEUDO_DARK, // :-godot-dark: only in the user agent sheet, on a pseudo-element or a part: its originating element has a dark colour scheme
+	PSEUDO_VERTICAL_LR, // :-godot-vertical-lr: the same, for vertical-lr only (the frame is a reflection, not a quarter turn)
+	PSEUDO_VERTICAL, // :-godot-vertical: only in the user agent sheet, on a pseudo-element or a part: its originating element runs down the page (a vertical writing mode)
+	PSEUDO_THEMED, // :-godot-themed: the native look of a control Chrome's theme gives up on once the author styles its border or background
+	PSEUDO_OPEN, // :open (a select's picker is showing)
+	PSEUDO_POPOVER_OPEN, // :popover-open (a popover that is showing)
+	PSEUDO_TOP_LAYER, // :-godot-top-layer: the element is in the top layer
+	PSEUDO_REQUIRED,
+	PSEUDO_OPTIONAL,
+	PSEUDO_READ_ONLY,
+	PSEUDO_READ_WRITE,
+	PSEUDO_VALID,
+	PSEUDO_INVALID,
+	PSEUDO_USER_VALID,
+	PSEUDO_USER_INVALID,
+	PSEUDO_IN_RANGE,
+	PSEUDO_OUT_OF_RANGE,
+	PSEUDO_INDETERMINATE,
+	PSEUDO_DEFAULT,
+	PSEUDO_SELECTED, // :-godot-selected (the chosen day of a calendar, the selected option of a list box)
+	PSEUDO_TODAY, // :-godot-today
+	PSEUDO_OUTSIDE, // :-godot-outside (a day of the neighbouring month)
+	// The states of a scrollbar part (::-webkit-scrollbar and friends); they match only in a compound with such a pseudo-element,
+	// against the state the view asks for (css_set_scrollbar_match_state()).
+	PSEUDO_SB_HORIZONTAL,
+	PSEUDO_SB_VERTICAL,
+	PSEUDO_SB_START,
+	PSEUDO_SB_END,
+	PSEUDO_SB_DECREMENT,
+	PSEUDO_SB_INCREMENT,
+	PSEUDO_SB_NO_BUTTON,
+	PSEUDO_SB_SINGLE_BUTTON,
+	PSEUDO_SB_DOUBLE_BUTTON,
+	PSEUDO_SB_CORNER_PRESENT,
+	PSEUDO_SB_WINDOW_INACTIVE,
+};
+
+enum PseudoElement : uint8_t {
+	PSEUDO_ELEMENT_NONE,
+	PSEUDO_ELEMENT_BEFORE,
+	PSEUDO_ELEMENT_AFTER,
+	PSEUDO_ELEMENT_PLACEHOLDER,
+	PSEUDO_ELEMENT_SELECTION,
+	PSEUDO_ELEMENT_MARKER,
+	PSEUDO_ELEMENT_FIRST_LINE, // ::first-line: styles the first formatted line of a block container (box_tree/inline layout apply it)
+	PSEUDO_ELEMENT_FIRST_LETTER, // ::first-letter: the first typographic letter unit; a float makes a drop cap
+	PSEUDO_ELEMENT_SEARCH_TEXT, // ::search-text: a find in page match (background-color and color)
+	PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT, // ::search-text:current: the match find in page is on
+	PSEUDO_ELEMENT_BACKDROP, // ::backdrop of an element in the top layer
+	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
+	PSEUDO_ELEMENT_SCROLLBAR, // ::-webkit-scrollbar: the bar itself (its width and height are the bar's thickness)
+	PSEUDO_ELEMENT_SCROLLBAR_THUMB,
+	PSEUDO_ELEMENT_SCROLLBAR_TRACK,
+	PSEUDO_ELEMENT_SCROLLBAR_BUTTON,
+	PSEUDO_ELEMENT_SCROLLBAR_CORNER,
+	PSEUDO_ELEMENT_COUNT,
+};
+
+// The state bits a scrollbar part is matched against (what :hover, :active, :vertical ... mean inside ::-webkit-scrollbar-*).
+enum ScrollbarMatchState : uint32_t {
+	SB_STATE_HOVER = 1 << 0,
+	SB_STATE_ACTIVE = 1 << 1,
+	SB_STATE_VERTICAL = 1 << 2,
+	SB_STATE_HORIZONTAL = 1 << 3,
+	SB_STATE_START = 1 << 4, // a button at the start of the track (the decrement one)
+	SB_STATE_END = 1 << 5,
+	SB_STATE_NO_BUTTON = 1 << 6,
+	SB_STATE_SINGLE_BUTTON = 1 << 7,
+	SB_STATE_DOUBLE_BUTTON = 1 << 8,
+	SB_STATE_CORNER_PRESENT = 1 << 9,
+};
+void css_set_scrollbar_match_state(uint32_t p_state);
+
+struct SelectorList;
+
+struct SimpleSelector {
+	SimpleSelectorType type = SEL_UNIVERSAL;
+	AttributeOp attr_op = ATTR_EXISTS;
+	bool case_insensitive = false;
+	PseudoClass pseudo = PSEUDO_NONE;
+	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
+	StringName name;
+	String value;
+	int32_t nth_a = 0; // An+B for nth-*.
+	int32_t nth_b = 0;
+	Ref<RefCounted> argument_holder; // Owns `argument` (a SelectorList) for :not()/:is()/:where()/nth-child(of S).
+	const SelectorList *argument = nullptr;
+};
+
+enum Combinator : uint8_t {
+	COMBINATOR_NONE, // First compound (leftmost).
+	COMBINATOR_DESCENDANT,
+	COMBINATOR_CHILD, // >
+	COMBINATOR_NEXT_SIBLING, // +
+	COMBINATOR_SUBSEQUENT_SIBLING, // ~
+};
+
+struct CompoundSelector {
+	Combinator combinator = COMBINATOR_NONE; // How this compound relates to the one before it (to its left).
+	Vector<SimpleSelector> simple;
+};
+
+struct Selector {
+	Vector<CompoundSelector> compounds; // Left to right; the last is the subject.
+	uint32_t specificity = 0; // (a << 20) | (b << 10) | c, each clamped to 1023.
+	PseudoElement pseudo_element = PSEUDO_ELEMENT_NONE;
+	uint32_t ancestor_hashes[4] = {}; // Bloom filter hints (ids/classes/tags of required ancestors), 0 = unused.
+};
+
+struct SelectorList {
+	Vector<Selector> selectors;
+	bool scope_root = false; // The `:where(:scope)` a @scope body is nested in: a rule that names :scope is not made relative to it.
+};
+
+// ---- Stylesheet AST ----
+
+enum CssRuleType : uint8_t {
+	CSS_RULE_STYLE,
+	CSS_RULE_MEDIA,
+	CSS_RULE_CONTAINER,
+	CSS_RULE_SUPPORTS,
+	CSS_RULE_KEYFRAMES,
+	CSS_RULE_FONT_FACE,
+	CSS_RULE_IMPORT,
+	CSS_RULE_PROPERTY, // @property
+	CSS_RULE_LAYER, // @layer: a block (name = the dotted layer name, empty when anonymous; child_rules) or a statement (layer_names)
+	CSS_RULE_SCOPE, // @scope (start) to (end): scope_start / scope_end, child_rules hold one synthetic `:where(:scope)` style rule
+	CSS_RULE_STARTING_STYLE, // @starting-style: child_rules apply only to the style an element is first shown with
+	CSS_RULE_VIEW_TRANSITION, // @view-transition: declarations (navigation, types)
+	CSS_RULE_UNKNOWN_AT, // Kept for round-tripping; ignored by the cascade.
+	CSS_RULE_POSITION_TRY, // @position-try --name { insets, margins, sizes, alignment, position-area }
+	CSS_RULE_COUNTER_STYLE, // @counter-style name { system, symbols, ... }: declarations; name = the style's name
+};
+
+struct CssKeyframe {
+	Vector<float> offsets; // 0..1, "from"=0, "to"=1.
+	Vector<CssDeclaration> declarations;
+	SourceSpan span;
+};
+
+struct CssRule {
+	CssRuleType type = CSS_RULE_STYLE;
+	SourceSpan span; // Whole rule.
+	SourceSpan prelude_span; // Selector text or at-rule prelude.
+	SourceSpan block_span; // Between and including the braces.
+
+	// CSS_RULE_STYLE.
+	SelectorList selectors;
+	Vector<CssDeclaration> declarations;
+	Vector<int> nested_rules; // Indices into CssStyleSheetData::rules (CSS nesting, '&').
+
+	// At-rules.
+	StringName at_name; // "media", "keyframes", ...
+	CssTokenList prelude; // Raw prelude tokens (media query list, keyframes name, container query, import url...).
+	Vector<int> child_rules; // @media/@container/@supports/@layer/@scope/@starting-style bodies: indices into CssStyleSheetData::rules.
+	Vector<String> layer_names; // CSS_RULE_LAYER statement (`@layer a, b.c;`): the dotted names, in order.
+	SelectorList scope_start; // CSS_RULE_SCOPE: the scoping root selector; empty without a prelude (the document element).
+	SelectorList scope_end; // ... and the scoping limit (`to (...)`).
+	bool has_scope_end = false;
+	bool import_has_layer = false; // CSS_RULE_IMPORT with layer or layer(name): the imported sheet goes into a layer (name, "" = anonymous).
+	String import_layer;
+	Vector<CssKeyframe> keyframes; // @keyframes.
+	String name; // @keyframes / @container name, @property name, @position-try name, @counter-style name.
+};
+
+// A rule the parser rejected (an invalid selector, an at-rule that needs a block it has none of, ...): not in `rules`, so the
+// cascade never sees it, but the editor still has to know where it was (language service, modules/html_ui/language/).
+struct CssDroppedRule {
+	SourceSpan span; // Prelude through the end of the block (or the ';' of a statement at-rule).
+	SourceSpan prelude_span;
+	SourceSpan block_span; // Invalid when the rule had no block.
+	bool at_rule = false;
+	StringName at_name; // "media", ... for an at-rule.
+};
+
+// A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.
+struct CssStyleSheetData {
+	String source;
+	String source_path; // res:// path, or "" for inline <style>.
+	Vector<CssRule> rules;
+	Vector<int> top_level;
+	Vector<String> errors; // "line:col: message", for the editor.
+	Vector<int> error_offsets; // Parallel to `errors`: where in `source` (code points) each one was found.
+	Vector<CssDroppedRule> dropped_rules; // In source order of their rejection.
+};
+
+enum CascadeOrigin : uint8_t {
+	ORIGIN_USER_AGENT,
+	ORIGIN_PRESENTATIONAL, // HTML presentational attributes (bgcolor, align, ...): author level, specificity zero, before every author rule.
+	ORIGIN_AUTHOR,
+	ORIGIN_INLINE, // style="" attribute; also script-set element.style values.
+	ORIGIN_ANIMATION,
+	ORIGIN_TRANSITION,
+};
+
+// ---- Parsing entry points (css/css_parser.cpp) ----
+
+void css_tokenize(const String &p_source, CssTokenList &r_tokens); // Never fails; follows CSS Syntax 3 error recovery.
+struct Limits;
+// p_limits: the caps to parse under (dom/html_limits.h); null reads them from the project settings.
+void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet, const Limits *p_limits = nullptr);
+void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations); // style="" attribute.
+bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list); // css/selectors.cpp
+bool css_parse_selector_list(const String &p_text, SelectorList &r_list);
+// While one of these lives, selectors with more than p_max simple selectors (arguments of :is() and the like counted in) fail to
+// parse on this thread, so their rule is dropped. 0 or less: no limit. css_parse_stylesheet() sets it from the project settings.
+struct CssSelectorLimitScope {
+	int32_t previous;
+	explicit CssSelectorLimitScope(int32_t p_max);
+	~CssSelectorLimitScope();
+};
+// The hash a Selector::ancestor_hashes entry holds for an id ('#'), class ('.') or type (any other char, use 't') name, and so
+// the one to put in a Bloom filter for each ancestor of the element being matched (css/selectors.cpp: FNV-1a over the name's
+// code points, seeded per kind, never 0).
+uint32_t css_ancestor_hash(char p_kind, const StringName &p_name);
+// Selector matching (css/selectors.cpp). p_scope is the :scope element or INVALID_NODE.
+bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
+bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope = INVALID_NODE);
+// One attribute selector or pseudo-class of a compound on its own (what the style sharing fingerprint reads).
+bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element);
+// Running count of the sibling combinators matching has walked; the difference over a cascade says it read siblings.
+uint32_t css_selector_sibling_combinator_steps();
+// Running count of :has() evaluations (each asks about the element's descendants or following siblings).
+uint32_t css_selector_has_evaluations();
+// Whether a :has() relative selector (list) matches with p_anchor as the element it is asked of. For the tests.
+bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope = INVALID_NODE);
+
+} // namespace HtmlUI

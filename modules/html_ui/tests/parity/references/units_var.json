@@ -1,0 +1,162 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 210,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 120,
+   "h": 20,
+   "text": [
+    [
+     0,
+     0,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 30,
+   "w": 280,
+   "h": 20,
+   "text": [
+    [
+     20,
+     30,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 60,
+   "w": 77,
+   "h": 20,
+   "text": [
+    [
+     0,
+     60,
+     9.141,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 90,
+   "w": 50,
+   "h": 20,
+   "text": [
+    [
+     0,
+     90,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 120,
+   "w": 360,
+   "h": 20,
+   "text": [
+    [
+     0,
+     120,
+     9.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "f",
+   "tag": "div",
+   "x": 10,
+   "y": 150,
+   "w": 790,
+   "h": 20,
+   "text": [
+    [
+     10,
+     150,
+     5.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(7)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 180,
+   "w": 30,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(7)>div:nth-child(1)",
+   "id": "g1",
+   "tag": "div",
+   "x": 0,
+   "y": 180,
+   "w": 30,
+   "h": 10,
+   "text": [
+    [
+     0,
+     180,
+     9.813,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "units_var",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

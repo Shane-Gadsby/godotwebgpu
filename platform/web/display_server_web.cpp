@@ -872,6 +872,10 @@ void DisplayServerWeb::virtual_keyboard_hide() {
 	godot_js_display_vk_hide();
 }
 
+int DisplayServerWeb::virtual_keyboard_get_height() const {
+	return godot_js_display_vk_height();
+}
+
 void DisplayServerWeb::window_blur_callback() {
 #ifdef PROXY_TO_PTHREAD_ENABLED
 	if (!Thread::is_main_thread()) {
@@ -1077,6 +1081,14 @@ void DisplayServerWeb::clipboard_set(const String &p_text) {
 	clipboard = p_text;
 	int err = godot_js_display_clipboard_set(p_text.utf8().get_data());
 	ERR_FAIL_COND_MSG(err, "Clipboard API is not supported.");
+}
+
+bool DisplayServerWeb::is_dark_mode_supported() const {
+	return true;
+}
+
+bool DisplayServerWeb::is_dark_mode() const {
+	return godot_js_display_is_dark_mode() != 0;
 }
 
 String DisplayServerWeb::clipboard_get() const {
@@ -1330,9 +1342,6 @@ uint32_t render_thread_seen = 0;
 volatile int32_t render_thread_status = 0; // See render_thread_prestart_status().
 bool render_thread_has_device = false; // RenderingDevice created (render thread only).
 pthread_t render_thread = 0;
-// Main thread: a wait for the previous frame is registered (render_thread_wait_for_draw()).
-bool render_thread_main_waiting = false;
-void (*render_thread_main_resume)() = nullptr;
 char render_thread_canvas[256];
 } // namespace
 
@@ -1368,37 +1377,8 @@ void DisplayServerWeb::_render_thread_on_push(void *p_userdata) {
 }
 
 void DisplayServerWeb::_render_thread_on_draw_done() {
-	// Render thread, after each frame; external_draws_done was just incremented.
-	emscripten_atomic_notify((void *)&render_thread_server->external_draws_done, 1);
-}
-
-bool DisplayServerWeb::render_thread_wait_for_draw(void (*p_resume)()) {
-	if (render_thread_server == nullptr || !render_thread_server->external_render_thread_draw_pending()) {
-		return false;
-	}
-	if (render_thread_main_waiting) {
-		return true; // Already registered; p_resume will run when the frame is done.
-	}
-	// Read the counter first, then re-check: a frame finishing in between makes the wait below answer
-	// "not-equal" at once instead of being missed.
-	const uint32_t done = render_thread_server->external_draws_done.load();
-	if (!render_thread_server->external_render_thread_draw_pending()) {
-		return false;
-	}
-	render_thread_main_waiting = true;
-	render_thread_main_resume = p_resume;
-	const ATOMICS_WAIT_TOKEN_T token = emscripten_atomic_wait_async((void *)&render_thread_server->external_draws_done, done,
-			[](int32_t *p_address, uint32_t p_value, ATOMICS_WAIT_RESULT_T p_result, void *p_userdata) { _render_thread_main_resume(p_userdata); },
-			nullptr, EMSCRIPTEN_WAIT_ASYNC_INFINITY);
-	if (!EMSCRIPTEN_IS_VALID_WAIT_TOKEN(token)) {
-		emscripten_async_call(&DisplayServerWeb::_render_thread_main_resume, nullptr, 0); // Finished in between.
-	}
-	return true;
-}
-
-void DisplayServerWeb::_render_thread_main_resume(void *p_userdata) {
-	render_thread_main_waiting = false;
-	render_thread_main_resume();
+	// Render thread, after each frame; external_draws_done was just incremented. Nothing waits on its
+	// address: the main thread waits for a frame in RenderingServer::sync_previous_draw().
 }
 
 void DisplayServerWeb::_render_thread_start(RenderingServerDefault *p_server) {

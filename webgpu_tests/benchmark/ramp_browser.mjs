@@ -22,7 +22,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'fs';
 import { join, extname, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { FIREFOX_WEBGPU_PREFS } from '../scene_smoketest/firefox_prefs.mjs';
+import { launchBrowser } from '../lib/launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
@@ -59,13 +59,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
 function launch() {
 	// Headed always: headless gets no real adapter (CLAUDE.md, TASKS.md §3 trap 43).
-	return BROWSER === 'firefox'
-		? pw.firefox.launch({ headless: false, firefoxUserPrefs: { ...FIREFOX_WEBGPU_PREFS, ...(UNCAPPED ? { 'layout.frame_rate': 0 } : {}) } })
-		: pw.chromium.launch({
-			headless: false, executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-			args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist',
-				...(UNCAPPED ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])],
-		});
+	return launchBrowser(BROWSER, { pw, mode: 'real', headless: false, uncapped: UNCAPPED });
 }
 
 // Runs in the page before the engine: wasm heap size for ramp.gd's memory budget (release templates do not track

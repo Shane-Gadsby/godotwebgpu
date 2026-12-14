@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_fixed_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;margin-bottom:10px}
+p{margin:0;background:#ccf}
+</style>
+</head>
+<body>
+<div class="mc" id="a" style="height:200px"><p id="a1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p><p id="a2">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk</p></div>
+<div class="mc" id="b" style="height:100px;column-fill:auto"><p id="b1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz aaa bbb ccc ddd eee fff ggg hhh</p><p id="b2">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk</p></div>
+<div class="mc" id="c" style="column-fill:auto"><p id="c1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p><p id="c2">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk</p></div>
+<div class="mc" id="d" style="min-height:150px"><p id="d1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p><p id="d2">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk</p></div>
+<div class="mc" id="e" style="max-height:60px"><p id="e1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p><p id="e2">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk</p></div>
+</body>
+</html>

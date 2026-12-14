@@ -1,0 +1,5 @@
+[gd_resource type="StyleBoxLine" format=3]
+
+[resource]
+color = Color(0.85490197, 0.64705884, 0.1254902, 1)
+thickness = 4

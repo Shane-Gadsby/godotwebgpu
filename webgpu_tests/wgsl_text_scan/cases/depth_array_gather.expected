@@ -1,0 +1,4 @@
+DEPTH_RECLASSIFIED 1/92
+PAIR 1/92 0/6
+VAR 0/6 sampler
+VAR 1/92 tex dim=3 depth=1 ms=0 sample=0

@@ -11,6 +11,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, dirname, extname } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome } from '../lib/launch.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Use a WebGPU scene export (not OpenGL3).
@@ -65,17 +66,8 @@ server.listen(0, async () => {
 	let browser;
 	try {
 		const pw = await import('playwright');
-		// Use real system Chrome for WebGPU support (Playwright's bundled Chromium lacks it).
-		const executablePath = process.platform === 'darwin'
-			? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-			: process.platform === 'win32'
-				? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-				: '/usr/bin/google-chrome-stable';
-		browser = await pw.chromium.launch({
-			headless: false,
-			executablePath,
-			args: ['--use-vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'],
-		});
+		// Real system Chrome with the WebGPU flags and without Playwright's swiftshader default (lib/launch.mjs).
+		browser = await launchChrome({ pw, mode: 'real', headless: false });
 		const context = await browser.newContext();
 		const page = await context.newPage();
 

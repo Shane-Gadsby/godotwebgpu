@@ -170,6 +170,7 @@ private:
 		uint32_t has_wide_spot_angle;
 	}; // Keep aligned to 32 bytes.
 
+	uint32_t gpu_element_count = 0; // Elements at the end of render_elements that a compute pass writes straight to element_buffer.
 	uint32_t cluster_count_by_type[ELEMENT_TYPE_MAX] = {};
 	uint32_t max_elements_by_type = 0;
 
@@ -236,6 +237,23 @@ private:
 
 public:
 	void setup(Size2i p_screen_size, uint32_t p_max_elements, RID p_depth_buffer, RID p_depth_buffer_sampler, RID p_color_buffer);
+
+	// Elements a compute pass fills in (particle lights). Reserve them after every add_light() and add_box() of the
+	// frame and before bake_cluster(): they take the next omni light index (the light's data goes at that index in the
+	// omni light buffer) and the end of the element list. The pass must write element_buffer (RenderElementData layout)
+	// and the omni light buffer before bake_cluster() draws. Returns the number reserved, which may be fewer than asked.
+	struct GPUElementRange {
+		uint32_t first_element = 0;
+		uint32_t first_light = 0;
+		uint32_t count = 0;
+	};
+	GPUElementRange reserve_gpu_omni_lights(uint32_t p_count, uint32_t p_max_lights);
+	RID get_element_buffer() const { return element_buffer; }
+	const Transform3D &get_view_transform() const { return view_xform; }
+	float get_sphere_overfit() const;
+	float get_z_near() const { return z_near; }
+	float get_z_far() const { return z_far; }
+	bool is_camera_orthogonal() const { return camera_orthogonal; }
 
 	void begin(const Transform3D &p_view_transform, const Projection &p_cam_projection, bool p_flip_y);
 

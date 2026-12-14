@@ -9,6 +9,8 @@
 # EDITOR_BIN overrides the editor (default: the newest bin/godot.linuxbsd.editor*). KEEP_WORK=1 keeps the work
 # directory, whose path is printed at the start, for looking at the diffs.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../webgpu_tests/lib/silent.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="$ROOT/tests/braced_gdscript"
 SCRIPTS="$ROOT/modules/gdscript/tests/scripts"
@@ -132,35 +134,43 @@ rm -rf "$WORK/fixture" && cp -r "$ROOT/webgpu_tests/braced_gdscript/fixture_proj
 check "$(timeout 120 "$G" --headless --path "$WORK/fixture" -- --quit-on-check 2>&1 | grep -o '\[GDB-CHECK\] [A-Z]*.*' | head -1)" "[GDB-CHECK] PASS" "autoload, class_name and extends across .gd/.gdb, Tier B syntax"
 
 echo "formatter on every GDScript test"
-for preset in godot js; do
+for preset in godot js rider; do
 	rm -rf "$WORK/fmt" && cp -r "$SCRIPTS" "$WORK/fmt"
 	"$G" --headless --gdscript-format --preset "$preset" "$WORK/fmt" > /dev/null 2> "$WORK/fmt.err"
 	check "$(grep -c 'Internal formatter' "$WORK/fmt.err")" "0" "$preset: no internal errors"
 	check "$("$G" --headless --gdscript-format --check --preset "$preset" "$WORK/fmt" 2> /dev/null | tail -1 | grep -o '[0-9]* would change')" "0 would change" "$preset: idempotent"
 done
 
+# Each preset is held to what it canonicalises. `godot` and `js` normalise blank lines, so their runs are mangled to any
+# length. `rider` (the default) keeps the blank lines it finds, up to its maxima, as Rider does, so its runs are kept and
+# only indentation, trailing spaces and spacing are mangled.
 echo "property test: a mangled .gdb file formats back to the same text"
 runs=0
 pfail=0
 mkdir -p "$WORK/prop"
-for src in "$BRACES"/features/*.gdb "$HERE/messy.gdb"; do
-	name=$(basename "$src")
-	if ! "$G" --headless --gdscript-format --stdin --stdin-path "$name" < "$src" > "$WORK/prop/canon_$name" 2> /dev/null; then
-		pfail=$((pfail + 1))
-		echo "    cannot format $name"
-		continue
-	fi
-	for seed in $(seq 1 "${SEEDS:-25}"); do
-		runs=$((runs + 1))
-		python3 -I "$HERE/perturb.py" "$src" "$WORK/prop/mangled_$name" "$seed"
-		if ! "$G" --headless --gdscript-format --stdin --stdin-path "$name" < "$WORK/prop/mangled_$name" 2> /dev/null | cmp -s - "$WORK/prop/canon_$name"; then
+for preset_runs in godot:random js:random rider:keep; do
+	preset="${preset_runs%%:*}"
+	blank_runs="${preset_runs##*:}"
+	for src in "$BRACES"/features/*.gdb "$HERE/messy.gdb"; do
+		name=$(basename "$src")
+		canon="$WORK/prop/canon_${preset}_$name"
+		if ! "$G" --headless --gdscript-format --preset "$preset" --stdin --stdin-path "$name" < "$src" > "$canon" 2> /dev/null; then
 			pfail=$((pfail + 1))
-			cp "$WORK/prop/mangled_$name" "$WORK/prop/fail_${seed}_$name"
-			echo "    $name, seed $seed"
+			echo "    cannot format $name ($preset)"
+			continue
 		fi
+		for seed in $(seq 1 "${SEEDS:-25}"); do
+			runs=$((runs + 1))
+			python3 -I "$HERE/perturb.py" "$src" "$WORK/prop/mangled_$name" "$seed" "$blank_runs"
+			if ! "$G" --headless --gdscript-format --preset "$preset" --stdin --stdin-path "$name" < "$WORK/prop/mangled_$name" 2> /dev/null | cmp -s - "$canon"; then
+				pfail=$((pfail + 1))
+				cp "$WORK/prop/mangled_$name" "$WORK/prop/fail_${preset}_${seed}_$name"
+				echo "    $name, $preset, seed $seed"
+			fi
+		done
 	done
 done
-check "$pfail" "0" "$runs mangled files"
+check "$pfail" "0" "$runs mangled files (godot, js, rider)"
 
 if [ "$QUICK" = 1 ]; then
 	exit $fail

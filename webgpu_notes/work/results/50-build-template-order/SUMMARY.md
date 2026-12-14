@@ -11,7 +11,7 @@
   skips it with a warning. The Linux templates run under the PATH from before `emsdk_env.sh` (`env PATH="$NATIVE_PATH"`),
   as they effectively did before, when they ran before the web builds.
   New env overrides `EDITORS_DIR` / `TPZ_COPY_DIR` (defaults unchanged: godot-editors/editors, godot-editors/templates;
-  a missing dir is skipped) — needed so a test run from a worktree does not replace the user's editor and .tpz.
+  a missing dir is skipped). Needed so a test run from a worktree does not replace the user's editor and .tpz.
 - **build.sh** (menu options 2/3/10), **build-macos.sh**, **build-windows.ps1**: gained the non-dlink no-threads pair,
   built and installed first with the same Ready line, then (macOS/Windows: after the native templates) the dlink pair.
   **Bug fixed on the way**: all three built only the dlink pair, found it as "newest `bin/godot.web.template_*.zip`", and

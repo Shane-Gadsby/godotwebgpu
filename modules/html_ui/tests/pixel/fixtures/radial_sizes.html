@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>radial_sizes</title>
+<style>
+body{margin:0;background:#fff}
+.b{position:absolute;width:90px;height:60px}
+#b0{left:5px;top:5px;background:radial-gradient(#ff0,#c00)}
+#b1{left:105px;top:5px;background:radial-gradient(ellipse,#ff0,#c00 50%,#06c)}
+#b2{left:205px;top:5px;background:radial-gradient(circle,#ff0,#c00 50%,#06c)}
+#b3{left:305px;top:5px;background:radial-gradient(closest-corner,#ff0,#c00 50%,#06c)}
+#b4{left:5px;top:80px;background:radial-gradient(ellipse closest-side,#ff0,#c00 50%,#06c)}
+#b5{left:105px;top:80px;background:radial-gradient(ellipse closest-corner,#ff0,#c00 50%,#06c)}
+#b6{left:205px;top:80px;background:radial-gradient(ellipse farthest-side,#ff0,#c00 50%,#06c)}
+#b7{left:305px;top:80px;background:radial-gradient(ellipse farthest-corner,#ff0,#c00 50%,#06c)}
+#b8{left:5px;top:155px;background:radial-gradient(circle closest-side,#ff0,#c00 50%,#06c)}
+#b9{left:105px;top:155px;background:radial-gradient(circle closest-corner,#ff0,#c00 50%,#06c)}
+#b10{left:205px;top:155px;background:radial-gradient(circle farthest-side,#ff0,#c00 50%,#06c)}
+#b11{left:305px;top:155px;background:radial-gradient(circle farthest-corner,#ff0,#c00 50%,#06c)}
+#b12{left:5px;top:230px;background:radial-gradient(circle 30px,#ff0,#c00 50%,#06c)}
+#b13{left:105px;top:230px;background:radial-gradient(ellipse 40px 20px,#ff0,#c00 50%,#06c)}
+#b14{left:205px;top:230px;background:radial-gradient(ellipse 50% 50%,#ff0,#c00 50%,#06c)}
+#b15{left:305px;top:230px;background:repeating-radial-gradient(circle 12px,#ff0,#c00 6px,#06c 12px)}
+</style>
+</head>
+<body>
+<div class="b" id="b0"></div><div class="b" id="b1"></div><div class="b" id="b2"></div><div class="b" id="b3"></div><div class="b" id="b4"></div><div class="b" id="b5"></div><div class="b" id="b6"></div><div class="b" id="b7"></div><div class="b" id="b8"></div><div class="b" id="b9"></div><div class="b" id="b10"></div><div class="b" id="b11"></div><div class="b" id="b12"></div><div class="b" id="b13"></div><div class="b" id="b14"></div><div class="b" id="b15"></div>
+</body>
+</html>

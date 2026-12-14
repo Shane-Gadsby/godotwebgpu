@@ -1,0 +1,147 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t",
+   "tag": "table",
+   "x": 0,
+   "y": 0,
+   "w": 200,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 2,
+   "y": 2,
+   "w": 196,
+   "h": 196,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "r1",
+   "tag": "tr",
+   "x": 2,
+   "y": 2,
+   "w": 196,
+   "h": 123.938,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "a",
+   "tag": "td",
+   "x": 2,
+   "y": 2,
+   "w": 106.797,
+   "h": 123.938,
+   "text": [
+    [
+     5,
+     53.969,
+     31.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "b",
+   "tag": "td",
+   "x": 110.797,
+   "y": 2,
+   "w": 87.203,
+   "h": 123.938,
+   "text": [
+    [
+     113.797,
+     43.969,
+     31.734,
+     20
+    ],
+    [
+     113.797,
+     63.969,
+     34.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "r2",
+   "tag": "tr",
+   "x": 2,
+   "y": 127.938,
+   "w": 196,
+   "h": 70.063,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "c",
+   "tag": "td",
+   "x": 2,
+   "y": 127.938,
+   "w": 106.797,
+   "h": 70.063,
+   "text": [
+    [
+     5,
+     152.969,
+     44.203,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(2)",
+   "id": "d",
+   "tag": "td",
+   "x": 110.797,
+   "y": 127.938,
+   "w": 87.203,
+   "h": 70.063,
+   "text": [
+    [
+     113.797,
+     152.969,
+     33.891,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "table_height",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

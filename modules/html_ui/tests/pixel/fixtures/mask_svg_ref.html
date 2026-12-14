@@ -1,0 +1,24 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.t{position:absolute;width:110px;height:80px;background:linear-gradient(135deg,#e53935,#fdd835 50%,#1e88e5)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+<clipPath id="c1" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".45"/></clipPath>
+<clipPath id="c2"><polygon points="0,0 110,10 90,80 10,70"/></clipPath>
+<clipPath id="c3"><rect x="10" y="10" width="40" height="60"/><circle cx="80" cy="40" r="22"/></clipPath>
+<mask id="m1" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#g)"/></mask>
+<mask id="m2" maskUnits="userSpaceOnUse" x="0" y="0" width="110" height="80"><circle cx="55" cy="40" r="34" fill="#fff"/><rect x="40" y="30" width="30" height="20" fill="#000"/></mask>
+<mask id="m3" mask-type="alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="110" height="80"><rect width="110" height="80" fill="#000" fill-opacity=".8"/><circle cx="55" cy="40" r="26" fill="#000" fill-opacity="0"/></mask>
+<mask id="m4" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="110" height="80"><rect width="110" height="80" fill="#000"/><circle cx="55" cy="40" r="26" fill="#fff"/></mask>
+</defs></svg>
+<div class=t style="left:10px;top:10px;clip-path:url(#c1)"></div>
+<div class=t style="left:140px;top:10px;clip-path:url(#c2)"></div>
+<div class=t style="left:270px;top:10px;clip-path:url(#c3)"></div>
+<div class=t style="left:10px;top:110px;mask:url(#m1)"></div>
+<div class=t style="left:140px;top:110px;mask:url(#m2)"></div>
+<div class=t style="left:270px;top:110px;mask:url(#m3)"></div>
+<div class=t style="left:10px;top:210px;mask-image:url(#m4)"></div>
+<div class=t style="left:140px;top:210px;clip-path:url(#c1);mask-image:url(#m1)"></div>
+<div class=t style="left:270px;top:210px;clip-path:url(#nothing)"></div>
+</body></html>

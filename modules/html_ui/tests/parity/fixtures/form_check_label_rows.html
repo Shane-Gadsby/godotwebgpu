@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_check_label_rows</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;overflow:hidden}
+button,input,select,textarea{font-family:Parity}
+body{margin:0}
+.r{margin:0 0 6px 0}
+</style>
+</head>
+<body>
+<!-- A checkbox's label sits where the checkbox's baseline puts it, whatever the font size: the 13px box and its 3px margins do not scale. A switch (Chrome draws a checkbox for it) is levelled with this row by a unit test. -->
+<div class="r" id="r1" style="font-size:13.3333px"><label id="l1"><input id="c1" type="checkbox"><span id="t1">Label</span></label></div>
+<div class="r" id="r2" style="font-size:16px"><label id="l2"><input id="c2" type="checkbox"><span id="t2">Label</span></label></div>
+<div class="r" id="r3" style="font-size:20px"><label id="l3"><input id="c3" type="checkbox"><span id="t3">Label</span></label></div>
+<div class="r" id="r4" style="font-size:10px"><label id="l4"><input id="c4" type="checkbox"><span id="t4">Label</span></label></div>
+<div class="r" id="r5" style="font-size:13.3333px"><label id="l5"><input id="c5" type="checkbox" checked><span id="t5">Label</span></label> <label id="l6"><input id="c6" type="radio"><span id="t6">Label</span></label></div>
+</body>
+</html>

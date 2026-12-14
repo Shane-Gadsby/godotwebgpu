@@ -1,10 +1,15 @@
-"""Mangles a .gdb file's free-form whitespace: indentation, blank-line runs, trailing spaces, spaces near brackets."""
+"""Mangles a .gdb file's free-form whitespace: indentation, blank-line runs, trailing spaces, spaces near brackets.
+
+Usage: perturb.py <src> <dst> <seed> [random|keep]. `random` (the default) changes the length of every blank-line run to 1 to
+3, which only a preset that normalises blank lines (`godot`, `js`) formats back to its canonical text. `keep` leaves the
+runs as they are, for the `rider` preset, which keeps the blank lines it finds up to its maxima and removes only the excess."""
 
 import random
 import re
 import sys
 
 src, dst, seed = sys.argv[1], sys.argv[2], int(sys.argv[3])
+keep_blank_runs = len(sys.argv) > 4 and sys.argv[4] == "keep"
 rng = random.Random(seed)
 out = []
 in_block_comment = False
@@ -17,7 +22,10 @@ for line in open(src, encoding="utf-8").read().split("\n"):
         continue
     body = line.lstrip(" \t")
     if not body:
-        out.extend([""] * rng.randint(1, 3) if out and out[-1] != "" else [""])
+        if keep_blank_runs:
+            out.append("")
+        else:
+            out.extend([""] * rng.randint(1, 3) if out and out[-1] != "" else [""])
         continue
     if '"' not in body and "'" not in body and "//" not in body and "#" not in body and "/*" not in body:
         body = re.sub(r" +", lambda m: " " * rng.randint(1, 3), body)

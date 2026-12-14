@@ -816,6 +816,13 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				}
 
 				Color linear_col = light->color.srgb_to_linear();
+				if (p_render_data->atmosphere_sun.active) {
+					// Sunlight through the atmosphere: redder and dimmer toward the horizon, none once the planet is in the way.
+					const Vector3 atmosphere_transmittance = p_render_data->atmosphere_sun.transmittance(light_transform.basis.xform(Vector3(0, 0, 1)).normalized(), Math::deg_to_rad(light->param[RSE::LIGHT_PARAM_SIZE]) * 0.5f);
+					linear_col.r *= atmosphere_transmittance.x;
+					linear_col.g *= atmosphere_transmittance.y;
+					linear_col.b *= atmosphere_transmittance.z;
+				}
 				light_data.color[0] = linear_col.r;
 				light_data.color[1] = linear_col.g;
 				light_data.color[2] = linear_col.b;
@@ -831,9 +838,12 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				light_data.shadow_opacity = (p_using_shadows && light->shadow)
 						? light->param[RSE::LIGHT_PARAM_SHADOW_OPACITY]
 						: 0.0;
-				light_data.sscs_index = (light->shadow && light->allow_contact_shadows)
+				const bool rt_shadow = raytraced_directional_shadows && light->shadow;
+				light_data.sscs_index = (light->shadow && (light->allow_contact_shadows || rt_shadow))
 						? directional_contact_shadows_count++
 						: 0xffffffff;
+				const bool clipmap_shadow = !rt_shadow && light->shadow && shadow_clipmap_light.is_valid() && p_lights[i] == shadow_clipmap_light && light_data.shadow_opacity > 0.001;
+				light_data.rt_shadow = (rt_shadow ? 1 : 0) | (clipmap_shadow ? 2 : 0);
 
 				float angular_diameter = light->param[RSE::LIGHT_PARAM_SIZE];
 				if (angular_diameter > 0.0) {
@@ -913,6 +923,11 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					float fade_start = light->param[RSE::LIGHT_PARAM_SHADOW_FADE_START];
 					light_data.fade_from = -light_data.shadow_split_offsets[limit] * MIN(fade_start, 0.999); //using 1.0 would break smoothstep
 					light_data.fade_to = -light_data.shadow_split_offsets[limit];
+					if (clipmap_shadow) {
+						// The clipmap reaches as far as it was made for, and fades out there.
+						light_data.fade_from = -shadow_clipmap_distance * MIN(fade_start, 0.999);
+						light_data.fade_to = -shadow_clipmap_distance;
+					}
 				}
 
 				r_directional_light_count++;
@@ -1057,6 +1072,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		Color linear_col = light->color.srgb_to_linear();
 
 		light_data.attenuation = light->param[RSE::LIGHT_PARAM_ATTENUATION];
+		light_data.rt_shadow_index = 0xFFFFFFFF;
 
 		// Reuse fade begin, fade length and distance for shadow LOD determination later.
 		float fade_begin = 0.0;
@@ -1219,6 +1235,13 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			// fill in the shadow information
 
 			light_data.shadow_opacity = light->param[RSE::LIGHT_PARAM_SHADOW_OPACITY] * shadow_opacity_fade;
+
+			if (type != RSE::LIGHT_AREA && !raytraced_positional_shadow_layers.is_empty()) {
+				const uint32_t *rt_layer = raytraced_positional_shadow_layers.getptr(light_instance->self);
+				if (rt_layer) {
+					light_data.rt_shadow_index = *rt_layer;
+				}
+			}
 
 			float shadow_texel_size = light_instance_get_shadow_texel_size(light_instance->self, p_shadow_atlas);
 			light_data.shadow_normal_bias = light->param[RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS] * shadow_texel_size * 10.0;

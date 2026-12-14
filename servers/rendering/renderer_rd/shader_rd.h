@@ -42,6 +42,8 @@
 class StringBuilder;
 
 class ShaderRD {
+	static constexpr uint64_t STALE_CACHE_GROUP_SECONDS = 24 * 60 * 60; // A cache group untouched this long is pruned.
+
 public:
 	struct VariantDefine {
 		int group = 0;
@@ -89,6 +91,9 @@ private:
 		Vector<CharString> custom_defines;
 		Vector<WorkerThreadPool::GroupID> group_compilation_tasks;
 		Vector<bool> group_loaded_from_cache;
+		// Whether each group's last compile or cache load produced every enabled variant. The version is valid only
+		// when every enabled group is (upstream PR #123884).
+		Vector<bool> group_compilation_valid;
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
@@ -113,6 +118,7 @@ private:
 	void _compile_version_end(Version *p_version, int p_group);
 	void _compile_version_finish(Version *p_version, int p_group);
 	void _compile_ensure_finished(Version *p_version);
+	void _compile_all_versions_ensure_finished();
 	void _allocate_placeholders(Version *p_version, int p_group);
 
 	RID_Owner<Version, true> version_owner;
@@ -251,7 +257,9 @@ public:
 			_compile_version_end(version, group);
 		}
 
-		if (!version->valid) {
+		// Per group: a failed group has no variants, while other groups may still hold theirs. A disabled group's
+		// variants are placeholders, returned as they are.
+		if (group_enabled[group] && !version->group_compilation_valid[group]) {
 			return RID();
 		}
 
@@ -295,6 +303,12 @@ public:
 		GROUP_BAKE_REQUIRES_NO_IMAGE_ATOMICS = 1 << 6,
 		GROUP_BAKE_REQUIRES_VULKAN_MEMORY_MODEL = 1 << 7,
 		GROUP_BAKE_REQUIRES_NO_VULKAN_MEMORY_MODEL = 1 << 8,
+		GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT = 1 << 9, // Virtual geometry (native Vulkan only).
+		GROUP_BAKE_REQUIRES_RAY_QUERY = 1 << 10, // Hardware ray queries (VK_KHR_ray_query): the native Vulkan ray tracing effects.
+		GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL = 1 << 11, // The atmosphere's aerial perspective passes (native drivers only, never a web target; its sky passes carry no requirement).
+		GROUP_BAKE_REQUIRES_WATER = 1 << 12, // The FFT ocean of modules/water (every driver whose compute limits fit the FFT, web targets included).
+		GROUP_BAKE_REQUIRES_PARTICLE_LIGHTS = 1 << 13, // GPUParticles3D lights: compute only, so no target leaves it unmet today (web included).
+		GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS = 1 << 14, // Volumetric clouds (every native driver; a web target only for a project that uses them).
 	};
 	void set_group_bake_requirements(int p_group, uint32_t p_requirements);
 	uint32_t get_group_bake_requirements(int p_group) const;

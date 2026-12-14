@@ -7,7 +7,7 @@
 
 - **Remember per window mode.** `scaling_3d_dynamic_remember` now keys `user://scaling_3d_dynamic.cfg` by
   `<viewport path>@<window mode>` within the renderer + GPU section:
-  - the modes are windowed (also maximized), fullscreen and exclusive fullscreen;
+  - the modes are windowed (also maximised), fullscreen and exclusive fullscreen;
   - the mode is that of the window the viewport is shown in.
 - **Old files.** A task 75 key without the mode seeds the first mode that loads, once. It is then rewritten with the
   mode, and the old key is erased.

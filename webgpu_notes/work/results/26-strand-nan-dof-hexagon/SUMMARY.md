@@ -1,4 +1,4 @@
-# 26: strand shader NaN and the bokeh DOF black hexagon — summary (worker-26, 2026-10-26)
+# 26: strand shader NaN and the bokeh DOF black hexagon. Summary (worker-26, 2026-10-26)
 
 State: ready-for-integration (branch `work/26`)
 
@@ -14,13 +14,13 @@ NVIDIA (and on lavapipe). The leading theory was right in substance; the evidenc
    user's (621, 338)), value `7fffe000` in **all four channels**. Blend math (`blend_mix`: dst.a = a + dst.a(1-a))
    makes the alpha channel NaN only if a fragment's `ALPHA` was NaN, and the scene shader's alpha is the material's
    `ALPHA` times a uniform. So the NaN is in the `ALPHA` expression, not the anisotropic lighting (which can only reach
-   rgb) — the alternative theory is ruled out.
+   rgb): the alternative theory is ruled out.
 2. **Which value**: the lash material swapped for one with the identical vertex stage and an **additive** fragment
-   (`tools/probe_count.txt`, `probe_value.txt`) — counts, at each pixel, fragments whose `v_coverage` has the sign bit
+   (`tools/probe_count.txt`, `probe_value.txt`). Counts, at each pixel, fragments whose `v_coverage` has the sign bit
    set / is NaN, and encodes log2 of a negative value. At exactly (528, 288): 92 lash fragments, **one** with
    `v_coverage < 0` (not -0, not NaN), log2(-v) = -29.8 → **v ≈ -1.07e-9**, at **v_t ≈ 1.0** (the tip). No other pixel
    in the 16x16 region has one. (`sweeps/probe_value_at_nan_pixel.txt`)
-3. **Why tips**: mesh stats on the import — eyelashes: 1574 of 18888 vertices have `UV2.x` (groom width) == 0, all
+3. **Why tips**: mesh stats on the import. Eyelashes: 1574 of 18888 vertices have `UV2.x` (groom width) == 0, all
    at `UV.y > 0.999` (787 strands x 2); eyebrows and scalp hair: none (min nonzero 0.0099 / 0.044). So only the lashes
    can produce coverage 0, and only beside their tips.
 4. **Why the user's markers never fired**: the bad fragment is one of 92 overlapping lash layers at that pixel. A
@@ -29,24 +29,24 @@ NVIDIA (and on lavapipe). The leading theory was right in substance; the evidenc
 
 Other MetaHuman shaders checked for the pattern: no other `pow()` of an interpolated value; `HAIR_SHELL`'s
 `normalize(v_binormal)` is NaN for a zero binormal (TANGENT along NORMAL) in an opaque pass, now guarded. `SKIN` and
-`CLOTH` `normalize(vec3(base_n.xy + ..., base_n.z))` could only be zero for an exactly canceling normal-map texel
+`CLOTH` `normalize(vec3(base_n.xy + ..., base_n.z))` could only be zero for an exactly cancelling normal-map texel
 (not reachable with 8-bit maps); left alone (task 25 owns SKIN), noted for the lead.
 
 ## What changed
 
 - `modules/metahuman/editor/metahuman_shaders.h`: `HAIR_STRANDS` `ALPHA = pow(clamp(v_coverage, 0.0, 1.0), ...)`;
-  new `HAIR_STRANDS_ALPHA_LINE`; `HAIR_SHELL` binormal normalized with a floor. SKIN untouched.
+  new `HAIR_STRANDS_ALPHA_LINE`; `HAIR_SHELL` binormal normalised with a floor. SKIN untouched.
 - `editor_scene_importer_metahuman.cpp`: the opaque and hashed strand variants replace `HAIR_STRANDS_ALPHA_LINE`
   instead of a copy of the line (the old copies would have silently stopped matching), the hashed one clamps too,
   and an `ERR_PRINT` fires if the constant ever stops matching the shader.
-- DOF hardening, `bokeh_dof_inc.glsl`: `dof_finite()` — non-finite rgb counts as black, tested on the exponent bits
+- DOF hardening, `bokeh_dof_inc.glsl`: `dof_finite()`. Non-finite rgb counts as black, tested on the exponent bits
   (compilers may fold `isnan()`, WGSL allows it) and applied with a select, so every finite value passes bit for bit.
   - compute path (Forward+, all of box/hexagon/circle, near/far, physical or not): once per pixel in
-    `MODE_GEN_BLUR_SIZE`, which already reads and rewrites every pixel of the color image the later passes read.
-  - raster path (`bokeh_dof_raster.glsl`, Forward Mobile): no pass rewrites the color, so on each color fetch of the
+    `MODE_GEN_BLUR_SIZE`, which already reads and rewrites every pixel of the colour image the later passes read.
+  - raster path (`bokeh_dof_raster.glsl`, Forward Mobile): no pass rewrites the colour, so on each colour fetch of the
     box/hexagon/circular passes.
   - **Cost**: compute, ~4 ALU ops per pixel in a bandwidth-bound full-screen pass; raster, ~4 ops per filter tap
-    (a tap already costs two texture fetches and a smoothstep). Not timed — below what `gpu_time.mjs` resolves; the
+    (a tap already costs two texture fetches and a smoothstep). Not timed: below what `gpu_time.mjs` resolves; the
     WGSL keeps it as one `select` on `bitcast<vec3u>` (checked in the smoke run's output).
   - Finite images unchanged: native `dof_far` / `dof_near` / `dof_nan` off frames old vs new engine, mean diff **0.0**.
 
@@ -68,7 +68,7 @@ Failing = a non-finite pixel before DOF, or >50 black pixels on the face (`sweep
 | | native Vulkan (RTX 4080 S) | WebGPU (Chrome, real adapter, Forward+) |
 |---|---|---|
 | before (old engine, old import) | **3/42** (4.80@1.63, 4.80@1.64 x2), 4688 black px each | 0/42, no NaN anywhere |
-| DOF fix alone (new engine, old import) | NaN still at the same 3, **black face px 0** — contained | not run (no NaN on web to contain) |
+| DOF fix alone (new engine, old import) | NaN still at the same 3, **black face px 0**: contained | not run (no NaN on web to contain) |
 | both (new engine, re-imported `head.dna`) | **0/42**, 0 non-finite | **0/42**, 0 non-finite |
 
 The web never produced the NaN at these positions with the old shader (rasterizer/compiler specific), but it spreads
@@ -82,9 +82,9 @@ one exactly as natively once one exists (the `dof_nan` arm, 1.068 before). Frame
 
 ## What the lead must still run
 
-- Full `run_forward_plus.mjs --parity` (I ran `dof_far,dof_near,dof_nan` only) — the new arm makes it 83.
+- Full `run_forward_plus.mjs --parity` (I ran `dof_far,dof_near,dof_nan` only): the new arm makes it 83.
 - `webgpu_tests/dof_nan/run.sh` on the merged tree; `webgpu_tests/metahuman/run.sh ~/Downloads/Ava.zip`.
-- The user's own project must re-import `scenes/Ava/head.dna` (the shader lives in the import) — or rely on the DOF
+- The user's own project must re-import `scenes/Ava/head.dna` (the shader lives in the import), or rely on the DOF
   fix, which contains the NaN without it.
 
 ## Risks

@@ -1,0 +1,304 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 220,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 220,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "r0",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 34,
+   "text": [
+    [
+     0,
+     0,
+     15.547,
+     20
+    ],
+    [
+     238.547,
+     0,
+     4.5,
+     20
+    ],
+    [
+     376.047,
+     0,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(1)",
+   "id": "a",
+   "tag": "input",
+   "x": 15.547,
+   "y": 0,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(2)",
+   "id": "b",
+   "tag": "input",
+   "x": 243.047,
+   "y": 0,
+   "w": 133,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(3)",
+   "id": "c",
+   "tag": "input",
+   "x": 380.547,
+   "y": 0,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "r1",
+   "tag": "div",
+   "x": 0,
+   "y": 34,
+   "w": 800,
+   "h": 34,
+   "text": [
+    [
+     223,
+     34,
+     4.5,
+     20
+    ],
+    [
+     450.5,
+     34,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>input:nth-child(1)",
+   "id": "d",
+   "tag": "input",
+   "x": 0,
+   "y": 34,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>input:nth-child(2)",
+   "id": "e",
+   "tag": "input",
+   "x": 227.5,
+   "y": 34,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>input:nth-child(3)",
+   "id": "f",
+   "tag": "input",
+   "x": 455,
+   "y": 34,
+   "w": 79,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "r2",
+   "tag": "div",
+   "x": 0,
+   "y": 68,
+   "w": 800,
+   "h": 34,
+   "text": [
+    [
+     223,
+     68,
+     4.5,
+     20
+    ],
+    [
+     450.5,
+     68,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)>input:nth-child(1)",
+   "id": "g",
+   "tag": "input",
+   "x": 0,
+   "y": 68,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>input:nth-child(2)",
+   "id": "h",
+   "tag": "input",
+   "x": 227.5,
+   "y": 68,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>input:nth-child(3)",
+   "id": "i",
+   "tag": "input",
+   "x": 455,
+   "y": 68,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "r3",
+   "tag": "div",
+   "x": 0,
+   "y": 102,
+   "w": 800,
+   "h": 34,
+   "text": [
+    [
+     403,
+     108,
+     4.5,
+     20
+    ],
+    [
+     459.5,
+     108,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)>input:nth-child(1)",
+   "id": "j",
+   "tag": "input",
+   "x": 0,
+   "y": 108,
+   "w": 403,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>input:nth-child(2)",
+   "id": "k",
+   "tag": "input",
+   "x": 407.5,
+   "y": 108,
+   "w": 52,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>input:nth-child(3)",
+   "id": "l",
+   "tag": "input",
+   "x": 464,
+   "y": 102,
+   "w": 321,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "r4",
+   "tag": "div",
+   "x": 0,
+   "y": 136,
+   "w": 800,
+   "h": 84,
+   "text": [
+    [
+     201,
+     174,
+     4.5,
+     20
+    ],
+    [
+     316.5,
+     174,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)>textarea:nth-child(1)",
+   "id": "m",
+   "tag": "textarea",
+   "x": 0,
+   "y": 152,
+   "w": 201,
+   "h": 38,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>textarea:nth-child(2)",
+   "id": "n",
+   "tag": "textarea",
+   "x": 205.5,
+   "y": 136,
+   "w": 111,
+   "h": 54,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>textarea:nth-child(3)",
+   "id": "o",
+   "tag": "textarea",
+   "x": 321,
+   "y": 152,
+   "w": 201,
+   "h": 38,
+   "text": []
+  }
+ ],
+ "fixture": "form_default_text",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_zero_size_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#a{height:0;overflow:hidden}
+#b{width:0;height:0;border:5px solid #000}
+#c{display:flex;width:100px}
+#c>div{width:0;padding:0 5px}
+#e{margin:0;padding:0;border:0;height:0}
+</style>
+</head>
+<body>
+<div id="a">hidden text</div><div id="b"></div><div id="c"><div id="x"></div><div id="y"></div></div><div id="e"></div>
+</body>
+</html>

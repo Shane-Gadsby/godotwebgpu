@@ -1,0 +1,290 @@
+/**************************************************************************/
+/*  display_list.h                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../layout/layout_tree.h"
+
+#include "scene/resources/material.h"
+#include "scene/resources/style_box.h"
+
+// The retained display list: built from the LayoutTree in paint order (CSS 2 Appendix E stacking), replayed into the
+// HtmlView's canvas items. Owned by the view work package (paint/*.cpp).
+// Contract file: changing a declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
+
+namespace HtmlUI {
+
+// What a float becomes as a Blink LayoutUnit (1/64 px, truncated), for the places that have to round a position to a pixel as Blink
+// does: a value that is a multiple of 1/64 in exact arithmetic but a hair under in float (7.296875 held as 7.2968749) must not drop a
+// step, hence the epsilon.
+static _FORCE_INLINE_ float layout_unit_floor(float p_value) {
+	return Math::floor(p_value * 64.0f + 0.001f) / 64.0f;
+}
+
+// A box on whole device pixels, as Blink does it (PixelSnappedIntRect): each edge rounded, the size the difference of the rounded edges.
+// Position and size go through layout_unit_floor() first, since Blink adds LayoutUnits. A box that snaps to nothing has no size.
+static _FORCE_INLINE_ Rect2 snap_box_rect(const Rect2 &p_rect) {
+	const float x = layout_unit_floor(p_rect.position.x);
+	const float y = layout_unit_floor(p_rect.position.y);
+	const float x0 = Math::round(x);
+	const float y0 = Math::round(y);
+	const float x1 = Math::round(x + layout_unit_floor(p_rect.size.x));
+	const float y1 = Math::round(y + layout_unit_floor(p_rect.size.y));
+	return Rect2(x0, y0, x1 - x0, y1 - y0);
+}
+
+struct RoundedRect {
+	Rect2 rect;
+	Vector2 radii[4]; // top-left, top-right, bottom-right, bottom-left (x = horizontal, y = vertical)
+	bool is_rounded() const;
+};
+
+enum PaintOpType : uint8_t {
+	PAINT_BOX, // background colour + borders (any style) + radii: the SDF box shader
+	PAINT_SHADOW, // outset/inset box-shadow: the SDF shadow shader
+	PAINT_GRADIENT, // a gradient layer clipped to a rounded rect: the gradient shader
+	PAINT_IMAGE, // a texture (background-image url, <img>), with repeat/size handled by the builder
+	PAINT_TEXT, // one TextFragment (shaped RID) with colour, decorations, shadows
+	PAINT_PUSH_CLIP, // rounded clip (overflow, border-radius on overflow: hidden)
+	PAINT_POP_CLIP,
+	PAINT_PUSH_LAYER, // opacity < 1 / transform: a new canvas item (group) with the transform and modulate
+	PAINT_POP_LAYER,
+	PAINT_SLOT, // an embedded Godot Control (<godot-slot>): the view positions it, nothing is drawn here
+	PAINT_OUTLINE,
+	PAINT_FOCUS_RING,
+	PAINT_STYLEBOX, // a StyleBox (-godot-stylebox) drawn into shape.rect: DisplayList::styleboxes[resource_index]
+	PAINT_SHADER_IMAGE, // a shader() image (task 291): shape.rect is one tile, drawn by the canvas_item shader of DisplayList::materials[resource_index] (UV 0..1 across it)
+	PAINT_BACKDROP_FILTER, // backdrop-filter: what is behind shape (a rounded rect) is replaced by its filtered self: DisplayList::filters[filter_index]
+};
+
+struct PaintOp {
+	PaintOpType type = PAINT_BOX;
+	BoxId box = INVALID_BOX;
+	RoundedRect shape;
+	Color color = Color(0, 0, 0, 0); // background / text colour / shadow colour (transparent by default: outlines and focus rings fill nothing)
+	float border_widths[4] = {};
+	Color border_colors[4];
+	BorderStyle border_styles[4] = {};
+	Shadow shadow;
+	int gradient_index = -1; // into DisplayList::gradients
+	RID texture; // PAINT_IMAGE
+	Rect2 src_rect; // PAINT_IMAGE: the texture region in px. PAINT_GRADIENT: the gradient box (one tile), view space.
+	uint8_t repeat_flags = 0; // PAINT_GRADIENT: bit 0 repeats the tile in x, bit 1 in y. Added by the view package.
+	int resource_index = -1; // PAINT_STYLEBOX: into DisplayList::styleboxes. PAINT_PUSH_LAYER: into DisplayList::materials, or -1 for a plain layer.
+	bool nearest = false; // PAINT_IMAGE: sample with nearest filtering (image-rendering: pixelated | crisp-edges)
+	int text_fragment = -1; // PAINT_TEXT: index into the box's text_fragments
+	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
+	Color stroke_color; // PAINT_TEXT
+	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
+	uint8_t text_part = 0; // PAINT_TEXT: 0 everything; 1 only the stroke (in a canvas group that fades it once, its colour opaque, so that the wedges of its miter joins and the overlaps of its outline do not blend twice); 2 everything but the stroke
+	int glyph_from = 0; // PAINT_TEXT with text_part 1: only the glyphs from this index of the shaped text (the stroke group of one glyph, or of a run of glyphs whose strokes do not touch)
+	int glyph_to = -1; // PAINT_TEXT with text_part 1: up to (not including) this glyph; -1 to the end, the ellipsis too
+	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
+	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
+	int fx_count = 0;
+	float opacity = 1.0f; // PAINT_PUSH_LAYER
+	Transform2D transform; // PAINT_PUSH_LAYER
+	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
+	float ancestor_alpha = 1.0f; // PAINT_PUSH_LAYER: the opacity of the plain opacity layers around it, which a canvas group of its own must not apply twice
+	int viewport_index = -1; // PAINT_PUSH_LAYER: into DisplayList::viewports: the layer is drawn into a viewport of its own (see ViewportSpec).
+	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
+	bool force_mask = false; // PAINT_PUSH_CLIP: clip with the mask shader even when the shape is a plain rectangle (a scissor cannot follow a rotation).
+	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
+	mutable uint64_t paint_hash = 0; // what the painter's key of the op was (CanvasPainter::_hash_op()), kept with it so that an op the display list takes from the last build is not hashed again; 0: not worked out
+	mutable uint32_t paint_hot = 0; // the painter's replay number at which this op's content last differed from what its box drew before (CanvasPainter::_track_ops()); carried with the op, like paint_hash. 0: not seen to change
+	bool group_opacity = false; // PAINT_PUSH_LAYER, opacity < 1 only: the layer is a canvas group drawn once through `opacity` (overlapping items composite before they fade), not a modulate its items inherit.
+};
+
+// A -godot-material on an element: its layer (PAINT_PUSH_LAYER with resource_index) is drawn into a canvas group and the shader
+// of `material` composites it (the group's picture is the shader's screen_texture). `params` are the CSS values and then the
+// script's (HtmlElement.set_shader_parameter) over the uniforms the material resource itself carries.
+struct MaterialSpec {
+	Ref<ShaderMaterial> material;
+	Vector<ShaderParam> params;
+	uint64_t params_hash = 0; // what the painter compares to see that the uniforms changed
+};
+
+// A `filter` or `backdrop-filter` compiled for the filter shader (paint/filter_effects.cpp). A filter layer is a canvas group whose own
+// draw covers `rect` with that shader, which reads the group's picture as screen_texture; a backdrop filter draws `rect` over
+// the render target with the same shader reading a copy of it. The shader runs, per output pixel: the colour stages `pre` on every
+// sample, a Gaussian blur of `sigma` px (a mip level of the picture and a small kernel, so the cost does not grow with the radius),
+// up to four drop shadows, then the colour stages `post`: the stages after the first blur or shadow and the shadows run in the order
+// of the list (`ops`), each shadow being cast by everything before it (Chrome's drop-shadow() chain), so a second shadow has a shadow
+// of the first. A shadow that is cast by a shadow is the element's picture offset by both and blurred by both, which is how the shader
+// takes it (one blur of the picture per set of shadows it passes through, 2^n in all; the blurs are taken as adding in quadrature).
+struct FilterSpec {
+	static constexpr int MAX_STAGES = 8;
+	static constexpr int MAX_SHADOWS = 4;
+	static constexpr int MAX_OPS = MAX_STAGES + MAX_SHADOWS;
+	static constexpr int OP_STAGE = 16; // an `ops` entry below this is a shadow's index, from here a post stage's (OP_STAGE + index into `stages`)
+	int pre_count = 0;
+	int post_count = 0;
+	float stages[MAX_STAGES * 5 * 4] = {}; // per stage 5 vec4: the rows of a 4x4 colour matrix, then the offset (straight alpha, clamped after each stage)
+	float sigma = 0.0f; // px
+	int shadow_count = 0;
+	float shadow_params[MAX_SHADOWS][4] = {}; // x, y: offset px; z: the shadow's own blur standard deviation px (the element's blur, and the others', come on top)
+	Color shadow_color[MAX_SHADOWS];
+	int op_count = 0;
+	int ops[MAX_OPS] = {}; // what runs after the first picture is taken, in order: a shadow's index, or OP_STAGE + a post stage's index
+	Rect2 rect; // what the layer's own draw covers (layer space)
+	float radii[4] = {}; // backdrop: the corner radii of the border box, px (top-left, top-right, bottom-right, bottom-left)
+	float clip_rect[4] = {}; // filter: the element's own rounded overflow clip (x, y, width, height from `rect`'s corner; width 0: none) and its radii
+	float clip_radii[4] = {};
+	float strength = 1.0f; // backdrop: how much of the filtered picture replaces the backdrop (the element's own opacity)
+	bool backdrop = false;
+	bool mipmaps = false; // the picture needs mip levels (a blur of more than a few px)
+	uint64_t hash = 0; // everything above
+};
+
+// An isolated layer drawn into an offscreen viewport and composited onto what is behind it by the blend shader: mix-blend-mode
+// (the blend modes of Compositing 1, against the backdrop of the stacking context), isolation: isolate, and the stacking context of
+// something that blends. The content is drawn as it is in the page (layer space, through the canvas items of the layer's node); the
+// viewport covers `rect`, and the picture is drawn over `rect` under `transform` with `opacity`. The engine's canvas groups can
+// neither nest nor read the render target behind them, which a blend needs, so this is the one layer that does not use one.
+//
+// A `projected` one is the layer of an element that a 3D transform or a perspective takes out of the plane (CSS Transforms 2): the same
+// offscreen picture, drawn as the quad of `matrix` (column-major 4x4, layout coordinates to the coordinates of the layer's parent)
+// with the perspective division per pixel, with nothing blended and no copy of the target. `resolution` is how much finer than the
+// page the picture is rendered (the projection can enlarge it), `blend` and `transform` are not used.
+// One step of a filter list that mixes shaders (url(), shader()) with the CSS functions: a shader and a filter layer each need a canvas
+// group, which cannot hold another, so each step but the last draws into a viewport of its own and the next step takes its picture.
+struct ViewportStage {
+	int filter = -1; // into DisplayList::filters (a run of CSS functions), or
+	int material = -1; // into DisplayList::materials (a shader)
+	Rect2 rect; // what the step's picture covers, in page coordinates
+	uint64_t hash = 0; // the filter's or the material's, to tell the painter that the uniforms changed
+};
+
+struct ViewportSpec {
+	Rect2 rect;
+	Transform2D transform;
+	float opacity = 1.0f;
+	uint8_t blend = 0; // BlendMode (style/computed_style.h)
+	bool projected = false;
+	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	float resolution = 1.0f;
+	// A plane of a 3D rendering context that another plane crosses is cut along the line, and this is one piece of it (task 236): a convex
+	// polygon of the plane's own coordinates, z of a vertex 1 when the edge to the next is the plane's own and 0 when it is a cut. The picture
+	// is the whole plane's (a piece's rect is only as large as the piece needs); the quad drawn is the polygon.
+	Vector<Vector3> piece;
+	// The pieces of one plane share one picture (task 366): the first piece has the content and `share_id` (the plane's box, plus one); the
+	// others have the same `share_id` and `share_user`, no content of their own, and draw the first one's picture through their polygons.
+	uint64_t share_id = 0;
+	bool share_user = false;
+	// A projected plane whose picture changes only when the display list does (nothing inside plays a video or a Lottie, shows a canvas, or
+	// runs a shader that reads TIME or the pointer): the painter renders its viewport once per change (UPDATE_ONCE), not every frame.
+	bool is_static = false;
+	// A filter of the element whose picture the viewport is (DisplayList::filters, or -1): what is inside the element needs canvas groups
+	// of its own (rounded clips, filters, masks), which cannot be inside the filter's canvas group, so the element is drawn here and a filter
+	// group of its own takes the viewport's picture as its only content. `inherited` is the opacity of the plain layers around it,
+	// which the group takes back from its picture and applies once. `filter_hash` is the filter's hash (a change redraws the group).
+	int filter = -1;
+	Vector<ViewportStage> stages; // instead of `filter`: the steps of a mixed list, in order; the last is drawn in the page
+	float inherited = 1.0f;
+	uint64_t filter_hash = 0;
+	uint64_t hash = 0; // everything above
+};
+
+// A clip-path polygon (or a flattened path()): rings of vertices, each ending on its first vertex and followed by a break
+// (x >= 1e30), at most 120 entries in all. Drawn analytically by the mask shader, with edges anti-aliased.
+struct PolygonSpec {
+	Vector<Vector2> points;
+	bool evenodd = false;
+	Rect2 bounds;
+};
+
+// `mask-image` and friends: the layers of an element's mask, which its layer (a canvas group) is composited through (paint/canvas_painter.cpp,
+// the mask shader). Each layer is a gradient or an image placed as a background layer is (a tile in view space, repeating or not,
+// inside the layer's mask-clip area) and contributes an alpha or luminance; the layers combine with mask-composite, the last one
+// being the bottom. At most MAX_LAYERS count.
+struct MaskLayerSpec {
+	enum Kind : uint8_t {
+		NONE, // `none`: transparent black, which masks everything out of its own layer
+		GRADIENT,
+		IMAGE,
+		ROUNDED, // a clip-path folded into the mask: `clip` is the shape, and the layer intersects the ones below
+		POLYGON, // the same for a polygon: DisplayList::polygons[polygon_index]
+	};
+	Kind kind = NONE;
+	int gradient_index = -1; // GRADIENT: into DisplayList::gradients
+	int polygon_index = -1; // POLYGON: into DisplayList::polygons
+	RID texture; // IMAGE: the texture, and how the image CSS sees maps onto it
+	Vector2 image_size;
+	Vector2 image_offset;
+	Rect2 region;
+	Rect2 tile; // one tile, view space
+	uint8_t repeat_flags = 0; // bit 0 repeats the tile in x, bit 1 in y
+	Vector2 period; // IMAGE: the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
+	RoundedRect clip; // the area the layer paints in (mask-clip)
+	uint8_t composite = 0; // 0 add, 1 subtract, 2 intersect, 3 exclude
+	bool luminance = false; // the mask value is the luminance of the colour times its alpha, not its alpha
+};
+struct MaskSpec {
+	static const int MAX_LAYERS = 8; // of mask-image; a clip-path folded in is a ninth layer (image layers are limited by MAX_TEXTURES)
+	static const int MAX_TEXTURES = 4;
+	Vector<MaskLayerSpec> layers;
+	Rect2 rect; // what the layer's own draw covers: where the mask can let anything through
+	uint64_t hash = 0; // everything above
+};
+
+struct DisplayList {
+	Vector<PaintOp> ops;
+	Vector<PolygonSpec> polygons;
+	Vector<MaskSpec> masks;
+	Vector<Gradient> gradients;
+	Vector<Ref<StyleBox>> styleboxes;
+	Vector<MaterialSpec> materials;
+	Vector<Ref<Texture2D>> textures; // rasters the list's image ops draw (SVG): kept alive as long as the list is
+	Vector<FilterSpec> filters;
+	Vector<ViewportSpec> viewports;
+	Vector<GlyphFx> glyph_fx; // what text effects and a typewriter made of each glyph, for the ops that name a range of it
+	Vector<Ref<Shader>> shaders; // the shaders the materials draw with: a view watches them (their `changed`, a reload of the file repaints)
+	bool uses_time = false; // a shader reads TIME: a world panel redraws every frame for it
+	bool uses_pointer = false; // a shader on the page reads the pointer (html_pointer, html_hover): the view builds the list again when it moves
+	void clear() {
+		uses_pointer = false;
+		uses_time = false;
+		shaders.clear();
+		ops.clear();
+		gradients.clear();
+		styleboxes.clear();
+		materials.clear();
+		textures.clear();
+		filters.clear();
+		viewports.clear();
+		polygons.clear();
+		masks.clear();
+		glyph_fx.clear();
+	}
+};
+
+void build_display_list(const LayoutTree &p_tree, DisplayList &r_list); // paint/display_list_builder.cpp
+
+} // namespace HtmlUI

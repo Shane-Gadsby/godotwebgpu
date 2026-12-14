@@ -3,9 +3,8 @@
 State: integrated
 Owner: worker-10 (delegated by the lead)
 Claimed: 2026-10-25
-Needs: —
-Branch: work/10
-Results: — (summary in the hand-back; board retirement left to the lead)
+Needs: (Branch: work/10
+Results:) (summary in the hand-back; board retirement left to the lead)
 
 ## Goal
 

@@ -1,0 +1,151 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 959,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 959,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "d1",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(1)",
+   "id": "i1",
+   "tag": "input",
+   "x": 0,
+   "y": 0,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "d2",
+   "tag": "div",
+   "x": 0,
+   "y": 256,
+   "w": 50,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>input:nth-child(1)",
+   "id": "i2",
+   "tag": "input",
+   "x": 24,
+   "y": 256,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>input:nth-child(2)",
+   "id": "i3",
+   "tag": "input",
+   "x": 24,
+   "y": 512,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>button:nth-child(3)",
+   "id": "b1",
+   "tag": "button",
+   "x": 24,
+   "y": 768,
+   "w": 26,
+   "h": 37.531,
+   "text": [
+    [
+     27,
+     776,
+     20,
+     21.531
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(4)",
+   "id": "s1",
+   "tag": "select",
+   "x": 0,
+   "y": 256,
+   "w": 24,
+   "h": 54,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(4)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(4)>option:nth-child(2)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "d3",
+   "tag": "div",
+   "x": 0,
+   "y": 856,
+   "w": 46,
+   "h": 103,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>textarea:nth-child(1)",
+   "id": "t1",
+   "tag": "textarea",
+   "x": 0,
+   "y": 856,
+   "w": 46,
+   "h": 103,
+   "text": []
+  }
+ ],
+ "fixture": "form_vertical_div_auto",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

@@ -1,0 +1,124 @@
+--- modules/html_ui/tests/bench_vs_control/project/bench.gd	2026-12-14 11:46:08.205972441 +1000
++++ /tmp/claude-1000/s/573648364421/scratchpad/inv203/fable/proj/bench.gd	2026-12-14 06:43:52.893922074 +1000
+@@ -26,6 +26,7 @@
+ 	"tooltips": preload("res://screens/tooltips.gd"),
+ }
+ 
++var prof := ""
+ var cfg := {"frames": 240, "warmup": 40, "rounds": 3, "clicks": 20, "only": [], "impls": ["control", "html"], "shots": ""}
+ var vp_rid: RID
+ var stamp_pre := 0
+@@ -56,6 +57,8 @@
+ 		cfg["shots"] = String(a["shots"])
+ 	if a.has("only"):
+ 		cfg["only"] = String(a["only"]).split(",")
++	if a.has("prof"):
++		prof = String(a["prof"])
+ 	if a.has("impls"):
+ 		cfg["impls"] = String(a["impls"]).split(",")
+ 	Base.vp = get_viewport()
+@@ -109,6 +112,7 @@
+ 	if OS.has_feature("web"):
+ 		JavaScriptBridge.eval("window.BENCH_RESULT = " + JSON.stringify(text) + "; window.BENCH_DONE = true;")
+ 	else:
++		OS.set_environment("PROF_MARK", "cpu:flush")
+ 		get_tree().quit()
+ 
+ # One throwaway of each kind, so fonts, shaders and pipelines are warm before the first measured build.
+@@ -158,6 +162,10 @@
+ 	var mem0 := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+ 	var vram0 := _vram()
+ 	var nodes0 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
++	if prof == "mem":
++		OS.set_environment("PROF_MARK", "mem:on")
++	if prof == "load":
++		OS.set_environment("PROF_MARK", "cpu:load_%s_%s" % [p_name, p_impl])
+ 	var t0 := Time.get_ticks_usec()
+ 	if p_impl == "control":
+ 		scr.build_control(holder)
+@@ -166,8 +174,12 @@
+ 	var t_build := Time.get_ticks_usec() - t0
+ 	await RenderingServer.frame_post_draw
+ 	var t_first := Time.get_ticks_usec() - t0
++	if prof == "load":
++		OS.set_environment("PROF_MARK", "cpu:off")
+ 	var t_ready := stamp_pre - t0 # Until the frame was ready to draw: build, style, layout, canvas items, without the present.
+ 	await _frames(5)
++	if prof == "mem":
++		OS.set_environment("PROF_MARK", "mem:dump:%s_%s" % [p_name, p_impl])
+ 	var out := {
+ 		"load_build_ms": t_build / 1000.0,
+ 		"load_first_frame_ms": t_first / 1000.0,
+@@ -195,17 +207,18 @@
+ 	var rec := {}
+ 	var total: int = cfg.warmup + cfg.frames
+ 	var start_prev := 0
+-	var update_prev := 0 # where update_ms starts: after the harness's own reads below, which only one side pays for
+ 	var script_prev := 0
+ 	var last_serial := 0
+ 	var prev_delta := 0.016
+ 	for i in total + 1:
+ 		await get_tree().process_frame
++		if prof == "frames" and i == cfg.warmup:
++			OS.set_environment("PROF_MARK", "cpu:frames_%s_%s" % [p_scr.screen_name(), p_impl])
+ 		var now := Time.get_ticks_usec()
+ 		if i > cfg.warmup and start_prev > 0:
+ 			# Frame i-1 is complete: its stamps are the latest ones.
+ 			_add(rec, "frame_ms", (now - start_prev) / 1000.0)
+-			_add(rec, "update_ms", (stamp_pre - update_prev) / 1000.0)
++			_add(rec, "update_ms", (stamp_pre - start_prev) / 1000.0)
+ 			_add(rec, "draw_ms", (stamp_post - stamp_pre) / 1000.0)
+ 			_add(rec, "script_ms", script_prev / 1000.0)
+ 			_add(rec, "process_ms", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+@@ -215,7 +228,10 @@
+ 			_add(rec, "canvas_objects", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
+ 			if p_scr.view:
+ 				var d: Dictionary = p_scr.view.get_update_timings()
+-				var serial: int = p_scr.view.get_paint_stats().updates
++				var ps: Dictionary = p_scr.view.get_paint_stats()
++				for pk in ["created", "kept", "freed", "rows", "items"]:
++					_add(rec, "ps_" + pk, float(ps[pk]))
++				var serial: int = ps.updates
+ 				var fresh := serial != last_serial # A frame whose update did not run keeps the last timings: count it as 0.
+ 				last_serial = serial
+ 				for k in ["sheets", "style", "layout", "display_list", "paint"]:
+@@ -225,16 +241,17 @@
+ 			last_serial = p_scr.view.get_paint_stats().updates
+ 		prev_delta = get_process_delta_time()
+ 		start_prev = now
+-		# The HtmlView side reads get_update_timings() and get_paint_stats() above and the Control side has nothing like them, so
+-		# update_ms starts here, after both sides' bookkeeping (frame_ms still counts from the frame's start).
+-		update_prev = Time.get_ticks_usec()
+-		var s0 := update_prev
++		var s0 := Time.get_ticks_usec()
+ 		if i < total:
+ 			p_scr.step(p_impl, i, prev_delta)
+ 		script_prev = Time.get_ticks_usec() - s0
++	if prof == "frames":
++		OS.set_environment("PROF_MARK", "cpu:off")
+ 	var out := {}
+ 	for k in rec:
+ 		out[k] = _stats(rec[k])
++	if p_scr.view:
++		printerr("PSTAT %s created=%.2f kept=%.2f freed=%.2f rows=%.1f items=%.1f" % [p_scr.screen_name(), out.ps_created.mean, out.ps_kept.mean, out.ps_freed.mean, out.ps_rows.mean, out.ps_items.mean])
+ 	return out
+ 
+ # The scripted click: the pointer arrives one frame before, then a press and a release in one frame (a Button and an HTML
+@@ -250,6 +267,8 @@
+ 		Base.inject_motion(pos)
+ 		await get_tree().process_frame
+ 		click_stamp = -1
++		if prof == "click":
++			OS.set_environment("PROF_MARK", "cpu:click_%s_%s" % [p_scr.screen_name(), p_impl])
+ 		var t0 := Time.get_ticks_usec()
+ 		for pressed in [true, false]:
+ 			var e := InputEventMouseButton.new()
+@@ -259,6 +278,8 @@
+ 			e.pressed = pressed
+ 			e.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+ 			get_viewport().push_input(e, true)
++		if prof == "click":
++			OS.set_environment("PROF_MARK", "cpu:off")
+ 		await RenderingServer.frame_post_draw
+ 		var t1 := Time.get_ticks_usec()
+ 		if click_stamp < 0:

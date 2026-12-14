@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Settings</title>
+</head>
+<body>
+	<main class="ui-screen" aria-labelledby="title">
+		<header class="ui-header">
+			<h1 id="title" class="ui-title">Settings</h1>
+			<p class="ui-subtitle">Changes apply at once and are saved.</p>
+		</header>
+
+		<div class="ui-settings-body">
+			<div class="ui-tabs" role="tablist" aria-label="Settings sections">
+				<button id="tab-video" role="tab" data-panel="video" aria-selected="true" aria-controls="panel-video">Video</button>
+				<button id="tab-audio" role="tab" data-panel="audio" aria-selected="false" aria-controls="panel-audio">Audio</button>
+				<button id="tab-gameplay" role="tab" data-panel="gameplay" aria-selected="false" aria-controls="panel-gameplay">Gameplay</button>
+				<button id="tab-controls" role="tab" data-panel="controls" aria-selected="false" aria-controls="panel-controls">Controls</button>
+				<button id="tab-access" role="tab" data-panel="access" aria-selected="false" aria-controls="panel-access">Accessibility</button>
+				<button id="tab-language" role="tab" data-panel="language" aria-selected="false" aria-controls="panel-language">Language</button>
+			</div>
+
+			<div class="ui-settings-panels">
+				<!-- Video -->
+				<section id="panel-video" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-video">
+					<div class="ui-rows">
+						<label class="ui-row"><span class="ui-row-label">Display mode</span>
+							<span class="ui-row-control"><select data-setting="video/mode" data-keep="true">
+								<option value="0">Windowed</option><option value="1">Borderless fullscreen</option><option value="2">Exclusive fullscreen</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Resolution<span class="ui-row-hint">For a window</span></span>
+							<span class="ui-row-control"><select id="resolution" data-setting="video/resolution" data-type="string" data-keep="true"></select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Vertical sync</span>
+							<span class="ui-row-control"><select data-setting="video/vsync">
+								<option value="0">Off</option><option value="1">On</option><option value="2">Adaptive</option><option value="3">Mailbox</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Frame rate limit</span>
+							<span class="ui-row-control"><select data-setting="video/max_fps">
+								<option value="0">Unlimited</option><option value="1">30</option><option value="2">60</option><option value="3">90</option>
+								<option value="4">120</option><option value="5">144</option><option value="6">240</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Render scale</span>
+							<span class="ui-row-control"><input type="range" data-setting="video/render_scale" data-scale="100" min="50" max="100" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Anti-aliasing</span>
+							<span class="ui-row-control"><select data-setting="video/antialiasing">
+								<option value="0">Off</option><option value="1">FXAA</option><option value="2">MSAA 2x</option><option value="3">MSAA 4x</option>
+								<option value="4">MSAA 8x</option><option value="5">TAA</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Interface scale</span>
+							<span class="ui-row-control"><input type="range" data-setting="video/ui_scale" data-scale="100" min="75" max="150" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+					</div>
+				</section>
+
+				<!-- Audio -->
+				<section id="panel-audio" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-audio" hidden>
+					<div class="ui-rows">
+						<label class="ui-row"><span class="ui-row-label">Master volume</span>
+							<span class="ui-row-control"><input type="range" data-setting="audio/master" data-scale="100" min="0" max="100" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Music</span>
+							<span class="ui-row-control"><input type="range" data-setting="audio/music" data-scale="100" min="0" max="100" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Effects</span>
+							<span class="ui-row-control"><input type="range" data-setting="audio/sfx" data-scale="100" min="0" max="100" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Interface</span>
+							<span class="ui-row-control"><input type="range" data-setting="audio/ui" data-scale="100" min="0" max="100" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Voices</span>
+							<span class="ui-row-control"><input type="range" data-setting="audio/voice" data-scale="100" min="0" max="100" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Mute all</span>
+							<span class="ui-row-control"><button class="ui-toggle" role="switch" aria-checked="false" data-setting="audio/mute">Off</button></span></label>
+					</div>
+				</section>
+
+				<!-- Gameplay -->
+				<section id="panel-gameplay" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-gameplay" hidden>
+					<div class="ui-rows">
+						<label class="ui-row"><span class="ui-row-label">Difficulty</span>
+							<span class="ui-row-control"><select data-setting="gameplay/difficulty">
+								<option value="0">Easy</option><option value="1">Normal</option><option value="2">Hard</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Subtitles</span>
+							<span class="ui-row-control"><button class="ui-toggle" role="switch" aria-checked="false" data-setting="gameplay/subtitles">Off</button></span></label>
+						<label class="ui-row"><span class="ui-row-label">Dialogue speed</span>
+							<span class="ui-row-control"><select data-setting="gameplay/text_speed">
+								<option value="0">Slow</option><option value="1">Normal</option><option value="2">Fast</option><option value="3">Instant</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Camera sensitivity</span>
+							<span class="ui-row-control"><input type="range" data-setting="gameplay/camera_sensitivity" data-scale="100" min="25" max="200" step="5"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Invert vertical look</span>
+							<span class="ui-row-control"><button class="ui-toggle" role="switch" aria-checked="false" data-setting="gameplay/invert_y">Off</button></span></label>
+						<label class="ui-row"><span class="ui-row-label">Screen shake</span>
+							<span class="ui-row-control"><input type="range" data-setting="gameplay/screen_shake" data-scale="100" min="0" max="100" step="10"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Controller vibration</span>
+							<span class="ui-row-control"><button class="ui-toggle" role="switch" aria-checked="false" data-setting="gameplay/rumble">Off</button></span></label>
+					</div>
+				</section>
+
+				<!-- Controls: the rows are made from the kit's list of actions -->
+				<section id="panel-controls" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-controls" hidden>
+					<div id="bindings" class="ui-rows"></div>
+					<p class="ui-note">Select a binding, then press the key or button to use. Escape cancels.</p>
+				</section>
+
+				<!-- Accessibility -->
+				<section id="panel-access" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-access" hidden>
+					<div class="ui-rows">
+						<label class="ui-row"><span class="ui-row-label">Text size</span>
+							<span class="ui-row-control"><input type="range" data-setting="access/text_scale" data-scale="100" min="80" max="200" step="10"><output class="ui-value" data-unit="%"></output></span></label>
+						<label class="ui-row"><span class="ui-row-label">Reduce motion</span>
+							<span class="ui-row-control"><select data-setting="access/reduced_motion">
+								<option value="0">Follow the system</option><option value="1">Never</option><option value="2">Always</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">High contrast</span>
+							<span class="ui-row-control"><select data-setting="access/contrast">
+								<option value="0">Follow the system</option><option value="1">Off</option><option value="2">On</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Colour vision</span>
+							<span class="ui-row-control"><select data-setting="access/color_vision">
+								<option value="0">Normal</option><option value="1">Protanopia</option><option value="2">Deuteranopia</option>
+								<option value="3">Tritanopia</option><option value="4">Achromatopsia</option>
+							</select></span></label>
+						<label class="ui-row"><span class="ui-row-label">Quieter interface sounds</span>
+							<span class="ui-row-control"><select data-setting="access/reduced_sound">
+								<option value="0">Follow the system</option><option value="1">Off</option><option value="2">On</option>
+							</select></span></label>
+					</div>
+				</section>
+
+				<!-- Language -->
+				<section id="panel-language" class="ui-tabpanel" role="tabpanel" aria-labelledby="tab-language" hidden>
+					<div class="ui-rows">
+						<label class="ui-row"><span class="ui-row-label">Language</span>
+							<span class="ui-row-control"><select id="locale" data-setting="language/locale" data-type="string" translate="no"></select></span></label>
+						<label id="style-row" class="ui-row"><span class="ui-row-label">Interface style</span>
+							<span class="ui-row-control"><select id="style">
+								<option value="">Project</option><option value="clean">Clean</option><option value="scifi">Sci-fi</option><option value="fantasy">Fantasy</option><option value="neutral">Neutral</option>
+							</select></span></label>
+					</div>
+				</section>
+			</div>
+		</div>
+
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Change</span>
+			<span class="item"><godot-input action="ui_kit_tab_prev"></godot-input><godot-input action="ui_kit_tab_next"></godot-input> Section</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Back</span>
+			<span class="spacer"></span>
+			<button id="reset" class="ghost">Reset section</button>
+			<button id="back" class="primary">Back</button>
+		</footer>
+	</main>
+
+	<!-- Waiting for the next input. -->
+	<dialog id="capture" aria-labelledby="capture-title">
+		<h2 id="capture-title">Rebind</h2>
+		<p id="capture-text" translate="no"></p>
+		<div class="buttons"><button id="capture-cancel" autofocus>Cancel</button></div>
+	</dialog>
+
+	<!-- The input was already taken. -->
+	<dialog id="conflict" aria-labelledby="conflict-title">
+		<h2 id="conflict-title">Already in use</h2>
+		<p id="conflict-text"></p>
+		<div class="buttons">
+			<button id="conflict-swap" class="primary" autofocus>Swap</button>
+			<button id="conflict-replace">Replace</button>
+			<button id="conflict-cancel">Cancel</button>
+		</div>
+	</dialog>
+
+	<!-- A changed display mode: keep it, or go back in a few seconds. -->
+	<dialog id="keep" aria-labelledby="keep-title">
+		<h2 id="keep-title">Keep these display settings?</h2>
+		<p id="keep-text" class="ui-countdown" translate="no"></p>
+		<div class="buttons">
+			<button id="keep-yes" class="primary">Keep</button>
+			<button id="keep-no" autofocus>Go back</button>
+		</div>
+	</dialog>
+</body>
+</html>

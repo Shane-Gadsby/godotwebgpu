@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_flex_align_baseline</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#r{display:flex;align-items:baseline;width:400px;border:1px solid #000}
+#r>div{padding:4px}
+#big{font-size:28px;line-height:32px}
+#sm{font-size:12px;line-height:14px}
+#r2{display:flex;align-items:flex-end;height:80px;margin-top:8px;width:300px}
+#r2>div{width:40px}
+</style>
+</head>
+<body>
+<div id="r"><div id="big">Big</div><div id="mid">Medium text</div><div id="sm">small</div></div><div id="r2"><div id="a" style="height:20px">a</div><div id="b" style="height:50px">b</div><div id="c">c</div></div>
+</body>
+</html>

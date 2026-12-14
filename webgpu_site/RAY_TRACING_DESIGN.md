@@ -1,7 +1,7 @@
-# Ray and Path Tracing on WebGPU Forward+ — Design
+# Ray and Path Tracing on WebGPU Forward+: Design
 
 **Status (2026-10-23): measured and decided, not started.** This document is the design for software ray tracing in
-the WebGPU Forward+ renderer — the hybrid effects that are next (Tier A: ray-traced ambient occlusion and shadows)
+the WebGPU Forward+ renderer. The hybrid effects that are next (Tier A: ray-traced ambient occlusion and shadows)
 and the full path tracer that is **saved here for later consideration** (§7). The research trail, the dated
 measurements and the task status live in `webgpu_notes/TASKS.md` §2.34; this document holds the design itself, so it
 does not go stale when the task entry closes. The measurement tool is `webgpu_tests/raytracing_probe/` (its README
@@ -40,7 +40,7 @@ so it also runs natively on Vulkan, Metal and D3D12, where upstream Godot has no
 4. The full path tracer designed well enough (§7) to be built when wanted, without redoing the thinking.
 
 **Non-goals**
-- Replacing rasterization (the NVIDIA fork's approach). Godot's 2D, UI, particles, custom material shaders and the
+- Replacing rasterisation (the NVIDIA fork's approach). Godot's 2D, UI, particles, custom material shaders and the
   whole Forward+ pipeline stay; rays are secondary visibility only, except in the offline reference mode of §7.
 - Mobile. The phone measurement (§3) rules it out for this hardware generation; the feature is off there.
 - Hardware RT. If WebGPU ever ships it, the traversal include gets a second implementation; nothing above it changes.
@@ -95,17 +95,17 @@ textures the existing passes already consume. The render graph tracks the hazard
 
 ### 4.1 Where the code lives
 
-- `servers/rendering/renderer_rd/effects/ray_tracing.{h,cpp}` — `RendererRD::RayTracing`: BLAS cache, TLAS build and
+- `servers/rendering/renderer_rd/effects/ray_tracing.{h,cpp}`: `RendererRD::RayTracing`: BLAS cache, TLAS build and
   upload, the kernels' pipelines, the per-effect entry points (`process_ao`, `process_shadows`, later `process_reflections`),
-  settings. Modeled on `effects/ss_effects.*` and `environment/gi.*`.
-- `servers/rendering/renderer_rd/shaders/effects/rt_trace_inc.glsl` — the traversal library (§5.3), included by every
+  settings. Modelled on `effects/ss_effects.*` and `environment/gi.*`.
+- `servers/rendering/renderer_rd/shaders/effects/rt_trace_inc.glsl`: the traversal library (§5.3), included by every
   RT kernel; `rt_ao.glsl`, `rt_shadows.glsl`, later `rt_reflections.glsl`, `rt_path_trace.glsl`.
-- `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp` — calls into the effect from
+- `servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp`: calls into the effect from
   `_pre_opaque_render` beside `_process_ssao`/`_process_sscs`, and the flags that make the prepass produce
   `normal_roughness` when an RT effect is on (the SSAO/SSIL/SSR flags already do this).
-- `drivers/webgpu/wgsl_precompile.py` — the new shaders join the precompile list so they ship baked; the shader corpus
+- `drivers/webgpu/wgsl_precompile.py`: the new shaders join the precompile list so they ship baked; the shader corpus
   gets fixtures for them (the traversal loop is the first data-dependent loop of its kind in the engine's shaders).
-- `scene/resources/mesh.cpp` / `servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp` — a hook for BLAS
+- `scene/resources/mesh.cpp` / `servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp`: a hook for BLAS
   invalidation on surface change; optionally the export-time bake next to the WGSL bake (§5.1).
 
 ## 5. The pieces
@@ -113,11 +113,11 @@ textures the existing passes already consume. The render graph tracks the hazard
 ### 5.1 Acceleration structures
 
 **BLAS per mesh surface.** Built on the CPU from the surface data `MeshStorage` already keeps (`mesh_get_surface()`:
-positions and indices in the engine's vertex format — decode, do not read anything back from the GPU; `TASKS.md` §3
+positions and indices in the engine's vertex format: decode, do not read anything back from the GPU; `TASKS.md` §3
 trap 54 is what a readback costs on this platform). Binned SAH (16 bins, leaves ≤ 4 triangles, children contiguous), the
 probe's layout: 32-byte nodes (`bmin`, `left_first`, `bmax`, `count`), 48-byte triangles (`v0`, `e1`, `e2`) in leaf order,
 plus a 4-byte original-index per triangle so attributes can be fetched. Depth capped at 44 under a 48-entry traversal
-stack. LOD 0 only — rays do not benefit from screen-space LOD and a mismatch between the rasterized LOD and the traced
+stack. LOD 0 only: rays do not benefit from screen-space LOD and a mismatch between the rasterised LOD and the traced
 one shows as self-shadowing; the per-pixel bias handles the residual.
 
 - *When:* lazily on first use by a visible instance, on a worker thread in threaded builds (the probe's JavaScript build
@@ -129,7 +129,7 @@ one shows as self-shadowing; the per-pixel bias handles the residual.
 - *Dynamic geometry:* skinned and blend-shaped surfaces already have their final positions in a storage-usage vertex
   buffer written by `skeleton.glsl` every frame. A **refit** kernel recomputes leaf AABBs from those positions and
   propagates upward one level per dispatch (depth ≤ 44 dispatches, or a single kernel with an atomic "both children
-  done" counter — 32-bit atomics are enough). Topology is unchanged, so the tree stays valid; quality degrades slowly
+  done" counter: 32-bit atomics are enough). Topology is unchanged, so the tree stays valid; quality degrades slowly
   with large deformation, which is acceptable for characters. Rebuild instead when a surface is small (< 4 k triangles).
   `ImmediateMesh`, `CSG` and procedurally rebuilt `ArrayMesh`es invalidate their BLAS through the surface-change hook.
 - *Memory:* 2N−1 nodes × 32 B + N × 52 B ≈ 116 B per triangle: 1 M triangles ≈ 116 MB, well inside the 2 GiB storage
@@ -137,7 +137,7 @@ one shows as self-shadowing; the per-pixel bias handles the residual.
 - *Later:* a 4-wide BVH (or Ylitie's compressed wide BVH) if traversal-bound; the probe's 14–24 steps per ray at 2–5
   Grays/s says the BVH2 is not the bottleneck yet.
 
-**TLAS per frame.** Built on the CPU over the culled `RenderGeometryInstance` list — the renderer already has
+**TLAS per frame.** Built on the CPU over the culled `RenderGeometryInstance` list: the renderer already has
 transforms, AABBs, layers and flags for every visible instance; a thousand instances build in well under a millisecond,
 ten thousand in a few. Instance record (64 B): world→object 3×4 matrix, BLAS node/triangle offsets, material table index,
 flags (`cast_shadow`, alpha-tested, double-sided, `layer_mask` low bits as the visibility mask). A second BVH2 over
@@ -169,7 +169,7 @@ RTSurface rt_resolve (RTHit hit);   // world position, interpolated normal/uv/uv
 Plain GLSL 450 compute, no extensions. The probe's kernel is the reference implementation: slab test on both children,
 near-first ordering, far child pushed, Möller–Trumbore in leaves, `t` as the running `tmax`. Additions over the probe:
 the instance level (object-space ray per instance, `tmax` kept in world units by using an orthonormal-plus-scale
-transform or rescaling), `mask` against the instance flags, and alpha-tested leaves — a hit on an instance flagged
+transform or rescaling), `mask` against the instance flags, and alpha-tested leaves: a hit on an instance flagged
 alpha-tested fetches UV + the material's alpha texture and continues if cut out (one extra texture fetch; stochastic
 alpha-hash for translucency later). `rt_resolve()` is where attribute interpolation lives so kernels never touch the
 layouts. The same include runs the editor's lightmapper-style tooling if ever wanted; it is the one place the data
@@ -179,19 +179,19 @@ layout is known.
 
 The hard problem for everything past Tier A. Options, all usable together:
 
-1. **Nothing** — AO and shadows need only geometry and the alpha mask. This is why Tier A comes first.
+1. **Nothing**: AO and shadows need only geometry and the alpha mask. This is why Tier A comes first.
 2. **Material table + texture arrays.** `StandardMaterial3D`/`ORMMaterial3D` parameters packed per material (albedo,
    metallic, roughness, emission, normal scale, texture indices), textures copied at scene load into a few
    `texture2DArray`s of fixed sizes (e.g. 512² and 2048², mip-mapped; BC/ETC2/ASTC kept as-is where the array format
    allows) with a per-material index and a scale/offset. Budget: 3–6 sampled textures per stage of the 48. Custom
    `ShaderMaterial`s get the parameters their uniforms expose with Godot's standard names and the material's `albedo`
-   texture if it has one; otherwise a flat gray with the right roughness — documented, and visible only in bounce light.
-3. **Radiance caches at the hit.** For GI and reflections the color *leaving* a hit matters more than its material. The
+   texture if it has one; otherwise a flat grey with the right roughness: documented, and visible only in bounce light.
+3. **Radiance caches at the hit.** For GI and reflections the colour *leaving* a hit matters more than its material. The
    lightmapper's answer is a UV2 atlas of albedo/emission; the modern answer is a surface cache in lightmap/UV2 space
    updated incrementally (a few thousand texels per frame, lit by the same NEE as the kernel). Reflection probes and
    SDFGI's cascades already hold coarse radiance for the far field. Tier B uses the screen (below) plus probes/SDFGI; Tier C
    adds the surface cache.
-4. **Screen-space reprojection.** A hit that lands on-screen takes the current frame's lit color (what SSR does) and only
+4. **Screen-space reprojection.** A hit that lands on-screen takes the current frame's lit colour (what SSR does) and only
    off-screen hits use 2–3. Cheap and sharp; the usual disocclusion/thickness checks apply.
 
 ### 5.5 Lights
@@ -201,7 +201,7 @@ The Forward+ light buffers are bound as they are. Shadow rays are generated towa
 parameter the raster PCSS uses), area lights' rectangle (uniform or solid-angle sampling of the quad the raster integrates
 with LTC in `lm_area_lights_inc.glsl`/`light_process_area`). One ray per light per pixel per frame with a blue-noise
 sequence and temporal accumulation gives soft shadows for free; `shadow_opacity` and the light's `shadow` flag are
-honored; lights without shadows cast no rays. For §7, next-event estimation picks lights by power with a CDF (a light
+honoured; lights without shadows cast no rays. For §7, next-event estimation picks lights by power with a CDF (a light
 BVH later), and the sky is a light.
 
 ### 5.6 Integration into the Forward+ frame
@@ -209,7 +209,7 @@ BVH later), and the sky is a light.
 - **Inputs:** the depth prepass and `normal_roughness` (requested the way SSAO/SSIL/SSR request it; MSAA → resolved
   copies), the camera and the per-light data already in `scene_data`, motion vectors for temporal reuse
   (`RB_TEX_VELOCITY`, which TAA/FSR2 and compositor effects already can turn on).
-- **RT AO** runs where `_process_ssao` runs and writes `RB_SCOPE_SSAO`/`RB_FINAL` (R8, storage-capable — the SSAO path
+- **RT AO** runs where `_process_ssao` runs and writes `RB_SCOPE_SSAO`/`RB_FINAL` (R8, storage-capable: the SSAO path
   already settles that on WebGPU), so the scene shader's `ao_buffer` read, the AO light affect/channel settings and the
   SSAO debug draw all work unchanged. Half-resolution by default with SSAO's upsample pattern.
 - **RT shadows** write a screen-space shadow mask with one layer per shadowed directional light (omni/spot: a layer per
@@ -250,7 +250,7 @@ otherwise.
 
 | tier | what | needs | desktop cost (projected) | acceptance |
 |---|---|---|---|---|
-| **A** | RT AO; RT directional shadows; then omni/spot RT shadows | §5.1–5.3, §5.6, §5.7, §5.8; alpha mask only | AO 0.5–1 ms half-res, shadows 1–2 ms per light full-res | Forward+ matrix fixtures `rt_ao`, `rt_shadows` (delta vs off, and web vs **native** parity — the same software pass runs natively, so `run_forward_plus.mjs --parity` applies); a many-spp brute-force render as the one-time truth; `perf_guard` budget |
+| **A** | RT AO; RT directional shadows; then omni/spot RT shadows | §5.1–5.3, §5.6, §5.7, §5.8; alpha mask only | AO 0.5–1 ms half-res, shadows 1–2 ms per light full-res | Forward+ matrix fixtures `rt_ao`, `rt_shadows` (delta vs off, and web vs **native** parity: the same software pass runs natively, so `run_forward_plus.mjs --parity` applies); a many-spp brute-force render as the one-time truth; `perf_guard` budget |
 | **B** | RT reflections replacing/augmenting SSR | §5.4 options 2–4, hit-distance denoiser | 2–4 ms full-res, 1 ray per pixel | fixture `rt_reflections` vs native parity; mirror/rough sphere scenes vs path-traced truth |
 | **C** | Real-time path-traced GI (1 spp, denoised) as an alternative to SDFGI | §5.4 option 3 (surface cache), §5.5 NEE, SVGF/ReSTIR | tracing 2–4 ms + denoiser 2–3 ms | Cornell-style fixtures vs §7's converged render |
 | **D** | The full path tracer (§7): offline/progressive reference, Movie Maker | everything above, wavefront scheduler | no frame budget | its own convergence tests; agreement with Tier A–C on their own terms |
@@ -259,17 +259,17 @@ Effort (one person, from the probe's state): the acceleration-structure layer ~1
 and the fixtures; Tier B 2–3 weeks; Tier C open-ended (the denoiser); Tier D ~2 weeks for the standard-material subset
 once A exists, more for materials beyond it.
 
-## 7. The full path tracer — saved for later consideration
+## 7. The full path tracer: saved for later consideration
 
-What "full ray/path tracing" means here: every pixel's color computed by tracing paths — primary visibility, direct
-light by next-event estimation, indirect light by BSDF-sampled bounces, the sky as the environment — with no raster
+What "full ray/path tracing" means here: every pixel's colour computed by tracing paths (primary visibility, direct
+light by next-event estimation, indirect light by BSDF-sampled bounces, the sky as the environment) with no raster
 lighting involved, converging progressively. Two uses, one design: **(a)** a reference/offline renderer (Movie Maker at N
 samples per frame, editor stills, ground truth for Tiers A–C), and **(b)** a real-time mode at 1 spp with a denoiser,
 which is Tier C with the primary ray added. Both are desktop-only.
 
-### 7.1 Why not replace rasterization
+### 7.1 Why not replace rasterisation
 
-NVIDIA's `nvidia-pt-dlss` fork (GDC 2026) replaces rasterization outright and leans on DLSS Ray Reconstruction. That is
+NVIDIA's `nvidia-pt-dlss` fork (GDC 2026) replaces rasterisation outright and leans on DLSS Ray Reconstruction. That is
 not available here (no DLSS on the web, no bindless, and Godot's material shaders cannot be evaluated at hits), and it
 would discard 2D, UI, particles, custom shaders and the whole Forward+ pipeline. The design keeps the raster frame for
 primary visibility and uses the G-buffer (depth, normal/roughness, albedo and emission reconstructed from the material
@@ -299,8 +299,8 @@ is trivially correct.
 
 ### 7.3 Materials and BSDFs
 
-Godot's PBR as the raster evaluates it in `scene_forward_lights_inc.glsl`'s `light_compute()` — Lambert or Burley
-diffuse, GGX specular with Schlick Fresnel and `V_GGX`, clearcoat, anisotropy, rim, backlight, subsurface approximation —
+Godot's PBR as the raster evaluates it in `scene_forward_lights_inc.glsl`'s `light_compute()` (Lambert or Burley
+diffuse, GGX specular with Schlick Fresnel and `V_GGX`, clearcoat, anisotropy, rim, backlight, subsurface approximation)
 ported to a sampling form: importance-sample a lobe by its albedo weight (diffuse cosine, GGX VNDF), evaluate `f·cos/pdf`,
 MIS with the light sample. `StandardMaterial3D` is covered fully (including transparency via alpha-hash, refraction with a
 scalar IOR, emission); custom `ShaderMaterial`s use the approximation of §5.4 and are flagged in the output so a user
@@ -324,7 +324,7 @@ indirect, with the TAA motion vectors; expect the denoiser to be the larger part
 
 - **Offline:** `RendererSceneRenderRD` gains a render mode (viewport debug draw or a project/viewport setting
   `rendering/raytracing/path_tracing`) that replaces the opaque+sky+transparent passes with the wavefront loop and writes
-  the result into the color buffer before tonemapping and post-effects, so Movie Maker (`--write-movie`, `MovieWriter`)
+  the result into the colour buffer before tonemapping and post-effects, so Movie Maker (`--write-movie`, `MovieWriter`)
   records it unchanged with `spp_per_frame` from a setting. 2D/UI composite on top as today.
 - **Editor:** the same mode behind a viewport toggle for a progressive preview when the camera is still.
 - **Real time:** Tier C's integrator *is* this loop with the G-buffer as vertex 0 and `max_bounces` = 1–2.
@@ -338,7 +338,7 @@ within a frame budget only with 1–2 bounces and the denoiser doing the rest. P
 ### 7.8 What would make this worth building
 
 A project that needs offline-quality stills or video from the web engine (the Movie Maker use), or Tier A–C needing a
-ground truth that is not a Vulkan rasterization. Until then it stays a design; the acceleration-structure layer, the
+ground truth that is not a Vulkan rasterisation. Until then it stays a design; the acceleration-structure layer, the
 traversal include, the material table and the light sampling built for Tiers A–B are three quarters of it.
 
 ## 8. Testing
@@ -347,7 +347,7 @@ traversal include, the material table and the light sampling built for Tiers A�
   two-level traversal and alpha test once the include exists, by pointing it at the engine's GLSL through the corpus
   compile step.
 - **Shader corpus:** fixtures for every RT kernel (the first data-dependent loops in the engine's shader set).
-- **Forward+ matrix:** `rt_ao`, `rt_shadows`, later `rt_reflections` fixtures — delta vs off, and **web vs native parity**:
+- **Forward+ matrix:** `rt_ao`, `rt_shadows`, later `rt_reflections` fixtures: delta vs off, and **web vs native parity**:
   the effect is driver-agnostic, so the native Vulkan render of the same fixture is the reference, as for every other
   feature (`run_forward_plus.mjs --parity`; `TASKS.md` §3 trap 28 on making that comparison trustworthy).
 - **Truth:** one converged many-spp render per fixture from §7's megakernel mode (or the probe's brute-force path) to
@@ -359,7 +359,7 @@ traversal include, the material table and the light sampling built for Tiers A�
 
 - **Emulate upstream's acceleration-structure API inside the WebGPU driver and lower GLSL `rayQueryEXT` in a SPIR-V
   pass.** It would let future upstream ray-query shaders run unchanged, but WGSL (so any SPIR-V → WGSL converter) has no ray-query ops, glslang's output
-  uses `OpTypeRayQueryKHR`/`OpRayQuery*`, and lowering those to a traversal is a DXR-fallback-layer-sized project — for
+  uses `OpTypeRayQueryKHR`/`OpRayQuery*`, and lowering those to a traversal is a DXR-fallback-layer-sized project: for
   shaders upstream has not written. Revisit if upstream ships ray-query renderer code.
 - **Wait for WebGPU hardware RT.** No date, bindless first; years.
 - **A uniform grid like the lightmapper's.** Simple and good for a static bake; poor for dynamic scenes and instancing.
@@ -379,16 +379,16 @@ traversal include, the material table and the light sampling built for Tiers A�
 
 ## 11. Decisions log
 
-- 2026-10-23 — Software RT only; nothing hardware-dependent (WebGPU spec state, upstream state verified).
-- 2026-10-23 — Desktop probe: 1.9–2.3 Grays/s incoherent → Tier A at full resolution is viable; build it.
-- 2026-10-23 — Phone probe: 19 Mrays/s → RT is desktop-only, off on mobile-class adapters.
-- 2026-10-23 — Full path tracer designed (§7) and deferred; the hybrid tiers come first.
+- 2026-10-23: Software RT only; nothing hardware-dependent (WebGPU spec state, upstream state verified).
+- 2026-10-23: Desktop probe: 1.9–2.3 Grays/s incoherent → Tier A at full resolution is viable; build it.
+- 2026-10-23: Phone probe: 19 Mrays/s → RT is desktop-only, off on mobile-class adapters.
+- 2026-10-23: Full path tracer designed (§7) and deferred; the hybrid tiers come first.
 
 ## 12. References
 
 - `webgpu_notes/TASKS.md` §2.34 (research trail, measurements, status), §2.31 (WebGPU-limited gaps), §3 trap 54.
-- `webgpu_tests/raytracing_probe/README.md` — the probe, how to read it, how to run it on the phone.
+- `webgpu_tests/raytracing_probe/README.md`: the probe, how to read it, how to run it on the phone.
 - gpuweb issue #535 (ray tracing in WebGPU); Godot PRs #99119, #122051 (RenderingDevice RT API); godot-proposals
   discussion #5162; NVIDIA `nvidia-pt-dlss` fork (GDC 2026); Unity TrueTrace (compute path tracer with CWBVH, ReSTIR GI,
   ASVGF); WebRTX (compute RT layer for WebGPU); Ylitie et al. 2017 (compressed wide BVH); Laine, Karras, Aila 2013
-  (megakernels considered harmful — wavefront path tracing).
+  (megakernels considered harmful: wavefront path tracing).

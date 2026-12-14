@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_before_badge</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.n{position:relative;display:block;padding:6px 10px;margin-bottom:6px;width:200px}
+.n::before{content:"NEW";display:inline-block;padding:0 4px;margin-right:6px;font-size:11px;line-height:16px;background:#c00;color:#fff}
+.m::after{content:" >>";font-weight:700}
+.q::before{content:"[";}
+.q::after{content:"]";}
+#d::before{content:"";display:block;height:4px;background:#000}
+</style>
+</head>
+<body>
+<div class="n" id="a">Fresh item</div><div class="n m" id="b">Another long item name here</div><span class="q" id="c">bracketed</span><div id="d">Divider above</div>
+</body>
+</html>

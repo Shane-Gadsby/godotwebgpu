@@ -49,6 +49,7 @@
 #include "scene/gui/menu_button.h"
 #include "scene/gui/panel.h"
 #include "scene/gui/popup_menu.h"
+#include "scene/gui/scroll_container.h"
 #include "scene/gui/slider.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/texture_rect.h"
@@ -128,6 +129,12 @@ void ColorPicker::_notification(int p_what) {
 			btn_pick->set_button_icon(theme_cache.screen_picker);
 			_update_drop_down_arrow(btn_preset->is_pressed(), btn_preset);
 			_update_drop_down_arrow(btn_recent_preset->is_pressed(), btn_recent_preset);
+			for (int i = 0; i < named_colors_vbc->get_child_count(); i++) {
+				Button *header = Object::cast_to<Button>(named_colors_vbc->get_child(i));
+				if (header) {
+					_update_drop_down_arrow(header->is_pressed(), header);
+				}
+			}
 			btn_add_preset->set_button_icon(theme_cache.add_preset);
 			menu_btn->set_button_icon(theme_cache.menu_option);
 			btn_mode->set_button_icon(theme_cache.menu_option);
@@ -190,6 +197,13 @@ void ColorPicker::_notification(int p_what) {
 			// HACK: Deferring updating presets to ensure their size is correct when creating ColorPicker at runtime.
 			callable_mp(this, &ColorPicker::_update_presets).call_deferred();
 			callable_mp(this, &ColorPicker::_update_recent_presets).call_deferred();
+			_queue_named_colors_update();
+		} break;
+
+		case NOTIFICATION_VISIBILITY_CHANGED: {
+			if (is_visible_in_tree()) {
+				_queue_named_colors_update();
+			}
 		} break;
 
 		case NOTIFICATION_WM_CLOSE_REQUEST: {
@@ -1933,6 +1947,325 @@ bool ColorPicker::are_presets_visible() const {
 	return presets_visible;
 }
 
+// ---- Named colours ----
+
+void ColorPicker::add_named_color_source(const Ref<NamedColorSource> &p_source) {
+	ERR_FAIL_COND(p_source.is_null());
+	if (named_color_sources.has(p_source)) {
+		return;
+	}
+	named_color_sources.push_back(p_source);
+	_queue_named_colors_update();
+}
+
+void ColorPicker::remove_named_color_source(const Ref<NamedColorSource> &p_source) {
+	named_color_sources.erase(p_source);
+	_queue_named_colors_update();
+}
+
+TypedArray<NamedColorSource> ColorPicker::get_named_color_sources() const {
+	TypedArray<NamedColorSource> sources;
+	for (const Ref<NamedColorSource> &source : named_color_sources) {
+		sources.push_back(source);
+	}
+	return sources;
+}
+
+void ColorPicker::set_use_global_named_color_sources(bool p_enabled) {
+	if (use_global_named_color_sources == p_enabled) {
+		return;
+	}
+	use_global_named_color_sources = p_enabled;
+	_queue_named_colors_update();
+}
+
+bool ColorPicker::is_using_global_named_color_sources() const {
+	return use_global_named_color_sources;
+}
+
+void ColorPicker::add_global_named_color_source(const Ref<NamedColorSource> &p_source) {
+	ERR_FAIL_COND(p_source.is_null());
+	if (!global_named_color_sources.has(p_source)) {
+		global_named_color_sources.push_back(p_source);
+	}
+}
+
+void ColorPicker::remove_global_named_color_source(const Ref<NamedColorSource> &p_source) {
+	global_named_color_sources.erase(p_source);
+}
+
+TypedArray<NamedColorSource> ColorPicker::get_global_named_color_sources() {
+	TypedArray<NamedColorSource> sources;
+	for (const Ref<NamedColorSource> &source : global_named_color_sources) {
+		sources.push_back(source);
+	}
+	return sources;
+}
+
+void ColorPicker::clear_global_named_color_sources() {
+	global_named_color_sources.clear();
+	named_colors_open.clear();
+}
+
+void ColorPicker::_queue_named_colors_update() {
+	if (named_colors_update_queued || !is_inside_tree()) {
+		return;
+	}
+	named_colors_update_queued = true;
+	callable_mp(this, &ColorPicker::_update_named_colors).call_deferred();
+}
+
+void ColorPicker::_update_named_colors() {
+	named_colors_update_queued = false;
+	if (!is_inside_tree()) {
+		return;
+	}
+
+	Vector<Ref<NamedColorSource>> sources = named_color_sources;
+	if (use_global_named_color_sources) {
+		for (const Ref<NamedColorSource> &source : global_named_color_sources) {
+			if (!sources.has(source)) {
+				sources.push_back(source);
+			}
+		}
+	}
+
+	Array shown;
+	Vector<Ref<NamedColorSource>> shown_sources;
+	Vector<TypedArray<Dictionary>> shown_groups;
+	for (const Ref<NamedColorSource> &source : sources) {
+		const Callable changed = callable_mp(this, &ColorPicker::_queue_named_colors_update);
+		if (!source->is_connected(SNAME("changed"), changed)) {
+			source->connect(SNAME("changed"), changed);
+		}
+		TypedArray<Dictionary> groups = source->get_groups();
+		bool any = false;
+		for (const Dictionary group : groups) {
+			if (Array(group.get("colors", Array())).size() > 0) {
+				any = true;
+				break;
+			}
+		}
+		if (!any) {
+			continue;
+		}
+		Array item;
+		item.push_back(source->get_instance_id());
+		item.push_back(source->get_title());
+		// A copy: a source that changes its array in place must still look different the next time.
+		item.push_back(groups.duplicate(true));
+		shown.push_back(item);
+		shown_sources.push_back(source);
+		shown_groups.push_back(groups);
+	}
+	if (shown == named_colors_shown) {
+		return;
+	}
+	named_colors_shown = shown;
+
+	while (named_colors_vbc->get_child_count() > 0) {
+		Node *child = named_colors_vbc->get_child(0);
+		named_colors_vbc->remove_child(child);
+		child->queue_free();
+	}
+	for (int i = 0; i < shown_sources.size(); i++) {
+		_build_named_color_section(shown_sources[i], shown_groups[i]);
+	}
+}
+
+void ColorPicker::_build_named_color_section(const Ref<NamedColorSource> &p_source, const TypedArray<Dictionary> &p_groups) {
+	const ObjectID source_id = p_source->get_instance_id();
+	int count = 0;
+	for (const Dictionary group : p_groups) {
+		count += Array(group.get("colors", Array())).size();
+	}
+
+	const bool open = named_colors_open.has(source_id);
+	Button *header = memnew(Button(vformat("%s (%d)", p_source->get_title(), count)));
+	header->set_flat(true);
+	header->set_toggle_mode(true);
+	header->set_focus_mode(FOCUS_ALL);
+	header->set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+	header->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+	header->set_pressed_no_signal(open);
+	named_colors_vbc->add_child(header);
+	_update_drop_down_arrow(open, header);
+
+	VBoxContainer *body = memnew(VBoxContainer);
+	body->set_visible(open);
+	named_colors_vbc->add_child(body);
+
+	header->connect(SceneStringName(toggled), callable_mp(this, &ColorPicker::_named_colors_section_toggled).bind(source_id, header->get_instance_id(), body->get_instance_id()));
+
+	ScrollContainer *scroll = memnew(ScrollContainer);
+	scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	scroll->set_h_size_flags(SIZE_EXPAND_FILL);
+	VBoxContainer *list = memnew(VBoxContainer);
+	list->set_h_size_flags(SIZE_EXPAND_FILL);
+
+	LineEdit *filter = memnew(LineEdit);
+	filter->set_placeholder(ETR("Filter"));
+	filter->set_clear_button_enabled(true);
+	filter->set_accessibility_name(ETR("Filter"));
+	filter->set_text(named_colors_filters.has(source_id) ? named_colors_filters[source_id] : String());
+	filter->connect(SceneStringName(text_changed), callable_mp(this, &ColorPicker::_named_colors_filter_changed).bind(source_id, list->get_instance_id()));
+	body->add_child(filter);
+	body->add_child(scroll);
+	scroll->add_child(list);
+	list->connect(SceneStringName(minimum_size_changed), callable_mp(this, &ColorPicker::_fit_named_colors_scroll).bind(scroll->get_instance_id(), list->get_instance_id()));
+
+	const int swatch_size = MAX(14, int(16 * theme_cache.base_scale));
+	for (const Dictionary group : p_groups) {
+		const Array colors = group.get("colors", Array());
+		if (colors.is_empty()) {
+			continue;
+		}
+		Label *title = memnew(Label);
+		title->set_text(group.get("title", String()));
+		title->set_tooltip_text(group.get("tooltip", String()));
+		title->set_tooltip_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
+		title->set_mouse_filter(MOUSE_FILTER_PASS);
+		title->set_modulate(Color(1, 1, 1, 0.65));
+		title->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+		title->set_meta(SNAME("group"), true);
+		list->add_child(title);
+
+		for (int i = 0; i < colors.size(); i++) {
+			const Dictionary entry = colors[i];
+			const String name = entry.get("name", String());
+			const String label = entry.get("label", name);
+			const Color preset_color = entry.get("color", Color());
+			String tooltip = entry.get("tooltip", String());
+			if (tooltip.is_empty()) {
+				tooltip = vformat("%s\n%s", name, color_to_string(preset_color, preset_color.a < 1));
+			}
+
+			HBoxContainer *row = memnew(HBoxContainer);
+			row->set_meta(SNAME("filter_text"), (name + " " + label + " " + String(group.get("title", String()))).to_lower());
+			list->add_child(row);
+
+			ColorPresetButton *swatch = memnew(ColorPresetButton(preset_color, swatch_size, true));
+			swatch->set_toggle_mode(false);
+			swatch->set_tooltip_override(tooltip);
+			swatch->set_accessibility_name(vformat(atr(ETR("Color: %s")), name));
+			swatch->set_v_size_flags(SIZE_SHRINK_CENTER);
+			row->add_child(swatch);
+
+			Button *button = memnew(Button(label));
+			button->set_flat(true);
+			button->set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+			button->set_h_size_flags(SIZE_EXPAND_FILL);
+			button->set_clip_text(true);
+			button->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+			button->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
+			button->set_tooltip_text(tooltip);
+			button->set_tooltip_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
+			row->add_child(button);
+
+			for (BaseButton *b : { (BaseButton *)swatch, (BaseButton *)button }) {
+				b->connect(SceneStringName(pressed), callable_mp(this, &ColorPicker::_named_color_chosen).bind(p_source, entry));
+				b->connect(SceneStringName(gui_input), callable_mp(this, &ColorPicker::_named_color_gui_input).bind(p_source, entry));
+			}
+		}
+	}
+	if (named_colors_filters.has(source_id) && !named_colors_filters[source_id].is_empty()) {
+		_named_colors_filter_changed(named_colors_filters[source_id], source_id, list->get_instance_id());
+	}
+}
+
+void ColorPicker::_fit_named_colors_scroll(ObjectID p_scroll, ObjectID p_list) {
+	ScrollContainer *scroll = Object::cast_to<ScrollContainer>(ObjectDB::get_instance(p_scroll));
+	Control *list = Object::cast_to<Control>(ObjectDB::get_instance(p_list));
+	if (!scroll || !list) {
+		return;
+	}
+	// As tall as its rows, up to a few rows more than the swatches' grid, then it scrolls.
+	const float max_height = 140 * theme_cache.base_scale;
+	scroll->set_custom_minimum_size(Size2(0, MIN(list->get_combined_minimum_size().y, max_height)));
+}
+
+void ColorPicker::_named_colors_section_toggled(bool p_pressed, ObjectID p_source, ObjectID p_button, ObjectID p_body) {
+	if (p_pressed) {
+		named_colors_open.insert(p_source);
+	} else {
+		named_colors_open.erase(p_source);
+	}
+	Button *button = Object::cast_to<Button>(ObjectDB::get_instance(p_button));
+	Control *body = Object::cast_to<Control>(ObjectDB::get_instance(p_body));
+	if (button) {
+		_update_drop_down_arrow(p_pressed, button);
+	}
+	if (body) {
+		body->set_visible(p_pressed);
+	}
+}
+
+void ColorPicker::_named_colors_filter_changed(const String &p_text, ObjectID p_source, ObjectID p_list) {
+	named_colors_filters[p_source] = p_text;
+	Control *list = Object::cast_to<Control>(ObjectDB::get_instance(p_list));
+	if (!list) {
+		return;
+	}
+	const String needle = p_text.strip_edges().to_lower();
+	Control *last_title = nullptr;
+	bool title_has_rows = false;
+	for (int i = 0; i < list->get_child_count(); i++) {
+		Control *child = Object::cast_to<Control>(list->get_child(i));
+		if (!child) {
+			continue;
+		}
+		if (child->has_meta(SNAME("group"))) {
+			if (last_title) {
+				last_title->set_visible(title_has_rows);
+			}
+			last_title = child;
+			title_has_rows = false;
+			continue;
+		}
+		const bool match = needle.is_empty() || String(child->get_meta(SNAME("filter_text"), String())).contains(needle);
+		child->set_visible(match);
+		title_has_rows = title_has_rows || match;
+	}
+	if (last_title) {
+		last_title->set_visible(title_has_rows);
+	}
+}
+
+void ColorPicker::_named_color_chosen(const Ref<NamedColorSource> &p_source, const Dictionary &p_entry) {
+	const Color picked = p_entry.get("color", Color());
+	// Before the colour changes, so a listener knows by the time of `color_changed` that it came from a name.
+	emit_signal(SNAME("named_color_picked"), p_entry.get("name", String()), p_source, p_entry);
+	set_pick_color(picked);
+	add_recent_preset(color);
+	emit_signal(SNAME("color_changed"), picked);
+}
+
+void ColorPicker::_named_color_gui_input(const Ref<InputEvent> &p_event, const Ref<NamedColorSource> &p_source, const Dictionary &p_entry) {
+	Ref<InputEventMouseButton> bev = p_event;
+	if (bev.is_null() || !bev->is_pressed() || bev->get_button_index() != MouseButton::RIGHT) {
+		return;
+	}
+	const PackedStringArray actions = p_entry.get("actions", PackedStringArray());
+	if (actions.is_empty()) {
+		return;
+	}
+	named_color_menu->clear();
+	for (int i = 0; i < actions.size(); i++) {
+		named_color_menu->add_item(actions[i], i);
+	}
+	named_color_menu_source = p_source;
+	named_color_menu_entry = p_entry;
+	named_color_menu->set_position(get_screen_position() + get_local_mouse_position());
+	named_color_menu->popup();
+}
+
+void ColorPicker::_named_color_menu_id_pressed(int p_id) {
+	const PackedStringArray actions = named_color_menu_entry.get("actions", PackedStringArray());
+	if (named_color_menu_source.is_valid() && p_id >= 0 && p_id < actions.size()) {
+		named_color_menu_source->perform_action(named_color_menu_entry, actions[p_id]);
+	}
+}
+
 void ColorPicker::set_modes_visible(bool p_visible) {
 	if (color_modes_visible == p_visible) {
 		return;
@@ -2015,6 +2348,14 @@ void ColorPicker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_recent_presets"), &ColorPicker::get_recent_presets);
 	ClassDB::bind_method(D_METHOD("set_picker_shape", "shape"), &ColorPicker::set_picker_shape);
 	ClassDB::bind_method(D_METHOD("get_picker_shape"), &ColorPicker::get_picker_shape);
+	ClassDB::bind_method(D_METHOD("add_named_color_source", "source"), &ColorPicker::add_named_color_source);
+	ClassDB::bind_method(D_METHOD("remove_named_color_source", "source"), &ColorPicker::remove_named_color_source);
+	ClassDB::bind_method(D_METHOD("get_named_color_sources"), &ColorPicker::get_named_color_sources);
+	ClassDB::bind_method(D_METHOD("set_use_global_named_color_sources", "enabled"), &ColorPicker::set_use_global_named_color_sources);
+	ClassDB::bind_method(D_METHOD("is_using_global_named_color_sources"), &ColorPicker::is_using_global_named_color_sources);
+	ClassDB::bind_static_method("ColorPicker", D_METHOD("add_global_named_color_source", "source"), &ColorPicker::add_global_named_color_source);
+	ClassDB::bind_static_method("ColorPicker", D_METHOD("remove_global_named_color_source", "source"), &ColorPicker::remove_global_named_color_source);
+	ClassDB::bind_static_method("ColorPicker", D_METHOD("get_global_named_color_sources"), &ColorPicker::get_global_named_color_sources);
 
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "color"), "set_pick_color", "get_pick_color");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "edit_alpha"), "set_edit_alpha", "is_editing_alpha");
@@ -2029,10 +2370,12 @@ void ColorPicker::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sliders_visible"), "set_sliders_visible", "are_sliders_visible");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "hex_visible"), "set_hex_visible", "is_hex_visible");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "presets_visible"), "set_presets_visible", "are_presets_visible");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_global_named_color_sources"), "set_use_global_named_color_sources", "is_using_global_named_color_sources");
 
 	ADD_SIGNAL(MethodInfo("color_changed", PropertyInfo(Variant::COLOR, "color")));
 	ADD_SIGNAL(MethodInfo("preset_added", PropertyInfo(Variant::COLOR, "color")));
 	ADD_SIGNAL(MethodInfo("preset_removed", PropertyInfo(Variant::COLOR, "color")));
+	ADD_SIGNAL(MethodInfo("named_color_picked", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::OBJECT, "source", PROPERTY_HINT_RESOURCE_TYPE, "NamedColorSource"), PropertyInfo(Variant::DICTIONARY, "entry")));
 
 	BIND_ENUM_CONSTANT(MODE_RGB);
 	BIND_ENUM_CONSTANT(MODE_HSV);
@@ -2323,6 +2666,13 @@ ColorPicker::ColorPicker() {
 	swatches_vbc->add_child(btn_recent_preset);
 
 	swatches_vbc->add_child(recent_preset_hbc);
+
+	named_colors_vbc = memnew(VBoxContainer);
+	swatches_vbc->add_child(named_colors_vbc);
+
+	named_color_menu = memnew(PopupMenu);
+	named_color_menu->connect(SceneStringName(id_pressed), callable_mp(this, &ColorPicker::_named_color_menu_id_pressed));
+	add_child(named_color_menu, false, INTERNAL_MODE_FRONT);
 
 	set_pick_color(Color(1, 1, 1));
 
@@ -2666,6 +3016,9 @@ Color ColorPresetButton::get_preset_color() const {
 }
 
 String ColorPresetButton::get_tooltip(const Point2 &p_pos) const {
+	if (!tooltip_override.is_empty()) {
+		return tooltip_override;
+	}
 	Color color = get_preset_color();
 	if (recent) {
 		return vformat(atr(ETR("Color: %s\nLMB: Apply color")), color_to_string(color, color.a < 1));

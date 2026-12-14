@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_area_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.a{position:absolute;width:100px;height:36px;background:#ccc}
+.t{position:absolute;background:#aaa;padding:4px 8px;font-size:14px}
+#a1{left:350px;top:250px;anchor-name:--a1}
+#t1{position-anchor:--a1;position-area:top;margin-bottom:6px}
+#a2{left:100px;top:100px;anchor-name:--a2}
+#t2{position-anchor:--a2;position-area:bottom span-right;width:max-content}
+#a3{left:550px;top:450px;anchor-name:--a3}
+#t3{position-anchor:--a3;position-area:left;max-width:140px}
+#a4{left:60px;top:450px;anchor-name:--a4}
+#t4{position-anchor:--a4;position-area:right bottom;justify-self:start;height:60px}
+</style>
+</head>
+<body>
+
+<div class="a" id="a1"></div><div class="t" id="t1">Tooltip above</div>
+<div class="a" id="a2"></div><div class="t" id="t2">Menu below, spanning right</div>
+<div class="a" id="a3"></div><div class="t" id="t3">A longer tip to the left that wraps over lines</div>
+<div class="a" id="a4"></div><div class="t" id="t4">Start</div>
+
+</body>
+</html>

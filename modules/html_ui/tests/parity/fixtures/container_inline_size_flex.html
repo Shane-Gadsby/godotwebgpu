@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_inline_size_flex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.row{display:flex;width:700px;margin-bottom:8px;background:#eee}
+.ic{container-type:inline-size;background:#cce;padding:0 5px;border-right:3px solid #66a}
+.wide{width:300px;height:20px;background:#99a}
+.plain{background:#ecc}
+.row.g .ic{flex:1}
+.row.sh{width:200px}
+.row.col{flex-direction:column;width:300px;height:100px}
+.row.wr{flex-wrap:wrap;width:350px}
+</style>
+</head>
+<body>
+<div class="row" id="r1"><div class="ic" id="a1"><div class="wide" id="w1"></div></div><div class="plain" id="b1"><div class="wide" id="w2"></div></div><div class="ic" id="c1"><div class="wide" id="w3"></div></div></div>
+<div class="row g" id="r2"><div class="ic" id="a2"><div class="wide" id="w4"></div></div><div class="ic" id="b2"><div class="wide" id="w5"></div></div><div class="plain" id="c2" style="flex:none"><div class="wide" id="w6"></div></div></div>
+<div class="row sh" id="r3"><div class="ic" id="a3"><div class="wide" id="w7"></div></div><div class="plain" id="b3"><div class="wide" id="w8"></div></div></div>
+<div class="row col" id="r4"><div class="ic" id="a4"><div class="wide" id="w9"></div></div><div class="plain" id="b4"><div class="wide" id="w10"></div></div></div>
+<div class="row wr" id="r5"><div class="ic" id="a5"><div class="wide" id="w11"></div></div><div class="ic" id="b5" style="width:120px"><div class="wide" id="w12"></div></div><div class="plain" id="c5"><div class="wide" id="w13"></div></div></div>
+</body>
+</html>

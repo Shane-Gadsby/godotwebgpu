@@ -475,6 +475,28 @@ public:
 	virtual SemaphoreID semaphore_create() = 0;
 	virtual void semaphore_free(SemaphoreID p_semaphore) = 0;
 
+	/************************/
+	/**** ASYNC COMPUTE *****/
+	/************************/
+
+	// Compute passes on their own queue (webgpu_notes/TASKS.md section 2.86). Every function here has a default that says
+	// "not supported", so a driver that does not implement it (Metal, Direct3D 12, WebGPU) keeps one queue and
+	// RenderingDevice never asks for a second one.
+	//
+	// True when the driver prepared a compute queue the device can submit to concurrently with the main queue, and
+	// created the timeline semaphores and sharing modes that needs.
+	virtual bool async_compute_is_supported() const { return false; }
+	// The queue family to create the compute queue in: one that can compute but not draw, so its queue has hardware of
+	// its own to run on. Empty when unsupported.
+	virtual CommandQueueFamilyID async_compute_queue_family_get() { return CommandQueueFamilyID(); }
+	// A timeline semaphore starting at 0, for ordering work between the two queues. Freed with semaphore_free().
+	virtual SemaphoreID timeline_semaphore_create() { return SemaphoreID(); }
+	// command_queue_execute_and_present() with timeline semaphores on the side: the submission first waits for
+	// `p_wait_timeline` to reach `p_wait_value` (skipped when 0) and signals `p_signal_timeline` to `p_signal_value` when
+	// done (skipped when 0). A timeline semaphore may only ever be signaled with rising values in the order the signals
+	// run, so each queue signals its own and waits for the other's.
+	virtual Error command_queue_execute_timeline(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains, SemaphoreID p_wait_timeline, uint64_t p_wait_value, SemaphoreID p_signal_timeline, uint64_t p_signal_value) { return ERR_UNAVAILABLE; }
+
 	/*************************/
 	/**** COMMAND BUFFERS ****/
 	/*************************/
@@ -547,6 +569,55 @@ public:
 	// Tells the swapchain the max_fps so it can use the proper frame pacing.
 	// Android uses this with Swappy library. Some implementations or platforms may ignore this hint.
 	virtual void swap_chain_set_max_fps(SwapChainID p_swap_chain, int p_max_fps) {}
+
+	// Frame generation (NVIDIA DLSS on Vulkan, nothing elsewhere): a finished texture that holds a frame to show between
+	// the previous presented frame and the one the swap chain presents next. The driver presents it first and holds the
+	// real frame back for half a frame time. `p_context` is the frame generator's own object, asked whether the texture
+	// holds a valid frame once the frame's commands are recorded. Every presented frame must set it again.
+	virtual void swap_chain_set_generated_frame(SwapChainID p_swap_chain, TextureID p_texture, const void *p_context, uint64_t p_frame_start_usec) {}
+	// How many extra swap chain images a swap chain needs while frame generation is on.
+	virtual void swap_chain_set_frame_generation_enabled(SwapChainID p_swap_chain, bool p_enabled) {}
+
+	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.81). Vulkan with NVIDIA's VK_NV_low_latency2 (Reflex)
+	// implements it; every other driver keeps these defaults and RenderingLowLatency uses its own frame limiter instead.
+	enum LatencyMarker {
+		LATENCY_MARKER_SIMULATION_START,
+		LATENCY_MARKER_SIMULATION_END,
+		LATENCY_MARKER_RENDER_SUBMIT_START,
+		LATENCY_MARKER_RENDER_SUBMIT_END,
+		LATENCY_MARKER_PRESENT_START,
+		LATENCY_MARKER_PRESENT_END,
+		LATENCY_MARKER_INPUT_SAMPLE,
+	};
+
+	// One finished frame as the driver timed it, in microseconds on the driver's own clock (only differences mean anything).
+	struct LatencyTimings {
+		uint64_t frame_id = 0;
+		uint64_t input_sample_usec = 0;
+		uint64_t sim_start_usec = 0;
+		uint64_t sim_end_usec = 0;
+		uint64_t render_submit_start_usec = 0;
+		uint64_t render_submit_end_usec = 0;
+		uint64_t present_start_usec = 0;
+		uint64_t present_end_usec = 0;
+		uint64_t driver_start_usec = 0;
+		uint64_t driver_end_usec = 0;
+		uint64_t gpu_start_usec = 0;
+		uint64_t gpu_end_usec = 0;
+	};
+
+	// Whether this device can sleep the CPU to the right moment and timestamp a frame (VK_NV_low_latency2 and what it needs).
+	virtual bool low_latency_is_supported() const { return false; }
+	// Mode 0 = off, 1 = on, 2 = on with boost (the GPU clocks stay up). Takes effect on the swap chain, and again after it is recreated.
+	virtual void swap_chain_low_latency_set_mode(SwapChainID p_swap_chain, int p_mode, uint32_t p_minimum_interval_usec) {}
+	// Starts a new latency frame and blocks until the driver says input should be sampled now. Does not take the device lock.
+	virtual void swap_chain_low_latency_sleep(SwapChainID p_swap_chain) {}
+	virtual void swap_chain_low_latency_marker(SwapChainID p_swap_chain, LatencyMarker p_marker) {}
+	// Fills r_timings with up to p_max of the most recent frames the driver has all the stamps for, oldest first.
+	virtual uint32_t swap_chain_low_latency_get_timings(SwapChainID p_swap_chain, LatencyTimings *r_timings, uint32_t p_max) { return 0; }
+
+	// Microseconds spent inside the present call (V-Sync and the compositor can block it) since the last call.
+	virtual uint64_t take_present_blocked_usec() { return 0; }
 
 	// Wait until all rendering associated to the swap chain is finished before deleting it.
 	virtual void swap_chain_free(SwapChainID p_swap_chain) = 0;
@@ -881,6 +952,9 @@ public:
 
 	virtual AccelerationStructureID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags) = 0;
 	virtual void acceleration_structure_instance_write(uint8_t *r_driver_instance, const AccelerationStructureInstance &p_instance) = 0;
+
+	// The address an instance record names a bottom level structure by (0 where the driver has no such thing).
+	virtual uint64_t acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) { return 0; }
 
 	virtual void acceleration_structure_free(AccelerationStructureID p_acceleration_structure) = 0;
 	virtual uint32_t acceleration_structure_get_scratch_size_bytes(AccelerationStructureID p_acceleration_structure) = 0;

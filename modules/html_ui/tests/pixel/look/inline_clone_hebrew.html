@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:LookHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Look,LookHe;font-size:16px;line-height:26px;background:#fafafa;color:#222}
+body{margin:0}
+.t{position:absolute;left:20px;font-size:13px;color:#555;font-weight:400}
+.p{position:absolute;left:20px;width:300px;background:#eceff1}
+.s{padding:0 6px 0 10px;border:2px solid #345;margin:0 3px;background:#fff59d;box-decoration-break:clone;border-radius:6px}
+.q{padding:0 6px 0 10px;border:2px solid #345;margin:0 3px;background:#fff59d;box-decoration-break:slice;border-radius:6px}
+</style></head><body>
+<div class="t" style="top:10px">clone, right-to-left paragraph, Hebrew</div>
+<div class="p" dir="rtl" style="top:34px">&#1488;&#1489;&#1490; &#1491;&#1492;&#1493; <span class="s">&#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501;</span> &#1494;&#1495;&#1496; &#1497;&#1499;&#1500;</div>
+<div class="t" style="top:170px">slice, the same</div>
+<div class="p" dir="rtl" style="top:194px">&#1488;&#1489;&#1490; &#1491;&#1492;&#1493; <span class="q">&#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501;</span> &#1494;&#1495;&#1496; &#1497;&#1499;&#1500;</div>
+<div class="t" style="top:330px">clone, Hebrew with Latin in a right-to-left paragraph</div>
+<div class="p" dir="rtl" style="top:354px">&#1488;&#1489;&#1490; &#1491;&#1492;&#1493; <span class="s">&#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; aaa bbb &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; ccc ddd</span> &#1494;&#1495;&#1496; &#1497;&#1499;&#1500;</div>
+<div class="t" style="top:490px">clone, left-to-right paragraph with Hebrew inside</div>
+<div class="p" dir="ltr" style="top:514px">aa <span class="s">&#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501;</span> bb</div>
+</body></html>

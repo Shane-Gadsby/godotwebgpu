@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>container_inline_size_grid</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;margin-bottom:8px;background:#eee;width:600px}
+.ic{container-type:inline-size;background:#cce;padding:2px}
+.plain{background:#ecc}
+.wide{width:250px;height:20px;background:#99a}
+#g1{grid-template-columns:auto auto auto}
+#g2{grid-template-columns:max-content min-content 1fr}
+#g3{grid-template-columns:1fr 1fr;width:300px}
+#g4{grid-template-columns:repeat(auto-fit, minmax(100px, max-content))}
+#g5{grid-auto-flow:column;grid-auto-columns:auto}
+</style>
+</head>
+<body>
+<div class="g" id="g1"><div class="ic" id="a1"><div class="wide"></div></div><div class="plain" id="b1"><div class="wide"></div></div><div class="ic" id="c1"><div class="wide"></div></div></div>
+<div class="g" id="g2"><div class="ic" id="a2"><div class="wide"></div></div><div class="ic" id="b2"><div class="wide"></div></div><div class="plain" id="c2">x</div></div>
+<div class="g" id="g3"><div class="ic" id="a3"><div class="wide"></div></div><div class="plain" id="b3"><div class="wide"></div></div></div>
+<div class="g" id="g4"><div class="ic" id="a4"><div class="wide"></div></div><div class="ic" id="b4"><div class="wide"></div></div><div class="plain" id="c4"><div class="wide"></div></div></div>
+<div class="g" id="g5"><div class="ic" id="a5"><div class="wide"></div></div><div class="plain" id="b5"><div class="wide"></div></div></div>
+</body>
+</html>

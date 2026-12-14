@@ -1,0 +1,21 @@
+config_version=5
+
+[application]
+
+config/name="html_ui 3D transform bench"
+run/main_scene="res://bench.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+run/max_fps=0
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=960
+window/size/window_height_override=540
+window/stretch/mode="viewport"
+window/vsync/vsync_mode=0
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

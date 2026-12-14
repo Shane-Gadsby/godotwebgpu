@@ -1,0 +1,27 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Script" path="res://drop_button.gd" id="2"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1")
+
+[node name="Column" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/separation = 0
+
+[node name="Page" type="HtmlView" parent="Column"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="DropSlot" type="Button" parent="Column"]
+custom_minimum_size = Vector2(0, 76)
+layout_mode = 2
+script = ExtResource("2")

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_text</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:20px;line-height:28px}
+body{margin:0;background:#fff;color:#111;overflow:hidden}
+.c{position:absolute;background:#f2f2f2}
+#a{left:10px;top:10px;width:120px;height:280px;writing-mode:vertical-rl}
+#b{left:150px;top:10px;width:100px;height:280px;writing-mode:vertical-lr}
+#c{left:270px;top:10px;width:60px;height:280px;writing-mode:sideways-lr;font-size:16px}
+#d{left:340px;top:10px;width:50px;height:280px;writing-mode:vertical-rl;text-orientation:upright;font-size:16px;line-height:22px}
+</style>
+</head>
+<body>
+<div class="c" id="a">日本語の縦書き「文章」は、右から左へ。Hello 2026 年 ー終</div>
+<div class="c" id="b">縦書き（左から右）abc 12 山川海空風花</div>
+<div class="c" id="c">sideways 日本語 text</div>
+<div class="c" id="d">upright ABC 12 日本</div>
+</body>
+</html>

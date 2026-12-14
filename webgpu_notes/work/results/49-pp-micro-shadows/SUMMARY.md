@@ -35,7 +35,7 @@ captured before SSAO and before `ao_light_affect`, as in HDRP's forward path.
 **Against the HDRP formula** (`tools/micro_test.gd`, `tools/analyze.py`, results in `formula.txt`): orthographic view of
 a quad, AO gradient 0..1 along x, normal map tilted -60..60 deg along y, Lambert, no specular, no ambient, linear
 tonemapper, HDR viewport, 512x512. The factor on/off per pixel vs the formula evaluated in numpy from the 8-bit texture
-values (the off image itself is checked to be 0.80 x N.L of the modeled normals, mean error 1e-4), light elevations 90,
+values (the off image itself is checked to be 0.80 x N.L of the modelled normals, mean error 1e-4), light elevations 90,
 60, 40, 25 and 10 deg, opacity 1 and 0.5, light shadow off and on, every renderer:
 
 | renderer | mean abs error | p99 | max |

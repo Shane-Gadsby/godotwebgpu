@@ -340,6 +340,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	String thread_waiting_on_backup;
 
 	bool wait = false;
+	bool already_done = false;
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
 		if (cleaning_tasks) {
@@ -347,7 +348,13 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			return;
 		}
 
-		if (load_task.started_load && load_task.thread_index != thread_index) {
+		if (load_task.started_load && load_task.status != THREAD_LOAD_IN_PROGRESS) {
+			// Another run already finished this load. With sub-threads, a sub-resource's task is queued in the pool, and
+			// _load_complete_inner() runs it inline when the parent needs it before the pool got to it; the queued task
+			// still runs afterwards, often on the very thread that ran it inline, which the check below would take for
+			// the first run, loading the resource a second time (every texture twice, twice the GPU uploads).
+			already_done = true;
+		} else if (load_task.started_load && load_task.thread_index != thread_index) {
 			// If we were already waiting for task completion in a previous
 			// step make sure we don't clobber the old wait.
 			if (thread_waiting_on.has(thread_index)) {
@@ -360,6 +367,16 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			load_task.started_load = true;
 			load_task.thread_index = thread_index;
 		}
+	}
+
+	if (already_done) {
+		// This run's token reference, taken when the task was queued, is all it holds. If it was the last one, the
+		// token (and the task with it) goes here: nothing else would free it.
+		LoadToken *token = load_task.load_token;
+		if (token->unreference()) {
+			memdelete(token);
+		}
+		return;
 	}
 
 	ThreadLoadTask *curr_load_task_backup = curr_load_task;
@@ -506,7 +523,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		}
 
 		if (status != THREAD_LOAD_IN_PROGRESS) {
-			load_task.load_token->unreference();
+			LoadToken *token = load_task.load_token;
 			thread_load_mutex.lock();
 			if (thread_waiting_on_backup.is_empty()) {
 				thread_waiting_on.erase(thread_index);
@@ -514,6 +531,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				thread_waiting_on[thread_index] = thread_waiting_on_backup;
 			}
 			thread_load_mutex.unlock();
+			// Freeing the token erases the task, so this is the last use of either.
+			if (token->unreference()) {
+				memdelete(token);
+			}
 			return;
 		}
 
@@ -671,8 +692,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 	thread_load_mutex.unlock();
 
-	// It's safe now to let the task go in case no one else was grabbing the token.
-	load_task.load_token->unreference();
+	// Before the token goes: releasing it can erase the task, and load_task with it.
+	print_verbose(vformat("Completed load for: '%s' remapped '%s' at thread %d", load_task.local_path, remapped_path, thread_index));
+
+	LoadToken *token = load_task.load_token;
 
 	if (load_nesting == 0) {
 		if (own_mq_override) {
@@ -683,7 +706,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 	curr_load_task = curr_load_task_backup;
 
-	print_verbose(vformat("Completed load for: '%s' remapped '%s' at thread %d", load_task.local_path, remapped_path, thread_index));
+	// It's safe now to let the task go in case no one else was grabbing the token. If this was the last reference
+	// (a sub-resource whose parent has finished with it), it has to be freed here, or the token and its task leak.
+	if (token->unreference()) {
+		memdelete(token);
+	}
 }
 
 String ResourceLoader::_validate_local_path(const String &p_path) {
@@ -777,7 +804,10 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 				return load_token;
 			} else {
 				// The token is dying (reached 0 on another thread).
-				// Ensure it's killed now so the path can be safely reused right away.
+				// Ensure it's killed now so the path can be safely reused right away. Its task has finished, but the
+				// thread that dropped the last reference may still be in it, waiting for this lock to free the token:
+				// clear() must not wait for that task while this thread holds the lock.
+				thread_load_tasks[local_path].awaited = true;
 				thread_load_tasks[local_path].load_token->clear();
 			}
 		}
@@ -1625,7 +1655,9 @@ void ResourceLoader::clear_thread_load_tasks() {
 		DEV_ASSERT(user_token->user_rc > 0 && !user_token->user_path.is_empty());
 		user_token->user_path.clear();
 		user_token->user_rc = 0;
-		user_token->unreference();
+		if (user_token->unreference()) {
+			memdelete(user_token);
+		}
 	}
 
 	thread_load_tasks.clear();

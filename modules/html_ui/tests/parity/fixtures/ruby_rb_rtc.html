@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ruby_rb_rtc</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.c{position:absolute;top:10px;width:260px;background:#eee;font-size:20px}
+#c1{left:10px}
+#c2{left:290px;ruby-position:under}
+#c3{left:10px;top:150px;writing-mode:vertical-rl;height:200px;width:150px}
+#c4{left:180px;top:150px;writing-mode:vertical-lr;height:200px;width:150px}
+#c5{left:350px;top:150px;ruby-position:alternate;width:200px}
+#c6{left:570px;top:150px;ruby-position:inter-character;width:200px}
+rt,rtc{font-size:11px}
+</style>
+</head>
+<body>
+<div class="c" id="c1">前<ruby id="r1"><rb id="b1">漢字</rb><rt id="t1">かんじ</rt><rtc id="u1">kanji</rtc></ruby>後</div>
+<div class="c" id="c2">前<ruby id="r2"><rb id="b2">漢字</rb><rt id="t2">かんじ</rt><rtc id="u2">kanji</rtc></ruby>後</div>
+<div class="c" id="c3">前<ruby id="r3"><rb id="b4">漢字</rb><rt id="t4">かんじ</rt><rtc id="u3">kanji</rtc></ruby>後</div>
+<div class="c" id="c4">前<ruby id="r4"><rb id="b5">漢字</rb><rt id="t5">かんじ</rt><rtc id="u4">kanji</rtc></ruby>後</div>
+<div class="c" id="c5">前<ruby id="r5">漢字<rt id="t6">かんじ</rt></ruby>後</div>
+<div class="c" id="c6">前<ruby id="r6">漢字<rt id="t7">かんじ</rt></ruby>後</div>
+</body>
+</html>

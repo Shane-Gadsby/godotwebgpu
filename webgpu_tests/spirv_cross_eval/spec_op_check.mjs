@@ -14,6 +14,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome, assertRealAdapter } from '../lib/launch.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Playwright comes from scene_smoketest's node_modules; a git worktree has none, so fall back to the main checkout's
@@ -49,22 +50,16 @@ const server = http.createServer((req, res) => {
 	res.end('<html><body>spec op check</body></html>');
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const browser = await chromium.launch({
-	headless: false,
-	executablePath: '/usr/bin/google-chrome-stable',
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-	ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-});
+const browser = await launchChrome({ pw: { chromium }, mode: 'real', headless: false });
 const page = await browser.newPage();
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 // A software (fallback) adapter would answer for swiftshader, not the GPU's compiler (§3 trap 43): refuse to run on one.
-const adapterInfo = await page.evaluate(async () => {
-	const a = await navigator.gpu.requestAdapter();
-	return a && { vendor: a.info.vendor, architecture: a.info.architecture, fallback: a.info.isFallbackAdapter, maxSampled: a.limits.maxSampledTexturesPerShaderStage };
-});
-console.log(`adapter: ${JSON.stringify(adapterInfo)}`);
-if (!adapterInfo || adapterInfo.fallback || adapterInfo.maxSampled < 48) {
-	console.error('no hardware WebGPU adapter (null, fallback, or fewer than 48 sampled textures per stage): not running');
+let adapterInfo;
+try {
+	adapterInfo = await assertRealAdapter(page, { minSampledTextures: 48 });
+	console.log(`adapter: ${JSON.stringify(adapterInfo)}`);
+} catch (e) {
+	console.error(`no hardware WebGPU adapter (null, fallback, or fewer than 48 sampled textures per stage): not running\n  ${e.message}`);
 	await browser.close();
 	server.close();
 	process.exit(1);

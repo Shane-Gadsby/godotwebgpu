@@ -1,0 +1,62 @@
+/*
+ * The style sheet of the project's Theme (theme.tres) and of the page (page.html). --accent is the one value everything shares:
+ * the rules below use it for the native Controls and the page, the scene links properties to it (main.tscn), and main.gd changes
+ * it at runtime with ThemeDB.set_style_variable("--accent", ...).
+ */
+
+:root {
+	--bg: #14161c;
+	--surface: #1e222b;
+	--border: #3a4252;
+	--text: #e6e9ef;
+	--muted: #8b93a3;
+	--accent: #4f8cff;
+	--radius: 8px;
+	font-family: "Noto Sans", "Inter", sans-serif;
+	font-size: 15px;
+}
+
+button {
+	background: var(--surface);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: 5px 14px 7px;
+}
+button:hover {
+	border-color: var(--accent);
+}
+button.accent {
+	background: var(--accent);
+	color: white;
+	border-color: var(--accent);
+}
+
+PanelContainer {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	padding: 12px;
+}
+
+Label {
+	color: var(--text);
+}
+Label.muted {
+	color: var(--muted);
+}
+Label.title {
+	color: var(--accent);
+	font-size: 22px;
+	font-weight: 700;
+}
+
+ProgressBar {
+	background: var(--bg);
+	border-radius: 6px;
+	border: 1px solid var(--border);
+}
+ProgressBar[item="fill"] {
+	background: var(--accent);
+	border-radius: 6px;
+}

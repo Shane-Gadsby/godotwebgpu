@@ -62,6 +62,12 @@ public:
 		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 		float scaling_3d_scale = 1.0;
 		float fsr_sharpness = 0.2f;
+		RSE::ViewportDLSSQuality dlss_quality = RSE::VIEWPORT_DLSS_QUALITY_QUALITY;
+		RSE::ViewportFSR3Quality fsr3_quality = RSE::VIEWPORT_FSR3_QUALITY_QUALITY;
+		bool dlss_ray_reconstruction = false;
+		RSE::ViewportDLSSFrameGeneration dlss_frame_generation = RSE::VIEWPORT_DLSS_FRAME_GENERATION_DISABLED;
+		RID dlss_frame_generation_ui_target; // The 2D alone, as premultiplied colour and opacity (DLSS Frame Generation).
+		RSE::ViewportFSR3FrameGeneration fsr3_frame_generation = RSE::VIEWPORT_FSR3_FRAME_GENERATION_DISABLED;
 		float texture_mipmap_bias = 0.0f;
 		RSE::ViewportAnisotropicFiltering anisotropic_filtering_level = RSE::VIEWPORT_ANISOTROPY_4X;
 		bool fsr_enabled = false;
@@ -75,6 +81,8 @@ public:
 		RSE::ViewportMSAA msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;
 		RSE::ViewportScreenSpaceAA screen_space_aa = RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED;
 		bool use_taa = false;
+		RSE::ViewportRaytracingQuality raytracing_quality[RSE::VIEWPORT_RAYTRACING_FEATURE_MAX] = {};
+		RSE::ViewportShadowClipmapQuality shadow_clipmap_quality = RSE::VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF;
 		bool use_debanding = false;
 		bool force_motion_vectors = false;
 
@@ -112,6 +120,11 @@ public:
 		bool sdf_active = false;
 
 		float mesh_lod_threshold = 1.0;
+		bool gpu_driven_enabled = false;
+		RSE::ViewportGPUDrivenQuality gpu_driven_quality = RSE::VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION;
+		bool virtual_geometry_enabled = true;
+		float virtual_geometry_error_threshold = 1.0;
+		float virtual_geometry_shadow_error_threshold = 2.0;
 
 		uint64_t last_pass = 0;
 
@@ -324,6 +337,14 @@ public:
 	RSE::ViewportScaling3DDynamicState viewport_get_scaling_3d_dynamic_state(RID p_viewport) const;
 	RSE::ViewportScaling3DDynamicSource viewport_get_scaling_3d_dynamic_source(RID p_viewport) const;
 	void viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness);
+	void viewport_set_dlss_quality(RID p_viewport, RSE::ViewportDLSSQuality p_quality);
+	void viewport_set_fsr3_quality(RID p_viewport, RSE::ViewportFSR3Quality p_quality);
+	void viewport_set_dlss_ray_reconstruction(RID p_viewport, bool p_enabled);
+	void viewport_set_dlss_frame_generation(RID p_viewport, RSE::ViewportDLSSFrameGeneration p_mode);
+	bool _dlss_frame_generation_wanted(const Viewport *p_viewport) const;
+	void viewport_set_fsr3_frame_generation(RID p_viewport, RSE::ViewportFSR3FrameGeneration p_mode);
+	bool _fsr3_frame_generation_wanted(const Viewport *p_viewport) const;
+	void viewport_reset_temporal_history(RID p_viewport);
 	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
 	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
 
@@ -352,6 +373,7 @@ public:
 	void viewport_remove_canvas(RID p_viewport, RID p_canvas);
 	void viewport_set_canvas_transform(RID p_viewport, RID p_canvas, const Transform2D &p_offset);
 	void viewport_set_transparent_background(RID p_viewport, bool p_enabled);
+	void viewport_set_keep_back_buffer_alpha(RID p_viewport, bool p_enabled);
 	void viewport_set_use_hdr_2d(RID p_viewport, bool p_use_hdr_2d);
 
 	bool viewport_is_using_hdr_2d(RID p_viewport) const;
@@ -368,12 +390,19 @@ public:
 	void viewport_set_msaa_3d(RID p_viewport, RSE::ViewportMSAA p_msaa);
 	void viewport_set_screen_space_aa(RID p_viewport, RSE::ViewportScreenSpaceAA p_mode);
 	void viewport_set_use_taa(RID p_viewport, bool p_use_taa);
+	void viewport_set_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature, RSE::ViewportRaytracingQuality p_quality);
+	RSE::ViewportRaytracingQuality viewport_get_raytracing_quality(RID p_viewport, RSE::ViewportRaytracingFeature p_feature) const;
+	void viewport_set_shadow_clipmap_quality(RID p_viewport, RSE::ViewportShadowClipmapQuality p_quality);
+	RSE::ViewportShadowClipmapQuality viewport_get_shadow_clipmap_quality(RID p_viewport) const;
+	Dictionary viewport_get_shadow_clipmap_info(RID p_viewport);
 	void viewport_set_use_debanding(RID p_viewport, bool p_use_debanding);
 	void viewport_set_force_motion_vectors(RID p_viewport, bool p_force_motion_vectors);
 	void viewport_set_use_occlusion_culling(RID p_viewport, bool p_use_occlusion_culling);
 	void viewport_set_occlusion_rays_per_thread(int p_rays_per_thread);
 	void viewport_set_occlusion_culling_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality);
 	void viewport_set_mesh_lod_threshold(RID p_viewport, float p_pixels);
+	void viewport_set_virtual_geometry(RID p_viewport, bool p_enabled, float p_error_threshold, float p_shadow_error_threshold);
+	void viewport_set_gpu_driven(RID p_viewport, bool p_enabled, RSE::ViewportGPUDrivenQuality p_quality);
 
 	virtual int viewport_get_render_info(RID p_viewport, RSE::ViewportRenderInfoType p_type, RSE::ViewportRenderInfo p_info);
 	virtual void viewport_set_debug_draw(RID p_viewport, RSE::ViewportDebugDraw p_draw);

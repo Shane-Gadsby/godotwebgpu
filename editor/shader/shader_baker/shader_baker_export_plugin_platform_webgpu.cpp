@@ -32,6 +32,7 @@
 
 #include "drivers/webgpu/rendering_shader_container_webgpu.h"
 #include "drivers/webgpu/wgsl_bake_subprocess.h"
+#include "editor/export/scene_feature_texture_scan.h"
 #include "servers/rendering/rendering_device.h"
 
 // Unlike the Vulkan/Metal/D3D12 platforms, this container format also bakes
@@ -73,6 +74,11 @@ void ShaderBakerExportPluginPlatformWebGPU::get_target_feature_overrides(HashMap
 	for (int i = 0; i < RenderingDevice::SUPPORTS_MAX; i++) {
 		r_overrides[i] = false;
 	}
+}
+
+// The same answer the web export writes into the exported project (EditorExportPlatformWeb::get_custom_project_settings()).
+int64_t ShaderBakerExportPluginPlatformWebGPU::get_target_scene_feature_textures(const Ref<EditorExportPreset> &p_preset) const {
+	return scene_feature_textures_for_export(p_preset);
 }
 
 // The WGSL bake, batched: every stage of every variant goes through a few

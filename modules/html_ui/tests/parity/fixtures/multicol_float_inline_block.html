@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_float_inline_block</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:2;column-gap:20px;width:500px;background:#eee;margin-bottom:10px}
+p{margin:0;background:#ccf}
+</style>
+</head>
+<body>
+<div class="mc" id="a"><div id="fl" style="float:left;width:50px;height:30px;background:#fcc"></div><p id="a1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p><p id="a2"><span id="ib" style="display:inline-block;width:40px;height:30px;background:#cfc"></span> aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p></div>
+<div class="mc" id="b" style="height:60px;column-fill:auto"><p id="b0">one</p><ul id="ul"><li id="li1">item one</li><li id="li2">item two</li><li id="li3">item three</li><li id="li4">item four</li></ul></div>
+</body>
+</html>

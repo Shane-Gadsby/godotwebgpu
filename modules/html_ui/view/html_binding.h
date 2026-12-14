@@ -1,0 +1,262 @@
+/**************************************************************************/
+/*  html_binding.h                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../dom/html_dom.h"
+
+#include "core/math/expression.h"
+#include "core/object/object.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
+#include "core/templates/local_vector.h"
+#include "core/variant/variant.h"
+
+class HtmlView;
+
+namespace HtmlUI {
+
+class HtmlBindProxy;
+
+// One step of a path: `.name`, `["name"]` or `[3]`.
+struct BindSeg {
+	StringName name; // Also set for an index (its decimal text), so paths compare as names.
+	bool is_index = false;
+	int64_t index = 0;
+};
+
+// A model path a binding reads. `*` stands for any list index. A deep dependency reads the whole subtree under the path, a
+// shallow one only the value (a list's membership and order, not its elements).
+struct BindDep {
+	Vector<StringName> path;
+	bool deep = true;
+	// The row indexes the `*` steps stand for, outermost first (the live `index` of each row's scope): a change to
+	// `items[3].name` then wakes the binding of row 3 only. A `*` without an entry here matches any index.
+	Vector<int64_t *> wild;
+};
+
+// Declarative data binding (modules/html_ui/DESIGN.md, "Data binding"): `bind:*` attributes tie text, attributes, classes,
+// inline styles, visibility, lists and form values to a model (an Object, Dictionary or Array) without script poking the DOM.
+// All the work is in this file and html_binding.cpp; HtmlView, HtmlElement and ViewComponents only call the hooks listed in
+// DESIGN.md.
+//
+// Every expression is parsed once (Godot's Expression class, or a direct path walk when it is a plain `a.b[3].c`), its
+// dependencies are read out of the expression text, and a binding is evaluated only when something it depends on was
+// announced (HtmlView.notify_changed(), an observed Object's `changed` signal, a form event, or a for-row whose item changed),
+// or every frame in poll mode. Results are compared with the last one and the DOM is written only on a difference. All of
+// it runs in flush(), before style, so one frame does one style and layout pass however many bindings changed.
+class ViewBindings {
+public:
+	struct Stats {
+		uint64_t evaluations = 0; // Binding expressions run (a poll frame counts every binding).
+		uint64_t key_evaluations = 0; // bind:key expressions run.
+		uint64_t dom_writes = 0; // Times a result differed from the last one and the DOM was written.
+		uint64_t rows_created = 0;
+		uint64_t rows_removed = 0;
+		uint64_t rows_moved = 0;
+		uint64_t write_backs = 0; // Form values written into the model.
+		uint64_t errors = 0; // Evaluations that failed (each warns once per binding).
+		uint64_t flushes = 0; // flush() calls that did any work.
+	};
+
+private:
+	enum Kind : uint8_t {
+		K_FOR, // phase 0: structure first
+		K_IF,
+		K_TEXT, // phase 1
+		K_ATTR,
+		K_CLASS,
+		K_CLASS_TOGGLE,
+		K_STYLE,
+		K_SHOW,
+		K_VALUE, // phase 2: after the rows a <select>'s options come from
+		K_CHECKED,
+		K_HTML, // phase 1: bind:html, sanitised markup
+		K_INTERP_TEXT, // `{{ }}` in a text node
+		K_INTERP_ATTR, // `{{ }}` in an attribute value
+	};
+
+	struct Scope;
+	struct Row;
+	struct ForState;
+	struct IfState;
+	struct InterpState;
+	struct Binding;
+	struct Program;
+
+	// A path expression found in an expression text, resolved against the scopes in force where the binding sits.
+	struct Chain {
+		StringName root;
+		Vector<BindSeg> segs;
+		Scope *scope = nullptr; // The scope declaring `root` when it is a row variable, else null (a model member).
+		bool is_index = false; // The row's index variable rather than its item.
+		bool whole = false; // The chain is the entire expression, so it can be walked without Expression.
+	};
+
+	struct QueueEntry {
+		uint32_t id = 0;
+		uint32_t serial = 0;
+	};
+
+	LocalVector<Binding *> slots;
+	LocalVector<uint32_t> free_slots;
+	uint32_t next_serial = 1;
+	int live_count = 0;
+
+	HashMap<NodeId, LocalVector<uint32_t>> by_node;
+	HashMap<StringName, HashSet<uint32_t>> by_root; // first segment of a dependency path -> bindings
+	HashSet<uint32_t> wide_bindings; // depend on everything (a call on the model, `self`)
+	struct Observed {
+		bool connected = false;
+		HashSet<uint32_t> bindings;
+	};
+	HashMap<ObjectID, Observed> observed;
+	HashMap<NodeId, Variant> node_models;
+	HashMap<NodeId, uint32_t> anchors; // a hidden bind:if element's placeholder comment -> its binding
+	HashMap<NodeId, Scope *> row_scopes; // a row's top-level node -> the scope of its variables
+	LocalVector<QueueEntry> queues[3];
+
+	Variant model;
+	bool poll = false;
+	bool preview = false;
+	Variant sample_model;
+	bool sample_loaded = false;
+	bool flushing = false;
+	bool settled_warned = false;
+	bool in_poll_pass = false;
+	HtmlBindProxy *proxy = nullptr;
+	Stats stats;
+
+	// ---- Parsing and registration ----
+	void _scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
+	void _register_attribute(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
+	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error, bool p_with_event = false);
+	void _build_deps(const Program &p_program, bool p_shallow_first, Vector<BindDep> &r_deps) const;
+	NodeId _resolve_root(HtmlView &p_view, NodeId p_node) const;
+	NodeId _wrap_for_element(HtmlView &p_view, NodeId p_node);
+	void _register_interpolation(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, int p_source_offset, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
+	Binding *_alloc_binding(HtmlView &p_view, Kind p_kind, NodeId p_node, const StringName &p_attr, Scope *p_scope, NodeId p_root, bool p_has_context);
+	Scope *_scope_at(HtmlView &p_view, NodeId p_node) const;
+	String _where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const;
+	void _normalize_template_content(HtmlView &p_view, NodeId p_template);
+	void _adopt_template_content(HtmlView &p_view, ForState &p_state);
+
+	// ---- Evaluation ----
+	enum Status : uint8_t { ST_OK,
+		ST_UNAVAILABLE,
+		ST_ERROR };
+	Variant _get_model(HtmlView &p_view, NodeId p_root);
+	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls = true);
+	Status _resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only = false, BindSeg *r_last = nullptr);
+	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
+	void _process(HtmlView &p_view, Binding &p_binding);
+	void _apply(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
+	void _apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source);
+	void _apply_if(HtmlView &p_view, Binding &p_binding, bool p_on);
+	void _apply_value(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
+	void _apply_html(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
+	void _process_interpolation(HtmlView &p_view, Binding &p_binding);
+	void _report(HtmlView &p_view, Binding &p_binding, const String &p_message);
+
+	// ---- Rows ----
+	Row *_create_row(HtmlView &p_view, Binding &p_binding, const Variant &p_item, int p_index, const Variant &p_key);
+	void _destroy_row(HtmlView &p_view, Row *p_row);
+	NodeId _clone(HtmlView &p_view, NodeId p_source, NodeId p_like);
+	void _refresh_selects(HtmlView &p_view, NodeId p_from);
+	void _suspend_subtree(HtmlView &p_view, NodeId p_root, int p_delta, uint32_t p_except);
+
+	// ---- Dirty tracking ----
+	void _mark(Binding &p_binding);
+	void _mark_id(uint32_t p_id);
+	void _mark_all(bool p_poll_only);
+	void _mark_path(const Vector<StringName> &p_path, NodeId p_root, bool p_any_root, uint32_t p_skip);
+	void _free_binding(HtmlView &p_view, Binding *p_binding, bool p_destroy_rows);
+	Binding *_get(uint32_t p_id, uint32_t p_serial) const;
+	void _observe_object(HtmlView &p_view, Object *p_object, uint32_t p_binding_id);
+	void _unobserve_all(HtmlView &p_view, Binding &p_binding);
+
+	// ---- Form write-back ----
+	bool _write_back(HtmlView &p_view, Binding &p_binding);
+	bool _assign_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, uint32_t p_binding_id, const Variant &p_value, String &r_error);
+	bool _assign_row_variable(HtmlView &p_view, Scope *p_scope, const Variant &p_value, String &r_error);
+
+public:
+	bool is_active() const { return live_count > 0; }
+	bool has_pending() const { return !queues[0].is_empty() || !queues[1].is_empty() || !queues[2].is_empty(); }
+	const Stats &get_stats() const { return stats; }
+	int get_binding_count() const { return live_count; }
+
+	void clear(HtmlView &p_view);
+	// Registers the bind:* attributes of p_root and its descendants (skipping the content of <template>), once per attribute.
+	void scan(HtmlView &p_view, NodeId p_root);
+	void subtree_removed(HtmlView &p_view, NodeId p_root);
+	// A bind:* attribute was set or removed by script on p_node.
+	void attribute_changed(HtmlView &p_view, NodeId p_node, const StringName &p_name);
+
+	void set_model(HtmlView &p_view, const Variant &p_model);
+	Variant get_model() const { return model; }
+	void set_node_model(HtmlView &p_view, NodeId p_node, const Variant &p_model);
+	Variant get_node_model(NodeId p_node) const;
+	void set_poll(bool p_poll) { poll = p_poll; }
+	bool get_poll() const { return poll; }
+	void set_preview(HtmlView &p_view, bool p_preview);
+	bool get_preview() const { return preview; }
+
+	// Marks the bindings that read p_path (or something under or over it) dirty. An empty path marks them all. p_root is the
+	// model root (INVALID_NODE for the view's model); p_any_root widens an empty path to every root.
+	void notify_changed(HtmlView &p_view, const String &p_path, NodeId p_root, bool p_any_root);
+	void object_changed(HtmlView &p_view, ObjectID p_object);
+
+	// Runs every dirty binding. Called at the start of HtmlView::_update().
+	void flush(HtmlView &p_view);
+	// Per frame: poll mode marks every binding for comparison.
+	void tick(HtmlView &p_view);
+	// An input or change event reached p_target: write the control's value into the model.
+	void form_event(HtmlView &p_view, NodeId p_target);
+	// The value of a for-row variable (`item`, `index` or the names used in bind:for) visible at p_node.
+	Variant get_variable(HtmlView &p_view, NodeId p_node, const String &p_name, bool &r_found);
+
+	// Evaluates p_text as a binding expression where p_node sits: the row variables around it (and `$index`, `$item` for the
+	// innermost row), then the model. This is what the arguments of `on:click="select(item.id)"` use, when the handler runs.
+	// Returns false with r_error set when it does not parse or fails; r_unavailable is set when there is no model to read.
+	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event = nullptr);
+	// The object of the nearest model (a model set on an element around p_node, then the view's) that has a method of that name, for an
+	// on:* handler the view's script and its scene owner do not have. Null when none does.
+	Object *find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method);
+	// Warns (print_verbose in the editor preview) that the expression in attribute p_attr of p_node failed: the file, the line
+	// when the source is known, the element, the attribute and the message.
+	void report_attribute_error(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_message);
+	// Whether the text node p_node (p_attr empty) or the attribute p_attr of the element p_node is written by `{{ }}`.
+	bool is_interpolated(NodeId p_node, const StringName &p_attr) const;
+
+	~ViewBindings();
+};
+
+} // namespace HtmlUI

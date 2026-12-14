@@ -22,7 +22,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { FIREFOX_WEBGPU_PREFS } from '../scene_smoketest/firefox_prefs.mjs';
+import { launchBrowser } from '../lib/launch.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
@@ -68,12 +68,7 @@ const server = http.createServer((q, r) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
-const browser = BROWSER === 'firefox' ? await firefox.launch({ headless: false, firefoxUserPrefs: FIREFOX_WEBGPU_PREFS }) : await chromium.launch({
-	headless: false,
-	executablePath: '/usr/bin/google-chrome-stable',
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-	ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-});
+const browser = await launchBrowser(BROWSER, { pw: { chromium, firefox }, mode: 'real', headless: false });
 
 let code = 0;
 try {

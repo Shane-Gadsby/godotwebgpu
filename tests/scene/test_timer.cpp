@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_timer)
 
+#include "core/object/callable_mp.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/timer.h"
 #include "scene/main/window.h"
@@ -202,6 +203,42 @@ TEST_CASE("[SceneTree][Timer] Check Timer timeout signal") {
 	}
 
 	memdelete(test_timer);
+}
+
+class TimerNestedLoop : public Object {
+	GDCLASS(TimerNestedLoop, Object);
+
+public:
+	int fired = 0;
+	int other_fired = 0;
+	bool nest = true;
+	void on_other() { other_fired++; }
+	void on_timeout() {
+		fired++;
+		if (nest) {
+			// What the editor's progress dialog does inside a script's handler: run a frame of the main loop.
+			nest = false;
+			SceneTree::get_singleton()->process(0.01);
+		}
+	}
+};
+
+TEST_CASE("[SceneTree][Timer] A timeout handler that runs a nested frame does not time its own timer out twice") {
+	TimerNestedLoop *handler = memnew(TimerNestedLoop);
+	Ref<SceneTreeTimer> first = SceneTree::get_singleton()->create_timer(0.05);
+	Ref<SceneTreeTimer> second = SceneTree::get_singleton()->create_timer(0.05);
+	first->connect("timeout", callable_mp(handler, &TimerNestedLoop::on_timeout));
+	second->connect("timeout", callable_mp(handler, &TimerNestedLoop::on_other));
+
+	SceneTree::get_singleton()->process(0.1);
+	// The nested frame leaves the timers to the outer one: each fires once.
+	CHECK(handler->fired == 1);
+	CHECK(handler->other_fired == 1);
+	// Both are gone, so another frame fires nothing.
+	SceneTree::get_singleton()->process(0.1);
+	CHECK(handler->fired == 1);
+	CHECK(handler->other_fired == 1);
+	memdelete(handler);
 }
 
 } // namespace TestTimer

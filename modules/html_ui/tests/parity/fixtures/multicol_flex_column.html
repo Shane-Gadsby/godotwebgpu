@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_flex_column</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:2;column-gap:20px;width:420px;background:#eee;margin-bottom:10px}
+.f{display:flex;flex-direction:column;background:#cfc;border:2px solid #080;padding:3px}
+.f>div{background:#ccf;padding:5px;margin-bottom:4px}
+.w{display:flex;flex-wrap:wrap;gap:6px;background:#cfc;padding:3px}
+.w>div{background:#ccf;width:90px;height:30px}
+.r{display:flex;background:#cfc;padding:3px;gap:6px}
+.r>div{background:#ccf;flex:1}
+p{margin:0;background:#fcc}
+</style>
+</head>
+<body>
+<div class="mc" id="a" style="height:150px;column-fill:auto"><p id="a0">intro text</p><div class="f" id="af"><div id="a1">one</div><div id="a2">two two two two two two two two two two</div><div id="a3">three</div><div id="a4">four</div><div id="a5" style="height:60px">five</div><div id="a6">six</div><div id="a7">seven</div></div><p id="a8">after</p></div>
+<div class="mc" id="b"><div class="f" id="bf"><div id="b1">one</div><div id="b2">two</div><div id="b3">three</div><div id="b4">four</div><div id="b5">five</div><div id="b6">six</div></div></div>
+<div class="mc" id="c" style="height:100px;column-fill:auto"><div class="w" id="cw"><div id="c1"></div><div id="c2"></div><div id="c3"></div><div id="c4"></div><div id="c5"></div><div id="c6"></div><div id="c7"></div><div id="c8"></div><div id="c9"></div></div></div>
+<div class="mc" id="d" style="height:90px;column-fill:auto"><p id="d0">intro</p><div class="r" id="dr"><div id="d1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss</div><div id="d2">short</div></div><p id="d3">after</p></div>
+<div class="mc" id="e"><p id="e0">before</p><div class="r" id="er"><div id="e1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss</div><div id="e2">short</div></div><p id="e3">after the row</p></div>
+</body>
+</html>

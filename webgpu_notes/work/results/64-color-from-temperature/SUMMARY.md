@@ -13,7 +13,7 @@ Branch `work/64`, commit `9f7b0c01d2` (task 65 follows on the same branch, `d86f
 - **`Color.from_temperature(kelvin, normalization = TEMPERATURE_NORMALIZATION_LUMINANCE)`**, static, bound with
   the builtin enum `Color.TemperatureNormalization` (`TEMPERATURE_NORMALIZATION_LUMINANCE`,
   `TEMPERATURE_NORMALIZATION_MAX_CHANNEL`; `VARIANT_ENUM_CAST` in `variant_caster.h`). Returns **linear**, clamps
-  kelvin to 1000-15000 K. Docs say to use `.linear_to_srgb()` for color properties and swatches, cite Krystek /
+  kelvin to 1000-15000 K. Docs say to use `.linear_to_srgb()` for colour properties and swatches, cite Krystek /
   Filament, and say it is the white `white_balance_temperature` balances to.
 - `scene/3d/light_3d.cpp` `_color_from_temperature()` and `camera_attributes_storage.cpp`
   `_white_balance_planckian_uv()` call the helper. Light3D does *not* clamp the temperature (it never did), so it
@@ -29,7 +29,7 @@ Branch `work/64`, commit `9f7b0c01d2` (task 65 follows on the same branch, `d86f
   (`tools/corr.gd`). Also identical after task 65.
 - **Bit-identical renders** (pre-change editor vs post-64 editor, HDR captures saved as EXR, compared byte for byte):
   9/9 cases identical in Forward+, Mobile and Compatibility, with and without physical light units (lights at
-  2500/4000/6500/9000 K and a colored light; white balance 6500 and 3200 K, so the white-balance gains are covered).
+  2500/4000/6500/9000 K and a coloured light; white balance 6500 and 3200 K, so the white-balance gains are covered).
 - **camera-sim match:** worst |difference| from camera-sim's `light_color_for_temperature()` (verbatim copy, before
   its `linear_to_srgb()`) is **2.4e-6** over every whole Kelvin from 1000 to 15000; at 1000/2000/3200/5600/6500/
   10000/15000 K: 1.4e-6, 4.8e-7, 2.4e-7, 6.0e-7, 6.0e-7, 8.3e-7, 1.3e-6 (`tools/cs_out.txt`). Requirement: 1e-5.

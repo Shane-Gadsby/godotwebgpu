@@ -1,0 +1,2219 @@
+/**************************************************************************/
+/*  layout_engine.cpp                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "../dom/html_limits.h"
+#include "layout_internal.h"
+#include "paragraph_cache.h"
+#include "transform_context.h"
+
+// LayoutEngine: the entry point, the layout_box dispatch, intrinsic sizes and the box-model helpers shared by every
+// formatting context.
+
+namespace HtmlUI {
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Box helpers (the Box struct's own methods live here rather than in layout_tree.cpp so they inline into hot paths).
+
+Rect2 Box::content_rect() const {
+	return Rect2(border_rect.position.x + border.left + padding.left, border_rect.position.y + border.top + padding.top,
+			MAX(0.0f, border_rect.size.x - border.left - border.right - padding.left - padding.right),
+			MAX(0.0f, border_rect.size.y - border.top - border.bottom - padding.top - padding.bottom));
+}
+
+Rect2 Box::padding_rect() const {
+	return Rect2(border_rect.position.x + border.left, border_rect.position.y + border.top,
+			MAX(0.0f, border_rect.size.x - border.left - border.right), MAX(0.0f, border_rect.size.y - border.top - border.bottom));
+}
+
+Rect2 Box::scrollport_rect() const {
+	const Rect2 pr = padding_rect();
+	return Rect2(pr.position.x + scrollbar.left, pr.position.y + scrollbar.top, MAX(0.0f, pr.size.x - scrollbar.left - scrollbar.right), MAX(0.0f, pr.size.y - scrollbar.top - scrollbar.bottom));
+}
+
+Rect2 Box::margin_rect() const {
+	return Rect2(border_rect.position.x - margin.left, border_rect.position.y - margin.top,
+			border_rect.size.x + margin.left + margin.right, border_rect.size.y + margin.top + margin.bottom);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FlowCtx helpers
+
+FontMetricsPx FlowCtx::font_metrics(const ComputedStyle &p_style) {
+	return measure_font_metrics(p_style);
+}
+
+float FlowCtx::used_aspect_ratio(BoxId p_box) {
+	const Box &bx = b(p_box);
+	if (bx.type == BOX_REPLACED) {
+		const ComputedStyle &s = *bx.style;
+		if (s.aspect_ratio > 0.0f && (!s.aspect_ratio_auto || bx.intrinsic_ratio <= 0.0f)) {
+			return s.aspect_ratio;
+		}
+		return bx.intrinsic_ratio;
+	}
+	return bx.style->aspect_ratio > 0.0f ? bx.style->aspect_ratio : 0.0f;
+}
+
+void FlowCtx::resolve_edges(BoxId p_box, float p_cb_width) {
+	Box &bx = b(p_box);
+	const ComputedStyle &s = *bx.style;
+	float *m[4] = { &bx.margin.top, &bx.margin.right, &bx.margin.bottom, &bx.margin.left };
+	float *p[4] = { &bx.padding.top, &bx.padding.right, &bx.padding.bottom, &bx.padding.left };
+	float *bw[4] = { &bx.border.top, &bx.border.right, &bx.border.bottom, &bx.border.left };
+	for (int i = 0; i < 4; i++) {
+		*m[i] = s.margin[i].kind == Length::FIXED ? snap_lu(s.margin[i].resolve(p_cb_width)) : 0.0f;
+		*p[i] = MAX(0.0f, snap_lu(resolve_len(s.padding[i], p_cb_width)));
+		float w = s.border_width[i];
+		// Chrome floors border widths to whole pixels (a visible border is at least 1px).
+		*bw[i] = w > 0.0f ? (w < 1.0f ? 1.0f : Math::floor(w)) : 0.0f;
+	}
+	if (bx.has_border_override) {
+		bx.border = bx.border_override;
+	}
+	if (bx.mc_cut != 0) {
+		// One part of a box that a column-span: all descendant splits (multicol_layout.cpp): the edges the other part has are not here.
+		const uint8_t cut = bx.mc_cut;
+		if (cut & 1) {
+			bx.margin.top = bx.padding.top = bx.border.top = 0.0f;
+		}
+		if (cut & 2) {
+			bx.margin.bottom = bx.padding.bottom = bx.border.bottom = 0.0f;
+		}
+	}
+	if (s.border_collapse && (s.display == DISPLAY_TABLE || s.display == DISPLAY_INLINE_TABLE)) {
+		bx.padding = EdgeSizes(); // CSS 2.1 17.6.2: the padding of a table with collapsed borders does not apply
+	}
+	// A scrollbar that takes room sits inside the border, outside the padding: the content box is what is left. It is added to the
+	// padding here, so everything that lays out inside a box already leaves it alone.
+	bx.scrollbar = EdgeSizes();
+	if (eng.scrollbars) {
+		const EdgeSizes sb = eng.scrollbar_edges(bx);
+		if (sb.top != 0.0f || sb.right != 0.0f || sb.bottom != 0.0f || sb.left != 0.0f) {
+			bx.scrollbar = sb;
+			bx.padding.top += sb.top;
+			bx.padding.right += sb.right;
+			bx.padding.bottom += sb.bottom;
+			bx.padding.left += sb.left;
+		}
+	}
+}
+
+// The room the scrollbars of p_box take: the vertical one where the direction puts it (left in right-to-left), the horizontal one at
+// the bottom. scrollbar-gutter: stable keeps the room even when the content fits; both-edges mirrors it on the other side.
+EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
+	EdgeSizes e;
+	if (!p_box.style || p_box.anonymous || p_box.node == INVALID_NODE || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.type == BOX_TEXT || p_box.type == BOX_INLINE || p_box.type == BOX_REPLACED || p_box.type == BOX_LINE_BREAK) {
+		return e;
+	}
+	const ComputedStyle &s = p_box.pstyle ? *p_box.pstyle : *p_box.style; // the bars are the page's: overflow and the edges they take are physical
+	if (p_box.node == dom->get_document_element()) {
+		return e; // the root's overflow is the viewport's, see document_scrollbar_edges()
+	}
+	const bool ys = s.overflow_y == OVERFLOW_SCROLL, ya = s.overflow_y == OVERFLOW_AUTO, yh = s.overflow_y == OVERFLOW_HIDDEN;
+	const bool xs = s.overflow_x == OVERFLOW_SCROLL, xa = s.overflow_x == OVERFLOW_AUTO;
+	if (!ys && !ya && !yh && !xs && !xa) {
+		return e;
+	}
+	float tv = 0.0f, th = 0.0f;
+	scrollbars->thickness(p_box.node, s, tv, th);
+	if (tv <= 0.0f && th <= 0.0f) {
+		return e;
+	}
+	const uint8_t *state = auto_bars.getptr(p_box.node);
+	const bool stable = (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	const bool both = stable && (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES) != 0;
+	const bool rtl = s.direction == DIRECTION_RTL;
+	if (tv > 0.0f && (ys || ((ya || yh) && stable) || (ya && state && (*state & 1)))) {
+		(rtl ? e.left : e.right) = tv;
+		if (both) {
+			(rtl ? e.right : e.left) = tv;
+		}
+	}
+	if (th > 0.0f && (xs || (xa && state && (*state & 2)))) {
+		e.bottom = th;
+	}
+	return relabel_edges(e, FRAME_H, p_box.view_frame); // in the frame the box is being laid out in
+}
+
+EdgeSizes LayoutEngine::document_scrollbar_edges(const Dom &p_dom) {
+	EdgeSizes e;
+	const NodeId root = p_dom.get_document_element();
+	if (!scrollbars || root == INVALID_NODE) {
+		return e;
+	}
+	const ComputedStyle *s = styles->get(p_dom, root);
+	if (!s) {
+		return e;
+	}
+	// The root's overflow is the viewport's; when the root does not scroll the body's stands in for it.
+	const ComputedStyle *vs = styles->viewport_style(p_dom);
+	float tv = 0.0f, th = 0.0f;
+	scrollbars->thickness(INVALID_NODE, *vs, tv, th);
+	const uint8_t *state = auto_bars.getptr(INVALID_NODE);
+	const bool ys = vs->specified_overflow_y() == OVERFLOW_SCROLL, ya = vs->specified_overflow_y() == OVERFLOW_AUTO;
+	const bool xs = vs->specified_overflow_x() == OVERFLOW_SCROLL, xa = vs->specified_overflow_x() == OVERFLOW_AUTO;
+	const bool stable = (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	const bool rtl = s->direction == DIRECTION_RTL;
+	if (tv > 0.0f && (ys || ((ya || vs->specified_overflow_y() == OVERFLOW_HIDDEN) && stable) || (ya && state && (*state & 1)))) {
+		(rtl ? e.left : e.right) = tv;
+		if (stable && (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES)) {
+			(rtl ? e.right : e.left) = tv;
+		}
+	}
+	if (th > 0.0f && (xs || (xa && state && (*state & 2)))) {
+		e.bottom = th;
+	}
+	return e;
+}
+
+// After a layout: whether an overflow: auto container's bars (or the document's) are the ones its content needs. If not the answer is
+// stored for the next layout, which then makes room for the bar (or gives it back).
+bool LayoutEngine::settle_scrollbars(LayoutTree &r_tree) {
+	if (!scrollbars || !dom) {
+		return false;
+	}
+	bool changed = false;
+	auto settle = [&](NodeId p_key, const Box &p_box, const ComputedStyle &p_style, const Vector2 &p_port, const Vector2 &p_scroll_size, Overflow p_overflow_x, Overflow p_overflow_y) {
+		const bool ya = p_overflow_y == OVERFLOW_AUTO, xa = p_overflow_x == OVERFLOW_AUTO;
+		if (!ya && !xa) {
+			return;
+		}
+		float tv = 0.0f, th = 0.0f;
+		scrollbars->thickness(p_key, p_style, tv, th);
+		if (tv <= 0.0f && th <= 0.0f) {
+			return;
+		}
+		const uint8_t *cur_ptr = auto_bars.getptr(p_key);
+		const uint8_t cur = cur_ptr ? *cur_ptr : 0;
+		uint8_t want = cur;
+		if (ya && tv > 0.0f) {
+			want = p_scroll_size.y > p_port.y + 0.5f ? (want | 1) : (want & ~1);
+		}
+		if (xa && th > 0.0f) {
+			want = p_scroll_size.x > p_port.x + 0.5f ? (want | 2) : (want & ~2);
+		}
+		if (want != cur) {
+			auto_bars[p_key] = want;
+			changed = true;
+		}
+	};
+	for (BoxId id : r_tree.scroll_containers) {
+		const Box &bx = r_tree.boxes[id];
+		if (bx.style && bx.node != INVALID_NODE && !bx.anonymous && bx.node != dom->get_document_element()) {
+			settle(bx.node, bx, *bx.style, bx.scrollport_rect().size, bx.scroll_size, bx.style->overflow_x, bx.style->overflow_y);
+		}
+	}
+	const NodeId root = dom->get_document_element();
+	if (root != INVALID_NODE && r_tree.boxes.size() > 0) {
+		const ComputedStyle *s = styles->get(*dom, root);
+		if (s) {
+			const ComputedStyle *vs = styles->viewport_style(*dom);
+			settle(INVALID_NODE, r_tree.boxes[0], *vs, r_tree.boxes[0].scrollport_rect().size, r_tree.document_scroll_size, vs->specified_overflow_x(), vs->specified_overflow_y());
+		}
+	}
+	return changed;
+}
+
+namespace {
+
+float horizontal_bp(const ComputedStyle &p_s, float p_cb_width) {
+	float bw_l = p_s.border_width[3] > 0 ? MAX(1.0f, Math::floor(p_s.border_width[3])) : 0.0f;
+	float bw_r = p_s.border_width[1] > 0 ? MAX(1.0f, Math::floor(p_s.border_width[1])) : 0.0f;
+	return MAX(0.0f, resolve_len(p_s.padding[3], p_cb_width)) + MAX(0.0f, resolve_len(p_s.padding[1], p_cb_width)) + bw_l + bw_r;
+}
+
+float vertical_bp(const ComputedStyle &p_s, float p_cb_width) { // padding percentages resolve against the width
+	float bw_t = p_s.border_width[0] > 0 ? MAX(1.0f, Math::floor(p_s.border_width[0])) : 0.0f;
+	float bw_b = p_s.border_width[2] > 0 ? MAX(1.0f, Math::floor(p_s.border_width[2])) : 0.0f;
+	return MAX(0.0f, resolve_len(p_s.padding[0], p_cb_width)) + MAX(0.0f, resolve_len(p_s.padding[2], p_cb_width)) + bw_t + bw_b;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Intrinsic sizes
+
+float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
+	if (tree.has_flows && b(p_box).frame != b(p_box).view_frame) {
+		return intrinsic_cross(p_box, p_mode);
+	}
+	{
+		Box &bx = b(p_box);
+		float cached = p_mode == INTRINSIC_MIN ? bx.cached_min_content : bx.cached_max_content;
+		if (cached >= 0.0f) {
+			return cached;
+		}
+	}
+	if (UpdateBudget::exceeded()) {
+		return 0.0f; // The update is over time (dom/html_limits.h): the view throws this layout away.
+	}
+	const ComputedStyle &s = st(p_box);
+	float bp = horizontal_bp(s, -1.0f) + b(p_box).scrollbar.left + b(p_box).scrollbar.right;
+	float result = 0.0f;
+	BoxType type = b(p_box).type;
+	float contained = 0.0f;
+	if (type != BOX_REPLACED && (size_axes(p_box) & CONTAINER_AXIS_INLINE)) {
+		type = BOX_TEXT; // Inline-size containment: the content contributes nothing, only the padding and border do.
+		contained = contain_intrinsic(p_box, true); // ... and contain-intrinsic-size, in place of the content
+	}
+	switch (type) {
+		case BOX_FLEX:
+			result = eng.flex_intrinsic_width(p_box, p_mode == INTRINSIC_MAX);
+			break;
+		case BOX_GRID:
+			result = eng.grid_intrinsic_width(p_box, p_mode == INTRINSIC_MAX);
+			break;
+		case BOX_REPLACED: {
+			const Box &bx = b(p_box);
+			float content;
+			float ratio = used_aspect_ratio(p_box);
+			if (bx.intrinsic_size.x >= 0.0f) {
+				content = bx.intrinsic_size.x;
+			} else if (ratio > 0.0f && s.height.kind == Length::FIXED && !s.height.has_percent()) {
+				content = s.height.resolve(-1.0f) * ratio;
+			} else if (ratio > 0.0f && s.width.kind == Length::FIXED && !s.width.has_percent() && !s.width.calc.is_valid()) {
+				// No intrinsic width but a definite one given: that is its contribution (an SVG with a view box only, `width: 50px`),
+				// so a flex item of it does not shrink below it.
+				content = s.box_sizing == BOX_SIZING_BORDER_BOX ? MAX(0.0f, s.width.resolve(-1.0f) - bp) : s.width.resolve(-1.0f);
+			} else {
+				content = ratio > 0.0f ? 0.0f : 300.0f;
+			}
+			if (s.width.kind == Length::FIXED && s.width.has_percent() && p_mode == INTRINSIC_MIN && !s.width.calc.is_valid() && s.width.px == 0.0f) {
+				content = 0.0f; // A compressible replaced element's min-content contribution (CSS Sizing 3 section 5.2.2).
+			}
+			result = content + bp;
+		} break;
+		case BOX_BLOCK_CONTAINER: {
+			float content = 0.0f;
+			if (is_table_box(p_box)) {
+				result = table_intrinsic_width(p_box, p_mode);
+				break;
+			}
+			if (b(p_box).first_child == INVALID_BOX && b(p_box).intrinsic_size.x >= 0.0f) {
+				content = b(p_box).intrinsic_size.x; // a leaf with a content size of its own
+			} else if (b(p_box).has_inline_children) {
+				float mn, mx;
+				inline_intrinsic(p_box, mn, mx);
+				content = p_mode == INTRINSIC_MIN ? mn : mx;
+			} else {
+				for (BoxId c = b(p_box).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+					if (is_out_of_flow(c)) {
+						continue;
+					}
+					content = MAX(content, intrinsic_contribution(c, p_mode, -1.0f));
+				}
+			}
+			if (s.is_multicol()) {
+				// The columns' widths side by side with the gaps between them (Blink: a column width that is set is a floor).
+				if (s.column_width.kind != Length::AUTO) {
+					content = MAX(content, s.column_width.px);
+				}
+				const int count = MAX(1, s.column_count);
+				const float gap = s.column_gap.kind == Length::FIXED ? MAX(0.0f, s.column_gap.resolve(0.0f)) : s.font_size;
+				content = content * (float)count + gap * (float)(count - 1);
+			}
+			result = content + bp;
+			// A box with a definite specified width contributes it, content notwithstanding (handled by the caller);
+			// the intrinsic size itself stays content-based.
+		} break;
+		default:
+			result = bp + contained;
+			break;
+	}
+	result = snap_lu(result);
+	Box &bx = b(p_box);
+	if (p_mode == INTRINSIC_MIN) {
+		bx.cached_min_content = result;
+	} else {
+		bx.cached_max_content = result;
+	}
+	return result;
+}
+
+float FlowCtx::intrinsic_contribution(BoxId p_box, IntrinsicMode p_mode, float p_cb_width) {
+	const ComputedStyle &s = st(p_box);
+	float ml = s.margin[3].kind == Length::FIXED ? resolve_len(s.margin[3], p_cb_width) : 0.0f;
+	float mr = s.margin[1].kind == Length::FIXED ? resolve_len(s.margin[1], p_cb_width) : 0.0f;
+	float bw;
+	if (s.width.kind == Length::FIXED && !s.width.has_percent()) {
+		float bp = horizontal_bp(s, p_cb_width);
+		float w = s.width.resolve(0.0f);
+		bw = s.box_sizing == BOX_SIZING_BORDER_BOX ? MAX(w, bp) : w + bp;
+	} else {
+		bw = intrinsic_border_width(p_box, p_mode);
+	}
+	bw = eng.clamp_width(p_box, bw, p_cb_width);
+	return bw + ml + mr;
+}
+
+float LayoutEngine::min_content_width(BoxId p_box) {
+	FlowCtx ctx(*this);
+	return ctx.intrinsic_border_width(p_box, INTRINSIC_MIN);
+}
+
+float LayoutEngine::max_content_width(BoxId p_box) {
+	FlowCtx ctx(*this);
+	return ctx.intrinsic_border_width(p_box, INTRINSIC_MAX);
+}
+
+float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
+	uint32_t width_bits;
+	memcpy(&width_bits, &p_border_box_width, sizeof(width_bits));
+	const uint64_t memo_key = ((uint64_t)p_box << 32) | width_bits;
+	if (const float *memo = height_memo.getptr(memo_key)) {
+		return *memo;
+	}
+	{
+		// An incremental layout over a box that did not change: the height it had at this width.
+		const Box &hb = tree->boxes[p_box];
+		if (cache_enabled && hb.hfw_valid) {
+			uint32_t cached_bits;
+			memcpy(&cached_bits, &hb.hfw_width, sizeof(cached_bits));
+			if (cached_bits == width_bits) {
+				height_memo[memo_key] = hb.hfw_height;
+				return hb.hfw_height;
+			}
+		}
+	}
+	// The height of the content at that width: the box's own height, min-height and max-height do not count.
+	Box &bx = tree->boxes[p_box];
+	const ComputedStyle *original = bx.style;
+	ComputedStyle content_only = *original;
+	content_only.height = Length::make(Length::AUTO);
+	content_only.min_height = Length::make(Length::AUTO);
+	content_only.max_height = Length::make(Length::NONE);
+	content_only.aspect_ratio = 0.0f;
+	bx.style = &content_only;
+	const float saved_fw = bx.forced_width;
+	const float saved_fh = bx.forced_height;
+	// A measurement is not a layout of the box: keep the inputs of the real one.
+	const AvailableSpace saved_space = bx.last_space;
+	const float saved_cbw = bx.last_cb_width, saved_cbh = bx.last_cb_height;
+	const float saved_lfw = bx.last_forced_width, saved_lfh = bx.last_forced_height;
+	const bool saved_has = bx.has_last_input;
+	bx.forced_width = p_border_box_width;
+	bx.forced_height = -1.0f;
+	AvailableSpace space;
+	space.width = p_border_box_width;
+	layout_box(p_box, space, p_border_box_width, -1.0f);
+	tree->boxes[p_box].style = original;
+	tree->boxes[p_box].forced_width = saved_fw;
+	tree->boxes[p_box].forced_height = saved_fh;
+	{
+		Box &after = tree->boxes[p_box];
+		after.last_space = saved_space;
+		after.last_cb_width = saved_cbw;
+		after.last_cb_height = saved_cbh;
+		after.last_forced_width = saved_lfw;
+		after.last_forced_height = saved_lfh;
+		after.has_last_input = saved_has;
+	}
+	const float height = tree->boxes[p_box].border_rect.size.y;
+	height_memo[memo_key] = height;
+	{
+		// The measurement left the box laid out at this width and without its height: not what a layout of it gives.
+		Box &mb = tree->boxes[p_box];
+		mb.cache_cur.valid = false;
+		mb.summary_state = false;
+		mb.hfw_valid = true;
+		mb.hfw_width = p_border_box_width;
+		mb.hfw_height = height;
+	}
+	return height;
+}
+
+void LayoutEngine::resolve_box_edges(BoxId p_box, float p_cb_width) {
+	FlowCtx ctx(*this);
+	ctx.resolve_edges(p_box, p_cb_width);
+}
+
+float LayoutEngine::clamp_width(BoxId p_box, float p_border_box_width, float p_cb_width) {
+	const ComputedStyle &s = *tree->boxes[p_box].style;
+	float bp = horizontal_bp(s, p_cb_width);
+	bool border_box = s.box_sizing == BOX_SIZING_BORDER_BOX;
+	float min_b = 0.0f;
+	float max_b = INFINITY;
+	if (s.min_width.kind == Length::FIXED && !(s.min_width.has_percent() && p_cb_width < 0)) {
+		float v = s.min_width.resolve(p_cb_width);
+		min_b = border_box ? v : v + bp;
+	} else if (s.min_width.kind == Length::MIN_CONTENT) {
+		min_b = min_content_width(p_box);
+	} else if (s.min_width.kind == Length::MAX_CONTENT || s.min_width.kind == Length::FIT_CONTENT) {
+		min_b = max_content_width(p_box);
+	}
+	if (s.max_width.kind == Length::FIXED && !(s.max_width.has_percent() && p_cb_width < 0)) {
+		float v = s.max_width.resolve(p_cb_width);
+		max_b = border_box ? v : v + bp;
+	} else if (s.max_width.kind == Length::MIN_CONTENT) {
+		max_b = min_content_width(p_box);
+	} else if (s.max_width.kind == Length::MAX_CONTENT || s.max_width.kind == Length::FIT_CONTENT) {
+		max_b = max_content_width(p_box);
+	}
+	float w = MAX(min_b, MIN(max_b, p_border_box_width));
+	return MAX(w, bp);
+}
+
+float LayoutEngine::clamp_height(BoxId p_box, float p_border_box_height, float p_cb_height) {
+	const ComputedStyle &s = *tree->boxes[p_box].style;
+	// Padding percentages resolve against the containing block width, which this function is not given: use the box's
+	// already resolved edges when the caller has laid the box out, else the fixed part only.
+	const Box &bx = tree->boxes[p_box];
+	float bp = bx.padding.top + bx.padding.bottom + bx.border.top + bx.border.bottom;
+	if (bp == 0.0f && bx.mc_cut != 3) { // (a part of a split box with neither edge has none)
+		bp = vertical_bp(s, -1.0f);
+	}
+	bool border_box = s.box_sizing == BOX_SIZING_BORDER_BOX;
+	float min_b = 0.0f;
+	float max_b = INFINITY;
+	if (s.min_height.kind == Length::FIXED && !(s.min_height.has_percent() && p_cb_height < 0)) {
+		float v = s.min_height.resolve(p_cb_height);
+		min_b = border_box ? v : v + bp;
+	}
+	if (s.max_height.kind == Length::FIXED && !(s.max_height.has_percent() && p_cb_height < 0)) {
+		float v = s.max_height.resolve(p_cb_height);
+		max_b = border_box ? v : v + bp;
+	}
+	float h = MAX(min_b, MIN(max_b, p_border_box_height));
+	return MAX(h, bp);
+}
+
+float LayoutEngine::content_to_border_width(BoxId p_box, float p_content_width) {
+	const Box &bx = tree->boxes[p_box];
+	return p_content_width + bx.padding.left + bx.padding.right + bx.border.left + bx.border.right;
+}
+
+float LayoutEngine::content_to_border_height(BoxId p_box, float p_content_height) {
+	const Box &bx = tree->boxes[p_box];
+	return p_content_height + bx.padding.top + bx.padding.bottom + bx.border.top + bx.border.bottom;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// content-visibility and contain-intrinsic-size
+
+bool LayoutEngine::cv_is_skipped(BoxId p_box) {
+	const Box &bx = tree->boxes[p_box];
+	if (!bx.style || (bx.type != BOX_BLOCK_CONTAINER && bx.type != BOX_FLEX && bx.type != BOX_GRID)) {
+		return false;
+	}
+	const ComputedStyle &s = *bx.style;
+	if (s.content_visibility == CONTENT_VISIBILITY_VISIBLE || !s.can_skip_contents()) {
+		return false;
+	}
+	if (s.content_visibility == CONTENT_VISIBILITY_HIDDEN) {
+		return true;
+	}
+	// auto: skipped until the user can reach it. A box with no element of its own (a pseudo-element's, an anonymous one) is never skipped.
+	return bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && !tree->cv_relevant.has(bx.node);
+}
+
+uint8_t LayoutEngine::size_axes(BoxId p_box) {
+	const Box &bx = tree->boxes[p_box];
+	if (!bx.style) {
+		return 0;
+	}
+	uint8_t axes = bx.style->size_contained_axes();
+	if (axes != (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) && bx.style->used_content_visibility() == CONTENT_VISIBILITY_AUTO && cv_is_skipped(p_box)) {
+		axes = CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
+	}
+	return axes;
+}
+
+float LayoutEngine::contain_intrinsic(BoxId p_box, bool p_inline_axis) {
+	const Box &bx = tree->boxes[p_box];
+	if (!bx.style) {
+		return 0.0f;
+	}
+	const ComputedStyle &s = bx.pstyle ? *bx.pstyle : *bx.style; // the physical axes, as the properties name them
+	if (s.display == DISPLAY_TABLE_CELL) {
+		return 0.0f; // a cell with skipped contents has none of the contents' size and, in Chrome, ignores contain-intrinsic-size
+	}
+	const bool vertical = bx.frame != FRAME_H;
+	const int axis = (p_inline_axis != vertical) ? 0 : 1;
+	const ContainIntrinsicSize &c = s.contain_intrinsic[axis];
+	if (c.is_auto && bx.node != INVALID_NODE) {
+		const HashMap<NodeId, Vector2>::ConstIterator it = tree->cv_remembered.find(bx.node);
+		if (it) {
+			return snap_lu(axis == 0 ? it->value.x : it->value.y);
+		}
+	}
+	return c.none ? 0.0f : snap_lu(c.px);
+}
+
+bool LayoutEngine::layout_skipped_contents(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree, BoxId p_box) {
+	attach(r_tree, p_dom, p_styles);
+	if (p_box >= r_tree.boxes.size()) {
+		return false;
+	}
+	Box &bx = r_tree.boxes[p_box];
+	if (!bx.contents_skipped || bx.contents_forced || bx.first_child == INVALID_BOX) {
+		return false;
+	}
+	// The inputs of the layout that skipped: a block box is laid out by its parent without layout_box(), so the layout cache has them.
+	LayoutCacheKey key;
+	if (bx.cache_cur.valid) {
+		key = bx.cache_cur.key;
+	} else if (bx.has_last_input) {
+		key.space = bx.last_space;
+		key.cb_width = bx.last_cb_width;
+		key.cb_height = bx.last_cb_height;
+		key.forced_width = bx.last_forced_width;
+		key.forced_height = bx.last_forced_height;
+	} else {
+		return false;
+	}
+	height_memo.clear();
+	FlowCtx ctx(*this);
+	bx.contents_forced = true;
+	ctx.cache_invalidate(p_box);
+	const float saved_fw = bx.forced_width, saved_fh = bx.forced_height;
+	bx.forced_width = key.forced_width;
+	bx.forced_height = key.forced_height;
+	const Vector2 size_before = bx.border_rect.size;
+	const EdgeSizes margin_before = bx.margin; // the parent's resolution of auto margins
+	cache_pass++; // a layout of its own: what the boxes below keep from an earlier one is not this one's
+	layout_box(p_box, key.space, key.cb_width, key.cb_height);
+	Box &after = r_tree.boxes[p_box];
+	after.forced_width = saved_fw;
+	after.forced_height = saved_fh;
+	after.border_rect.size = size_before; // size containment: the box does not change, whatever the contents asked
+	after.margin = margin_before;
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// layout_box / move_box
+
+void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame) {
+	if (UpdateBudget::exceeded()) {
+		return; // The update is over time (dom/html_limits.h): the view throws this layout away.
+	}
+	if (tree->has_flows && tree->boxes[p_box].frame != tree->boxes[p_box].view_frame) {
+		layout_cross(p_box, p_space, p_cb_width, p_cb_height, p_origin_frame); // a box of another flow: laid out in its own frame
+		return;
+	}
+	Box &bx = tree->boxes[p_box];
+	bx.last_space = p_space;
+	bx.last_cb_width = p_cb_width;
+	bx.last_cb_height = p_cb_height;
+	bx.last_forced_width = bx.forced_width;
+	bx.last_forced_height = bx.forced_height;
+	bx.has_last_input = true;
+	// Block and replaced layout works in the box's own frame (border box at the origin); the box is then moved back to where
+	// it was. Flex and grid containers lay out in place.
+	const Vector2 pos = bx.border_rect.position;
+	FlowCtx ctx(*this);
+	bool kept = false; // the cached subtree was kept: nothing below was laid out
+	switch (bx.type) {
+		case BOX_BLOCK_CONTAINER:
+			bx.border_rect.position = Vector2();
+			layout_block_container(p_box, p_space, p_cb_width, p_cb_height);
+			kept = block_hit;
+			move_box(p_box, pos);
+			break;
+		case BOX_FLEX:
+		case BOX_GRID: {
+			const FlowCtx::CacheResult cached = ctx.cache_lookup(p_box, p_space, p_cb_width, p_cb_height);
+			if (cached != FlowCtx::CACHE_MISS) {
+				kept = true;
+				ctx.cache_apply(p_box, cached, nullptr);
+				if (!p_origin_frame) {
+					move_box(p_box, pos);
+				}
+				break;
+			}
+			if (bx.laid_pass != cache_pass) {
+				// The first time in this layout the container is laid out: its out-of-flow children have the rectangle a new box has
+				// (the algorithms leave it as it is when they have no static position to give, and a later call sees the earlier one's).
+				for (BoxId c = bx.first_child; c != INVALID_BOX; c = tree->boxes[c].next_sibling) {
+					if (ctx.is_out_of_flow(c)) {
+						tree->boxes[c].border_rect = Rect2();
+					}
+				}
+			}
+			{
+				ContentSkipScope skip(ctx, p_box); // content-visibility: the container lays out no children
+				if (bx.type == BOX_FLEX) {
+					layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
+				} else {
+					layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
+				}
+			}
+			if (bx.style->contains_layout()) {
+				bx.first_baseline = NAN; // synthesised from the edge (see layout_block)
+				bx.last_baseline = NAN;
+			}
+			ctx.cache_store(p_box, p_space, p_cb_width, p_cb_height, nullptr);
+		} break;
+		case BOX_REPLACED:
+			bx.border_rect.position = Vector2();
+			layout_replaced(p_box, p_space, p_cb_width, p_cb_height);
+			move_box(p_box, pos);
+			break;
+		default:
+			bx.border_rect = Rect2(pos.x, pos.y, 0, 0);
+			break;
+	}
+	if (!kept && bx.type != BOX_INLINE && bx.type != BOX_TEXT && ctx.establishes_positioned_cb(p_box)) {
+		layout_positioned_descendants(p_box);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The layout cache
+//
+// An incremental layout that cannot be confined to a region with a size of its own lays the page out again from the initial
+// containing block, with the boxes that did not change answered from the previous layout. A box that is not dirty (not on the
+// chain from a changed element to the root, not rebuilt) holds the geometry of its subtree and the inputs that geometry was
+// computed from (Box::cache_cur). Layout of a subtree is a function of those inputs alone, apart from where it sits, so when
+// a parent asks for the same result the subtree is only translated. The parents' own algorithms (block flow, flex, grid) run
+// again over their children, which is cheap next to laying the children out, and are therefore exactly what a full layout runs.
+// What cannot be answered this way: a subtree holding a positioned box whose containing block is outside it (its place is
+// decided by a box above), and anything measured with a different style (height_for_width()).
+
+namespace {
+
+bool same_available_space(const AvailableSpace &p_a, const AvailableSpace &p_b) {
+	return p_a.width_kind == p_b.width_kind && p_a.width == p_b.width && p_a.height_kind == p_b.height_kind && p_a.height == p_b.height && p_a.forced_width == p_b.forced_width && p_a.forced_height == p_b.forced_height;
+}
+
+} // namespace
+
+namespace {
+
+bool keys_match(const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, uint32_t p_plan) {
+	return p_key.plan == p_plan && p_key.style == p_box.style && p_key.cb_width == p_cb_width && p_key.cb_height == p_cb_height && p_key.forced_width == p_box.forced_width && p_key.forced_height == p_box.forced_height && same_available_space(p_key.space, p_space);
+}
+
+} // namespace
+
+FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	if (!eng.cache_enabled) {
+		return CACHE_MISS;
+	}
+	const Box &bx = b(p_box);
+	if (!bx.cache_cur.valid || bx.leak_pass == eng.cache_pass || bx.cache_cur.float_dependent) {
+		return CACHE_MISS;
+	}
+	const uint32_t plan = mc_plan_key(p_box);
+	if (bx.style && (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED)) {
+		return CACHE_MISS; // The flow overwrites the rectangle of an out-of-flow box with its static position, size included.
+	}
+	if (bx.style && bx.style->display == DISPLAY_TABLE_CELL) {
+		return CACHE_MISS; // The table moves a cell's content for its vertical alignment after the cell is laid out: kept geometry would be moved again.
+	}
+	if (!bx.establishes_bfc) {
+		// A box that does not make a block formatting context of its own is laid out among the floats of the one it is in: it adds the
+		// ones inside it to them (which its place in the flow and the guess its parent makes of it depend on), and the lines inside it
+		// shorten beside the ones before it. Neither is in the key.
+		if (bx.contains_float || (eng.float_ctx && !eng.float_ctx->floats.is_empty())) {
+			return CACHE_MISS;
+		}
+	}
+	if (keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
+		return CACHE_HIT;
+	}
+	if (bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
+		return CACHE_SUMMARY;
+	}
+	return CACHE_MISS;
+}
+
+void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins, bool p_float_dependent) {
+	Box &bx = b(p_box);
+	CacheEntry e;
+	e.key.space = p_space;
+	e.key.cb_width = p_cb_width;
+	e.key.cb_height = p_cb_height;
+	e.key.forced_width = bx.forced_width;
+	e.key.forced_height = bx.forced_height;
+	e.key.style = bx.style;
+	e.key.plan = mc_plan_key(p_box);
+	e.valid = true;
+	e.float_dependent = p_float_dependent;
+	e.size = bx.border_rect.size;
+	const float top = bx.border_rect.position.y;
+	e.first_baseline = Math::is_nan(bx.first_baseline) ? NAN : bx.first_baseline - top;
+	e.last_baseline = Math::is_nan(bx.last_baseline) ? NAN : bx.last_baseline - top;
+	e.margin = bx.margin;
+	e.padding = bx.padding;
+	e.border = bx.border;
+	e.content_height = bx.content_height;
+	if (p_margins) {
+		e.margins[0] = p_margins->top.pos;
+		e.margins[1] = p_margins->top.neg;
+		e.margins[2] = p_margins->bottom.pos;
+		e.margins[3] = p_margins->bottom.neg;
+		e.through = p_margins->through;
+	}
+	if (bx.cache_cur.valid && !keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, e.key.plan)) {
+		bx.cache_prev = bx.cache_cur; // what the call before this one gave: a parent that asks twice asks the same twice next time
+	}
+	bx.cache_cur = e;
+	bx.summary_state = false;
+	bx.anchor = bx.border_rect.position;
+	bx.lazy_origin = false;
+	bx.hit_pass = 0;
+	bx.laid_pass = eng.cache_pass;
+}
+
+void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_margins) {
+	Box &bx = b(p_box);
+	const CacheEntry &e = p_result == CACHE_SUMMARY ? bx.cache_prev : bx.cache_cur;
+	// The geometry sits at the anchor, whatever the caller did to the rectangle; the size and the rest are what this call's
+	// layout gave.
+	bx.border_rect = Rect2(bx.anchor, e.size);
+	bx.first_baseline = Math::is_nan(e.first_baseline) ? NAN : bx.anchor.y + e.first_baseline;
+	bx.last_baseline = Math::is_nan(e.last_baseline) ? NAN : bx.anchor.y + e.last_baseline;
+	bx.margin = e.margin;
+	bx.padding = e.padding;
+	bx.border = e.border;
+	bx.content_height = e.content_height;
+	bx.lazy_origin = true;
+	// Relative offsets inside a subtree kept from an earlier layout are applied; inside one laid out in this pass they are not yet.
+	bx.hit_pass = bx.laid_pass == eng.cache_pass ? 0 : eng.cache_pass;
+	if (p_result == CACHE_SUMMARY) {
+		bx.summary_state = true;
+		eng.summary_boxes.push_back(p_box);
+	} else {
+		bx.summary_state = false;
+	}
+	if (r_margins) {
+		r_margins->top.pos = e.margins[0];
+		r_margins->top.neg = e.margins[1];
+		r_margins->bottom.pos = e.margins[2];
+		r_margins->bottom.neg = e.margins[3];
+		r_margins->through = e.through;
+	}
+}
+
+void FlowCtx::cache_invalidate(BoxId p_box) {
+	Box &bx = b(p_box);
+	bx.cache_cur.valid = false;
+	bx.cache_prev.valid = false;
+	bx.summary_state = false;
+	bx.hfw_valid = false;
+}
+
+// A box that answered from its summary (cache_prev) and was not asked again for the result its geometry has: the parent got the
+// size and baselines it would have got, so the geometry is laid out again with those inputs, in place.
+void FlowCtx::settle_summaries(uint32_t p_from) {
+	for (uint32_t i = p_from; i < eng.summary_boxes.size(); i++) {
+		const BoxId id = eng.summary_boxes[i];
+		if (!b(id).summary_state) {
+			continue;
+		}
+		Box &bx = b(id);
+		const LayoutCacheKey key = bx.cache_prev.key;
+		const EdgeSizes margin = bx.margin;
+		const float saved_fw = bx.forced_width, saved_fh = bx.forced_height;
+		bx.summary_state = false;
+		bx.cache_cur.valid = false; // a lookup would find the summary again
+		bx.forced_width = key.forced_width;
+		bx.forced_height = key.forced_height;
+		eng.layout_box(id, key.space, key.cb_width, key.cb_height);
+		Box &after = b(id);
+		after.forced_width = saved_fw;
+		after.forced_height = saved_fh;
+		after.margin.left = margin.left; // the parent's resolution of auto margins
+		after.margin.right = margin.right;
+		apply_relative_offsets(id);
+	}
+}
+
+void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_foreign_positioned) {
+	if (p_delta == Vector2()) {
+		return;
+	}
+	LocalVector<BoxId> stack;
+	stack.push_back(p_box);
+	while (!stack.is_empty()) {
+		BoxId id = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		Box &bx = b(id);
+		bx.border_rect.position += p_delta;
+		bx.anchor += p_delta;
+		if (bx.cross_valid) {
+			bx.cross_rect.position += p_delta;
+		}
+		// Rectangles a flex or grid container keeps for its out-of-flow children are in view space too.
+		if (bx.has_static_area) {
+			bx.static_area.position += p_delta;
+		}
+		if (bx.has_abspos_cb) {
+			bx.abspos_cb.position += p_delta;
+		}
+		if (!Math::is_nan(bx.first_baseline)) {
+			bx.first_baseline += p_delta.y;
+		}
+		if (!Math::is_nan(bx.last_baseline)) {
+			bx.last_baseline += p_delta.y;
+		}
+		for (int i = 0; i < bx.text_fragments.size(); i++) {
+			TextFragment &f = bx.text_fragments.write[i];
+			f.rect.position += p_delta;
+			f.baseline += f.baseline_x ? p_delta.x : p_delta.y;
+			f.alpha_baseline += f.baseline_x ? p_delta.x : p_delta.y;
+		}
+		for (int i = 0; i < bx.hidden_text.size(); i++) {
+			bx.hidden_text.write[i].rect.position += p_delta;
+		}
+		for (int i = 0; i < bx.inline_fragments.size(); i++) {
+			bx.inline_fragments.write[i].border_rect.position += p_delta;
+		}
+		for (int i = 0; i < bx.block_fragments.size(); i++) {
+			bx.block_fragments.write[i].border_rect.position += p_delta;
+		}
+		for (int i = 0; i < bx.column_rules.size(); i++) {
+			bx.column_rules.write[i].position += p_delta;
+		}
+		for (int i = 0; i < bx.lines.size(); i++) {
+			LineBox &l = bx.lines.write[i];
+			l.rect.position += p_delta;
+			l.baseline += l.baseline_x ? p_delta.x : p_delta.y;
+		}
+		if (bx.contents_skipped && !bx.contents_forced) {
+			continue; // content-visibility: nothing below was laid out
+		}
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+			if (p_skip_foreign_positioned && b(c).style && (b(c).style->position == POSITION_ABSOLUTE || b(c).style->position == POSITION_FIXED) && b(c).type != BOX_TEXT) {
+				// Skip a positioned descendant whose containing block is outside the moved subtree.
+				bool inside = false;
+				for (BoxId a = b(c).containing_block; a != INVALID_BOX; a = b(a).parent) {
+					if (a == p_box) {
+						inside = true;
+						break;
+					}
+				}
+				if (!inside) {
+					continue;
+				}
+			}
+			stack.push_back(c);
+		}
+	}
+}
+
+void LayoutEngine::move_box(BoxId p_box, const Vector2 &p_delta) {
+	Vector2 delta = p_delta;
+	Box &bx = tree->boxes[p_box];
+	if (bx.lazy_origin) {
+		// A cached subtree that was kept where it was laid out: the caller counted from the origin.
+		bx.lazy_origin = false;
+		delta -= bx.border_rect.position;
+	}
+	FlowCtx ctx(*this);
+	ctx.shift_subtree(p_box, delta, false);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The whole pipeline
+
+namespace {
+
+// Chrome counts the transformed box of a child (the bounding box of its overflow after its transform, the perspective of its parent
+// included) in the scrollable overflow of what it is in, not where the box is laid out. A corner that lands behind the viewer
+// leaves the child as it is.
+Rect2 transformed_overflow(const LayoutTree &p_tree, BoxId p_child, const Rect2 &p_rect) {
+	const Box &cb = p_tree.boxes[p_child];
+	if (!cb.style || cb.type == BOX_TEXT) {
+		return p_rect;
+	}
+	const BoxId parent = cb.parent;
+	if (!cb.style->has_transform() && !(parent != INVALID_BOX && p_tree.boxes[parent].style && p_tree.boxes[parent].style->perspective > 0.0f)) {
+		return p_rect;
+	}
+	bool any = false;
+	const Matrix4 m = transform_box_matrix(p_tree, p_child, &any);
+	if (!any || m.is_identity()) {
+		return p_rect;
+	}
+	Rect2 out;
+	for (int i = 0; i < 4; i++) {
+		const Vector2 corner(p_rect.position.x + ((i & 1) ? p_rect.size.x : 0.0f), p_rect.position.y + ((i & 2) ? p_rect.size.y : 0.0f));
+		Vector2 mapped;
+		if (!m.project_plane_point(corner, mapped)) {
+			return p_rect;
+		}
+		out = i == 0 ? Rect2(mapped, Vector2()) : out.expand(mapped);
+	}
+	return out;
+}
+
+// Ink/scrollable overflow of one box in view space (of the box and what is inside it, from what the children's own calls left in
+// Box::overflow_ink and Box::hit_ink), the scroll size of a scroll container, and the box's hit_ink. The children are done before it:
+// compute_overflow() below walks a subtree that way, and a region layout calls this alone along the ancestors of what it laid out again.
+// r_scrolls takes the box when it is a scroll container (null: the caller keeps that list).
+Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls) {
+	Box &bx = p_ctx.b(p_box);
+	Rect2 ink = bx.border_rect;
+	for (int i = 0; i < bx.text_fragments.size(); i++) {
+		ink = ink.merge(bx.text_fragments[i].rect);
+	}
+	for (int i = 0; i < bx.inline_fragments.size(); i++) {
+		ink = ink.merge(bx.inline_fragments[i].border_rect);
+	}
+	// Where the box can be hit itself: its border box and the pieces a hit test looks at; a text box, or an empty one, is never hit.
+	Rect2 hit_own;
+	bool hit_any = false;
+	if (bx.type != BOX_TEXT) {
+		auto add_hit = [&](const Rect2 &p_rect) {
+			if (p_rect.size.x > 0.0f && p_rect.size.y > 0.0f) {
+				hit_own = hit_any ? hit_own.merge(p_rect) : p_rect;
+				hit_any = true;
+			}
+		};
+		add_hit(bx.border_rect);
+		for (int i = 0; i < bx.inline_fragments.size(); i++) {
+			add_hit(bx.inline_fragments[i].border_rect);
+		}
+		for (int i = 0; i < bx.block_fragments.size(); i++) {
+			add_hit(bx.block_fragments[i].border_rect);
+		}
+	}
+	Rect2 children_ink, children_hit;
+	bool have_children = false;
+	bool have_hit_children = false;
+	// content-visibility: the contents were not laid out (they have no geometry), and paint containment clips them anyway.
+	for (BoxId c = (bx.contents_skipped ? INVALID_BOX : p_ctx.b(p_box).first_child); c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		Rect2 ci = p_ctx.b(c).overflow_ink;
+		if (p_ctx.b(c).top_layer) {
+			continue; // an element in the top layer adds nothing to the scrollable overflow of what it is inside
+		}
+		ci = transformed_overflow(p_ctx.tree, c, ci);
+		if (!have_children) {
+			children_ink = ci;
+			have_children = true;
+		} else {
+			children_ink = children_ink.merge(ci);
+		}
+		const Rect2 &kid_hit = p_ctx.b(c).hit_ink;
+		if (kid_hit.size.x > 0.0f && kid_hit.size.y > 0.0f) {
+			children_hit = have_hit_children ? children_hit.merge(kid_hit) : kid_hit;
+			have_hit_children = true;
+		}
+	}
+	Box &bx2 = p_ctx.b(p_box);
+	bool clips = bx2.style && bx2.type != BOX_INLINE && bx2.type != BOX_TEXT && bx2.style->clips_contents();
+	if (clips && bx2.style && bx2.style->is_scroll_container()) {
+		Rect2 pr = bx2.scrollport_rect();
+		// The scrollable overflow starts from the scrollport: the border and the scrollbars around it are not scrolled into.
+		Rect2 own = pr;
+		for (int i = 0; i < bx2.text_fragments.size(); i++) {
+			own = own.merge(bx2.text_fragments[i].rect);
+		}
+		for (int i = 0; i < bx2.inline_fragments.size(); i++) {
+			own = own.merge(bx2.inline_fragments[i].border_rect);
+		}
+		Rect2 all = have_children ? own.merge(children_ink) : own;
+		if (p_box != 1) {
+			// Chrome adds the container's end padding (the inline end and the block end) to where its in-flow content ends: the margin boxes of
+			// the in-flow children, floats included, the lines of inline content, as they lay in the flow (a relative offset or a transform
+			// does not move them). Only when that reaches beyond the scrollport does it make the container scroll further.
+			Rect2 inflow;
+			bool have_inflow = false;
+			auto add_inflow = [&](const Rect2 &p_rect) {
+				inflow = have_inflow ? inflow.merge(p_rect) : p_rect;
+				have_inflow = true;
+			};
+			for (BoxId c = bx2.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+				const Box &cb = p_ctx.b(c);
+				if (cb.top_layer || cb.position_hidden || cb.type == BOX_TEXT || cb.type == BOX_INLINE || cb.inline_level || !cb.style || cb.style->position == POSITION_ABSOLUTE || cb.style->position == POSITION_FIXED) {
+					continue;
+				}
+				// A box wider than its right-to-left container gets a negative margin on its left from the over-constraint (it sits at the
+				// right edge and spills to the left); Chrome counts the margin the style gave it, not that one.
+				float margin_left = cb.margin.left;
+				if (bx2.style->direction == DIRECTION_RTL && margin_left < 0.0f && cb.style->margin[3].kind == Length::FIXED && !cb.style->margin[3].has_percent()) {
+					margin_left = MAX(margin_left, cb.style->margin[3].px);
+				}
+				add_inflow(Rect2(cb.border_rect.position - cb.rel_shift - Vector2(margin_left, cb.margin.top), cb.border_rect.size + Vector2(margin_left + cb.margin.right, cb.margin.top + cb.margin.bottom)));
+			}
+			for (int i = 0; i < bx2.lines.size(); i++) {
+				add_inflow(bx2.lines[i].rect);
+			}
+			if (have_inflow) {
+				// The padding of the box without the room its scrollbars take (that is folded into Box::padding).
+				const EdgeSizes pad{ bx2.padding.top - bx2.scrollbar.top, bx2.padding.right - bx2.scrollbar.right, bx2.padding.bottom - bx2.scrollbar.bottom, bx2.padding.left - bx2.scrollbar.left };
+				// The physical sides the block end and the inline end are on (Writing Modes 4, 6.1).
+				const bool rtl = bx2.style->direction == DIRECTION_RTL;
+				int block_end, inline_end;
+				switch (bx2.frame) {
+					case FRAME_RL:
+						block_end = 3;
+						inline_end = rtl ? 0 : 2;
+						break;
+					case FRAME_LR:
+						block_end = 1;
+						inline_end = rtl ? 0 : 2;
+						break;
+					case FRAME_SLR:
+						block_end = 1;
+						inline_end = rtl ? 2 : 0;
+						break;
+					default:
+						block_end = 2;
+						inline_end = rtl ? 3 : 1;
+						break;
+				}
+				for (const int side : { block_end, inline_end }) {
+					const float amount = (&pad.top)[side];
+					switch (side) {
+						case 0:
+							inflow.position.y -= amount;
+							inflow.size.y += amount;
+							break;
+						case 1:
+							inflow.size.x += amount;
+							break;
+						case 2:
+							inflow.size.y += amount;
+							break;
+						default:
+							inflow.position.x -= amount;
+							inflow.size.x += amount;
+							break;
+					}
+				}
+				all = all.merge(inflow);
+			}
+		}
+		// Vertical text scrolls towards where its lines come from: leftwards when they stack from the right, upwards when they run up.
+		const bool rtl = bx2.style->direction == DIRECTION_RTL;
+		// (A right-to-left box of the page's own flow does the same: its scroll origin is the right edge, scrollLeft counts from there.)
+		const bool to_left = bx2.frame == FRAME_RL || (rtl && bx2.frame == FRAME_H);
+		const bool to_top = (bx2.frame == FRAME_SLR && !rtl) || ((bx2.frame == FRAME_RL || bx2.frame == FRAME_LR) && rtl);
+		bx2.scroll_min = Vector2(to_left ? MIN(0.0f, all.position.x - pr.position.x) : 0.0f, to_top ? MIN(0.0f, all.position.y - pr.position.y) : 0.0f);
+		// Overflow past the origin side is unreachable (a box that scrolls from its right edge cannot be scrolled to what is beyond it).
+		const float far_x = to_left ? pr.size.x : all.position.x + all.size.x - pr.position.x;
+		const float far_y = to_top ? pr.size.y : all.position.y + all.size.y - pr.position.y;
+		bx2.scroll_size = Vector2(MAX(pr.size.x, far_x) - bx2.scroll_min.x, MAX(pr.size.y, far_y) - bx2.scroll_min.y);
+		if (r_scrolls) {
+			r_scrolls->push_back(p_box);
+		}
+	} else {
+		bx2.scroll_min = Vector2();
+		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
+	}
+	// A box that clips lets nothing of what is inside it be hit outside it, one that does not can be hit where its children are.
+	if ((clips && p_box != 1) || !have_hit_children) { // (a hit test does not clip at the root element: its overflow is the viewport's)
+		bx2.hit_ink = hit_any ? hit_own : Rect2();
+	} else {
+		bx2.hit_ink = hit_any ? hit_own.merge(children_hit) : children_hit;
+	}
+	if (bx2.hit_ink.size.x > 0.0f && bx2.hit_ink.size.y > 0.0f) {
+		bx2.hit_ink = bx2.hit_ink.grow(0.5f); // so that rounding in a merged edge never turns a hit away
+	}
+	bx2.hit_ink_valid = true;
+	bx2.overflow_ink = clips ? ink : (have_children ? ink.merge(children_ink) : ink);
+	return bx2.overflow_ink;
+}
+
+// overflow_of_box() for a subtree, the children first.
+Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls) {
+	if (!p_ctx.b(p_box).contents_skipped) { // (content-visibility: the contents were not laid out, and paint containment clips them anyway)
+		for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			(void)compute_overflow(p_ctx, c, r_scrolls);
+		}
+	}
+	return overflow_of_box(p_ctx, p_box, r_scrolls);
+}
+
+} // namespace
+
+void FlowCtx::layout_everything(const Vector2 &p_viewport) {
+	tree.viewport_width = p_viewport.x;
+	tree.viewport_height = p_viewport.y;
+	build();
+	tree.document_scroll_size = p_viewport;
+	if (tree.boxes.size() < 2) {
+		return;
+	}
+	eng.phys_viewport = p_viewport;
+	assign_frames(); // vertical writing modes: every box gets its frame and the style it is seen with (layout_frame.cpp)
+	layout_root(p_viewport);
+}
+
+namespace {
+
+bool root_style_rtl(FlowCtx &p_ctx) {
+	const BoxId root = p_ctx.tree.root();
+	return root != INVALID_BOX && p_ctx.b(root).pstyle ? p_ctx.b(root).pstyle->direction == DIRECTION_RTL : false;
+}
+
+} // namespace
+
+void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
+	// A root element with a vertical writing-mode makes the initial containing block vertical: the page is laid out in the root's frame,
+	// where the viewport is turned, and mapped to the page at the end.
+	const uint8_t root_frame = tree.has_flows ? b(0).frame : (uint8_t)FRAME_H;
+	const Vector2 p_viewport = frame_vertical(root_frame) ? Vector2(p_viewport_physical.y, p_viewport_physical.x) : p_viewport_physical;
+	if (frame_vertical(root_frame)) {
+		tree.viewport_width = p_viewport.x;
+		tree.viewport_height = p_viewport.y;
+	}
+	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
+	// The initial containing block is the viewport less the document's scrollbars (the ones that take room).
+	b(0).scrollbar = relabel_edges(eng.document_scrollbar_edges(dom), FRAME_H, root_frame);
+	const EdgeSizes &doc_bars = b(0).scrollbar;
+	const Vector2 icb(MAX(0.0f, p_viewport.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport.y - doc_bars.top - doc_bars.bottom));
+	BlockMargins margins;
+	bool empty = false;
+	FloatContext icb_floats; // the initial block formatting context
+	eng.float_ctx = &icb_floats;
+	eng.float_origin = Vector2();
+	layout_block_children(0, doc_bars.left, 0.0f, icb.x, icb.y, false, false, margins, empty);
+	eng.float_ctx = nullptr;
+	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
+	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
+	layout_positioned(0);
+	apply_relative_offsets();
+	bool page_mapped = false;
+	if (tree.has_flows && frame_vertical(root_frame) && !tree.anchored.is_empty()) {
+		// The boxes that wait for their anchors are placed in the page's own frame (anchor_layout.cpp): turn a vertical page first.
+		map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+		tree.viewport_width = p_viewport_physical.x;
+		tree.viewport_height = p_viewport_physical.y;
+		page_mapped = true;
+	}
+	layout_anchored(); // the boxes that wait for their anchors' final places
+	if (eng.cache_enabled) {
+		settle_summaries();
+	}
+	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : tree.split_groups) {
+		Rect2 u = b(kv.key).border_rect;
+		for (BoxId m : kv.value) {
+			// getBoundingClientRect() leaves out the empty rectangles after the first (CSSOM View).
+			const Rect2 &r = b(m).border_rect;
+			if (r.size.x > 0.0f && r.size.y > 0.0f) {
+				u = u.merge(r);
+			}
+		}
+		b(kv.key).border_rect = u;
+	}
+	if (tree.has_flows) {
+		// The page is done in the root's frame: turn it into the page's, and give the boxes their physical styles back.
+		if (!page_mapped) {
+			map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+			tree.viewport_width = p_viewport_physical.x;
+			tree.viewport_height = p_viewport_physical.y;
+		}
+		restore_frames();
+	}
+	finish_page(root_frame, p_viewport_physical);
+}
+
+void FlowCtx::finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
+	const uint8_t root_frame = p_root_frame;
+	tree.scroll_containers.clear();
+	tree.layout_stamp++;
+	settle_document_overflow(compute_overflow(*this, 0, &tree.scroll_containers), root_frame, p_viewport_physical);
+}
+
+void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
+	tree.layout_stamp++;
+	// What the boxes above a region read of it that this changes (compute_overflow()): its ink and where it can be hit. (Its border box,
+	// relative offset and margins are what they were: a region keeps its size, and its place is its parent's to give.)
+	struct Seen {
+		Rect2 ink, hit_ink;
+	};
+	LocalVector<Seen> before;
+	for (BoxId t : p_tops) {
+		before.push_back({ b(t).overflow_ink, b(t).hit_ink });
+	}
+	// The scroll containers inside the regions (and the boxes the rebuild dropped) go from the list: the walk of each region brings its own.
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i < tree.scroll_containers.size(); i++) {
+		const BoxId id = tree.scroll_containers[i];
+		bool keep = tree.boxes[id].style && tree.boxes[id].parent != INVALID_BOX;
+		for (BoxId a = id; a != INVALID_BOX && keep; a = tree.boxes[a].parent) {
+			keep = !p_tops.has(a);
+		}
+		if (keep) {
+			tree.scroll_containers[kept++] = id;
+		}
+	}
+	tree.scroll_containers.resize(kept);
+	for (BoxId t : p_tops) {
+		(void)compute_overflow(*this, t, &tree.scroll_containers);
+	}
+	// Then the boxes above them, each from its children's (the ones that did not change are what they were), until one's own ink and hit ink
+	// are what they were: nothing higher reads anything else of it. All regions are done first, so a box above two of them sees both.
+	for (uint32_t i = 0; i < p_tops.size(); i++) {
+		const Box &tb = b(p_tops[i]);
+		const Seen &was = before[i];
+		bool changed = !(was.ink == tb.overflow_ink && was.hit_ink == tb.hit_ink);
+		for (BoxId a = tb.parent; changed && a != INVALID_BOX; a = b(a).parent) {
+			const Rect2 old_ink = b(a).overflow_ink, old_hit = b(a).hit_ink;
+			(void)overflow_of_box(*this, a, nullptr);
+			changed = !(old_ink == b(a).overflow_ink && old_hit == b(a).hit_ink);
+		}
+	}
+	settle_document_overflow(tree.boxes[0].overflow_ink, p_root_frame, p_viewport_physical);
+}
+
+void FlowCtx::settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
+	const uint8_t root_frame = p_root_frame;
+	const EdgeSizes &doc_bars = tree.boxes[0].scrollbar; // in the page's frame by now
+	const Vector2 physical_icb(MAX(0.0f, p_viewport_physical.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport_physical.y - doc_bars.top - doc_bars.bottom));
+	const Rect2 &ink = p_ink;
+	// A vertical root's page grows towards where its lines come from (leftwards for vertical-rl): the document scrolls that way too.
+	const bool root_rtl = root_style_rtl(*this);
+	Vector2 doc_min;
+	bool from_right = false, from_bottom = false; // the page scrolls from its right or bottom edge: what is beyond that edge is unreachable
+	if (tree.has_flows) {
+		if (root_frame == FRAME_RL) {
+			doc_min.x = MIN(0.0f, ink.position.x);
+			from_right = true;
+		}
+		if ((root_frame == FRAME_SLR && !root_rtl) || ((root_frame == FRAME_RL || root_frame == FRAME_LR) && root_rtl)) {
+			doc_min.y = MIN(0.0f, ink.position.y);
+			from_bottom = true;
+		}
+	}
+	if (root_frame == FRAME_H && tree.root() != INVALID_BOX && b(tree.root()).style && b(tree.root()).style->direction == DIRECTION_RTL) {
+		doc_min.x = MIN(0.0f, ink.position.x - tree.boxes[0].scrollbar.left); // a right-to-left page scrolls from its right edge
+		from_right = true;
+	}
+	tree.boxes[0].scroll_min = doc_min;
+	tree.document_scroll_size = Vector2(MAX(physical_icb.x, from_right ? physical_icb.x : ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, from_bottom ? physical_icb.y : ink.position.y + ink.size.y) - doc_min.y);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Incremental layout (perf package)
+//
+// A full layout rebuilds the box tree and lays everything out. When only a few elements changed, the change is confined to
+// a region that cannot affect anything outside it, or, when it is not, laid out from the root with the unchanged boxes
+// answered from a cache:
+//   1. Every node with DIRTY_LAYOUT_SELF (its own style changed in a way that matters to layout, its child list or text
+//      changed) names an owner: its parent element, whose child boxes are rebuilt from the DOM. The owner's own style is
+//      unchanged, so its box type and place in the tree are too.
+//   2. The region root B is the nearest ancestor-or-self of the owner whose size does not depend on its content: a block,
+//      flex or grid container that establishes a formatting context, is in flow, has a fixed px width and height, and is
+//      not a flex/grid item whose automatic minimum size could read its content. Nothing above B can see a change inside
+//      it (its intrinsic contributions are its fixed size), so B is laid out again with the inputs of its last layout and
+//      put back where it was. (Boxes inside B are laid out again; clean ones do not use the cache here.)
+//   3. When there is no such B (the change sits under content-sized ancestors), or B came out another size, or something
+//      could leak out of it (an absolutely positioned box whose containing block is outside B), the layout runs again from
+//      the initial containing block with LayoutEngine::cache_enabled: the owner and every ancestor are laid out again, and
+//      every other box that is asked for the result it already has (same available space, containing block, forced size and
+//      style, see Box::cache_cur) is only translated. The ancestors' own algorithms (block flow with its margin collapsing,
+//      flex, grid) run over their children as in a full layout, which is what makes the result the same, and flex and grid
+//      containers therefore see every item whatever changed in one of them. The cost is the algorithms of the boxes above
+//      the change plus a key comparison per child, not a layout of the page.
+//   The cache cannot answer for a subtree with a positioned box below it whose containing block is above it (the containing
+//   block places it from the static position the flow gives it), so such subtrees, and the chain above the change, are laid
+//   out again. Floats, tables and sticky boxes make the layout a full one, as before: a float reaches across its siblings
+//   and a table sizes its columns from every cell.
+
+namespace {
+
+bool length_is_fixed_px(const Length &p_len) {
+	return p_len.kind == Length::FIXED && !p_len.has_percent();
+}
+
+bool floats_equal_or_both_nan(float p_a, float p_b) {
+	return (Math::is_nan(p_a) && Math::is_nan(p_b)) || p_a == p_b;
+}
+
+const BoxId BOX_OUTSIDE = INVALID_BOX;
+
+struct CbAssignment {
+	BoxId box;
+	BoxId cb;
+};
+
+// Containing blocks of the positioned boxes below p_root, the way FlowCtx::build() assigns them. Returns false when one of
+// them is contained by a box outside the subtree.
+bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssignment> &r_out, BoxId p_outside_abs_cb = BOX_OUTSIDE, BoxId p_outside_fixed_cb = BOX_OUTSIDE) {
+	struct Frame {
+		BoxId box;
+		BoxId abs_cb;
+		BoxId fixed_cb;
+	};
+	LocalVector<Frame> stack;
+	stack.push_back({ p_root, p_outside_abs_cb, p_outside_fixed_cb });
+	LocalVector<BoxId> kids;
+	while (!stack.is_empty()) {
+		Frame f = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		BoxId abs_cb = f.abs_cb;
+		BoxId fixed_cb = f.fixed_cb;
+		const Box &bx = p_ctx.b(f.box);
+		if (bx.style && bx.type != BOX_TEXT) {
+			if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) {
+				const BoxId cb = bx.top_layer ? BOX_OUTSIDE : (bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb);
+				if (cb == BOX_OUTSIDE) {
+					return false;
+				}
+				r_out.push_back({ f.box, cb });
+			}
+			if (p_ctx.establishes_positioned_cb(f.box)) {
+				abs_cb = f.box;
+				if (bx.style->makes_containing_block()) {
+					fixed_cb = f.box;
+				}
+			}
+		}
+		kids.clear();
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			kids.push_back(c);
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back({ kids[i], abs_cb, fixed_cb });
+		}
+	}
+	return true;
+}
+
+// The containing blocks of every absolutely and fixed positioned box, the way FlowCtx::build() assigns them, with each
+// containing block's list in tree order.
+void assign_containing_blocks(FlowCtx &p_ctx, LayoutTree &r_tree) {
+	r_tree.positioned_children.clear();
+	struct Frame {
+		BoxId box;
+		BoxId abs_cb;
+		BoxId fixed_cb;
+	};
+	LocalVector<Frame> stack;
+	stack.push_back({ 0, 0, 0 });
+	LocalVector<BoxId> kids;
+	while (!stack.is_empty()) {
+		Frame f = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		BoxId abs_cb = f.abs_cb;
+		BoxId fixed_cb = f.fixed_cb;
+		Box &bx = p_ctx.b(f.box);
+		if (f.box != 0 && bx.style && bx.type != BOX_TEXT) {
+			if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) {
+				const BoxId cb = bx.top_layer ? 0 : (bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb);
+				bx.containing_block = cb;
+				r_tree.positioned_children[cb].push_back(f.box);
+			}
+			if (p_ctx.establishes_positioned_cb(f.box)) {
+				abs_cb = f.box;
+				if (bx.style->makes_containing_block()) {
+					fixed_cb = f.box;
+				}
+			}
+		}
+		kids.clear();
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			kids.push_back(c);
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back({ kids[i], abs_cb, fixed_cb });
+		}
+	}
+}
+
+// Marks (Box::leak_pass) every box with a positioned box below it whose containing block is above it: such a subtree cannot be
+// kept, as its positioned boxes are placed by the containing block's layout, from the static position the flow leaves them.
+void mark_leaking_boxes(FlowCtx &p_ctx, const LayoutTree &p_tree, uint32_t p_pass) {
+	for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : p_tree.positioned_children) {
+		for (BoxId d : kv.value) {
+			for (BoxId a = p_ctx.b(d).parent; a != INVALID_BOX && a != kv.key; a = p_ctx.b(a).parent) {
+				p_ctx.b(a).leak_pass = p_pass;
+			}
+		}
+	}
+}
+
+// A grid item whose width and height are definite px and whose min/max sizes name no content: the grid (its tracks, its
+// automatic minimum contributions, its stretching) reads nothing of what is inside it, except the baseline of an item aligned to
+// one. A change inside it cannot reach the grid, so it is a region of its own like a scroll container (GridLayout::contribution()).
+bool grid_item_ignores_content(FlowCtx &p_ctx, BoxId p_box) {
+	const Box &item = p_ctx.b(p_box);
+	if (item.parent == INVALID_BOX || !item.style) {
+		return false;
+	}
+	const Box &grid = p_ctx.b(item.parent);
+	if (grid.type != BOX_GRID || !grid.style || grid.inline_level || grid.style->grid_template_columns.subgrid || grid.style->grid_template_rows.subgrid || grid.style->grid_template_columns.masonry || grid.style->grid_template_rows.masonry) {
+		return false;
+	}
+	const ComputedStyle &s = *item.style;
+	if (!length_is_fixed_px(s.width) || !length_is_fixed_px(s.height)) {
+		return false;
+	}
+	for (const Length *l : { &s.min_width, &s.min_height, &s.max_width, &s.max_height }) {
+		if (l->kind != Length::AUTO && l->kind != Length::NONE && !length_is_fixed_px(*l)) {
+			return false;
+		}
+	}
+	auto baseline = [](Alignment p_a) { return p_a == ALIGN_BASELINE || p_a == ALIGN_LAST_BASELINE; };
+	const Alignment self = s.align_self.value == ALIGN_AUTO ? grid.style->align_items.value : s.align_self.value;
+	const Alignment jself = s.justify_self.value == ALIGN_AUTO ? grid.style->justify_items.value : s.justify_self.value;
+	return !baseline(self) && !baseline(jself);
+}
+
+// Whether a box sits in the content of a multicol container: such a box is moved into its column after it is laid out, so it can
+// not be laid out again on its own (the container is: layout_multicol() runs over all of its content).
+bool inside_multicol(FlowCtx &p_ctx, BoxId p_box) {
+	for (BoxId a = p_ctx.b(p_box).parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+		const Box &ab = p_ctx.b(a);
+		if (ab.style && ab.type == BOX_BLOCK_CONTAINER && ab.style->is_multicol()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Frees the text server resources of a box and resets its slot. The slot stays in the array, unused.
+void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
+	Box &bx = p_tree.boxes[p_id];
+	if (p_ts) {
+		for (int f = 0; f < bx.text_fragments.size(); f++) {
+			if (bx.text_fragments[f].shaped.is_valid()) {
+				p_ts->free_rid(bx.text_fragments[f].shaped);
+			}
+		}
+		paragraph_cache_release(bx.paragraph);
+	}
+	if (bx.node != INVALID_NODE) {
+		HashMap<NodeId, BoxId>::Iterator it = p_tree.node_to_box.find(bx.node);
+		if (it && it->value == p_id) {
+			p_tree.node_to_box.remove(it);
+		}
+	}
+	if (bx.containing_block != INVALID_BOX) {
+		LocalVector<BoxId> *list = p_tree.positioned_children.getptr(bx.containing_block);
+		if (list) {
+			list->erase(p_id);
+		}
+	}
+	p_tree.positioned_children.erase(p_id);
+	p_tree.dropped_children.erase(p_id);
+	bx = Box();
+	p_tree.dead_boxes++;
+}
+
+} // namespace
+
+bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_styles != p_styles.styles.ptr()) {
+		return false;
+	}
+	// A new viewport: the page is laid out again from the initial containing block, and every box that is asked for what it was asked last
+	// time (the viewport is in the keys of the ones that read it: the root's available space, a percentage height, a fixed box's
+	// containing block) answers from its cache. A page in a vertical writing mode, or with the boxes that read the whole view, is laid out in full.
+	const bool viewport_changed = r_tree.retained_viewport != p_viewport;
+	if (viewport_changed && (r_tree.has_flows || r_tree.has_skipped || r_tree.has_cv_auto)) {
+		return false;
+	}
+	if (r_tree.dead_boxes > 512 && r_tree.dead_boxes * 2 > r_tree.boxes.size()) {
+		return false; // Compact with a full layout.
+	}
+	if (r_tree.counters_author || r_tree.counters_exotic) {
+		return false; // A counter's value depends on the whole document before it.
+	}
+	if (!p_dom.get_top_layer().is_empty() || !r_tree.top_layer.is_empty() || r_tree.has_anchored) {
+		return false; // The top layer and anchored boxes are placed against the whole view: lay out in full.
+	}
+	// Inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
+	if (!r_tree.split_groups.is_empty()) {
+		return false;
+	}
+	// Collapsed table borders are resolved for a whole table from the cells' styles, and a cell's border is part of what its cached layout holds.
+	if (r_tree.has_collapsed_tables) {
+		return false;
+	}
+	attach(r_tree, p_dom, p_styles);
+	height_memo.clear();
+	FlowCtx ctx(*this);
+	if (r_tree.has_sticky) {
+		undo_sticky_offsets(r_tree); // the geometry the cache holds is the layout's, not what scrolling made of it (the view applies the offsets again after)
+	}
+
+	// 1. Owners of the dirty nodes, and which of the owner's children each of them reaches.
+	struct OwnerPlan {
+		NodeId node = INVALID_NODE;
+		BoxId box = INVALID_BOX;
+		LocalVector<NodeId> children; // the owner's children that are dirty or have a dirty descendant that reaches the owner
+		LocalVector<FlowCtx::ChildRebuild> kinds; // how each is rebuilt alone, when it can be
+		LocalVector<int> indexes;
+		LocalVector<BoxId> gone; // boxes of children the DOM has taken from the owner (its child list changed: Dom::DIRTY_CHILD_LIST)
+		bool structural = false; // the owner's child list changed (its own box did not)
+		bool full = false; // the owner's boxes are all rebuilt
+	};
+	LocalVector<OwnerPlan> plans;
+	// Nodes whose change of child list could not be taken child by child: they are owned by their parent, as a change of their own box is.
+	LocalVector<NodeId> demoted;
+	// The nodes the DOM listed as dirty (not every node of the document), in node order: the owners are found in that order, and the boxes
+	// are rebuilt in it.
+	LocalVector<NodeId> changed;
+	for (const NodeId id : p_dom.get_dirty_nodes()) {
+		const Node &n = p_dom.get(id);
+		if (id != 0 && n.type != NODE_FREE && (n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
+			changed.push_back(id);
+		}
+	}
+	changed.sort();
+	for (bool again = true; again;) {
+		again = false;
+		plans.clear();
+		for (const NodeId i : changed) {
+			const Node &n = p_dom.get(i);
+			// A node whose child list changed (and nothing else about its own box) is the owner of what came and went; one that needs its own
+			// box rebuilt has its parent as the owner.
+			const bool child_list_only = !(n.dirty & DIRTY_LAYOUT_SELF) && !demoted.has((NodeId)i);
+			NodeId owner = child_list_only ? (NodeId)i : n.parent;
+			NodeId cur = child_list_only ? INVALID_NODE : (NodeId)i; // the child of the owner that the change is below, or is
+			while (true) {
+				if (owner == INVALID_NODE || owner == 0) {
+					return false;
+				}
+				const Node &on = p_dom.get(owner);
+				if ((on.dirty & DIRTY_LAYOUT_SELF) || demoted.has(owner)) {
+					cur = owner;
+					owner = on.parent; // Its own box may change: its parent rebuilds it.
+					continue;
+				}
+				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(owner);
+				if (!it) {
+					cur = owner;
+					owner = on.parent;
+					continue;
+				}
+				const Box &ob = r_tree.boxes[it->value];
+				if (ob.anonymous || (ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID)) {
+					cur = owner;
+					owner = on.parent;
+					continue;
+				}
+				break;
+			}
+			int at = -1;
+			for (uint32_t pi = 0; pi < plans.size(); pi++) {
+				if (plans[pi].node == owner) {
+					at = pi;
+					break;
+				}
+			}
+			if (at < 0) {
+				OwnerPlan np;
+				np.node = owner;
+				np.box = r_tree.node_to_box[owner];
+				plans.push_back(np);
+				at = plans.size() - 1;
+			}
+			if (cur != INVALID_NODE && !plans[at].children.has(cur)) {
+				plans[at].children.push_back(cur);
+			}
+			if (child_list_only && owner == (NodeId)i) {
+				plans[at].structural = true;
+			}
+		}
+		if (plans.is_empty() && !viewport_changed) {
+			return true; // Nothing in the layout changed.
+		}
+		// How each owner is rebuilt: only the children the change reaches, when each of them can be built apart, else all of them.
+		for (OwnerPlan &pl : plans) {
+			if (pl.structural) {
+				ctx.find_gone_children(pl.box, pl.gone);
+				if (pl.gone.is_empty() && pl.children.is_empty()) {
+					pl.full = true; // (a change that left no box to find, such as a child inside an anonymous box: not one to take on trust)
+					continue;
+				}
+				if (!pl.gone.is_empty() && pl.children.is_empty()) {
+					// Children went and none came: the boxes of the ones that went are taken out.
+					int index = -1;
+					if (ctx.plan_child_rebuild(pl.box, INVALID_NODE, true, index, &pl.gone) != FlowCtx::CHILD_REBUILD_REMOVE) {
+						pl.full = true;
+					}
+					continue;
+				}
+			}
+			for (NodeId c : pl.children) {
+				int index = -1;
+				const FlowCtx::ChildRebuild kind = ctx.plan_child_rebuild(pl.box, c, pl.children.size() == 1, index, pl.gone.is_empty() ? nullptr : &pl.gone);
+				if (kind == FlowCtx::CHILD_REBUILD_NO) {
+					pl.full = true;
+					break;
+				}
+				pl.kinds.push_back(kind);
+				pl.indexes.push_back(index);
+			}
+		}
+		for (const OwnerPlan &pl : plans) {
+			bool fails = pl.full;
+			for (FlowCtx::ChildRebuild k : pl.kinds) {
+				fails = fails || k == FlowCtx::CHILD_REBUILD_REPLACE || k == FlowCtx::CHILD_REBUILD_NOTHING;
+			}
+			if (pl.structural && fails) {
+				demoted.push_back(pl.node);
+				again = true;
+			}
+		}
+	}
+	// Drop an owner that lies below another one's rebuilt boxes: it is rebuilt with them.
+	LocalVector<BoxId> full_boxes, rebuilt_boxes;
+	for (const OwnerPlan &pl : plans) {
+		if (pl.full) {
+			full_boxes.push_back(pl.box);
+		} else {
+			for (uint32_t k = 0; k < pl.children.size(); k++) {
+				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(pl.children[k]);
+				if (it && pl.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT) {
+					rebuilt_boxes.push_back(it->value);
+				}
+			}
+		}
+	}
+	LocalVector<uint32_t> kept_plans;
+	for (uint32_t pi = 0; pi < plans.size(); pi++) {
+		bool nested = rebuilt_boxes.has(plans[pi].box);
+		for (BoxId a = ctx.b(plans[pi].box).parent; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
+			nested = full_boxes.has(a) || rebuilt_boxes.has(a);
+		}
+		if (!nested) {
+			kept_plans.push_back(pi);
+		}
+	}
+	LocalVector<BoxId> kept;
+	for (uint32_t pi : kept_plans) {
+		kept.push_back(plans[pi].box);
+	}
+
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	// 2. The region root of each owner: the nearest box that is isolated (see above). When some owner has none, the change is
+	// not confined and the page is laid out from the initial containing block with the cache.
+	bool confined = true;
+	LocalVector<BoxId> regions;
+	for (BoxId ob : kept) {
+		BoxId root = ob;
+		while (true) {
+			if (root == INVALID_BOX || root == 0) {
+				confined = false;
+				break;
+			}
+			const Box &rb = ctx.b(root);
+			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && (length_is_fixed_px(rb.style->width) || (size_axes(root) & CONTAINER_AXIS_INLINE)) && (length_is_fixed_px(rb.style->height) || (size_axes(root) & CONTAINER_AXIS_BLOCK));
+			isolated = isolated && !inside_multicol(ctx, root) && !(rb.style->display >= DISPLAY_TABLE && rb.style->display <= DISPLAY_TABLE_CAPTION);
+			if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
+				// An item's automatic minimum size reads its content unless it is a scroll container, or a grid item of definite size
+				// (the grid reads such an item's size alone, GridLayout::contribution()).
+				isolated = (rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE) || grid_item_ignores_content(ctx, root);
+			}
+			if (isolated) {
+				break;
+			}
+			root = rb.parent;
+		}
+		if (!confined) {
+			break;
+		}
+		regions.push_back(root);
+	}
+	// A region inside another is covered by it.
+	LocalVector<BoxId> tops;
+	if (confined) {
+		for (BoxId r : regions) {
+			bool nested = false;
+			for (BoxId other : regions) {
+				if (other == r) {
+					continue;
+				}
+				for (BoxId a = ctx.b(r).parent; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
+					nested = a == other;
+				}
+			}
+			if (!nested && !tops.has(r)) {
+				tops.push_back(r);
+			}
+		}
+	}
+
+	// 3. Rebuild the owners' boxes. This cannot be undone: from here a failure is a full layout.
+	const uint32_t first_new = r_tree.boxes.size();
+	bool positioned_changed = false;
+	for (uint32_t ki = 0; ki < kept.size(); ki++) {
+		const BoxId ob = kept[ki];
+		const OwnerPlan &plan = plans[kept_plans[ki]];
+		auto doom = [&](BoxId p_root) {
+			LocalVector<BoxId> doomed;
+			doomed.push_back(p_root);
+			for (uint32_t i = 0; i < doomed.size(); i++) {
+				for (BoxId c = ctx.b(doomed[i]).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					doomed.push_back(c);
+				}
+				// What the builder left out of its list of children (white space) goes with it.
+				const LocalVector<BoxId> *dropped = r_tree.dropped_children.getptr(doomed[i]);
+				if (dropped) {
+					for (BoxId c : *dropped) {
+						doomed.push_back(c);
+					}
+				}
+			}
+			// Children first would be neater; order does not matter to tombstone_box().
+			for (BoxId d : doomed) {
+				const Box &db = ctx.b(d);
+				if (db.style && db.type != BOX_TEXT && (db.style->position == POSITION_ABSOLUTE || db.style->position == POSITION_FIXED)) {
+					positioned_changed = true;
+				}
+				tombstone_box(r_tree, d, ts);
+			}
+		};
+		if (plan.full) {
+			r_tree.owner_rebuilds++;
+			LocalVector<BoxId> first;
+			for (BoxId c = ctx.b(ob).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				first.push_back(c);
+			}
+			{
+				const LocalVector<BoxId> *dropped = r_tree.dropped_children.getptr(ob);
+				if (dropped) {
+					for (BoxId c : *dropped) {
+						first.push_back(c);
+					}
+				}
+				r_tree.dropped_children.erase(ob);
+			}
+			for (BoxId c : first) {
+				doom(c);
+			}
+			{
+				// The owner may have been a root of inline content: its lines and paragraph belong to the children just freed.
+				Box &owner_box = ctx.b(ob);
+				owner_box.lines.clear();
+				if (ts) {
+					paragraph_cache_release(owner_box.paragraph);
+				}
+				owner_box.paragraph = RID();
+			}
+			ctx.rebuild_children(ob);
+		} else {
+			// Only the children the change reaches get new boxes; the others keep theirs (and what the layout cache holds for them).
+			r_tree.child_rebuilds++;
+			LocalVector<BoxId> kids;
+			ctx.get_child_boxes(ob, kids);
+			LocalVector<BoxId> olds;
+			for (uint32_t k = 0; k < plan.children.size(); k++) {
+				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(plan.children[k]);
+				olds.push_back(it && plan.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT && plan.kinds[k] != FlowCtx::CHILD_REBUILD_NOTHING ? it->value : INVALID_BOX);
+			}
+			for (BoxId old : olds) {
+				if (old != INVALID_BOX) {
+					doom(old);
+				}
+			}
+			// The children the DOM took away (their indexes below count the list without them).
+			for (BoxId g : plan.gone) {
+				doom(g);
+				kids.erase(g);
+				r_tree.child_kind_counts[1]++;
+			}
+			for (uint32_t k = 0; k < plan.children.size(); k++) {
+				const FlowCtx::ChildRebuild kind = plan.kinds[k];
+				if (kind == FlowCtx::CHILD_REBUILD_NOTHING) {
+					continue;
+				}
+				r_tree.child_kind_counts[kind == FlowCtx::CHILD_REBUILD_REPLACE ? 0 : (kind == FlowCtx::CHILD_REBUILD_REMOVE ? 1 : 2)]++;
+				BoxId nb = INVALID_BOX;
+				if (kind != FlowCtx::CHILD_REBUILD_REMOVE) {
+					nb = ctx.rebuild_child(ob, plan.children[k]);
+				}
+				if (kind == FlowCtx::CHILD_REBUILD_REPLACE) {
+					for (uint32_t i = 0; i < kids.size(); i++) {
+						if (kids[i] == olds[k]) {
+							kids[i] = nb;
+							break;
+						}
+					}
+				} else if (kind == FlowCtx::CHILD_REBUILD_REMOVE) {
+					kids.remove_at(plan.indexes[k]);
+				} else {
+					kids.insert(plan.indexes[k], nb);
+				}
+			}
+			ctx.set_child_boxes(ob, kids);
+		}
+		if (r_tree.counters_author || r_tree.counters_exotic) {
+			return false; // The rebuilt part brought counters in.
+		}
+		// Intrinsic sizes of the owner and of every ancestor up to the root depend on what changed. So do the heights measured
+		// for them and the layouts they cached, up to the region root (a confined change cannot be seen above it).
+		const BoxId stop = confined ? regions[ki] : INVALID_BOX;
+		bool below_stop = true;
+		for (BoxId a = ob; a != INVALID_BOX; a = ctx.b(a).parent) {
+			Box &ab = ctx.b(a);
+			ab.cached_min_content = -1.0f;
+			ab.cached_max_content = -1.0f;
+			if (below_stop) {
+				ctx.cache_invalidate(a);
+			}
+			if (a == stop) {
+				below_stop = false;
+			}
+		}
+	}
+	// What the new boxes may not be (they would reach across their siblings, which the cache cannot see).
+	for (uint32_t i = first_new; i < r_tree.boxes.size(); i++) {
+		const Box &nb = r_tree.boxes[i];
+		if (nb.style) {
+			// The style a box is seen with in a frame is a copy made once per style and frame: this style may have changed in place.
+			for (uint64_t f = 1; f < 4; f++) {
+				r_tree.frame_views.erase((uint64_t)(uintptr_t)nb.style | f);
+			}
+		}
+		if (!nb.style || nb.type == BOX_TEXT) {
+			continue;
+		}
+		if (nb.style->position == POSITION_ABSOLUTE || nb.style->position == POSITION_FIXED) {
+			positioned_changed = true;
+		}
+		if (nb.style->uses_anchor_positioning()) {
+			return false;
+		}
+		if (nb.style->position == POSITION_STICKY) {
+			r_tree.has_sticky = true;
+			r_tree.sticky_boxes.push_back(i);
+		}
+		if (nb.style->border_collapse && (nb.style->display == DISPLAY_TABLE || nb.style->display == DISPLAY_INLINE_TABLE)) {
+			return false;
+		}
+	}
+	if (!r_tree.split_groups.is_empty()) {
+		return false;
+	}
+
+	// Writing modes: the page was turned into its frame at the end of the last layout. Turn it back, and give every box (the new
+	// ones too) its frame and the style it is seen with; what a layout run in a frame left is what the cache holds.
+	const bool had_flows = r_tree.has_flows;
+	const uint8_t old_root_frame = had_flows ? ctx.b(0).frame : (uint8_t)FRAME_H;
+	Vector2 turned = p_viewport;
+	if (had_flows && frame_vertical(old_root_frame)) {
+		turned = Vector2(p_viewport.y, p_viewport.x);
+		ctx.map_frame_subtree(0, frame_to_physical(old_root_frame, turned).inverse());
+	}
+	if (ctx.assign_frames()) {
+		if (positioned_changed || ctx.b(0).frame != old_root_frame) {
+			return false; // a positioned box came or went (its frame is its containing block's), or the page's own flow changed
+		}
+
+		for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : r_tree.positioned_children) {
+			if (kv.key != 0 && !kv.value.is_empty()) {
+				return false; // a positioned box inside another one's frame is placed from there: laid out in full (a 253 leftover)
+			}
+		}
+		for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
+			const Box &rb = r_tree.boxes[i];
+			if (rb.style && rb.type != BOX_TEXT && rb.style->position == POSITION_RELATIVE) {
+				for (BoxId a = rb.parent; a != INVALID_BOX && a != 0; a = r_tree.boxes[a].parent) {
+					if (r_tree.boxes[a].frame_root) {
+						return false; // its offset is applied in the frame of the box of another flow that holds it, which a kept subtree cannot tell (a 253 leftover)
+					}
+				}
+			}
+		}
+		phys_viewport = p_viewport;
+	} else if (frame_vertical(old_root_frame)) {
+		return false;
+	}
+	const uint8_t root_frame = ctx.b(0).frame;
+	if (frame_vertical(root_frame)) {
+		r_tree.viewport_width = turned.x;
+		r_tree.viewport_height = turned.y;
+	}
+	if (confined && r_tree.has_flows) {
+		for (BoxId root : tops) {
+			// A region is laid out in the frame its parent sees it in, and what is left of the page is in the root's: they must be the same.
+			if (ctx.b(root).view_frame != root_frame) {
+				confined = false;
+			}
+		}
+	}
+
+	if (viewport_changed) {
+		confined = false; // nothing is confined to a region when the page itself got another size
+		r_tree.viewport_width = p_viewport.x;
+		r_tree.viewport_height = p_viewport.y;
+		r_tree.document_scroll_size = p_viewport;
+		phys_viewport = p_viewport;
+	}
+
+	// 4. Lay the confined regions out again.
+	bool done = false;
+	if (confined) {
+		done = true;
+		// An absolutely positioned box in a region whose containing block is the initial containing block (a tooltip in a slot) does
+		// not leave the region: the region lays out the place the flow leaves it (its static position), and the box is laid out
+		// against the initial containing block once the region is done, as layout_root() does at the end of a full layout. That holds
+		// only when no box above the region is positioned or makes a containing block (a relative offset would move it, a transform
+		// would contain it), and in a page of one flow with no skipped contents.
+		LocalVector<LocalVector<CbAssignment>> all_cbs;
+		bool any_leak = false;
+		for (BoxId root : tops) {
+			bool icb_contains = !r_tree.has_flows && !r_tree.has_skipped;
+			for (BoxId a = ctx.b(root).parent; a != INVALID_BOX && a != 0 && icb_contains; a = ctx.b(a).parent) {
+				icb_contains = !ctx.establishes_positioned_cb(a) && !(ctx.b(a).style && (ctx.b(a).style->makes_containing_block() || ctx.b(a).style->position != POSITION_STATIC));
+			}
+			LocalVector<CbAssignment> cbs;
+			if (!collect_containing_blocks(ctx, root, cbs, icb_contains ? 0 : BOX_OUTSIDE, icb_contains ? 0 : BOX_OUTSIDE)) {
+				done = false;
+				positioned_changed = true;
+				break;
+			}
+			for (const CbAssignment &a : cbs) {
+				if (a.cb == 0) {
+					if (ctx.st(a.box).uses_anchor_positioning()) {
+						done = false; // placed against its anchors when everything else is: a full layout
+					}
+					any_leak = true;
+				}
+			}
+			all_cbs.push_back(cbs);
+		}
+		if (!done) {
+			positioned_changed = true;
+		} else if (any_leak) {
+			// The list of the initial containing block holds boxes of regions and boxes of the rest of the page: all of them, in tree order.
+			assign_containing_blocks(ctx, r_tree);
+		}
+		for (uint32_t ti = 0; ti < tops.size() && done; ti++) {
+			const BoxId root = tops[ti];
+			const LocalVector<CbAssignment> &cbs = all_cbs[ti];
+			if (!any_leak) {
+				// Forget the lists of the containing blocks inside the region, then fill them in tree order.
+				LocalVector<BoxId> walk;
+				walk.push_back(root);
+				while (!walk.is_empty()) {
+					BoxId id = walk[walk.size() - 1];
+					walk.resize(walk.size() - 1);
+					r_tree.positioned_children.erase(id);
+					for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+						walk.push_back(c);
+					}
+				}
+				for (const CbAssignment &a : cbs) {
+					ctx.b(a.box).containing_block = a.cb;
+					r_tree.positioned_children[a.cb].push_back(a.box);
+				}
+			}
+			Box &rb = ctx.b(root);
+			// The chain between the owner and the region root: intrinsic sizes read the old content.
+			const AvailableSpace space = rb.last_space;
+			const float cbw = rb.last_cb_width, cbh = rb.last_cb_height;
+			struct Done {
+				Vector2 size;
+				float first_baseline;
+				float last_baseline;
+			} d = { rb.border_rect.size, rb.first_baseline, rb.last_baseline };
+			rb.forced_width = rb.last_forced_width;
+			rb.forced_height = rb.last_forced_height;
+			for (BoxId a = root; a != INVALID_BOX; a = ctx.b(a).parent) {
+				ctx.b(a).cached_min_content = -1.0f;
+				ctx.b(a).cached_max_content = -1.0f;
+			}
+			layout_box(root, space, cbw, cbh);
+			Box &after = ctx.b(root);
+			after.forced_width = -1.0f;
+			after.forced_height = -1.0f;
+			ctx.apply_relative_offsets(root);
+			for (const CbAssignment &a : cbs) {
+				if (a.cb == 0) {
+					ctx.layout_one_positioned(a.box, ctx.positioned_cb_rect(0));
+					ctx.apply_relative_offsets(a.box);
+				}
+			}
+			bool baselines_kept = floats_equal_or_both_nan(after.first_baseline, d.first_baseline) && floats_equal_or_both_nan(after.last_baseline, d.last_baseline);
+			if (!baselines_kept && after.border_rect.size == d.size && grid_item_ignores_content(ctx, root)) {
+				// A grid takes its own baselines from one item of its first row and one of its last: any other item's baselines are read by
+				// nobody (a grid item aligned to a baseline is not a region). The item is that one when its baseline is the grid's.
+				const Box &grid = ctx.b(after.parent);
+				const float bottom = after.border_rect.position.y + after.border_rect.size.y;
+				auto effective = [&](float p_first, float p_last, bool p_want_last) {
+					float v = p_want_last ? p_last : p_first;
+					if (Math::is_nan(v)) {
+						v = p_want_last ? p_first : p_last;
+					}
+					return Math::is_nan(v) ? bottom : v;
+				};
+				const float eff_first = effective(d.first_baseline, d.last_baseline, false), eff_last = effective(d.first_baseline, d.last_baseline, true);
+				baselines_kept = Math::is_nan(grid.first_baseline) || Math::is_nan(grid.last_baseline) ? false : (Math::abs(eff_first - grid.first_baseline) > 0.01f && Math::abs(eff_last - grid.last_baseline) > 0.01f);
+			}
+			if (after.border_rect.size != d.size || !baselines_kept) {
+				done = false; // The page around it moves: lay it all out again, keeping what did not change.
+				break;
+			}
+		}
+		if (done) {
+			r_tree.region_layouts += tops.size();
+		}
+	}
+
+	// 5. Not confined (or a region changed size): the page from the initial containing block, the unchanged boxes from the cache.
+	if (!done) {
+		if (positioned_changed) {
+			assign_containing_blocks(ctx, r_tree);
+		}
+		// Everything above a changed element is laid out again; the rest is asked for the same result as last time.
+		for (BoxId ob : kept) {
+			for (BoxId a = ob; a != INVALID_BOX; a = ctx.b(a).parent) {
+				Box &ab = ctx.b(a);
+				ctx.cache_invalidate(a);
+				ab.cached_min_content = -1.0f;
+				ab.cached_max_content = -1.0f;
+			}
+		}
+		// What the regions above laid out has its relative offsets applied: for the cache it dates from before this pass.
+		cache_pass++;
+		mark_leaking_boxes(ctx, r_tree, cache_pass);
+		summary_boxes.clear();
+		cache_enabled = true;
+		height_memo.clear();
+		ctx.layout_root(p_viewport);
+		cache_enabled = false;
+		for (BoxId sb : summary_boxes) {
+			if (ctx.b(sb).summary_state) {
+				return false; // (settle_summaries() lays each of them out again: this is a guard)
+			}
+		}
+		return true;
+	}
+
+	if (r_tree.has_flows) {
+		ctx.map_frame_subtree(0, frame_to_physical(root_frame, turned));
+		r_tree.viewport_width = p_viewport.x;
+		r_tree.viewport_height = p_viewport.y;
+		ctx.restore_frames();
+	}
+	if (r_tree.has_flows || !r_tree.regional_overflow) {
+		ctx.finish_page(root_frame, p_viewport);
+	} else {
+		ctx.finish_regions(tops, root_frame, p_viewport);
+		r_tree.last_layout_regional = true;
+		r_tree.last_regions = tops;
+	}
+	return true;
+}
+
+void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	attach(r_tree, p_dom, p_styles);
+	// Scrollbars that take room can change what a container's content needs (an overflow: auto container gets a bar once it overflows,
+	// which narrows it): lay out again, from scratch, until the bars are the ones the content asks for.
+	for (int pass = 0; pass < 3; pass++) {
+		layout_pass(p_dom, p_styles, p_viewport, r_tree);
+		if (!settle_scrollbars(r_tree)) {
+			break;
+		}
+		r_tree.retained = false;
+	}
+	// A last pass that laid out regions only left the page around them as it was: the boxes to look at are the ones in the regions.
+	collect_content_visibility(r_tree, r_tree.last_layout_regional ? &r_tree.last_regions : nullptr);
+}
+
+void LayoutEngine::collect_content_visibility(LayoutTree &r_tree, const LocalVector<BoxId> *p_regions) {
+	// The boxes the view's content-visibility pass looks at, and the sizes `contain-intrinsic-size: auto` remembers (what a box had
+	// while its contents were shown). Boxes under a skipped one were not laid out and are not visited. After a layout of regions only
+	// (p_regions), the entries of the boxes in them are dropped and the regions are walked again; the rest of the list is what it was.
+	if (!p_regions || r_tree.boxes.is_empty() || (r_tree.styles && !r_tree.styles->may_have_content_visibility)) {
+		p_regions = nullptr;
+		r_tree.cv_boxes.clear();
+		r_tree.has_skipped = false;
+		r_tree.has_cv_auto = false;
+	}
+	if (r_tree.boxes.is_empty() || (r_tree.styles && !r_tree.styles->may_have_content_visibility)) {
+		return; // (no style of the page asks for any of it: nothing to find)
+	}
+	LocalVector<BoxId> stack;
+	if (p_regions) {
+		uint32_t kept = 0;
+		r_tree.has_skipped = false;
+		r_tree.has_cv_auto = false;
+		for (uint32_t i = 0; i < r_tree.cv_boxes.size(); i++) {
+			const BoxId id = r_tree.cv_boxes[i];
+			const Box &cb = r_tree.boxes[id];
+			bool keep = cb.style && cb.parent != INVALID_BOX; // (a box the rebuild dropped has neither)
+			for (BoxId a = id; a != INVALID_BOX && keep; a = r_tree.boxes[a].parent) {
+				keep = !p_regions->has(a);
+			}
+			if (keep) {
+				r_tree.cv_boxes[kept++] = id;
+				r_tree.has_skipped = r_tree.has_skipped || cb.contents_skipped;
+				r_tree.has_cv_auto = r_tree.has_cv_auto || cb.style->used_content_visibility() == CONTENT_VISIBILITY_AUTO;
+			}
+		}
+		r_tree.cv_boxes.resize(kept);
+		for (BoxId r : *p_regions) {
+			stack.push_back(r);
+		}
+	} else {
+		stack.push_back(0);
+	}
+	while (!stack.is_empty()) {
+		const BoxId id = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		const Box &bx = r_tree.boxes[id];
+		if (bx.style && bx.type != BOX_TEXT && bx.type != BOX_INLINE && bx.type != BOX_LINE_BREAK) {
+			const ComputedStyle &s = *bx.style;
+			const bool remembers = s.contain_intrinsic[0].is_auto || s.contain_intrinsic[1].is_auto;
+			if (s.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || remembers) {
+				r_tree.cv_boxes.push_back(id);
+				r_tree.has_cv_auto = r_tree.has_cv_auto || s.used_content_visibility() == CONTENT_VISIBILITY_AUTO;
+				if (remembers && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && !bx.contents_skipped && !((s.contain & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE)) && s.contain_size_applies())) { // (`contain: size` never remembers: its own size is the length, not what the contents made)
+					r_tree.cv_remembered[bx.node] = bx.content_rect().size;
+				}
+			}
+		}
+		if (bx.contents_skipped) {
+			r_tree.has_skipped = true;
+			if (!bx.contents_forced) {
+				continue;
+			}
+		}
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = r_tree.boxes[c].next_sibling) {
+			stack.push_back(c);
+		}
+	}
+}
+
+void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	cache_pass++; // names this layout, whichever way it goes
+	r_tree.last_layout_regional = false;
+	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
+		r_tree.incremental_layouts++;
+		r_tree.retained_viewport = p_viewport;
+		return;
+	}
+	const bool incremental = r_tree.incremental_enabled;
+	const uint32_t inc_count = r_tree.incremental_layouts, full_count = r_tree.full_layouts + 1;
+	r_tree.clear();
+	r_tree.incremental_layouts = inc_count;
+	r_tree.full_layouts = full_count;
+	r_tree.incremental_enabled = incremental;
+	attach(r_tree, p_dom, p_styles);
+	height_memo.clear();
+	FlowCtx ctx(*this);
+	ctx.layout_everything(p_viewport);
+	r_tree.retained = incremental;
+	r_tree.retained_styles = p_styles.styles.ptr();
+	r_tree.retained_viewport = p_viewport;
+}
+
+} // namespace HtmlUI

@@ -84,6 +84,10 @@ struct Piece {
 	int enclosing = -1; // The opening bracket of the innermost bracket around the piece.
 	bool list_group = false; // An opening bracket of a list: arguments, parameters, array, dictionary or enum entries.
 	bool literal_group = false; // An opening bracket of an array, dictionary or enum.
+	bool param_list = false; // An opening parenthesis of a function's or lambda's parameters.
+	bool annotation_args = false; // An opening parenthesis of an annotation's arguments, which Rider indents like an array.
+	bool param_default = false; // The `=` of a parameter's default value, and the `:` of its `:=`.
+	bool holds_gd_lambda = false; // A `.gd` bracket that holds a lambda, whose body is indentation-sensitive.
 };
 
 struct StackEntry {
@@ -93,6 +97,7 @@ struct StackEntry {
 	int statement_level = 0; // A lambda body: the level of the statement holding the lambda.
 	bool lambda_block = false;
 	bool class_body = false;
+	bool annotation_args = false;
 };
 
 bool _scan(const String &p_source, bool p_braced, Vector<Token> &r_tokens, String &r_error, int &r_error_line) {
@@ -324,6 +329,42 @@ bool _is_binary_operator(Token::Type p_type) {
 	}
 }
 
+// Whether Rider's settings put spaces around a binary operator.
+bool _operator_spaced(const Piece &p_piece, const GDScriptFormatter::Options &p_options) {
+	switch (p_piece.type) {
+		case Token::EQUAL:
+		case Token::PLUS_EQUAL:
+		case Token::MINUS_EQUAL:
+		case Token::STAR_EQUAL:
+		case Token::STAR_STAR_EQUAL:
+		case Token::SLASH_EQUAL:
+		case Token::PERCENT_EQUAL:
+		case Token::LESS_LESS_EQUAL:
+		case Token::GREATER_GREATER_EQUAL:
+		case Token::AMPERSAND_EQUAL:
+		case Token::PIPE_EQUAL:
+		case Token::CARET_EQUAL:
+			return p_options.space_around_assignment;
+		case Token::PLUS:
+		case Token::MINUS:
+			return p_options.space_around_additive;
+		case Token::STAR:
+		case Token::STAR_STAR:
+		case Token::SLASH:
+		case Token::PERCENT:
+			return p_options.space_around_multiplicative;
+		case Token::LESS:
+		case Token::LESS_EQUAL:
+		case Token::GREATER:
+		case Token::GREATER_EQUAL:
+			return p_options.space_around_relational;
+		case Token::FORWARD_ARROW:
+			return p_options.space_around_arrow;
+		default:
+			return true;
+	}
+}
+
 bool _calls_with_paren(const Piece &p_piece, const Piece *p_before) {
 	switch (p_piece.type) {
 		case Token::IDENTIFIER:
@@ -371,7 +412,10 @@ String _spacing_rule(const Piece &p_a, const Piece &p_b, const Piece *p_before_a
 		return " "; // `.gdb` arrow lambda.
 	}
 	if (p_b.kind != PIECE_TOKEN || p_a.kind != PIECE_TOKEN) {
-		if (p_b.kind == PIECE_LINE_COMMENT || p_b.kind == PIECE_CONTINUATION) {
+		if (p_b.kind == PIECE_LINE_COMMENT) {
+			return String(" ").repeat(MAX(1, p_options.comment_gap));
+		}
+		if (p_b.kind == PIECE_CONTINUATION) {
 			return " ";
 		}
 		return fallback; // Inline block comments keep their side's spacing, normalized to one space.
@@ -399,23 +443,38 @@ String _spacing_rule(const Piece &p_a, const Piece &p_b, const Piece *p_before_a
 		return " ";
 	}
 
+	if (b == Token::PARENTHESIS_CLOSE && p_options.space_within_parentheses && a != Token::PARENTHESIS_OPEN) {
+		return " ";
+	}
+	if (b == Token::BRACKET_CLOSE && p_options.space_within_brackets && a != Token::BRACKET_OPEN) {
+		return " ";
+	}
 	if (b == Token::COMMA || b == Token::SEMICOLON || b == Token::PARENTHESIS_CLOSE || b == Token::BRACKET_CLOSE) {
 		return String();
 	}
 	if (b == Token::BRACE_CLOSE) {
 		return (a == Token::BRACE_OPEN || !p_options.spaces_in_braces) ? String() : String(" ");
 	}
-	if (a == Token::PARENTHESIS_OPEN || a == Token::BRACKET_OPEN) {
-		return String();
+	if (a == Token::PARENTHESIS_OPEN) {
+		return p_options.space_within_parentheses && b != Token::PARENTHESIS_CLOSE ? String(" ") : String();
+	}
+	if (a == Token::BRACKET_OPEN) {
+		return p_options.space_within_brackets && b != Token::BRACKET_CLOSE ? String(" ") : String();
 	}
 	if (a == Token::BRACE_OPEN) {
 		return p_options.spaces_in_braces ? String(" ") : String();
 	}
-	if (a == Token::COMMA || a == Token::SEMICOLON) {
+	if (a == Token::COMMA) {
+		return p_options.space_after_comma ? String(" ") : String();
+	}
+	if (a == Token::SEMICOLON) {
 		return " ";
 	}
 	if (a == Token::PERIOD || b == Token::PERIOD) {
 		return String();
+	}
+	if (!p_options.space_around_eq_in_parameter && (p_a.param_default || p_b.param_default)) {
+		return String(); // Rider: `f(a: int=1, b:=2)`.
 	}
 	if (b == Token::COLON) {
 		return (p_b.walrus || p_b.ternary_colon) ? String(" ") : String();
@@ -438,8 +497,11 @@ String _spacing_rule(const Piece &p_a, const Piece &p_b, const Piece *p_before_a
 	if (b == Token::BRACKET_OPEN) {
 		return Token(a).can_precede_bin_op() ? String() : String(" ");
 	}
-	if ((_is_binary_operator(b) && !p_b.unary) || _is_binary_operator(a)) {
-		return " ";
+	if (_is_binary_operator(b) && !p_b.unary) {
+		return _operator_spaced(p_b, p_options) ? String(" ") : String();
+	}
+	if (_is_binary_operator(a)) {
+		return _operator_spaced(p_a, p_options) ? String(" ") : String();
 	}
 	return fallback;
 }
@@ -470,6 +532,13 @@ struct LineInfo {
 	int member_blank = -1; // Blank lines this member needs before it, or -1 to keep what is there.
 	int scope = 0; // The file (0) or the class body the line is in.
 	int gd_depth = 0; // Block depth of a `.gd` line.
+	bool in_bracket = false; // `.gd`: the line starts inside a bracket.
+	bool after_backslash = false; // The line continues the one before it.
+	int next_code_depth = 0; // A comment line: the block depth of the code line below it.
+	bool header = false; // `extends` or `class_name`.
+	bool class_header = false; // The line starts a class.
+	int blank_min = -1; // `blank_lines_range`: the blank lines allowed before the line, or -1 for the statement rules.
+	int blank_max = -1;
 };
 
 // An output line, and where each piece's text starts in it (x: column, y: piece index).
@@ -672,10 +741,142 @@ void _align(Vector<String> &r_out, Vector<OutPieces> &r_pieces, const Vector<Pie
 	}
 }
 
+// Rider's wrapping: a line longer than the limit is broken before an item of the outermost list that has an item before
+// the point where the line overflows, and what is left is checked again. If no list has such an item, the list around the
+// overflow is broken after its opening bracket. Items are never split, and lines with a block comment, a continuation
+// or (in `.gd`) a lambda are left alone.
+bool _wrap_fill(Vector<String> &r_out, Vector<OutPieces> &r_pieces, const Vector<Piece> &p_pieces, const GDScriptFormatter::Options &p_options, const String &p_unit, bool p_braced) {
+	bool changed = false;
+	Vector<String> out;
+	Vector<OutPieces> out_pieces;
+	const int tab_width = MAX(1, p_options.indent_size);
+	for (int i = 0; i < r_out.size(); i++) {
+		String text = r_out[i];
+		OutPieces line = r_pieces[i];
+		bool skip = false;
+		for (int e = 0; e < line.size(); e++) {
+			const Piece &piece = p_pieces[line[e].y];
+			skip = skip || piece.kind == PIECE_CONTINUATION || piece.kind == PIECE_BLOCK_COMMENT || (piece.kind == PIECE_LINE_COMMENT && e + 1 < line.size());
+			skip = skip || (!p_braced && piece.kind == PIECE_TOKEN && piece.opens != BRACKET_NONE && piece.holds_gd_lambda);
+			skip = skip || piece.text.contains_char('\n'); // A multi-line string or comment: its lines are not this line's width.
+		}
+		for (int guard = 0; guard < 64 && !skip && !line.is_empty(); guard++) {
+			if (_visual_width(text, tab_width) <= p_options.max_line_length) {
+				break;
+			}
+			// The pieces that end beyond the limit, from the first. A comment counts: Rider keeps the code before it short.
+			int overflow = -1;
+			for (int e = 0; e < line.size(); e++) {
+				const Piece &piece = p_pieces[line[e].y];
+				if (piece.kind != PIECE_BLOCK_COMMENT && _visual_width(text.substr(0, line[e].x + piece.text.length()), tab_width) > p_options.max_line_length) {
+					overflow = e;
+					break;
+				}
+			}
+			if (overflow < 0) {
+				break;
+			}
+			int first = 0;
+			while (first < line.size() && p_pieces[line[first].y].kind != PIECE_TOKEN) {
+				first++;
+			}
+			HashMap<int, int> entry_of;
+			for (int e = 0; e < line.size(); e++) {
+				entry_of[line[e].y] = e;
+			}
+			int break_entry = -1;
+			int break_group = -1;
+			// Tries the lists around entry `p_at`, outermost first: break before the last item of the first list that has one
+			// before `p_at` (not the list's first item), else after the innermost list's opening bracket.
+			auto try_at = [&](int p_at, bool p_allow_first) {
+				const Piece &at = p_pieces[line[p_at].y];
+				const int inner = at.kind == PIECE_TOKEN && at.closes != BRACKET_NONE && at.partner >= 0 ? at.partner : at.enclosing;
+				Vector<int> groups;
+				for (int opener = inner; opener >= 0; opener = p_pieces[opener].enclosing) {
+					// The brackets may open on an earlier line or close on a later one (a list already broken by hand).
+					if (p_pieces[opener].list_group && p_pieces[opener].partner >= 0) {
+						groups.insert(0, opener);
+					}
+				}
+				for (int g = 0; g < groups.size(); g++) {
+					const int opener = groups[g];
+					const int opener_entry = entry_of.has(opener) ? entry_of[opener] : -1;
+					int best = -1;
+					for (int e = opener_entry + 1; e < p_at; e++) {
+						const Piece &piece = p_pieces[line[e].y];
+						if (piece.kind == PIECE_TOKEN && piece.type == Token::COMMA && piece.enclosing == opener && e + 1 < line.size() && e + 1 > first) {
+							best = e + 1;
+						}
+					}
+					if (best >= 0) {
+						break_entry = best;
+						break_group = opener;
+						return true;
+					}
+				}
+				if (p_allow_first && !groups.is_empty() && entry_of.has(groups[groups.size() - 1])) {
+					const int opener = groups[groups.size() - 1];
+					const int next = entry_of[opener] + 1;
+					if (next < line.size() && next < p_at + 1 && next > first && p_pieces[line[next].y].kind == PIECE_TOKEN && p_pieces[line[next].y].closes == BRACKET_NONE) {
+						break_entry = next;
+						break_group = opener;
+						return true;
+					}
+				}
+				return false;
+			};
+			// Items past the limit first (the first one that has a list around it), then, when the overflow is outside every
+			// list (the return type after the parameters, a trailing comment), the list the line is in just before it.
+			bool found = false;
+			for (int t = overflow; t < line.size() && !found; t++) {
+				found = try_at(t, true);
+			}
+			for (int t = overflow - 1; t >= first && !found; t--) {
+				found = try_at(t, true);
+			}
+			if (break_entry < 0 || break_entry <= first) {
+				break;
+			}
+			const Piece &open_piece = p_pieces[break_group];
+			const int step = open_piece.opens == BRACKET_PAREN && !open_piece.annotation_args ? p_options.paren_continuation : p_options.bracket_continuation;
+			const String lead = _lead(text);
+			// A list opened on this line gets its items one step in; a line that is already inside the list keeps its indent.
+			const String next_lead = entry_of.has(break_group) ? lead + p_unit.repeat(step) : lead;
+			const int cut = line[break_entry].x;
+			String head = text.substr(0, cut);
+			while (head.length() > 0 && (head[head.length() - 1] == ' ' || head[head.length() - 1] == '\t')) {
+				head = head.substr(0, head.length() - 1);
+			}
+			OutPieces head_pieces;
+			OutPieces tail_pieces;
+			for (int e = 0; e < line.size(); e++) {
+				if (e < break_entry) {
+					head_pieces.push_back(line[e]);
+				} else {
+					tail_pieces.push_back(Vector2i(line[e].x - cut + next_lead.length(), line[e].y));
+				}
+			}
+			out.push_back(head);
+			out_pieces.push_back(head_pieces);
+			text = next_lead + text.substr(cut);
+			line = tail_pieces;
+			changed = true;
+		}
+		out.push_back(text);
+		out_pieces.push_back(line);
+	}
+	r_out = out;
+	r_pieces = out_pieces;
+	return changed;
+}
+
 // Line wrapping: a line longer than the limit has its last outermost list that opens and closes on the line put one item
 // per line. Returns whether any line changed; a line can need more passes (its items may still be too long), which
 // `format()` runs.
 bool _wrap(Vector<String> &r_out, Vector<OutPieces> &r_pieces, const Vector<Piece> &p_pieces, const GDScriptFormatter::Options &p_options, const String &p_unit, bool p_braced) {
+	if (p_options.wrap_fill) {
+		return _wrap_fill(r_out, r_pieces, p_pieces, p_options, p_unit, p_braced);
+	}
 	bool changed = false;
 	Vector<String> out;
 	Vector<OutPieces> out_pieces;
@@ -797,6 +998,27 @@ GDScriptFormatter::Options GDScriptFormatter::get_preset(const String &p_name) {
 		options.blank_lines_around_members = 1;
 		options.max_blank_lines = 1;
 		options.trailing_commas = TRAILING_COMMAS_ALL;
+	} else if (p_name == "rider") {
+		// What Rider's own GDScript formatter makes of the file, with its default code style: tabs, GDScript's spellings
+		// as written, no blank lines added around members (only the excess is removed), `f(a: int=1)`, `{a: 1}`, two
+		// spaces before a trailing comment, 120 columns, and wrapped lines filled item by item.
+		options.use_spaces = false;
+		options.indent_size = 4;
+		options.paren_continuation = 2;
+		options.bracket_continuation = 1;
+		options.spaces_in_braces = false;
+		options.operator_style = OPERATOR_STYLE_KEEP;
+		options.comment_style = COMMENT_STYLE_KEEP;
+		options.elif_style = ELIF_STYLE_KEEP;
+		options.blank_lines_around_members = 0;
+		options.max_blank_lines = 2;
+		options.trailing_commas = TRAILING_COMMAS_KEEP;
+		options.max_line_length = 120;
+		options.space_around_eq_in_parameter = false;
+		options.comment_gap = 2;
+		options.blank_lines_range = true;
+		options.reindent_continuations = true;
+		options.wrap_fill = true;
 	} else {
 		// The official GDScript style guide.
 		options.use_spaces = false;
@@ -815,7 +1037,7 @@ GDScriptFormatter::Options GDScriptFormatter::get_preset(const String &p_name) {
 }
 
 String GDScriptFormatter::get_default_preset(bool p_braced) {
-	return p_braced ? "js" : "godot";
+	return "rider"; // `.gdb` has the same layout, with its braces.
 }
 
 GDScriptFormatter::Result GDScriptFormatter::format(const String &p_source, const String &p_path, const Options &p_options) {
@@ -1203,10 +1425,26 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 					piece.list_group = true;
 					piece.literal_group = true;
 				}
+				if (piece.opens == BRACKET_PAREN && !piece.synthetic) {
+					piece.param_list = before != nullptr && (before->type == Token::FUNC || (before_previous >= 0 && pieces[before_previous].type == Token::FUNC));
+					piece.annotation_args = before != nullptr && before->type == Token::ANNOTATION;
+				}
 				open.push_back(i);
+			}
+			if (piece.type == Token::FUNC) {
+				for (const int enclosing : open) {
+					pieces.write[enclosing].holds_gd_lambda = true; // A lambda's body is indentation-sensitive in `.gd`.
+				}
 			}
 			before_previous = previous_token;
 			previous_token = i;
+		}
+		// A parameter's default value: the `=`, and the `:` of `:=`, directly inside a parameter list.
+		for (int i = 0; i < pieces.size(); i++) {
+			Piece &piece = pieces.write[i];
+			if (piece.kind == PIECE_TOKEN && piece.enclosing >= 0 && pieces[piece.enclosing].param_list && (piece.type == Token::EQUAL || piece.walrus)) {
+				piece.param_default = true;
+			}
 		}
 	}
 
@@ -1294,12 +1532,14 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 					token_index++;
 				}
 				info.gd_depth = gd_blocks.size();
+				info.in_bracket = bracket_depth > 0;
 				info.member_level = bracket_depth == 0 && (gd_blocks.is_empty() || gd_blocks.back()->get());
 			}
 			if (first.kind == PIECE_TOKEN && first.closes != BRACKET_NONE) {
 				info.member_level = false;
 			}
 			info.scope = scopes.back()->get();
+			info.after_backslash = info.first_piece > 0 && pieces[info.first_piece - 1].kind == PIECE_CONTINUATION;
 
 			// What the line declares.
 			info.comment_only = true;
@@ -1321,10 +1561,39 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 					info.decl_callable = true;
 				}
 			}
-			info.decl = !info.comment_only && !annotations_only;
+			// A line that holds only an annotation and its arguments (`@export_group("x")`) belongs to the member below it.
+			bool annotation_line = head == Token::ANNOTATION;
+			{
+				int depth = 0;
+				bool seen_head = false;
+				bool closed = false; // The argument list has closed.
+				for (int i = info.first_piece; annotation_line && i < pieces.size() && pieces[i].line == line; i++) {
+					const Piece &piece = pieces[i];
+					if (piece.kind != PIECE_TOKEN) {
+						continue;
+					}
+					if (!seen_head) {
+						seen_head = true;
+						continue;
+					}
+					if (closed || (depth == 0 && piece.opens == BRACKET_NONE)) {
+						annotation_line = false; // Something follows the annotation: `@onready var x`.
+						break;
+					}
+					if (piece.closes != BRACKET_NONE) {
+						depth--;
+						closed = depth == 0;
+					} else if (piece.opens != BRACKET_NONE) {
+						depth++;
+					}
+				}
+			}
+			info.decl = !info.comment_only && !annotations_only && !(p_options.blank_lines_range && annotation_line);
 			if (head != Token::FUNC && head != Token::CLASS && head != Token::STATIC && head != Token::ANNOTATION) {
 				info.decl_callable = false; // A lambda in an initializer, for example.
 			}
+			info.header = head == Token::EXTENDS || head == Token::CLASS_NAME;
+			info.class_header = head == Token::CLASS;
 			if (!info.comment_only) {
 				last_head = head;
 			}
@@ -1393,6 +1662,7 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 				}
 				const int comment_lead = pieces[info.first_piece].start - line_starts[line];
 				const int code_lead = pieces[lines[next_code].first_piece].start - line_starts[next_code];
+				info.next_code_depth = lines[next_code].gd_depth;
 				if (comment_lead <= code_lead) {
 					info.gd_depth = lines[next_code].gd_depth;
 					info.member_level = lines[next_code].member_level;
@@ -1404,7 +1674,15 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 		}
 
 		// Comments and annotations directly above a member belong to it; a function or class gets blank lines around it.
+		// Member kinds for `blank_lines_range`: nothing yet, the header (`extends`, `class_name`), a declaration, a function
+		// or class, a free-standing comment.
+		enum { KIND_NONE,
+			KIND_HEADER,
+			KIND_VARIABLE,
+			KIND_CALLABLE,
+			KIND_COMMENT };
 		HashMap<int, bool> last_member_callable; // Per scope.
+		HashMap<int, int> last_kind; // Per scope, for the range rules.
 		for (int line = 0; line < line_count; line++) {
 			LineInfo &info = lines.write[line];
 			if (info.first_piece < 0 || !info.member_level) {
@@ -1414,19 +1692,74 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 			if (previous >= 0 && lines[previous].first_piece < 0 && covered_by[previous] >= 0) {
 				previous = covered_by[previous];
 			}
-			const bool attached = previous >= 0 && lines[previous].first_piece >= 0 && lines[previous].member_level && !lines[previous].decl && lines[previous].scope == info.scope;
+			bool attached = previous >= 0 && lines[previous].first_piece >= 0 && lines[previous].member_level && !lines[previous].decl && lines[previous].scope == info.scope;
+			const bool range = p_options.blank_lines_range;
+			if (range) {
+				// Rider drops the blank lines after an annotation, however many: the member below stays with it.
+				int above = line - 1;
+				while (above >= 0 && lines[above].first_piece < 0 && covered_by[above] < 0) {
+					above--;
+				}
+				if (above >= 0 && above < line - 1 && lines[above].first_piece >= 0 && lines[above].member_level && !lines[above].decl && !lines[above].comment_only && lines[above].scope == info.scope) {
+					attached = true;
+					previous = above;
+				}
+			}
+			if (range && attached) {
+				// Lines directly under an annotation stay with it; under a comment, the blank lines a member gets.
+				const bool previous_annotation = !lines[previous].comment_only;
+				if (previous_annotation) {
+					info.blank_min = 0;
+					info.blank_max = 0;
+				} else {
+					info.blank_min = 0;
+					info.blank_max = info.scope == 0 ? p_options.blank_max_around_top_level : p_options.blank_max_around_inner;
+				}
+			}
 			if (!attached) {
 				bool has_decl = false;
 				bool callable = false;
+				bool header = false;
 				for (int next = line; next < line_count && lines[next].first_piece >= 0 && lines[next].member_level; next++) {
 					if (lines[next].decl) {
 						has_decl = true;
 						callable = lines[next].decl_callable;
+						header = lines[next].header;
 						break;
 					}
 				}
-				if (last_member_callable.has(info.scope) && (callable || last_member_callable[info.scope])) {
-					info.member_blank = p_options.blank_lines_around_members;
+				const int kind_here = !has_decl ? KIND_COMMENT : (header ? KIND_HEADER : (callable ? KIND_CALLABLE : KIND_VARIABLE));
+				if (range) {
+					const int before = last_kind.has(info.scope) ? last_kind[info.scope] : KIND_NONE;
+					const bool top = info.scope == 0;
+					if (before == KIND_NONE) {
+						info.blank_min = 0;
+						info.blank_max = top ? p_options.max_blank_lines : 0; // Nothing precedes it: a class body's first line sits under its header.
+					} else if (before == KIND_HEADER && kind_here != KIND_HEADER) {
+						// A comment between the header and a member counts as the member: a function or class needs no blank
+						// line after the header, anything else needs one.
+						bool callable_ahead = kind_here == KIND_CALLABLE;
+						for (int next = line; kind_here == KIND_COMMENT && next < line_count; next++) {
+							if (lines[next].first_piece >= 0 && lines[next].member_level && lines[next].decl) {
+								callable_ahead = lines[next].decl_callable;
+								break;
+							}
+						}
+						info.blank_min = callable_ahead ? (top ? p_options.blank_min_around_top_level : p_options.blank_min_around_inner) : p_options.blank_min_after_header;
+						info.blank_max = callable_ahead ? (top ? p_options.blank_max_around_top_level : p_options.blank_max_around_inner) : p_options.blank_max_after_header;
+					} else if (before == KIND_CALLABLE || kind_here == KIND_CALLABLE || before == KIND_COMMENT || kind_here == KIND_COMMENT) {
+						// A comment is an element of its own, which gets the room a function does.
+						info.blank_min = top ? p_options.blank_min_around_top_level : p_options.blank_min_around_inner;
+						info.blank_max = top ? p_options.blank_max_around_top_level : p_options.blank_max_around_inner;
+					} else {
+						info.blank_min = 0;
+						info.blank_max = p_options.blank_max_between_variables;
+					}
+					last_kind[info.scope] = kind_here;
+				} else {
+					if (last_member_callable.has(info.scope) && (callable || last_member_callable[info.scope])) {
+						info.member_blank = p_options.blank_lines_around_members;
+					}
 				}
 				if (!has_decl) {
 					last_member_callable[info.scope] = false; // A free-standing comment.
@@ -1434,6 +1767,9 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 			}
 			if (info.decl) {
 				last_member_callable[info.scope] = info.decl_callable;
+				if (range) {
+					last_kind[info.scope] = info.header ? KIND_HEADER : (info.decl_callable ? KIND_CALLABLE : KIND_VARIABLE);
+				}
 			}
 		}
 	}
@@ -1446,6 +1782,9 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 			const LineInfo &info = lines[line];
 			if (info.first_piece < 0 || info.gd_depth == 0 || info.comment_only) {
 				continue;
+			}
+			if (p_options.reindent_continuations && (info.in_bracket || info.after_backslash)) {
+				continue; // Placed by the continuation rules, not converted.
 			}
 			const Piece &first = pieces[info.first_piece];
 			const String lead = source.substr(line_starts[line], first.start - line_starts[line]);
@@ -1481,12 +1820,23 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 		return unit.repeat(depth) + p_lead.substr(i);
 	};
 
+	auto unit_level = [&](const String &p_text) {
+		int count = 0;
+		while (p_text.substr(count * unit.length(), unit.length()) == unit) {
+			count++;
+		}
+		return count;
+	};
+	const bool reindent = !braced && !p_to_indented && p_options.reindent_continuations && gd_convertible;
+	List<StackEntry> gd_brackets; // `.gd` brackets opened so far on the output, for `reindent`.
+
 	// Output.
 	Vector<String> out;
 	Vector<OutPieces> out_pieces; // Per output line, for alignment and wrapping.
 	List<StackEntry> stack;
 	int pending_blank = 0;
 	int previous_code_line = -1;
+	int previous_line = -1; // The last line with anything on it, comments included.
 	bool previous_opened_block = false;
 	bool previous_is_lone_close = false;
 	bool continuation = false;
@@ -1575,7 +1925,21 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 		// Blank lines.
 		int blank = MIN(pending_blank, p_options.max_blank_lines);
 		const bool after_gd_header = !braced && previous_code_line >= 0 && lines[previous_code_line].gd_depth < info.gd_depth;
-		if (out.is_empty() || previous_opened_block || closes_first || after_gd_header) {
+		if (p_options.blank_lines_range) {
+			// Rider: a blank line is added only where a minimum asks for it, and removed only beyond a maximum.
+			if (out.is_empty()) {
+				blank = 0;
+			} else if (previous_opened_block || (after_gd_header && (previous_line < 0 || !lines[previous_line].comment_only))) {
+				// Directly under a block's header (not under a comment that follows it).
+				blank = previous_code_line >= 0 && lines[previous_code_line].class_header ? 0 : MIN(pending_blank, p_options.blank_max_in_suite);
+			} else if (info.blank_max >= 0) {
+				blank = CLAMP(pending_blank, info.blank_min, info.blank_max);
+			} else if ((first.enclosing >= 0 && pieces[first.enclosing].opens != BRACKET_BLOCK) || (closes_first && first.closes != BRACKET_BLOCK)) {
+				blank = MIN(pending_blank, p_options.blank_max_in_brackets);
+			} else {
+				blank = MIN(pending_blank, p_options.blank_max_in_suite);
+			}
+		} else if (out.is_empty() || previous_opened_block || closes_first || after_gd_header) {
 			blank = 0;
 		} else if (info.member_blank >= 0) {
 			blank = info.member_blank;
@@ -1603,6 +1967,26 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 				text = unit.repeat(level);
 			} else {
 				text = convert_gd_indent(source.substr(line_starts[line], first.start - line_starts[line]));
+				if (reindent) {
+					bool keep = false;
+					for (const StackEntry &entry : gd_brackets) {
+						keep = keep || entry.lambda_block;
+					}
+					if (!gd_brackets.is_empty() && !keep) {
+						const StackEntry &top = gd_brackets.back()->get();
+						const int step = top.kind == BRACKET_PAREN && !top.annotation_args ? p_options.paren_continuation : p_options.bracket_continuation;
+						text = unit.repeat(top.level + (closes_first ? 0 : step));
+					} else if (gd_brackets.is_empty() && info.after_backslash) {
+						text = unit.repeat(continuation_level);
+					} else if (gd_brackets.is_empty() && info.comment_only) {
+						// Rider puts a comment between the block of the code above and that of the code below.
+						const int own = unit_level(text);
+						const int below = info.next_code_depth;
+						const int above = previous_code_line >= 0 ? lines[previous_code_line].gd_depth : 0;
+						text = unit.repeat(CLAMP(own, below, MAX(above, below)));
+					}
+					level = unit_level(text);
+				}
 			}
 		}
 
@@ -1676,6 +2060,20 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 			if (!(piece.kind == PIECE_TOKEN && piece.closes == BRACKET_BLOCK)) {
 				lone_close = false;
 			}
+			if (reindent && piece.kind == PIECE_TOKEN) {
+				if (piece.closes != BRACKET_NONE && !gd_brackets.is_empty()) {
+					gd_brackets.pop_back();
+				}
+				if (piece.opens != BRACKET_NONE) {
+					StackEntry entry;
+					entry.kind = piece.opens;
+					entry.opener_line = line;
+					entry.level = level;
+					entry.lambda_block = piece.holds_gd_lambda;
+					entry.annotation_args = piece.annotation_args;
+					gd_brackets.push_back(entry);
+				}
+			}
 			if (braced && piece.kind == PIECE_TOKEN) {
 				if (piece.closes != BRACKET_NONE && !stack.is_empty()) {
 					stack.pop_back();
@@ -1715,6 +2113,7 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 		if (!info.comment_only) {
 			previous_code_line = line;
 		}
+		previous_line = line;
 		flush();
 		line = last_line;
 	}
@@ -1975,12 +2374,30 @@ GDScriptFormatter::Result GDScriptFormatter::convert(const String &p_source, con
 			int offset = 0;
 			int order = 0;
 			bool replaces_colon = false;
+			bool after_comment = false; // The `}` goes on a line of its own after the comment that ends the block's last line.
 		};
 		Vector<Edit> edits;
 		for (int i = 0; i < blocks.size(); i++) {
 			// Blocks are logged as they finish, inner first, so `order` puts an inner `}` before an outer one.
-			edits.push_back({ offset_of(blocks[i].colon_line, blocks[i].colon_column), i, true });
-			edits.push_back({ offset_of(blocks[i].end_line, blocks[i].end_column), i, false });
+			edits.push_back({ offset_of(blocks[i].colon_line, blocks[i].colon_column), i, true, false });
+			int end = offset_of(blocks[i].end_line, blocks[i].end_column);
+			bool after_comment = false;
+			if (!p_keep_lines) {
+				// A comment at the end of the block's last line stays on that line: `}` after it would be part of the comment, so it
+				// follows on the next line, where the formatter indents it (task 239).
+				int k = end;
+				while (k < source.length() && (source[k] == ' ' || source[k] == '\t')) {
+					k++;
+				}
+				if (k < source.length() && source[k] == '#') {
+					while (k < source.length() && source[k] != '\n') {
+						k++;
+					}
+					end = k;
+					after_comment = true;
+				}
+			}
+			edits.push_back({ end, i, false, after_comment });
 		}
 		struct EditOrder {
 			bool operator()(const Edit &p_a, const Edit &p_b) const {
@@ -2004,7 +2421,7 @@ GDScriptFormatter::Result GDScriptFormatter::convert(const String &p_source, con
 				converted += spaced ? "{" : " {";
 				copied++;
 			} else {
-				converted += " }";
+				converted += edit.after_comment ? "\n}" : " }";
 			}
 		}
 		converted += source.substr(copied);
@@ -2072,7 +2489,7 @@ bool _section_matches(const String &p_section, const String &p_relative_path) {
 } // namespace
 
 String GDScriptFormatter::get_editorconfig_keys() {
-	return "gdscript_preset = godot | js\n"
+	return "gdscript_preset = rider | godot | js\n"
 		   "gdscript_operator_style = keep | words | symbols\n"
 		   "gdscript_comment_style = keep | hash | slashes\n"
 		   "gdscript_elif_style = keep | elif | else_if\n"
@@ -2085,10 +2502,22 @@ String GDScriptFormatter::get_editorconfig_keys() {
 		   "gdscript_align_assignments = true | false\n"
 		   "gdscript_align_comments = true | false\n"
 		   "gdscript_align_dictionary_values = true | false\n"
-		   "gdscript_align_match_branches = true | false\n";
+		   "gdscript_align_match_branches = true | false\n"
+		   "gdscript_space_around_eq_in_parameter = true | false\n"
+		   "gdscript_comment_gap = <spaces before a trailing comment>\n"
+		   "gdscript_blank_lines_range = true | false (blank lines clamped to the ranges below, as Rider does)\n"
+		   "gdscript_blank_min_after_header, gdscript_blank_max_after_header = <count>\n"
+		   "gdscript_blank_min_around_top_level, gdscript_blank_max_around_top_level = <count>\n"
+		   "gdscript_blank_min_around_inner, gdscript_blank_max_around_inner = <count>\n"
+		   "gdscript_blank_max_between_variables, gdscript_blank_max_in_suite, gdscript_blank_max_in_brackets = <count>\n"
+		   "gdscript_reindent_continuations = true | false (place lines inside brackets and comment lines as Rider does)\n"
+		   "gdscript_wrap_fill = true | false (wrap long lines item by item, filling each line)\n"
+		   "gdscript_space_after_comma, gdscript_space_around_assignment, gdscript_space_around_additive,\n"
+		   "gdscript_space_around_multiplicative, gdscript_space_around_relational, gdscript_space_around_arrow = true | false\n"
+		   "gdscript_space_within_parentheses, gdscript_space_within_brackets = true | false\n";
 }
 
-GDScriptFormatter::Options GDScriptFormatter::get_options_for_path(const String &p_path, const String &p_preset_override) {
+GDScriptFormatter::Options GDScriptFormatter::get_options_for_path(const String &p_path, const String &p_preset_override, const HashMap<String, String> &p_settings) {
 	// Collect `.editorconfig` files from the file's directory up to the first `root = true`.
 	HashMap<String, String> values;
 	Vector<String> directories;
@@ -2124,6 +2553,11 @@ GDScriptFormatter::Options GDScriptFormatter::get_options_for_path(const String 
 		if (root) {
 			break;
 		}
+	}
+
+	// The editor's own settings come first, so that `.editorconfig` overrides them.
+	for (const KeyValue<String, String> &setting : p_settings) {
+		values[setting.key.to_lower()] = setting.value.to_lower();
 	}
 
 	// Apply from the farthest file to the nearest; later sections win.
@@ -2201,6 +2635,29 @@ GDScriptFormatter::Options GDScriptFormatter::get_options_for_path(const String 
 	get_bool("gdscript_align_comments", options.align_comments);
 	get_bool("gdscript_align_dictionary_values", options.align_dictionary_values);
 	get_bool("gdscript_align_match_branches", options.align_match_branches);
+	get_bool("gdscript_space_around_eq_in_parameter", options.space_around_eq_in_parameter);
+	get_int("gdscript_comment_gap", options.comment_gap);
+	get_bool("gdscript_blank_lines_range", options.blank_lines_range);
+	get_int("gdscript_blank_min_after_header", options.blank_min_after_header);
+	get_int("gdscript_blank_max_after_header", options.blank_max_after_header);
+	get_int("gdscript_blank_min_around_top_level", options.blank_min_around_top_level);
+	get_int("gdscript_blank_max_around_top_level", options.blank_max_around_top_level);
+	get_int("gdscript_blank_min_around_inner", options.blank_min_around_inner);
+	get_int("gdscript_blank_max_around_inner", options.blank_max_around_inner);
+	get_int("gdscript_blank_max_between_variables", options.blank_max_between_variables);
+	get_int("gdscript_blank_max_in_suite", options.blank_max_in_suite);
+	get_int("gdscript_blank_max_in_brackets", options.blank_max_in_brackets);
+	get_bool("gdscript_reindent_continuations", options.reindent_continuations);
+	get_bool("gdscript_wrap_fill", options.wrap_fill);
+	get_bool("gdscript_hang_closing_brackets", options.hang_closing_brackets);
+	get_bool("gdscript_space_after_comma", options.space_after_comma);
+	get_bool("gdscript_space_around_assignment", options.space_around_assignment);
+	get_bool("gdscript_space_around_additive", options.space_around_additive);
+	get_bool("gdscript_space_around_multiplicative", options.space_around_multiplicative);
+	get_bool("gdscript_space_around_relational", options.space_around_relational);
+	get_bool("gdscript_space_around_arrow", options.space_around_arrow);
+	get_bool("gdscript_space_within_parentheses", options.space_within_parentheses);
+	get_bool("gdscript_space_within_brackets", options.space_within_brackets);
 	return options;
 }
 
@@ -2461,15 +2918,21 @@ int GDScriptFormatter::run_server() {
 			const String path = _absolute(request.get("path", "stdin.gd"));
 			const String mode = request.get("mode", "format");
 			const String text = request.get("text", "");
+			// The editor's own style settings, in the `.editorconfig` keys' spelling: they sit below `.editorconfig`.
+			HashMap<String, String> settings;
+			const Dictionary raw_settings = request.get("settings", Dictionary());
+			for (const Variant &key : raw_settings.keys()) {
+				settings[String(key)] = String(raw_settings[key]);
+			}
 			Result result;
 			if (mode == "version") {
 				result.output = itos(get_braces_grammar_version());
 			} else if (mode == "to-gd" || mode == "to-gdb") {
 				const bool to_braced = mode == "to-gdb";
 				const String target = path.get_basename() + (to_braced ? ".gdb" : ".gd");
-				result = convert(text, path, request.get("keep_lines", false), get_options_for_path(target, request.get("preset", "")));
+				result = convert(text, path, request.get("keep_lines", false), get_options_for_path(target, request.get("preset", ""), settings));
 			} else {
-				Options options = get_options_for_path(path, request.get("preset", ""));
+				Options options = get_options_for_path(path, request.get("preset", ""), settings);
 				const String indent_style = request.get("indent_style", "");
 				if (indent_style == "tab" || indent_style == "space") {
 					options.use_spaces = indent_style == "space";
@@ -2518,6 +2981,7 @@ int GDScriptFormatter::run_cli(const List<String> &p_args) {
 	bool use_stdin = false;
 	String stdin_path;
 	String preset;
+	HashMap<String, String> settings;
 	String indent_style; // Overrides `.editorconfig`; editors pass their own effective setting.
 	int indent_size = 0;
 	Vector<String> paths;
@@ -2548,6 +3012,15 @@ int GDScriptFormatter::run_cli(const List<String> &p_args) {
 		} else if (arg == "--stdin-path" && E->next()) {
 			E = E->next();
 			stdin_path = E->get();
+		} else if (arg == "--setting" && E->next()) {
+			// `--setting gdscript_wrap_fill=false`: a style setting in `.editorconfig`'s spelling, below `.editorconfig`.
+			E = E->next();
+			const String setting = E->get();
+			if (!setting.contains_char('=')) {
+				OS::get_singleton()->printerr("--setting %s: expected <key>=<value>.\n", setting.utf8().get_data());
+				return 1;
+			}
+			settings[setting.get_slicec('=', 0).strip_edges()] = setting.substr(setting.find_char('=') + 1).strip_edges();
 		} else if (arg == "--preset" && E->next()) {
 			E = E->next();
 			preset = E->get();
@@ -2563,7 +3036,7 @@ int GDScriptFormatter::run_cli(const List<String> &p_args) {
 	}
 
 	auto options_for = [&](const String &p_path) {
-		Options options = get_options_for_path(p_path, preset);
+		Options options = get_options_for_path(p_path, preset, settings);
 		if (indent_style == "tab" || indent_style == "space") {
 			options.use_spaces = indent_style == "space";
 		}
@@ -2589,7 +3062,7 @@ int GDScriptFormatter::run_cli(const List<String> &p_args) {
 	}
 
 	if (paths.is_empty()) {
-		OS::get_singleton()->printerr("Usage: godot --headless --gdscript-format [--check [--diff]] [--preset godot|js] [--indent-style tab|space] [--indent-size <n>] [--stdin [--stdin-path <path>] [--range <first>:<last>]...] <files or directories>\n");
+		OS::get_singleton()->printerr("Usage: godot --headless --gdscript-format [--check [--diff]] [--preset rider|godot|js] [--setting <key>=<value>]... [--indent-style tab|space] [--indent-size <n>] [--stdin [--stdin-path <path>] [--range <first>:<last>]...] <files or directories>\n");
 		return 1;
 	}
 

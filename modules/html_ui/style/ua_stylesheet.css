@@ -1,0 +1,436 @@
+/* User agent stylesheet: the rules of the WHATWG HTML Rendering section that game UIs need, with Chrome's values. */
+
+html { display: block }
+body { display: block; margin: 8px }
+head, link, meta, script, style, title, base, template, area, datalist, noscript, param, rp { display: none }
+ruby { display: ruby }
+rt { display: ruby-text; font-size: 50%; line-height: normal; white-space: nowrap }
+/* Chrome's html.css is in the HTML namespace: `hidden` means nothing on an SVG element (the svg element, and what is drawn by it, up to a
+   foreignObject, whose content is HTML again), and an embed ignores it. hidden=until-found is not display: none: its box stays (with
+   its width, padding and border, and no height from its content) and only its contents are skipped; a fragment link to something inside
+   reveals it (HtmlView::_reveal_ancestors()). */
+[hidden]:not([hidden=until-found i]):not(embed):not(svg):not(svg *:not(foreignObject *)) { display: none }
+[hidden=until-found i]:not(embed):not(svg):not(svg *:not(foreignObject *)) { content-visibility: hidden }
+godot-slot { display: block }
+
+/* Directionality (HTML Rendering "bidirectional text"): the dir attribute, with dir=auto resolved by :dir(), and the isolation
+   of an element with a direction (or a <bdi>, <output>) from the paragraph's bidi run; <bdo> overrides. */
+[dir]:dir(ltr), bdi:dir(ltr) { direction: ltr }
+[dir]:dir(rtl), bdi:dir(rtl) { direction: rtl }
+bdi, output, [dir=ltr i], [dir=rtl i], [dir=auto i] { unicode-bidi: isolate }
+bdo, bdo[dir] { unicode-bidi: isolate-override }
+textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext }
+
+address, blockquote, center, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext,
+pre, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, details, summary, fieldset, dialog, search { display: block }
+dialog:not([open]) { display: none }
+
+p { margin-block: 1em }
+blockquote, figure { margin-block: 1em; margin-inline: 40px }
+center { text-align: -webkit-center }
+
+h1 { font-size: 2em; margin-block: 0.67em; font-weight: bold }
+h2 { font-size: 1.5em; margin-block: 0.83em; font-weight: bold }
+h3 { font-size: 1.17em; margin-block: 1em; font-weight: bold }
+h4 { font-size: 1em; margin-block: 1.33em; font-weight: bold }
+h5 { font-size: 0.83em; margin-block: 1.67em; font-weight: bold }
+h6 { font-size: 0.67em; margin-block: 2.33em; font-weight: bold }
+:is(article, aside, nav, section) h1 { font-size: 1.5em; margin-block: 0.83em }
+:is(article, aside, nav, section) :is(article, aside, nav, section) h1 { font-size: 1.17em; margin-block: 1em }
+
+ul, ol, menu, dir { display: block; list-style-type: disc; margin-block: 1em; padding-inline-start: 40px }
+ol { list-style-type: decimal }
+:is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: circle }
+:is(ul, ol, menu, dir) :is(ul, ol, menu, dir) :is(ul, menu, dir) { list-style-type: square }
+:is(ul, ol, menu, dir) :is(ul, ol, menu, dir) { margin-block: 0 }
+li { display: list-item }
+dl { display: block; margin-block: 1em }
+dt { display: block }
+dd { display: block; margin-inline-start: 40px }
+
+hr { margin-block: 0.5em; margin-inline: auto; border-style: inset; border-width: 1px; border-color: #eeeeee; color: gray; overflow: hidden }
+
+pre, code, kbd, samp, tt, listing, xmp, plaintext { font-family: monospace }
+pre, listing, xmp, plaintext { margin-block: 1em; white-space: pre }
+textarea { white-space: pre-wrap }
+
+b, strong { font-weight: bolder }
+i, em, cite, var, dfn, address { font-style: italic }
+u, ins { text-decoration: underline }
+s, strike, del { text-decoration: line-through }
+small { font-size: smaller }
+big { font-size: larger }
+sub { vertical-align: sub; font-size: smaller }
+sup { vertical-align: super; font-size: smaller }
+mark { background-color: yellow; color: black }
+abbr[title], acronym[title] { text-decoration: underline dotted }
+q::before { content: open-quote }
+q::after { content: close-quote }
+
+a[href] { color: -webkit-link; text-decoration: underline; cursor: pointer }
+a[href]:active { color: -webkit-activelink }
+:focus-visible { outline: 2px solid light-dark(#101010, #eeeeee); outline-offset: -1px }
+a[href]:focus-visible { outline-offset: 0 }
+
+img { overflow: clip }
+svg:not(:root) { overflow: hidden }
+video { object-fit: contain }
+lottie { object-fit: contain }
+iframe { border: 2px inset }
+
+label { cursor: default }
+/* Text fields, buttons, selects and text areas turn with the page (their text, caret and selection are drawn in the control's own frame, view/form_controls.cpp), and so do progress and
+   meter bars, the range slider and the colour swatch (Chrome 159 sizes them in logical terms: a vertical bar is 16px wide and 160px tall, a vertical slider runs from the top down). */
+/* Forms: the base rules are Chrome 159's html.css (what a control keeps when the author styles its border or background); the
+   native look Chrome's theme paints is `:-godot-native` rules (dropped by `appearance: none`, and by an author border or background on
+   the controls Chrome's theme gives up on): the 2px border turns transparent and `-godot-edge-color` paints the 1px edge. */
+button, input, select, textarea { display: inline-block; text-indent: 0; text-shadow: none; letter-spacing: normal; word-spacing: normal; text-transform: none; text-align: start; font-size: 13.3333px; font-family: Arial; font-weight: 400; font-style: normal; line-height: normal; color: FieldText; margin: 0em; cursor: default }
+button, input[type=button], input[type=submit], input[type=reset], input[type=search], input[type=checkbox], input[type=radio], input[type=color], select { box-sizing: border-box }
+button { padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText; text-align: center }
+input[type=button], input[type=submit], input[type=reset] { padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText }
+input { padding-block: 1px; padding-inline: 2px; border: 2px inset light-dark(#767676, #858585); background-color: Field; text-align: start; cursor: text }
+input[type=checkbox]:not([switch]), input[type=radio] { margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default }
+input[type=range] { margin: 2px; padding: 0; border: none; background-color: transparent; inline-size: 129px; block-size: 16px; display: inline-flex; align-items: center; color: #9d968e }
+input[type=hidden] { display: none }
+input[type=image] { padding: 0; border: none; background-color: transparent; cursor: pointer }
+textarea { resize: both; padding: 2px; border: 1px solid light-dark(#767676, #858585); background-color: Field; text-align: start; font-family: monospace; cursor: text }
+select { border: 1px solid light-dark(#767676, #858585); background-color: ButtonFace; text-align: start; cursor: default }
+progress, meter { display: inline-block; inline-size: 10em; block-size: 1em; box-sizing: border-box; vertical-align: -0.2em }
+meter { inline-size: 5em }
+fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px groove ThreeDFace }
+legend { padding: 0 2px }
+
+dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 1em; background-color: #ffffff; color: #000000 }
+dialog:modal { position: fixed; top: 0; bottom: 0; overflow: auto; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); -godot-focus-wrap: wrap }
+[popover] { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: #000000; background-color: #ffffff }
+[popover]:not(:popover-open):not([open]) { display: none }
+::backdrop { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0 }
+dialog:modal::backdrop, [popover]::backdrop { display: block }
+dialog:modal::backdrop { background-color: rgba(0, 0, 0, 0.1) }
+[popover]::backdrop { pointer-events: none !important; background-color: transparent }
+
+godot-input { display: inline-flex; align-items: center; vertical-align: middle; fill: currentColor }
+godot-input > span.-godot-glyph { display: inline-block; box-sizing: border-box; min-width: 1.6em; height: 1.6em; padding: 0 0.4em; border: 1px solid #8a8a8a; border-bottom-width: 2px; border-radius: 0.3em; background-color: #f2f2f2; color: #202020; font-size: 0.8em; font-weight: 600; line-height: 1.45em; text-align: center; white-space: nowrap }
+godot-input[data-glyph-family=xbox] > span.-godot-glyph, godot-input[data-glyph-family=playstation] > span.-godot-glyph, godot-input[data-glyph-family=switch] > span.-godot-glyph, godot-input[data-glyph-family=generic] > span.-godot-glyph { border-radius: 1em; border-bottom-width: 1px; padding: 0 0.5em }
+godot-input > img.-godot-glyph { display: inline-block; width: auto; min-width: 0; height: 1.6em; padding: 0; border: none; border-radius: 0; background: none }
+godot-input > svg.-godot-glyph { display: block; flex: none; width: 2em; height: 2em; margin: -0.2em -0.1em; fill: currentColor }
+godot-input > .-godot-glyph-separator { margin: 0 0.15em; font-size: 0.8em; opacity: 0.7 }
+:-godot-device(touch) godot-input { display: none }
+godot-virtual-cursor { display: block; position: fixed; left: 0; top: 0; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid #ffffff; border-radius: 50%; background-color: rgba(30, 30, 30, 0.7); pointer-events: none; z-index: 2147483647 }
+
+details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
+details[open] > summary:first-of-type { list-style-type: disclosure-open }
+table { display: table; box-sizing: border-box; border-collapse: separate; border-spacing: 2px; text-indent: 0 }
+thead { display: table-header-group; vertical-align: middle }
+tbody { display: table-row-group; vertical-align: middle }
+tfoot { display: table-footer-group; vertical-align: middle }
+tr { display: table-row; vertical-align: inherit }
+td, th { display: table-cell; vertical-align: inherit; padding: 1px }
+th { font-weight: bold; text-align: -internal-center }
+caption { display: table-caption; text-align: -webkit-center }
+col { display: table-column }
+colgroup { display: table-column-group }
+/* forms: the rest of Chrome's form control defaults (view/form_controls.cpp draws the controls themselves) */
+input[type=button], input[type=submit], input[type=reset] { text-align: center }
+input::placeholder, textarea::placeholder { color: light-dark(#757575, #a9a9a9) }
+input:disabled, textarea:disabled, select:disabled { color: light-dark(#545454, #aaaaaa) }
+button:disabled, input[type=button]:disabled, input[type=submit]:disabled, input[type=reset]:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(107, 107, 107, 0.3)); border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)) }
+button:active:enabled, input[type=button]:active:enabled, input[type=submit]:active:enabled, input[type=reset]:active:enabled { border-style: inset }
+input[type=checkbox]:not([switch]):focus-visible, input[type=radio]:focus-visible { outline-offset: 2px }
+
+/* The native look (Chrome's theme: a 1px edge, rounded, in the border's place; the fill goes under the transparent border). `:-godot-themed` is
+   the part an author's border or background takes away (controls Chrome's theme gives up on); `:-godot-native` stays until `appearance: none`.
+   Hover darkens the edge, a press lightens it, disabled washes it out; the focus ring sits inside the control. */
+:is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed { border-color: transparent; border-radius: 1.5px; background-color: Field; -godot-edge-color: light-dark(#767676, #858585) }
+:is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed:enabled:hover { -godot-edge-color: light-dark(#4f4f4f, #acacac) }
+:is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed:disabled { background-color: light-dark(#f8f8f8, #3b3b3b); -godot-edge-color: light-dark(#d0d0d0, #626262) }
+select:-godot-themed:disabled { background-color: light-dark(#fafafa, #2e2e2e); -godot-edge-color: light-dark(#dddddd, #4a4a4a) }
+/* a disabled list box keeps its white field (Chrome 159) */
+select:-godot-themed:disabled:is([multiple], [size]:not([size="0"]):not([size="1"])) { background-color: light-dark(#ffffff, #2e2e2e); -godot-edge-color: light-dark(#e2e2e2, #4a4a4a) }
+button:-godot-themed, input[type=button]:-godot-themed, input[type=submit]:-godot-themed, input[type=reset]:-godot-themed, input[type=color]:-godot-themed, input[type=file]:-godot-themed::file-selector-button { border-color: transparent; border-radius: 3px; background-color: ButtonFace; -godot-edge-color: light-dark(#767676, #6b6b6b) }
+button:-godot-themed:enabled:hover, input[type=button]:-godot-themed:enabled:hover, input[type=submit]:-godot-themed:enabled:hover, input[type=reset]:-godot-themed:enabled:hover, input[type=color]:-godot-themed:enabled:hover, input[type=file]:-godot-themed::file-selector-button:enabled:hover { background-color: light-dark(#e5e5e5, #7b7b7b); -godot-edge-color: light-dark(#4f4f4f, #7b7b7b) }
+button:-godot-themed:enabled:active, input[type=button]:-godot-themed:enabled:active, input[type=submit]:-godot-themed:enabled:active, input[type=reset]:-godot-themed:enabled:active, input[type=color]:-godot-themed:enabled:active, input[type=file]:-godot-themed::file-selector-button:enabled:active { background-color: light-dark(#f5f5f5, #616161); -godot-edge-color: light-dark(#8d8d8d, #616161); border-style: solid }
+button:-godot-themed:disabled, input[type=button]:-godot-themed:disabled, input[type=submit]:-godot-themed:disabled, input[type=reset]:-godot-themed:disabled, input[type=color]:-godot-themed:disabled, input[type=file]:-godot-themed:disabled::file-selector-button { background-color: light-dark(#eeeeee, #363636); -godot-edge-color: light-dark(#d0d0d0, #363636) }
+:is(button, input[type=button], input[type=submit], input[type=reset], input[type=file]):-godot-themed:focus-visible { outline-offset: -2px }
+:is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select, input[type=color], input[type=range]):-godot-themed:focus-visible { outline-offset: -2px }
+input[type=checkbox]:not([switch]):-godot-native:focus-visible, input[type=radio]:-godot-native:focus-visible { outline-offset: 1px }
+
+/* ---- Form controls drawn from parts (view/form_parts.cpp makes the parts: Node::internal elements named by ::-webkit-*, ::picker(),
+   ::-godot-* pseudo-elements). Rules with :-godot-native are Chrome's native look and are dropped by `appearance: none`;
+   :-godot-native-auto is the classic look only, :-godot-native-base the customizable one (appearance: base-select). ---- */
+
+/* select */
+select { display: inline-flex; align-items: center; white-space: pre }
+select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; overflow: hidden; text-overflow: inherit }
+select:-godot-native-auto::-godot-select-text, select:-godot-native-auto::-godot-select-line { line-height: normal }
+select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
+select:-godot-native-auto::-godot-select-text { padding-block: 1px; padding-inline: 0; margin-inline-start: 4px }
+select::-godot-select-sizer { display: block; block-size: 0; overflow: hidden; visibility: hidden; white-space: pre }
+select::-godot-select-list { display: block; overflow: inherit; white-space: pre; scrollbar-width: inherit; scrollbar-color: inherit }
+select:-godot-native-auto::picker-icon { display: block; flex: none; width: 16px; position: relative }
+select:-godot-native-auto::picker-icon::before, select:-godot-native-auto::picker-icon::after { content: ""; position: absolute; height: 2.04px; background-color: currentcolor }
+select:-godot-native-auto::picker-icon::before { left: 3.08px; top: -0.3px; width: 6.63px; transform: rotate(44.2deg) }
+select:-godot-native-auto::picker-icon::after { left: 6.89px; top: -0.5px; width: 5.99px; transform: rotate(-44.9deg) }
+/* The arrow turns with the text, a quarter clockwise (Chrome draws it in the control's own frame): the icon is a box 16px along the line and none across it, and the two
+   strokes sit where they are in a horizontal select about the middle of that box, turned a quarter about it. */
+select:-godot-native-auto:-godot-vertical::picker-icon { width: 0; height: 16px }
+select:-godot-native-auto:-godot-vertical::picker-icon::before { left: -4.04px; top: 5.38px; transform: rotate(134.2deg) }
+select:-godot-native-auto:-godot-vertical::picker-icon::after { left: -3.52px; top: 8.87px; transform: rotate(45.1deg) }
+/* vertical-lr is the horizontal frame reflected about its diagonal, not turned: the arrow points the other way. */
+select:-godot-native-auto:-godot-vertical-lr::picker-icon::before { left: -2.6px; top: 5.38px; transform: rotate(45.8deg) }
+select:-godot-native-auto:-godot-vertical-lr::picker-icon::after { left: -2.48px; top: 8.87px; transform: rotate(134.9deg) }
+select:-godot-native-auto:disabled::picker-icon::before, select:-godot-native-auto:disabled::picker-icon::after { background-color: #6b6b6b }
+/* A list box scrolls its rows (Chrome: the select itself, overflow hidden scroll, which an author overflow replaces by the cascade); here its list part does,
+   inheriting the select's computed overflow, and the select's own box lays out as overflow: visible (box_tree.cpp). */
+select[multiple], select[size]:not([size="0"]):not([size="1"]) { display: inline-block; align-items: normal; vertical-align: text-bottom; overflow: hidden scroll }
+select::picker(select) { writing-mode: horizontal-tb; display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0 }
+select:-godot-native-base::picker(select) { writing-mode: inherit } /* Chrome's base select is page content and turns with the select; a classic select's menu is a native horizontal one */
+select:not([multiple]):not([size]) :is(option, optgroup) { writing-mode: horizontal-tb }
+select:-godot-native-base:not([multiple]):not([size]) :is(option, optgroup) { writing-mode: inherit }
+select:open::picker(select) { display: block }
+select:-godot-native-auto::picker(select) { background-color: #ffffff; border: 1px solid #767676; color: #000000 }
+option, optgroup { display: block }
+option { padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: pre }
+optgroup { font-weight: bolder }
+optgroup > option { font-weight: normal; padding-inline-start: 20px }
+optgroup::before { content: attr(label); display: block; padding-block: 0 1px; padding-inline: 2px; font-weight: bold }
+option:-godot-native-auto:hover, option:-godot-native-auto:focus-visible { background-color: highlight; color: highlighttext }
+option:-godot-native:disabled, optgroup:-godot-native:disabled { color: graytext }
+select:-godot-native-auto:not(:open) option:checked { background-color: #c8c8c8 }
+select:-godot-native-auto:focus:not(:open) option:checked { background-color: highlight; color: highlighttext }
+
+/* progress and meter */
+progress::-webkit-progress-bar, meter::-webkit-meter-bar { display: block; inline-size: 100%; block-size: 100%; box-sizing: border-box; overflow: hidden }
+progress::-webkit-progress-value, meter::-webkit-meter-optimum-value, meter::-webkit-meter-suboptimum-value, meter::-webkit-meter-even-less-good-value { display: block; block-size: 100% }
+progress:-godot-native::-webkit-progress-bar { position: relative; top: 50%; block-size: 8px; max-block-size: 100%; transform: translateY(-50%); background-color: light-dark(#efefef, #3b3b3b); border: 1px solid light-dark(#b2b2b2, #858585); border-radius: 4px }
+meter:-godot-native::-webkit-meter-bar { position: relative; top: 50%; block-size: 8px; max-block-size: 100%; transform: translateY(-50%); background-color: light-dark(#efefef, #3b3b3b); border: 1px solid light-dark(#cbcbcb, #858585); border-radius: 4px }
+progress:-godot-native::-webkit-progress-value { background-color: -godot-accent; margin-block: -1px; margin-inline: -1px 0; block-size: calc(100% + 2px) }
+/* The bars are centred across the control by moving them half its width (the block-start edge is the right in vertical-rl, the left in vertical-lr) and back half their own. */
+progress:-godot-native:-godot-vertical::-webkit-progress-bar, meter:-godot-native:-godot-vertical::-webkit-meter-bar { top: auto; right: 50%; transform: translateX(50%) }
+progress:-godot-native:-godot-vertical-lr::-webkit-progress-bar, meter:-godot-native:-godot-vertical-lr::-webkit-meter-bar { right: auto; left: 50%; transform: translateX(-50%) }
+meter:-godot-native::-webkit-meter-optimum-value { background-color: light-dark(#107c10, #74b374); border-radius: 4px }
+meter:-godot-native::-webkit-meter-suboptimum-value, meter:-godot-native::-webkit-meter-even-less-good-value { background-color: light-dark(#d83b01, #e98f6d); border-radius: 4px }
+
+/* checkbox and radio: the box is the control, the mark is its ::checkmark (shown when checked, or indeterminate for a checkbox).
+   Native: a 13px box with a 1px edge (the fill goes under the transparent border); checked fills it with the accent. */
+input[type=checkbox]:not([switch])::checkmark, input[type=radio]::checkmark { display: none }
+input[type=checkbox]:not([switch]):checked::checkmark, input[type=radio]:checked::checkmark, input[type=checkbox]:not([switch]):indeterminate::checkmark { display: block }
+input[type=checkbox]:not([switch]):-godot-native, input[type=radio]:-godot-native { width: 13px; height: 13px; border-width: 1px; border-style: solid; border-color: transparent !important; border-radius: 2.5px; background-color: Field !important; -godot-edge-color: light-dark(#767676, #858585) }
+input[type=radio]:-godot-native { border-radius: 50% }
+input[type=checkbox]:not([switch]):-godot-native:enabled:hover, input[type=radio]:-godot-native:enabled:hover { -godot-edge-color: light-dark(#4f4f4f, #acacac) }
+input[type=checkbox]:not([switch]):-godot-native:enabled:active, input[type=radio]:-godot-native:enabled:active { -godot-edge-color: light-dark(#8d8d8d, #6e6e6e) }
+input[type=checkbox]:not([switch]):-godot-native:disabled, input[type=radio]:-godot-native:disabled { background-color: light-dark(#f8f8f8, #3b3b3b) !important; -godot-edge-color: light-dark(#d1d1d1, #626262) }
+input[type=checkbox]:not([switch]):-godot-native:is(:checked, :indeterminate) { background-color: -godot-accent !important; -godot-edge-color: transparent }
+input[type=checkbox]:not([switch]):-godot-native:is(:checked, :indeterminate):enabled:hover { background-color: light-dark(#005cc8, #d1e6ff) !important }
+input[type=checkbox]:not([switch]):-godot-native:is(:checked, :indeterminate):enabled:active { background-color: light-dark(#3793ff, #61a9ff) !important }
+input[type=checkbox]:not([switch]):-godot-native:is(:checked, :indeterminate):disabled { background-color: light-dark(#d1d1d1, #757575) !important }
+input[type=radio]:-godot-native:checked { -godot-edge-color: -godot-accent }
+input[type=radio]:-godot-native:checked:enabled:hover { -godot-edge-color: light-dark(#005cc8, #d1e6ff) }
+input[type=radio]:-godot-native:checked:enabled:active { -godot-edge-color: light-dark(#3793ff, #61a9ff) }
+input[type=radio]:-godot-native:checked:disabled { -godot-edge-color: light-dark(#d1d1d1, #757575) }
+input[type=checkbox]:not([switch]):-godot-native::checkmark, input[type=radio]:-godot-native::checkmark { position: relative; box-sizing: border-box; width: 13px; height: 13px; margin: -1px 0 0 -1px }
+input[type=checkbox]:not([switch]):-godot-native:checked::checkmark::before, input[type=checkbox]:not([switch]):-godot-native:checked::checkmark::after { content: ""; position: absolute; height: 2px; background-color: -godot-accent-text }
+input[type=checkbox]:not([switch]):-godot-native:checked::checkmark::before { left: 1.95px; top: 7.2px; width: 4.63px; transform: rotate(46.2deg) }
+input[type=checkbox]:not([switch]):-godot-native:checked::checkmark::after { left: 3.14px; top: 5.14px; width: 8.93px; transform: rotate(-51.8deg) }
+input[type=checkbox]:not([switch]):-godot-native:indeterminate::checkmark::before { content: ""; position: absolute; left: 2.5px; top: 5.5px; width: 8px; height: 2px; background-color: -godot-accent-text }
+input[type=radio]:-godot-native::checkmark { width: 7.8px; height: 7.8px; margin: 1.6px 0 0 1.6px; border-radius: 50%; background-color: -godot-accent }
+/* In a vertical control the mark starts at the block start (the right, in vertical-rl) and the inline start (the top): its offsets are the ones of the horizontal box, on those sides. */
+input[type=checkbox]:not([switch]):-godot-native:-godot-vertical::checkmark, input[type=radio]:-godot-native:-godot-vertical::checkmark { margin-block: -1px 0; margin-inline: -1px 0 }
+input[type=radio]:-godot-native:-godot-vertical::checkmark { margin-block: 1.6px 0; margin-inline: 1.6px 0 }
+input[type=radio]:-godot-native:checked:enabled:hover::checkmark { background-color: light-dark(#005cc8, #d1e6ff) }
+input[type=radio]:-godot-native:checked:enabled:active::checkmark { background-color: light-dark(#3793ff, #61a9ff) }
+input[type=radio]:-godot-native:checked:disabled::checkmark { background-color: light-dark(#d1d1d1, #757575) }
+
+/* range: a track (a flex row: the part before the thumb, the thumb, the rest) inside the control */
+input[type=range]:-godot-native { background-color: transparent !important; border-color: transparent !important }
+input[type=range]::-webkit-slider-runnable-track { display: flex; flex: 1 1 auto; min-inline-size: 0; align-items: flex-start; box-sizing: border-box }
+input[type=range]::-moz-range-progress, input[type=range]::-godot-slider-rest { display: block; flex: 1 1 0%; min-inline-size: 0; block-size: 100%; box-sizing: border-box }
+input[type=range]::-webkit-slider-thumb { display: block; flex: none; box-sizing: border-box }
+input[type=range]:-godot-native::-webkit-slider-runnable-track { block-size: 8px; margin-block: 0; margin-inline: 1px; border: 1px solid light-dark(#b2b2b2, #858585); border-radius: 4px; background-color: light-dark(#efefef, #3b3b3b) }
+input[type=range]:-godot-native::-moz-range-progress { background-color: -godot-accent; margin-block: -1px; margin-inline: -1px 0; block-size: calc(100% + 2px); border-start-start-radius: 4px; border-end-start-radius: 4px }
+input[type=range]:-godot-native::-webkit-slider-thumb { inline-size: 16px; block-size: 16px; margin-block: -5px 0; margin-inline: -1px -2px; border-radius: 50%; background-color: AccentColor }
+input[type=range]:-godot-native:disabled::-webkit-slider-runnable-track { background-color: light-dark(#f5f5f5, #363636); border-color: light-dark(#d4d4d4, #626262) }
+input[type=range]:-godot-native:disabled::-moz-range-progress, input[type=range]:-godot-native:disabled::-webkit-slider-thumb { background-color: light-dark(#c4c4c4, #757575) }
+input[type=radio] { margin: 3px 3px 0px 5px }
+
+/* The message of a control that is not valid (shown by reportValidity() and a blocked submit) */
+::-godot-tooltip { display: block; position: fixed; inset: auto; position-area: top; position-try-fallbacks: flip-block, right, left; margin: 10px; max-width: min(420px, 80%); box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--godot-tooltip-line, #000000); border-radius: var(--godot-tooltip-radius, 3px); background-color: var(--godot-tooltip-fill, #000000); color: var(--godot-tooltip-ink, #ffffff); font: 13px/1.3 system-ui; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: pre-line; overflow: visible; pointer-events: none; z-index: 2147483647; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35)) }
+::-godot-tooltip::after { content: ""; position: absolute; box-sizing: border-box; width: 8px; height: 8px; background-color: var(--godot-tooltip-fill, #000000); border: 1px solid var(--godot-tooltip-line, #000000); border-color: transparent var(--godot-tooltip-line, #000000) var(--godot-tooltip-line, #000000) transparent; left: clamp(12px, anchor(center, 50%), calc(100% - 12px)); top: calc(100% + 0.5px); transform: translate(-50%, -50%) rotate(45deg) }
+::-godot-tooltip[data-side=bottom]::after { top: -0.5px; border-color: var(--godot-tooltip-line, #000000) transparent transparent var(--godot-tooltip-line, #000000) }
+::-godot-tooltip[data-side=left]::after { left: calc(100% + 0.5px); top: clamp(12px, anchor(center, 50%), calc(100% - 12px)); border-color: var(--godot-tooltip-line, #000000) var(--godot-tooltip-line, #000000) transparent transparent }
+::-godot-tooltip[data-side=right]::after { left: -0.5px; top: clamp(12px, anchor(center, 50%), calc(100% - 12px)); border-color: transparent transparent var(--godot-tooltip-line, #000000) var(--godot-tooltip-line, #000000) }
+::-godot-tooltip[data-side=none]::after, ::-godot-tooltip[data-side=overlap]::after { display: none }
+::-godot-validation-bubble { display: block; position: fixed; left: 0; top: 0; box-sizing: border-box; max-width: 320px; margin: 0; padding: 8px 12px 8px 34px; background-color: #ffffff; color: #000000; border: 1px solid #d0d0d0; border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); font: 13.3333px system-ui; line-height: normal; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: normal }
+::-godot-validation-bubble::before { content: "!"; position: absolute; left: 10px; top: 8px; width: 16px; height: 16px; border-radius: 50%; background-color: #e8710a; color: #ffffff; font-size: 12px; font-weight: bold; line-height: 16px; text-align: center }
+
+/* date, time, datetime-local, month and week: the fields are parts, the calendar is the picker. Chrome's shadow tree is a flex row (the edit area,
+   the picker indicator) of fields (inline, padding 1px) and separators; the area is as wide as the widest values it can hold (see _sync_datetime). */
+input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week] { display: inline-flex; align-items: center; padding-block: 0; padding-inline: 1px 0; font-family: monospace; white-space: pre; text-align: start; cursor: default }
+input[type=date]::-webkit-datetime-edit, input[type=time]::-webkit-datetime-edit, input[type=datetime-local]::-webkit-datetime-edit, input[type=month]::-webkit-datetime-edit, input[type=week]::-webkit-datetime-edit { display: block; flex: 1 1 0%; min-inline-size: 0; overflow: hidden; padding: 1px 0; white-space: pre }
+input[type=date]::-webkit-datetime-edit-year-field, input[type=date]::-webkit-datetime-edit-month-field, input[type=date]::-webkit-datetime-edit-day-field, input[type=date]::-webkit-datetime-edit-hour-field, input[type=date]::-webkit-datetime-edit-minute-field, input[type=date]::-webkit-datetime-edit-second-field, input[type=date]::-webkit-datetime-edit-ampm-field, input[type=date]::-webkit-datetime-edit-week-field, input[type=time]::-webkit-datetime-edit-year-field, input[type=time]::-webkit-datetime-edit-month-field, input[type=time]::-webkit-datetime-edit-day-field, input[type=time]::-webkit-datetime-edit-hour-field, input[type=time]::-webkit-datetime-edit-minute-field, input[type=time]::-webkit-datetime-edit-second-field, input[type=time]::-webkit-datetime-edit-ampm-field, input[type=time]::-webkit-datetime-edit-week-field, input[type=datetime-local]::-webkit-datetime-edit-year-field, input[type=datetime-local]::-webkit-datetime-edit-month-field, input[type=datetime-local]::-webkit-datetime-edit-day-field, input[type=datetime-local]::-webkit-datetime-edit-hour-field, input[type=datetime-local]::-webkit-datetime-edit-minute-field, input[type=datetime-local]::-webkit-datetime-edit-second-field, input[type=datetime-local]::-webkit-datetime-edit-ampm-field, input[type=datetime-local]::-webkit-datetime-edit-week-field, input[type=month]::-webkit-datetime-edit-year-field, input[type=month]::-webkit-datetime-edit-month-field, input[type=month]::-webkit-datetime-edit-day-field, input[type=month]::-webkit-datetime-edit-hour-field, input[type=month]::-webkit-datetime-edit-minute-field, input[type=month]::-webkit-datetime-edit-second-field, input[type=month]::-webkit-datetime-edit-ampm-field, input[type=month]::-webkit-datetime-edit-week-field, input[type=week]::-webkit-datetime-edit-year-field, input[type=week]::-webkit-datetime-edit-month-field, input[type=week]::-webkit-datetime-edit-day-field, input[type=week]::-webkit-datetime-edit-hour-field, input[type=week]::-webkit-datetime-edit-minute-field, input[type=week]::-webkit-datetime-edit-second-field, input[type=week]::-webkit-datetime-edit-ampm-field, input[type=week]::-webkit-datetime-edit-week-field { display: inline-block; padding: 1px; margin-block: -1px }
+input[type=date]::-webkit-datetime-edit-text, input[type=time]::-webkit-datetime-edit-text, input[type=datetime-local]::-webkit-datetime-edit-text, input[type=month]::-webkit-datetime-edit-text, input[type=week]::-webkit-datetime-edit-text { display: inline-block; padding: 0 }
+input[type=date]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=date]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=time]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=datetime-local]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=month]:-godot-native::-webkit-datetime-edit-week-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-year-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-month-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-day-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-hour-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-minute-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-second-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-ampm-field:focus, input[type=week]:-godot-native::-webkit-datetime-edit-week-field:focus { background-color: Highlight; color: HighlightText }
+input[type=date]::-webkit-calendar-picker-indicator, input[type=datetime-local]::-webkit-calendar-picker-indicator, input[type=month]::-webkit-calendar-picker-indicator, input[type=week]::-webkit-calendar-picker-indicator { display: block; position: relative; flex: none; box-sizing: content-box; width: 1em; height: 1em; padding: 2px; margin: 0; cursor: default }
+input[type=time]::-webkit-calendar-picker-indicator { display: block; position: relative; flex: none; box-sizing: content-box; width: 1.05em; height: 1.05em; padding: 3px; margin-block: 0; margin-inline: 8px 0; cursor: default }
+input[type=date]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=time]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=datetime-local]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=month]:-godot-native::-webkit-calendar-picker-indicator:hover, input[type=week]:-godot-native::-webkit-calendar-picker-indicator:hover { opacity: 1 }
+input[type=date]:-godot-native::-webkit-calendar-picker-indicator, input[type=datetime-local]:-godot-native::-webkit-calendar-picker-indicator, input[type=month]:-godot-native::-webkit-calendar-picker-indicator, input[type=week]:-godot-native::-webkit-calendar-picker-indicator { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='15' viewBox='0 0 24 24'%3E%3Cpath fill='%23000000' d='M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z'/%3E%3C/svg%3E"); background-origin: content-box; background-repeat: no-repeat; background-size: contain }
+input[type=date]:-godot-native:-godot-dark::-webkit-calendar-picker-indicator, input[type=datetime-local]:-godot-native:-godot-dark::-webkit-calendar-picker-indicator, input[type=month]:-godot-native:-godot-dark::-webkit-calendar-picker-indicator, input[type=week]:-godot-native:-godot-dark::-webkit-calendar-picker-indicator { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='15' viewBox='0 0 24 24'%3E%3Cpath fill='%23ffffff' d='M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z'/%3E%3C/svg%3E") }
+input[type=time]:-godot-native::-webkit-calendar-picker-indicator { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'%3E%3Cpath fill='%23000000' d='M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z'/%3E%3Cpath fill='%23000000' d='M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z'/%3E%3C/svg%3E"); background-origin: content-box; background-repeat: no-repeat; background-size: contain }
+input[type=time]:-godot-native:-godot-dark::-webkit-calendar-picker-indicator { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'%3E%3Cpath fill='%23ffffff' d='M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z'/%3E%3Cpath fill='%23ffffff' d='M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z'/%3E%3C/svg%3E") }
+input:-godot-native:disabled::-webkit-calendar-picker-indicator { opacity: 0.3 }
+input[type=date]::-godot-picker, input[type=time]::-godot-picker, input[type=datetime-local]::-godot-picker, input[type=month]::-godot-picker, input[type=week]::-godot-picker, input[type=color]::-godot-picker { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 8px; overflow: auto; white-space: pre; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; font: 13.3333px system-ui; color: #000000; cursor: default }
+input[type=date]:open::-godot-picker, input[type=time]:open::-godot-picker, input[type=datetime-local]:open::-godot-picker, input[type=month]:open::-godot-picker, input[type=week]:open::-godot-picker, input[type=color]:open::-godot-picker { display: block }
+input[type=date]::-godot-picker, input[type=datetime-local]::-godot-picker, input[type=month]::-godot-picker, input[type=week]::-godot-picker { padding: 10px; font-size: 12px }
+input[type=date]:-godot-native::-godot-picker, input[type=time]:-godot-native::-godot-picker, input[type=datetime-local]:-godot-native::-godot-picker, input[type=month]:-godot-native::-godot-picker, input[type=week]:-godot-native::-godot-picker, input[type=color]:-godot-native::-godot-picker { background-color: #ffffff; border: 1px solid #bfbfbf; border-radius: 2px }
+/* The calendar and its month list, as Chrome's popup is laid out (calendar_picker.css): 28px cells, a 29px weekday row, the month as a drop-down at the left
+   and the arrows that step it at the right, Clear and Today 12px under the grid. */
+::-godot-calendar-header { display: flex; margin-bottom: 10px }
+::-godot-calendar-title { display: block; flex: 1 1 0%; height: 24px; line-height: 24px; text-align: start; font-weight: bold; color: #000000 }
+::-godot-calendar-disclosure { display: inline-block; width: 0; height: 0; margin-inline: 4px 1px; border-inline: 3.5px solid transparent; border-top: 4px solid #000000; vertical-align: middle }
+::-godot-calendar-prev, ::-godot-calendar-next { display: block; flex: none; box-sizing: border-box; width: 28px; height: 24px; margin-inline-start: 4px; border: 1px solid transparent; background-repeat: no-repeat; background-position: 5px 4px }
+::-godot-calendar-prev { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M14.6484 8.10156L8.5 1.95312V16H7.5V1.95312L1.35156 8.10156L0.648438 7.39844L8 0.046875L15.3516 7.39844L14.6484 8.10156Z' fill='%23101010'/%3E%3C/svg%3E") }
+::-godot-calendar-next { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M15.3516 8.60156L8 15.9531L0.648438 8.60156L1.35156 7.89844L7.5 14.0469V0H8.5V14.0469L14.6484 7.89844L15.3516 8.60156Z' fill='%23101010'/%3E%3C/svg%3E") }
+:-godot-native::-godot-calendar-prev:hover, :-godot-native::-godot-calendar-next:hover { background-color: rgba(0, 117, 255, 0.3); border-color: #000000 }
+::-godot-calendar-weekdays { display: grid; grid-template-columns: repeat(7, 28px); text-align: center }
+::-godot-calendar-weekday { display: block; line-height: 28px; padding-top: 1px }
+::-godot-calendar-grid { display: grid; grid-template-columns: repeat(7, 28px); grid-auto-rows: 28px }
+::-godot-calendar-month-grid { display: grid; grid-template-columns: repeat(3, 1fr); width: 196px; grid-auto-rows: 32px }
+::-godot-calendar-day { display: block; box-sizing: border-box; border: 1px solid transparent; padding-top: 1px; line-height: 26px; text-align: center; border-radius: 2px }
+::-godot-calendar-month { display: block; box-sizing: border-box; border: 1px solid transparent; line-height: 30px; text-align: center; border-radius: 2px }
+:-godot-native::-godot-calendar-day, :-godot-native::-godot-calendar-month { color: #101010 }
+:-godot-native::-godot-calendar-day:hover, :-godot-native::-godot-calendar-month:hover { background-color: rgba(0, 117, 255, 0.3); border-color: #000000 }
+:-godot-native::-godot-calendar-day[data-godot-outside] { color: #767676 }
+:-godot-native::-godot-calendar-day[data-godot-today] { border-color: #767676 }
+:-godot-native::-godot-calendar-day:disabled { color: rgba(16, 16, 16, 0.3); pointer-events: none }
+:-godot-native::-godot-calendar-day:focus-visible, :-godot-native::-godot-calendar-month:focus-visible { background-color: #e5ecf8 }
+:-godot-native::-godot-calendar-day:-godot-selected, :-godot-native::-godot-calendar-month:-godot-selected { background-color: #0075ff; color: #ffffff; font-weight: bold }
+:-godot-native::-godot-calendar-day:-godot-selected:focus-visible, :-godot-native::-godot-calendar-month:-godot-selected:focus-visible { outline: 2px solid #101010; outline-offset: -2px }
+::-godot-calendar-footer { display: flex; justify-content: space-between; margin: 6px 10px 2px }
+::-godot-calendar-clear, ::-godot-calendar-today { display: block; box-sizing: border-box; height: 20px; padding-top: 4px; line-height: 14px; border: 1px solid transparent }
+:-godot-native::-godot-calendar-clear, :-godot-native::-godot-calendar-today { color: #0078d4 }
+:-godot-native::-godot-calendar-clear:hover, :-godot-native::-godot-calendar-today:hover { background-color: rgba(0, 117, 255, 0.3); border-color: #000000 }
+::-godot-time-columns { display: flex; gap: 4px; margin-top: 6px }
+::-godot-time-column { display: block; width: 48px; height: 140px; overflow: auto }
+::-godot-time-cell { display: block; line-height: 28px; text-align: center; border-radius: 4px }
+:-godot-native::-godot-time-cell:hover { background-color: #e8f0fe }
+:-godot-native::-godot-time-cell:-godot-selected { background-color: AccentColor; color: AccentColorText }
+:-godot-native::-godot-time-cell:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px }
+
+/* color: a swatch that opens an area, a hue bar, the colour and a palette */
+input[type=color] { display: inline-block; box-sizing: border-box; inline-size: 50px; block-size: 27px; padding-block: 1px; padding-inline: 2px; border: 1px solid #767676; background-color: #efefef; cursor: default }
+input[type=color]::-webkit-color-swatch-wrapper { display: flex; box-sizing: border-box; inline-size: 100%; block-size: 100%; padding-block: 4px; padding-inline: 2px }
+input[type=color]::-webkit-color-swatch { display: block; flex: 1 1 auto; min-inline-size: 0; border: 1px solid #777777 }
+
+::-godot-color-area { display: block; position: relative; width: 220px; height: 150px; background-image: linear-gradient(to top, #000000, rgba(0, 0, 0, 0)), linear-gradient(to right, #ffffff, rgba(255, 255, 255, 0)); border-radius: 4px; cursor: crosshair }
+::-godot-color-area-handle { display: block; position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
+::-godot-color-hue { display: block; position: relative; width: 220px; height: 12px; margin-top: 8px; border-radius: 6px; background-image: linear-gradient(to right, #ff0000, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000); cursor: pointer }
+::-godot-color-hue-handle { display: block; position: absolute; box-sizing: border-box; top: -2px; width: 16px; height: 16px; margin-left: -8px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
+::-godot-color-row { display: flex; align-items: center; margin-top: 8px }
+::-godot-color-preview { display: block; width: 28px; height: 28px; margin-right: 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25) }
+::-godot-color-hex { display: block; font-family: monospace }
+::-godot-color-palette { display: flex; margin-top: 8px }
+::-godot-color-palette-swatch { display: block; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25) }
+
+/* number: the spin button; search: the cancel button. Both sit inside the text field's content box at its inline end (the text field's
+   layout leaves room for them: layout/positioned_layout.cpp, FormControls::prepare), hidden until the field is hovered or focused (and the
+   cancel button while the field is empty) but never out of the layout, as in Blink. The glyphs are `:-godot-native`; `appearance: none`
+   leaves an empty, zero-wide box for the author to draw. */
+/* The spin and clear buttons are drawn horizontally: a vertical field has none (Chrome draws them turned, on hover) */
+input[type=number]:-godot-vertical::-webkit-inner-spin-button, input[type=search]:-godot-vertical::-webkit-search-cancel-button { display: none !important }
+input[type=number]::-webkit-inner-spin-button { display: block; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; box-sizing: content-box; opacity: 0; pointer-events: none; cursor: default; user-select: none }
+input[type=number]:enabled:not([readonly]):is(:hover, :focus)::-webkit-inner-spin-button { opacity: 1; pointer-events: auto }
+input[type=number]:-godot-native::-webkit-inner-spin-button { width: 15px; --godot-spin-up: light-dark(#8b8b8b, #9f9f9f); --godot-spin-down: light-dark(#8b8b8b, #9f9f9f); background-image: linear-gradient(light-dark(#fcfcfc, #2c2c2c), light-dark(#fcfcfc, #2c2c2c)); background-repeat: no-repeat; background-size: 100% calc(100% - 1px) }
+/* The arrows are 7x4 stairs, one at about a quarter of the button's height and one at three quarters (Blink's theme paints them in the halves); the offsets land them on whole pixels in the usual 15px button. */
+input[type=number]:-godot-native::-webkit-inner-spin-button::before, input[type=number]:-godot-native::-webkit-inner-spin-button::after { content: ""; position: absolute; left: 4px; width: 7px; height: 4px; background-repeat: no-repeat; background-size: 1px 1px, 3px 1px, 5px 1px, 7px 1px }
+input[type=number]:-godot-native::-webkit-inner-spin-button::before { top: calc(25% - 2.75px); background-image: linear-gradient(var(--godot-spin-up), var(--godot-spin-up)), linear-gradient(var(--godot-spin-up), var(--godot-spin-up)), linear-gradient(var(--godot-spin-up), var(--godot-spin-up)), linear-gradient(var(--godot-spin-up), var(--godot-spin-up)); background-position: 3px 0, 2px 1px, 1px 2px, 0 3px }
+input[type=number]:-godot-native::-webkit-inner-spin-button::after { top: calc(75% - 2.25px); background-image: linear-gradient(var(--godot-spin-down), var(--godot-spin-down)), linear-gradient(var(--godot-spin-down), var(--godot-spin-down)), linear-gradient(var(--godot-spin-down), var(--godot-spin-down)), linear-gradient(var(--godot-spin-down), var(--godot-spin-down)); background-position: 3px 3px, 2px 2px, 1px 1px, 0 0 }
+input[type=number]:-godot-native::-webkit-inner-spin-button[data-godot-half=up] { --godot-spin-up: light-dark(#636363, #d1d1d1) }
+input[type=number]:-godot-native::-webkit-inner-spin-button[data-godot-half=down] { --godot-spin-down: light-dark(#636363, #d1d1d1) }
+input[type=search]::-webkit-search-cancel-button { display: block; position: absolute; top: 0; bottom: 0; inset-inline-end: 3px; box-sizing: border-box; margin: auto 0; margin-inline-start: 1px; width: round(0.7em, 1px); height: round(0.7em, 1px); opacity: 0; pointer-events: none; cursor: default; user-select: none }
+input[type=search]:enabled:not([readonly]):is(:hover, :focus)::-webkit-search-cancel-button[data-godot-filled] { opacity: 1; pointer-events: auto }
+input[type=search]:-godot-native::-webkit-search-cancel-button { background: linear-gradient(light-dark(#4a7cc0, #ffffff), light-dark(#28477a, #ffffff)); clip-path: polygon(0 0, 16% 0, 50% 34%, 84% 0, 100% 0, 100% 16%, 66% 50%, 100% 84%, 100% 100%, 84% 100%, 50% 66%, 16% 100%, 0 100%, 0 84%, 34% 50%, 0 16%) }
+input[type=search]:-godot-native::-webkit-search-cancel-button:active { background: linear-gradient(light-dark(#3a6ab0, #ffffff), light-dark(#1e3a6a, #ffffff)) }
+
+/* datalist: the arrow of a field whose `list` names a <datalist>, and the list of suggestions (rows made by view/form_parts.cpp). The arrow is the
+   `::-webkit-calendar-picker-indicator` the date fields have, a black triangle 0.66em wide in a 1.34em box at the end of the content box, shown on hover or focus. */
+input:is(:not([type]), [type=text], [type=search], [type=url], [type=email], [type=tel], [type=number])[list]::-webkit-calendar-picker-indicator { display: block; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; box-sizing: border-box; margin: auto 0; width: 1.3395em; height: 1.3395em; opacity: 0; pointer-events: none; cursor: default; user-select: none }
+input:is(:not([type]), [type=text], [type=search], [type=url], [type=email], [type=tel], [type=number])[list]:enabled:not([readonly]):is(:hover, :focus)::-webkit-calendar-picker-indicator { opacity: 1; pointer-events: auto }
+input[list]:-godot-native::-webkit-calendar-picker-indicator::before { content: ""; position: absolute; left: calc(50% - 0.33em); top: 0.41em; width: 0.66em; height: 0.62em; background-color: currentcolor; clip-path: polygon(0 0, 100% 0, 50% 100%) }
+input[list]::-godot-picker { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; font: 13.3333px system-ui; color: #000000; cursor: default; max-height: 400px }
+input[list]:open::-godot-picker { display: block }
+input[list]:-godot-native::-godot-picker { background-color: #ffffff; border: 1px solid #767676 }
+::-godot-dl-option { display: block; padding: 3px 6px; min-height: 1.2em }
+::-godot-dl-label { display: block; font-size: 0.85em; opacity: 0.65 }
+:-godot-native::-godot-dl-option:focus-visible { outline: none; background-color: highlight; color: highlighttext }
+
+/* file: the button and the name of what was chosen */
+input[type=file] { display: inline-flex; align-items: baseline; box-sizing: content-box; width: round(up, 34ch, 1px); padding: 0; border: none; background-color: transparent; color: inherit; cursor: default; text-align: start; white-space: pre; text-overflow: ellipsis }
+input[type=file]::file-selector-button { display: block; flex: none; margin: 0; margin-inline-end: 4px; padding: 1px 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText; font-family: Arial; font-size: inherit; cursor: default; text-align: center; white-space: pre }
+input[type=file]::file-selector-button:active { border-style: inset }
+input[type=file]::-godot-file-label { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis }
+input[type=file]:disabled { color: light-dark(#545454, rgba(255, 255, 255, 0.6)) }
+input[type=file]:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); border-color: rgba(118, 118, 118, 0.3) }
+input[type=file]:-godot-themed:disabled::file-selector-button { border-color: transparent } /* the themed edge is -godot-edge-color's */
+
+/* appearance: base-select: the customizable select. The author's <button> (with <selectedcontent>) is the face; without one, the text. */
+select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; font: inherit; gap: 0.5em; padding-block: 0.25em; padding-inline: 0.5em; min-inline-size: 24px; min-block-size: 24px; border: 1px solid; border-radius: 0.5em; background-color: transparent; color: inherit }
+/* Chrome 159's customizable select: the colour of the text is the edge, the pointer over it washes 10% of that colour in, a disabled one is half of it */
+select:-godot-native-base:enabled:hover:not(:open) { background-color: color-mix(in oklab, currentcolor 10%, transparent) } /* the options are children of the select, so the pointer over one is over the select too; Chrome's picker is not */
+select:-godot-native-base:focus-visible { outline-offset: 0 }
+select:-godot-native-base:open { outline-color: transparent } /* the focus is in the picker while it is open (`outline-style: none` would bring the engine's own ring back) */
+select:-godot-native-base { white-space: normal } /* its label wraps in a narrow select (the classic one is one line) */
+select:-godot-native-base::-godot-select-line { white-space: inherit; overflow: visible }
+select:-godot-native-base::-godot-select-text { overflow: visible; align-self: stretch; justify-content: flex-start } /* the text starts at the top of a select taller than it, and the first baseline is that line's (Chrome: align-items is normal) */
+select:-godot-native-base::-godot-select-sizer { display: none } /* Chrome sizes the customisable select by what it shows, not by its widest option */
+select:-godot-native-base > button { display: contents; flex: 1 1 auto; align-items: center; box-sizing: border-box; min-inline-size: 0; margin: 0; padding: 0; border: none; border-radius: 3px; background-color: transparent; color: inherit; font: inherit; text-align: start }
+selectedcontent { display: flex; align-items: center; align-self: stretch; flex: 1 1 auto; min-inline-size: 0 }
+select:-godot-native-base::picker-icon { display: block; flex: none; align-self: stretch; inline-size: 0.659em; position: relative; margin-inline-start: auto }
+select:-godot-native-base::picker-icon::before { content: ""; position: absolute; left: 50%; top: 0.5lh; width: 0; height: 0; margin: -0.24em 0 0 -0.36em; border-left: 0.36em solid transparent; border-right: 0.36em solid transparent; border-top: 0.6em solid currentcolor } /* Chrome draws the glyph that closes a disclosure, on the first line of a select that wraps its label */
+/* In a vertical select the glyph points at the block end (left in vertical-rl, right in vertical-lr), centred along the line and 0.5lh from the block start. */
+select:-godot-native-base:-godot-vertical::picker-icon::before { left: auto; top: 50%; right: calc(0.5lh - 0.24em); width: 0; height: 0; margin: -0.36em 0 0 0; border-left: none; border-top: 0.36em solid transparent; border-bottom: 0.36em solid transparent; border-right: 0.6em solid currentcolor }
+select:-godot-native-base:-godot-vertical-lr::picker-icon::before { right: auto; left: calc(0.5lh - 0.24em); border-right: none; border-left: 0.6em solid currentcolor }
+select:-godot-native-base::picker(select) { overflow-x: hidden; background-color: Canvas; border: 1px solid; padding: 0; color: CanvasText }
+select:-godot-native-base option { display: flex; align-items: center; gap: 0.5em; padding-block: 0; padding-inline: 0.5em; min-block-size: 24px }
+select:-godot-native-base option:hover { background-color: color-mix(in oklab, currentcolor 10%, transparent) }
+select:-godot-native-base option:focus-visible { outline-offset: 0 }
+select:-godot-native-base option::checkmark { display: none; order: -1; position: relative; width: 13px; height: 12px; flex: none }
+select:-godot-native-base option:checked::checkmark { display: block }
+select:-godot-native-base option:not(:checked) { padding-inline-start: calc(1em + 13px) } /* the room the mark takes in the chosen option (Chrome keeps the hidden mark there), so the labels line up */
+select:-godot-native-base option:checked::checkmark::before { content: ""; position: absolute; box-sizing: border-box; left: 3px; top: 0; width: 5px; height: 9px; border: solid currentcolor; border-width: 0 1px 1px 0; transform: rotate(45deg) }
+select:-godot-native-base option:checked { background-color: transparent }
+select:-godot-native-base:disabled { color: color-mix(in oklab, currentcolor 50%, transparent) }
+
+/* switch: <input type=checkbox switch> (the HTML `switch` attribute, as Safari ships it; Chrome 159 still draws a plain checkbox). The control
+   is a checkbox (Space, click, labels, `checked`, bind:checked), drawn from two parts: ::track fills the box and ::thumb slides inside it.
+   The size is 2.4em by 1.2em whatever the appearance; the native look is `:-godot-native`, in the checkbox's colours.
+   Its bottom edge sits on the baseline, as a checkbox's does, and the top margin is what makes up 16px above the baseline (a checkbox's 13px and
+   3px margin), so a label beside a switch lines up with one beside a checkbox; a switch taller than that has no top margin. */
+input[type=checkbox][switch] { margin: max(0px, calc(16px - 1.2em)) 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default; width: 2.4em; height: 1.2em; border-radius: 0.6em }
+input[type=checkbox][switch]::track { display: block; position: relative; box-sizing: border-box; width: 100%; height: 100%; border-radius: 0.6em }
+input[type=checkbox][switch]::thumb { display: block; position: absolute; top: 2px; left: 2px; width: calc(1.2em - 6px); height: calc(1.2em - 6px); border-radius: 50% }
+input[type=checkbox][switch]:checked::thumb { transform: translateX(1.2em) }
+input[type=checkbox][switch]:dir(rtl)::thumb { left: auto; right: 2px }
+input[type=checkbox][switch]:dir(rtl):checked::thumb { transform: translateX(-1.2em) }
+input[type=checkbox][switch]:-godot-native::track { border: 1px solid light-dark(#767676, #858585); background-color: Field; transition: background-color 0.15s, border-color 0.15s }
+input[type=checkbox][switch]:-godot-native::thumb { background-color: light-dark(#767676, #858585); transition: transform 0.15s ease-in-out, background-color 0.15s }
+input[type=checkbox][switch]:-godot-native:enabled:hover::track { border-color: light-dark(#4f4f4f, #acacac) }
+input[type=checkbox][switch]:-godot-native:enabled:hover::thumb { background-color: light-dark(#4f4f4f, #acacac) }
+input[type=checkbox][switch]:-godot-native:enabled:active::track { border-color: light-dark(#8d8d8d, #6e6e6e) }
+input[type=checkbox][switch]:-godot-native:enabled:active::thumb { background-color: light-dark(#8d8d8d, #6e6e6e) }
+input[type=checkbox][switch]:-godot-native:disabled::track { border-color: light-dark(#d1d1d1, #626262); background-color: light-dark(#f8f8f8, #3b3b3b) }
+input[type=checkbox][switch]:-godot-native:disabled::thumb { background-color: light-dark(#d1d1d1, #626262) }
+input[type=checkbox][switch]:-godot-native:checked::track { border-color: -godot-accent; background-color: -godot-accent }
+input[type=checkbox][switch]:-godot-native:checked::thumb { background-color: -godot-accent-text }
+input[type=checkbox][switch]:-godot-native:checked:enabled:hover::track { border-color: light-dark(#005cc8, #d1e6ff); background-color: light-dark(#005cc8, #d1e6ff) }
+input[type=checkbox][switch]:-godot-native:checked:enabled:active::track { border-color: light-dark(#3793ff, #61a9ff); background-color: light-dark(#3793ff, #61a9ff) }
+input[type=checkbox][switch]:-godot-native:checked:disabled::track { border-color: light-dark(#d1d1d1, #757575); background-color: light-dark(#d1d1d1, #757575) }
+input[type=checkbox][switch]:-godot-native:checked:disabled::thumb { background-color: -godot-accent-text }
+input[type=checkbox][switch]:-godot-native:focus-visible { outline-offset: 1px }
+
+/* resize: the corner that resizes a textarea or a scrollable box (view/form_parts.cpp, FormControls::place_resizers) */
+::-webkit-resizer { display: block; position: fixed; left: 0; top: 0; z-index: 1; box-sizing: border-box; width: 15px; height: 15px; cursor: nwse-resize }
+/* the corner's two strokes, as pixels: Blink draws 7 and 3 steps of the border-box's diagonal, in a dark etch with a light edge in the dark scheme */
+:-godot-native::-webkit-resizer::before { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; background-repeat: no-repeat; background-size: 1px 1px; background-image: linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)); background-position: 12px 6px, 11px 7px, 10px 8px, 9px 9px, 8px 10px, 7px 11px, 6px 12px, 12px 10px, 11px 11px, 10px 12px }
+:-godot-native::-webkit-resizer::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; background-repeat: no-repeat; background-size: 1px 1px; background-image: linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)); background-position: 13px 6px, 12px 7px, 11px 8px, 10px 9px, 9px 10px, 8px 11px, 7px 12px, 13px 10px, 12px 11px, 11px 12px }
+:-godot-native::-webkit-resizer[data-godot-rtl]::before { background-image: linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)), linear-gradient(light-dark(#666666, #171717), light-dark(#666666, #171717)); background-position: 2px 6px, 3px 7px, 4px 8px, 5px 9px, 6px 10px, 7px 11px, 8px 12px, 2px 10px, 3px 11px, 4px 12px }
+:-godot-native::-webkit-resizer[data-godot-rtl]::after { background-image: linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)), linear-gradient(light-dark(rgba(0, 0, 0, 0), #b0b0b0), light-dark(rgba(0, 0, 0, 0), #b0b0b0)); background-position: 1px 6px, 2px 7px, 3px 8px, 4px 9px, 5px 10px, 6px 11px, 7px 12px, 1px 10px, 2px 11px, 3px 12px }

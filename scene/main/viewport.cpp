@@ -3901,6 +3901,46 @@ Viewport::ScreenSpaceAA Viewport::get_screen_space_aa() const {
 	return screen_space_aa;
 }
 
+void Viewport::set_raytracing_quality(RaytracingFeature p_feature, RaytracingQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_feature, RAYTRACING_FEATURE_MAX);
+	ERR_FAIL_INDEX(p_quality, RAYTRACING_QUALITY_MAX);
+	if (raytracing_quality[p_feature] == p_quality) {
+		return;
+	}
+	raytracing_quality[p_feature] = p_quality;
+	RS::get_singleton()->viewport_set_raytracing_quality(viewport, RSE::ViewportRaytracingFeature(p_feature), RSE::ViewportRaytracingQuality(p_quality));
+}
+
+Viewport::RaytracingQuality Viewport::get_raytracing_quality(RaytracingFeature p_feature) const {
+	ERR_READ_THREAD_GUARD_V(RAYTRACING_QUALITY_OFF);
+	ERR_FAIL_INDEX_V(p_feature, RAYTRACING_FEATURE_MAX, RAYTRACING_QUALITY_OFF);
+	return raytracing_quality[p_feature];
+}
+
+bool Viewport::is_raytracing_supported() const {
+	return RS::get_singleton()->is_raytracing_supported();
+}
+
+void Viewport::set_shadow_clipmap_quality(ShadowClipmapQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, SHADOW_CLIPMAP_QUALITY_MAX);
+	if (shadow_clipmap_quality == p_quality) {
+		return;
+	}
+	shadow_clipmap_quality = p_quality;
+	RS::get_singleton()->viewport_set_shadow_clipmap_quality(viewport, RSE::ViewportShadowClipmapQuality(p_quality));
+}
+
+Viewport::ShadowClipmapQuality Viewport::get_shadow_clipmap_quality() const {
+	ERR_READ_THREAD_GUARD_V(SHADOW_CLIPMAP_QUALITY_OFF);
+	return shadow_clipmap_quality;
+}
+
+bool Viewport::is_shadow_clipmap_supported() const {
+	return RS::get_singleton()->is_shadow_clipmap_supported();
+}
+
 void Viewport::set_use_taa(bool p_use_taa) {
 	ERR_MAIN_THREAD_GUARD;
 	if (use_taa == p_use_taa) {
@@ -3927,6 +3967,62 @@ void Viewport::set_use_debanding(bool p_use_debanding) {
 bool Viewport::is_using_debanding() const {
 	ERR_READ_THREAD_GUARD_V(false);
 	return use_debanding;
+}
+
+void Viewport::set_gpu_driven_enabled(bool p_enabled) {
+	ERR_MAIN_THREAD_GUARD;
+	gpu_driven_enabled = p_enabled;
+	RS::get_singleton()->viewport_set_gpu_driven(viewport, gpu_driven_enabled, RSE::ViewportGPUDrivenQuality(gpu_driven_quality));
+}
+
+bool Viewport::is_gpu_driven_enabled() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return gpu_driven_enabled;
+}
+
+void Viewport::set_gpu_driven_quality(GPUDrivenQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, GPU_DRIVEN_QUALITY_MAX);
+	gpu_driven_quality = p_quality;
+	RS::get_singleton()->viewport_set_gpu_driven(viewport, gpu_driven_enabled, RSE::ViewportGPUDrivenQuality(gpu_driven_quality));
+}
+
+Viewport::GPUDrivenQuality Viewport::get_gpu_driven_quality() const {
+	ERR_READ_THREAD_GUARD_V(GPU_DRIVEN_QUALITY_OCCLUSION);
+	return GPUDrivenQuality(gpu_driven_quality);
+}
+
+void Viewport::set_virtual_geometry_enabled(bool p_enabled) {
+	ERR_MAIN_THREAD_GUARD;
+	virtual_geometry_enabled = p_enabled;
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold, virtual_geometry_shadow_error_threshold);
+}
+
+bool Viewport::is_virtual_geometry_enabled() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return virtual_geometry_enabled;
+}
+
+void Viewport::set_virtual_geometry_error_threshold(float p_pixels) {
+	ERR_MAIN_THREAD_GUARD;
+	virtual_geometry_error_threshold = MAX(p_pixels, 0.0f);
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold, virtual_geometry_shadow_error_threshold);
+}
+
+float Viewport::get_virtual_geometry_error_threshold() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return virtual_geometry_error_threshold;
+}
+
+void Viewport::set_virtual_geometry_shadow_error_threshold(float p_texels) {
+	ERR_MAIN_THREAD_GUARD;
+	virtual_geometry_shadow_error_threshold = MAX(p_texels, 0.0f);
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold, virtual_geometry_shadow_error_threshold);
+}
+
+float Viewport::get_virtual_geometry_shadow_error_threshold() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return virtual_geometry_shadow_error_threshold;
 }
 
 void Viewport::set_mesh_lod_threshold(float p_pixels) {
@@ -5411,6 +5507,89 @@ float Viewport::get_fsr_sharpness() const {
 	return fsr_sharpness;
 }
 
+void Viewport::set_dlss_quality(DLSSQuality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, DLSS_QUALITY_MAX);
+	if (dlss_quality == p_quality) {
+		return;
+	}
+
+	dlss_quality = p_quality;
+	RS::get_singleton()->viewport_set_dlss_quality(viewport, (RSE::ViewportDLSSQuality)(int)p_quality);
+}
+
+void Viewport::set_dlss_ray_reconstruction(bool p_enabled) {
+	ERR_MAIN_THREAD_GUARD;
+	if (dlss_ray_reconstruction == p_enabled) {
+		return;
+	}
+
+	dlss_ray_reconstruction = p_enabled;
+	RS::get_singleton()->viewport_set_dlss_ray_reconstruction(viewport, p_enabled);
+}
+
+bool Viewport::is_dlss_ray_reconstruction_enabled() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return dlss_ray_reconstruction;
+}
+
+void Viewport::set_fsr3_quality(FSR3Quality p_quality) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_quality, FSR3_QUALITY_MAX);
+	if (fsr3_quality == p_quality) {
+		return;
+	}
+
+	fsr3_quality = p_quality;
+	RS::get_singleton()->viewport_set_fsr3_quality(viewport, (RSE::ViewportFSR3Quality)(int)p_quality);
+}
+
+Viewport::FSR3Quality Viewport::get_fsr3_quality() const {
+	ERR_READ_THREAD_GUARD_V(FSR3_QUALITY_QUALITY);
+	return fsr3_quality;
+}
+
+Viewport::DLSSQuality Viewport::get_dlss_quality() const {
+	ERR_READ_THREAD_GUARD_V(DLSS_QUALITY_QUALITY);
+	return dlss_quality;
+}
+
+void Viewport::set_dlss_frame_generation(DLSSFrameGeneration p_mode) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_mode, DLSS_FRAME_GENERATION_MAX);
+	if (dlss_frame_generation == p_mode) {
+		return;
+	}
+
+	dlss_frame_generation = p_mode;
+	RS::get_singleton()->viewport_set_dlss_frame_generation(viewport, (RSE::ViewportDLSSFrameGeneration)(int)p_mode);
+}
+
+Viewport::DLSSFrameGeneration Viewport::get_dlss_frame_generation() const {
+	ERR_READ_THREAD_GUARD_V(DLSS_FRAME_GENERATION_DISABLED);
+	return dlss_frame_generation;
+}
+
+void Viewport::set_fsr3_frame_generation(FSR3FrameGeneration p_mode) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_mode, FSR3_FRAME_GENERATION_MAX);
+	if (fsr3_frame_generation == p_mode) {
+		return;
+	}
+	fsr3_frame_generation = p_mode;
+	RS::get_singleton()->viewport_set_fsr3_frame_generation(viewport, (RSE::ViewportFSR3FrameGeneration)(int)p_mode);
+}
+
+Viewport::FSR3FrameGeneration Viewport::get_fsr3_frame_generation() const {
+	ERR_READ_THREAD_GUARD_V(FSR3_FRAME_GENERATION_DISABLED);
+	return fsr3_frame_generation;
+}
+
+void Viewport::reset_temporal_history() {
+	ERR_MAIN_THREAD_GUARD;
+	RS::get_singleton()->viewport_reset_temporal_history(viewport);
+}
+
 void Viewport::set_texture_mipmap_bias(float p_texture_mipmap_bias) {
 	ERR_MAIN_THREAD_GUARD;
 	if (texture_mipmap_bias == p_texture_mipmap_bias) {
@@ -5491,6 +5670,12 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_screen_space_aa", "screen_space_aa"), &Viewport::set_screen_space_aa);
 	ClassDB::bind_method(D_METHOD("get_screen_space_aa"), &Viewport::get_screen_space_aa);
 
+	ClassDB::bind_method(D_METHOD("set_raytracing_quality", "feature", "quality"), &Viewport::set_raytracing_quality);
+	ClassDB::bind_method(D_METHOD("get_raytracing_quality", "feature"), &Viewport::get_raytracing_quality);
+	ClassDB::bind_method(D_METHOD("is_raytracing_supported"), &Viewport::is_raytracing_supported);
+	ClassDB::bind_method(D_METHOD("set_shadow_clipmap_quality", "quality"), &Viewport::set_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("get_shadow_clipmap_quality"), &Viewport::get_shadow_clipmap_quality);
+	ClassDB::bind_method(D_METHOD("is_shadow_clipmap_supported"), &Viewport::is_shadow_clipmap_supported);
 	ClassDB::bind_method(D_METHOD("set_use_taa", "enable"), &Viewport::set_use_taa);
 	ClassDB::bind_method(D_METHOD("is_using_taa"), &Viewport::is_using_taa);
 
@@ -5603,6 +5788,16 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_sdf_scale"), &Viewport::get_sdf_scale);
 
 	ClassDB::bind_method(D_METHOD("set_mesh_lod_threshold", "pixels"), &Viewport::set_mesh_lod_threshold);
+	ClassDB::bind_method(D_METHOD("set_gpu_driven_enabled", "enabled"), &Viewport::set_gpu_driven_enabled);
+	ClassDB::bind_method(D_METHOD("is_gpu_driven_enabled"), &Viewport::is_gpu_driven_enabled);
+	ClassDB::bind_method(D_METHOD("set_gpu_driven_quality", "quality"), &Viewport::set_gpu_driven_quality);
+	ClassDB::bind_method(D_METHOD("get_gpu_driven_quality"), &Viewport::get_gpu_driven_quality);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry_enabled", "enabled"), &Viewport::set_virtual_geometry_enabled);
+	ClassDB::bind_method(D_METHOD("is_virtual_geometry_enabled"), &Viewport::is_virtual_geometry_enabled);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry_error_threshold", "pixels"), &Viewport::set_virtual_geometry_error_threshold);
+	ClassDB::bind_method(D_METHOD("get_virtual_geometry_error_threshold"), &Viewport::get_virtual_geometry_error_threshold);
+	ClassDB::bind_method(D_METHOD("set_virtual_geometry_shadow_error_threshold", "texels"), &Viewport::set_virtual_geometry_shadow_error_threshold);
+	ClassDB::bind_method(D_METHOD("get_virtual_geometry_shadow_error_threshold"), &Viewport::get_virtual_geometry_shadow_error_threshold);
 	ClassDB::bind_method(D_METHOD("get_mesh_lod_threshold"), &Viewport::get_mesh_lod_threshold);
 
 #if !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
@@ -5661,6 +5856,17 @@ void Viewport::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_fsr_sharpness", "fsr_sharpness"), &Viewport::set_fsr_sharpness);
 	ClassDB::bind_method(D_METHOD("get_fsr_sharpness"), &Viewport::get_fsr_sharpness);
+	ClassDB::bind_method(D_METHOD("set_dlss_ray_reconstruction", "enabled"), &Viewport::set_dlss_ray_reconstruction);
+	ClassDB::bind_method(D_METHOD("is_dlss_ray_reconstruction_enabled"), &Viewport::is_dlss_ray_reconstruction_enabled);
+	ClassDB::bind_method(D_METHOD("set_dlss_quality", "quality"), &Viewport::set_dlss_quality);
+	ClassDB::bind_method(D_METHOD("get_dlss_quality"), &Viewport::get_dlss_quality);
+	ClassDB::bind_method(D_METHOD("set_fsr3_quality", "quality"), &Viewport::set_fsr3_quality);
+	ClassDB::bind_method(D_METHOD("get_fsr3_quality"), &Viewport::get_fsr3_quality);
+	ClassDB::bind_method(D_METHOD("set_dlss_frame_generation", "mode"), &Viewport::set_dlss_frame_generation);
+	ClassDB::bind_method(D_METHOD("get_dlss_frame_generation"), &Viewport::get_dlss_frame_generation);
+	ClassDB::bind_method(D_METHOD("set_fsr3_frame_generation", "mode"), &Viewport::set_fsr3_frame_generation);
+	ClassDB::bind_method(D_METHOD("get_fsr3_frame_generation"), &Viewport::get_fsr3_frame_generation);
+	ClassDB::bind_method(D_METHOD("reset_temporal_history"), &Viewport::reset_temporal_history);
 
 	ClassDB::bind_method(D_METHOD("set_texture_mipmap_bias", "texture_mipmap_bias"), &Viewport::set_texture_mipmap_bias);
 	ClassDB::bind_method(D_METHOD("get_texture_mipmap_bias"), &Viewport::get_texture_mipmap_bias);
@@ -5694,19 +5900,36 @@ void Viewport::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "msaa_3d", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Average),4× (Slow),8× (Slowest)")), "set_msaa_3d", "get_msaa_3d");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "screen_space_aa", PROPERTY_HINT_ENUM, "Disabled (Fastest),FXAA (Fast),SMAA (Average)"), "set_screen_space_aa", "get_screen_space_aa");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_taa"), "set_use_taa", "is_using_taa");
+	ADD_GROUP("Raytracing", "raytracing_");
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_shadows", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_SHADOWS);
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_ambient_occlusion", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_AMBIENT_OCCLUSION);
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_reflections", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_REFLECTIONS);
+	ADD_PROPERTYI(PropertyInfo(Variant::INT, "raytracing_global_illumination", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_raytracing_quality", "get_raytracing_quality", RAYTRACING_GLOBAL_ILLUMINATION);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_clipmap_quality", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), "set_shadow_clipmap_quality", "get_shadow_clipmap_quality");
+	ADD_GROUP("", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_debanding"), "set_use_debanding", "is_using_debanding");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_occlusion_culling"), "set_use_occlusion_culling", "is_using_occlusion_culling");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mesh_lod_threshold", PROPERTY_HINT_RANGE, "0,1024,0.1"), "set_mesh_lod_threshold", "get_mesh_lod_threshold");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gpu_driven_enabled"), "set_gpu_driven_enabled", "is_gpu_driven_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "gpu_driven_quality", PROPERTY_HINT_ENUM, "Frustum,Occlusion,Maximum Culling"), "set_gpu_driven_quality", "get_gpu_driven_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_geometry_enabled"), "set_virtual_geometry_enabled", "is_virtual_geometry_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_geometry_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), "set_virtual_geometry_error_threshold", "get_virtual_geometry_error_threshold");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_geometry_shadow_error_threshold", PROPERTY_HINT_RANGE, "0.1,32,0.05,or_greater"), "set_virtual_geometry_shadow_error_threshold", "get_virtual_geometry_shadow_error_threshold");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "debug_draw", PROPERTY_HINT_ENUM, "Disabled,Unshaded,Lighting,Overdraw,Wireframe,Normal Buffer,VoxelGI Albedo,VoxelGI Lighting,VoxelGI Emission,Shadow Atlas,Directional Shadow Map,Scene Luminance,SSAO,SSIL,Directional Shadow Splits,Decal Atlas,SDFGI Cascades,SDFGI Probes,VoxelGI/SDFGI Buffer,Disable Mesh LOD,OmniLight3D Cluster,SpotLight3D Cluster,Decal Cluster,ReflectionProbe Cluster,Occlusion Culling Buffer,Motion Vectors,Internal Buffer,AreaLight3D Cluster,AreaLight3D Atlas"), "set_debug_draw", "get_debug_draw");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_hdr_2d"), "set_use_hdr_2d", "is_using_hdr_2d");
 
 #ifndef _3D_DISABLED
 	ADD_GROUP("Scaling 3D", "");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4"), "set_scaling_3d_mode", "get_scaling_3d_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "scaling_3d_mode", PROPERTY_HINT_ENUM, "Nearest (Fastest):5,Bilinear (Fastest):0,FSR 1.0 (Fast):1,FSR 2.2 (Slow):2,FSR 3.1 (Slow):7,MetalFX (Spatial - Fast):3,MetalFX (Temporal - Slow):4,DLSS (NVIDIA - Slow):6"), "set_scaling_3d_mode", "get_scaling_3d_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), "set_scaling_3d_scale", "get_scaling_3d_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_texture_mipmap_bias", "get_texture_mipmap_bias");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anisotropic_filtering_level", PROPERTY_HINT_ENUM, String::utf8("Disabled (Fastest),2× (Faster),4× (Fast),8× (Average),16x (Slow)")), "set_anisotropic_filtering_level", "get_anisotropic_filtering_level");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_fsr_sharpness", "get_fsr_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dlss_quality", PROPERTY_HINT_ENUM, "DLAA,Quality,Balanced,Performance,Ultra Performance"), "set_dlss_quality", "get_dlss_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fsr3_quality", PROPERTY_HINT_ENUM, "Native AA,Quality,Balanced,Performance,Ultra Performance"), "set_fsr3_quality", "get_fsr3_quality");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dlss_ray_reconstruction"), "set_dlss_ray_reconstruction", "is_dlss_ray_reconstruction_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dlss_frame_generation", PROPERTY_HINT_ENUM, "Disabled,2x"), "set_dlss_frame_generation", "get_dlss_frame_generation");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "fsr3_frame_generation", PROPERTY_HINT_ENUM, "Disabled,2x"), "set_fsr3_frame_generation", "get_fsr3_frame_generation");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "scaling_3d_dynamic"), "set_scaling_3d_dynamic", "is_scaling_3d_dynamic");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_target_fps", PROPERTY_HINT_RANGE, "10,360,1,or_greater,suffix:FPS"), "set_scaling_3d_dynamic_target_fps", "get_scaling_3d_dynamic_target_fps");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "scaling_3d_dynamic_min_scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.01"), "set_scaling_3d_dynamic_min_scale", "get_scaling_3d_dynamic_min_scale");
@@ -5775,7 +5998,36 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_SPATIAL);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_NEAREST);
+	BIND_ENUM_CONSTANT(SCALING_3D_MODE_DLSS);
+	BIND_ENUM_CONSTANT(SCALING_3D_MODE_FSR3);
 	BIND_ENUM_CONSTANT(SCALING_3D_MODE_MAX);
+
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_FRUSTUM);
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_OCCLUSION);
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_MAX_CULLING);
+	BIND_ENUM_CONSTANT(GPU_DRIVEN_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_DLAA);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(DLSS_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_NATIVE_AA);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_QUALITY);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_BALANCED);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_PERFORMANCE);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_ULTRA_PERFORMANCE);
+	BIND_ENUM_CONSTANT(FSR3_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_DISABLED);
+	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_2X);
+	BIND_ENUM_CONSTANT(DLSS_FRAME_GENERATION_MAX);
+
+	BIND_ENUM_CONSTANT(FSR3_FRAME_GENERATION_DISABLED);
+	BIND_ENUM_CONSTANT(FSR3_FRAME_GENERATION_2X);
+	BIND_ENUM_CONSTANT(FSR3_FRAME_GENERATION_MAX);
 
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_OFF);
 	BIND_ENUM_CONSTANT(SCALING_3D_DYNAMIC_STATE_STARTING);
@@ -5807,6 +6059,26 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCREEN_SPACE_AA_FXAA);
 	BIND_ENUM_CONSTANT(SCREEN_SPACE_AA_SMAA);
 	BIND_ENUM_CONSTANT(SCREEN_SPACE_AA_MAX);
+
+	BIND_ENUM_CONSTANT(RAYTRACING_SHADOWS);
+	BIND_ENUM_CONSTANT(RAYTRACING_AMBIENT_OCCLUSION);
+	BIND_ENUM_CONSTANT(RAYTRACING_REFLECTIONS);
+	BIND_ENUM_CONSTANT(RAYTRACING_GLOBAL_ILLUMINATION);
+	BIND_ENUM_CONSTANT(RAYTRACING_FEATURE_MAX);
+
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RAYTRACING_QUALITY_MAX);
+
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_OFF);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(SHADOW_CLIPMAP_QUALITY_MAX);
 
 	BIND_ENUM_CONSTANT(RENDER_INFO_OBJECTS_IN_FRAME);
 	BIND_ENUM_CONSTANT(RENDER_INFO_PRIMITIVES_IN_FRAME);
@@ -5847,6 +6119,9 @@ void Viewport::_bind_methods() {
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_INTERNAL_BUFFER);
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_CLUSTER_AREA_LIGHTS);
 	BIND_ENUM_CONSTANT(DEBUG_DRAW_AREA_LIGHT_ATLAS);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES);
 
 	BIND_ENUM_CONSTANT(DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
 	BIND_ENUM_CONSTANT(DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR);
@@ -5919,6 +6194,13 @@ Viewport::Viewport() {
 	set_positional_shadow_atlas_quadrant_subdiv(3, SHADOW_ATLAS_QUADRANT_SUBDIV_64);
 
 	set_mesh_lod_threshold(mesh_lod_threshold);
+	gpu_driven_enabled = GLOBAL_GET("rendering/gpu_driven/enabled");
+	gpu_driven_quality = CLAMP((int)GLOBAL_GET("rendering/gpu_driven/quality"), 0, (int)GPU_DRIVEN_QUALITY_MAX - 1);
+	RS::get_singleton()->viewport_set_gpu_driven(viewport, gpu_driven_enabled, RSE::ViewportGPUDrivenQuality(gpu_driven_quality));
+	virtual_geometry_enabled = GLOBAL_GET("rendering/virtual_geometry/enabled");
+	virtual_geometry_error_threshold = GLOBAL_GET("rendering/virtual_geometry/error_threshold");
+	virtual_geometry_shadow_error_threshold = GLOBAL_GET("rendering/virtual_geometry/shadow_error_threshold");
+	RS::get_singleton()->viewport_set_virtual_geometry(viewport, virtual_geometry_enabled, virtual_geometry_error_threshold, virtual_geometry_shadow_error_threshold);
 
 	String id = itos(get_instance_id());
 	input_group = "_vp_input" + id;
@@ -5933,6 +6215,11 @@ Viewport::Viewport() {
 	set_scaling_3d_mode((Viewport::Scaling3DMode)(int)GLOBAL_GET("rendering/scaling_3d/mode"));
 	set_scaling_3d_scale(GLOBAL_GET("rendering/scaling_3d/scale"));
 	set_fsr_sharpness((float)GLOBAL_GET("rendering/scaling_3d/fsr_sharpness"));
+	set_dlss_quality((DLSSQuality)(int)GLOBAL_GET("rendering/scaling_3d/dlss_quality"));
+	set_fsr3_quality((FSR3Quality)(int)GLOBAL_GET("rendering/scaling_3d/fsr3_quality"));
+	set_dlss_ray_reconstruction(GLOBAL_GET("rendering/scaling_3d/dlss_ray_reconstruction"));
+	set_dlss_frame_generation((DLSSFrameGeneration)(int)GLOBAL_GET("rendering/scaling_3d/dlss_frame_generation"));
+	set_fsr3_frame_generation((FSR3FrameGeneration)(int)GLOBAL_GET("rendering/scaling_3d/fsr3_frame_generation"));
 	set_texture_mipmap_bias((float)GLOBAL_GET("rendering/textures/default_filters/texture_mipmap_bias"));
 	set_anisotropic_filtering_level((Viewport::AnisotropicFiltering)(int)GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"));
 #endif // _3D_DISABLED
@@ -6203,7 +6490,7 @@ void Viewport::CameraOverride<T>::enable(Viewport *p_viewport, const T *p_curren
 	}
 
 	T *override_camera = memnew(T);
-	override_camera->set_name(vformat("Override%s", T ::get_class_static()));
+	override_camera->set_name(vformat("Override%s", T::get_class_static()));
 	p_viewport->add_child(override_camera, false, Node::INTERNAL_MODE_BACK);
 
 	override_camera->make_current();

@@ -6,14 +6,28 @@
 	<description>
 		This singleton provides access to static information about [Theme] resources used by the engine and by your projects. You can fetch the default engine theme, as well as your project configured theme.
 		[ThemeDB] also contains fallback values for theme properties.
+		It is also where the style variables of a project meet: the custom properties ([code]--accent[/code]) of the style sheets of its [Theme]s, which a script reads and sets with [method get_style_variable] and [method set_style_variable], and which properties follow once linked with [method link_property], in the inspector or here. Changing [code]--accent[/code] updates native controls, [HtmlView] pages and anything else linked to it at once.
 	</description>
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="clear_style_variable">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Removes the project-wide value that [method set_style_variable] gave [param name]. The style sheets' own values are read again.
+			</description>
+		</method>
 		<method name="get_default_theme">
 			<return type="Theme" />
 			<description>
 				Returns a reference to the default engine [Theme]. This theme resource is responsible for the out-of-the-box look of [Control] nodes and cannot be overridden.
+			</description>
+		</method>
+		<method name="get_effective_theme_variant" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the variant in force: [member theme_variant] when one is set, else [code]"dark"[/code] or [code]"light"[/code] while [member follow_os_color_scheme] is on, else an empty string. This is what the style sheets and the [HtmlView] pages answer to.
 			</description>
 		</method>
 		<method name="get_project_theme">
@@ -21,6 +35,87 @@
 			<description>
 				Returns a reference to the custom project [Theme]. This theme resources allows to override the default engine theme for every control node in the project.
 				To set the project theme, see [member ProjectSettings.gui/theme/custom].
+			</description>
+		</method>
+		<method name="get_property_link" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="object" type="Object" />
+			<param index="1" name="property" type="String" />
+			<description>
+				Returns the variable [param property] of [param object] is linked to ([code]"--accent"[/code]), or an empty string when it is not linked. Links made in the inspector read the same.
+			</description>
+		</method>
+		<method name="get_property_links" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="object" type="Object" />
+			<description>
+				Returns every link of [param object] as a dictionary of property path to variable name.
+			</description>
+		</method>
+		<method name="get_style_variable" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="from" type="Node" default="null" />
+			<description>
+				Returns the value of the style variable [param name] (a custom property, written with its dashes: [code]"--accent"[/code]), or [code]null[/code] when there is none.
+				It is what [param from] is styled by: the nearest [Theme] that has it, looking at the [Theme] of [param from], of its ancestors and of its [Window], then the project theme. Without [param from], the project theme and the values of [method set_style_variable]. A value that was set from script comes back as it was given ([Color], [int], [float], [String]); a value from a style sheet is a [Color] for a colour, a [float] for a number or a length in pixels, and CSS text for anything else.
+				Reading a variable asks for nothing to be built: it is cheap to call every frame.
+			</description>
+		</method>
+		<method name="get_style_variable_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<param index="0" name="from" type="Node" default="null" />
+			<description>
+				Returns the names of the style variables [param from] can read (see [method get_style_variable]), with their dashes, sorted.
+			</description>
+		</method>
+		<method name="get_theme_variants" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the variants the style sheets of the themes and the style sheets of the [HtmlView] pages on screen have rules for, sorted: the values of [code][data-theme="name"][/code] selectors, [code]dark[/code] and [code]light[/code] for [code]@media (prefers-color-scheme)[/code], [code]high-contrast[/code] and [code]low-contrast[/code] for [code]@media (prefers-contrast: more)[/code] and [code]less[/code]. Any name can be set with [member theme_variant], so a page's own [code]data-theme[/code] rules work without being listed; this is what a settings menu offers.
+			</description>
+		</method>
+		<method name="has_style_variable" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="from" type="Node" default="null" />
+			<description>
+				Returns [code]true[/code] if [method get_style_variable] would find [param name].
+			</description>
+		</method>
+		<method name="link_property">
+			<return type="bool" />
+			<param index="0" name="object" type="Object" />
+			<param index="1" name="property" type="String" />
+			<param index="2" name="variable" type="String" />
+			<description>
+				Links [param property] of [param object] to the style variable [param variable] ([code]"--accent"[/code]): the property takes the variable's value now, and again whenever the variable changes, from [method set_style_variable], a [Theme]'s [method Theme.set_stylesheet_variable_override] or an edit of the style sheet. Returns [code]false[/code] (and prints why) when the property does not exist or takes no value a style sheet can give.
+				[param property] is a property path: [code]"modulate"[/code], [code]"light_energy"[/code], [code]"material_override:albedo_color"[/code] for a property of a resource the object holds, [code]"material_override:shader_parameter/tint"[/code] for a shader parameter, [code]"modulate:a"[/code] or [code]"position:x"[/code] for one component of a colour or a vector (a component takes the kind of value the vector's inspector field does: a length for a [code]px[/code] field, else a number). [param variable] may also be [code]font-face("Family")[/code] for a font that follows an [code]@font-face[/code] rule of the project's style sheets or of a page on screen. A colour variable fits a [Color], a number a [float] or an [int], a length written in pixels a field with a [code]px[/code] suffix (an angle, a percentage and a duration likewise), a list of font families a [Font].
+				The link is the object's metadata [code]_stylesheet_links[/code]: it is saved with the scene or resource and the inspector shows it, exactly as when it is made there. The property keeps the value it last had, so a project without the variable loads that value. If no variable of that name exists yet, the property keeps its value until one does.
+				[codeblock]
+				ThemeDB.link_property($Sprite2D, "modulate", "--accent")
+				ThemeDB.link_property($OmniLight3D, "light_color", "--accent")
+				ThemeDB.link_property($MeshInstance3D, "material_override:albedo_color", "--accent")
+				ThemeDB.set_style_variable("--accent", Color.ORANGE) # all three follow
+				[/codeblock]
+			</description>
+		</method>
+		<method name="set_style_variable">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Sets the style variable [param name] (a custom property, with its dashes: [code]"--accent"[/code]) for the whole project. [param value] is a [Color], an [int], a [float], or a [String] of CSS text ([code]"12px"[/code], [code]"#36f"[/code], [code]"'Inter', sans-serif"[/code]) without braces or semicolons. A [Color] is written with 8 bits a channel; a number has no unit, so give a length as a string.
+				It wins over the same name in any style sheet (a [Theme] can still set its own with [method Theme.set_stylesheet_variable_override]), and stays until [method clear_style_variable] or the end of the run: it is not saved. Everything that reads the variable follows: the items a [Theme]'s style sheet derives from it (a [Button]'s font colour, for instance) and the other variables built from it, the properties linked to it ([method link_property], the inspector), and every [HtmlView] page that spells out the name in its markup or style sheets. Each of those changes together with the call.
+				Setting a variable to the value it has does nothing. A theme with a style sheet reads its sheet again each time the value changes, which costs about as much as loading that sheet, so animate it per frame only for a small theme.
+			</description>
+		</method>
+		<method name="unlink_property">
+			<return type="void" />
+			<param index="0" name="object" type="Object" />
+			<param index="1" name="property" type="String" />
+			<description>
+				Removes the link of [param property] of [param object]. The property keeps the value it has.
 			</description>
 		</method>
 	</methods>
@@ -46,11 +141,45 @@
 		<member name="fallback_stylebox" type="StyleBox" setter="set_fallback_stylebox" getter="get_fallback_stylebox">
 			The fallback stylebox of every [Control] node and [Theme] resource. Used when no other value is available to the control.
 		</member>
+		<member name="follow_os_color_scheme" type="bool" setter="set_follow_os_color_scheme" getter="is_following_os_color_scheme" default="false">
+			Whether the operating system's dark mode picks the variant while [member theme_variant] is empty: [code]"dark"[/code] when it is on, [code]"light"[/code] when it is off, and again when the system changes it. The project setting [code]gui/theme/follow_os_color_scheme[/code] starts it on. The system tells the engine when the scheme changes on Linux (X11 and Wayland, through the desktop portal), Windows, macOS and Android; while it is followed the scheme is also read once a second, so a platform that tells nothing (the web, where it is the browser's [code]prefers-color-scheme[/code]) follows too. Where the display server cannot say at all (iOS, a headless run) the scheme stays light, and a script sets [member theme_variant] itself. The editor never follows the system: it previews through [b]Project &gt; Tools &gt; Preview Theme Variant[/b].
+		</member>
+		<member name="root_font_scale" type="float" setter="set_root_font_scale" getter="get_root_font_scale" default="1.0">
+			A factor for the root font size, [code]1rem[/code], and every font size the style sheets give, in the [Theme]s with a style sheet and in every [HtmlView], so native controls and pages grow together (an accessibility text size). It is the text size of a browser: [code]1rem[/code] and [code]em[/code] sizes follow it, and so do font sizes written in [code]px[/code]; a Theme's default font size becomes the project's default size times it when its sheet says none. Lengths that are not font sizes stay as they are, unless written in [code]rem[/code]. It is clamped to [code]0.25[/code] to [code]4[/code]; the project setting [code]gui/theme/root_font_scale[/code] sets the start. Controls of a [Theme] without a style sheet, and the editor's own, are not scaled.
+		</member>
+		<member name="theme_variant" type="String" setter="set_theme_variant" getter="get_theme_variant" default="&quot;&quot;">
+			The theme variant of the whole project, a name like [code]"dark"[/code], [code]"high-contrast"[/code] or [code]"colour-blind"[/code]; empty is none. Setting it re-reads every [Theme] with a [member Theme.stylesheet] as if its [code]html[/code] element had [code]data-theme="name"[/code], so a [code][data-theme="name"][/code] block (or one with a descendant selector, [code][data-theme="name"] Button[/code]) applies, and the words in the name act as media features: [code]dark[/code] and [code]light[/code] set [code]prefers-color-scheme[/code], [code]high-contrast[/code] (or [code]more-contrast[/code]) and [code]low-contrast[/code] (or [code]less-contrast[/code]) set [code]prefers-contrast[/code]. A name of several words ([code]"dark high-contrast"[/code]) does each of them, and [code][data-theme~="dark"][/code] matches it. A variant that names neither [code]dark[/code] nor [code]light[/code] is light for the colour scheme, in the themes and in the pages alike; with no variant at all the themes are light and an [HtmlView] follows its own settings (the project setting [code]html_ui/accessibility/color_scheme[/code], then the operating system), so turn on [member follow_os_color_scheme] or set a variant to keep them in step. Every [HtmlView] gets the same: its root element's [code]data-theme[/code] is the variant (the page's own value comes back when none is set) and its colour scheme and contrast follow, unless the view's own [member HtmlView.color_scheme] or [member HtmlView.contrast] say otherwise. The project setting [code]gui/theme/variant[/code] is the start. Values set with [method set_style_variable] still win over the variant's. See [signal theme_variant_changed].
+			[codeblock]
+			ThemeDB.theme_variant = "high-contrast"
+			[/codeblock]
+		</member>
 	</members>
 	<signals>
 		<signal name="fallback_changed">
 			<description>
 				Emitted when one of the fallback values had been changed. Use it to refresh the look of controls that may rely on the fallback theme items.
+			</description>
+		</signal>
+		<signal name="root_font_scale_changed">
+			<param index="0" name="scale" type="float" />
+			<description>
+				Emitted when [member root_font_scale] changed, after the themes took it and the pages were told. Style variables whose value moved with it (a [code]1rem[/code] length) are announced through [signal style_variable_changed] after this.
+			</description>
+		</signal>
+		<signal name="style_variable_changed">
+			<param index="0" name="name" type="String" />
+			<param index="1" name="theme" type="Theme" />
+			<description>
+				Emitted when a style variable took another value: [param name] with its dashes, and [param theme] the [Theme] it changed in ([code]null[/code] for a project-wide value, [method set_style_variable] and [method clear_style_variable]). It comes after the themes, the links and the [HtmlView] pages that read the variable took it, and once for each variable that changed with it (a variable a style sheet builds from it). A reload of a style sheet announces the variables that differ afterwards.
+				[codeblock]
+				ThemeDB.style_variable_changed.connect(func(name, theme): print(name, " is now ", ThemeDB.get_style_variable(name)))
+				[/codeblock]
+			</description>
+		</signal>
+		<signal name="theme_variant_changed">
+			<param index="0" name="variant" type="String" />
+			<description>
+				Emitted when the variant in force ([method get_effective_theme_variant]) changed, with its name (empty when none): after [member theme_variant] was set to another value, or the operating system's colour scheme changed while it is followed. The themes with a style sheet have read it again by then, and the Controls that use them have updated; the [HtmlView] pages restyle on their next update. The style variables that moved with it follow through [signal style_variable_changed].
 			</description>
 		</signal>
 	</signals>

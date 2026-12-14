@@ -1,0 +1,324 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 100,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 100,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "o",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 420,
+   "h": 100,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>p:nth-child(1)",
+   "id": "p",
+   "tag": "p",
+   "x": 0,
+   "y": 0,
+   "w": 200,
+   "h": 20,
+   "text": [
+    [
+     0,
+     0,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "n",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 640,
+   "h": 100,
+   "text": [
+    [
+     0,
+     20,
+     19.547,
+     20
+    ],
+    [
+     0,
+     40,
+     15.328,
+     20
+    ],
+    [
+     0,
+     60,
+     19.219,
+     20
+    ],
+    [
+     0,
+     80,
+     19.344,
+     20
+    ],
+    [
+     105,
+     20,
+     19.797,
+     20
+    ],
+    [
+     105,
+     40,
+     18.953,
+     20
+    ],
+    [
+     105,
+     60,
+     19.375,
+     20
+    ],
+    [
+     105,
+     80,
+     18.516,
+     20
+    ],
+    [
+     220,
+     0,
+     19.359,
+     20
+    ],
+    [
+     220,
+     20,
+     19.375,
+     20
+    ],
+    [
+     220,
+     40,
+     25.422,
+     20
+    ],
+    [
+     220,
+     60,
+     21.844,
+     20
+    ],
+    [
+     220,
+     80,
+     25.094,
+     20
+    ],
+    [
+     325,
+     0,
+     25.219,
+     20
+    ],
+    [
+     325,
+     20,
+     25.672,
+     20
+    ],
+    [
+     325,
+     40,
+     24.828,
+     20
+    ],
+    [
+     325,
+     60,
+     25.25,
+     20
+    ],
+    [
+     440,
+     0,
+     24.391,
+     20
+    ],
+    [
+     440,
+     20,
+     25.234,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)",
+   "id": "",
+   "tag": "table",
+   "x": 440,
+   "y": 0,
+   "w": 420,
+   "h": 100,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 440,
+   "y": 0,
+   "w": 420,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "r0",
+   "tag": "tr",
+   "x": 440,
+   "y": 40,
+   "w": 200,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "c0a",
+   "tag": "td",
+   "x": 440,
+   "y": 40,
+   "w": 99.297,
+   "h": 40,
+   "text": [
+    [
+     440,
+     40,
+     18.828,
+     20
+    ],
+    [
+     440,
+     60,
+     15.25,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "c0b",
+   "tag": "td",
+   "x": 539.297,
+   "y": 40,
+   "w": 100.703,
+   "h": 40,
+   "text": [
+    [
+     539.297,
+     40,
+     19.094,
+     20
+    ],
+    [
+     539.297,
+     60,
+     15.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "r1",
+   "tag": "tr",
+   "x": 660,
+   "y": 0,
+   "w": 200,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "c1a",
+   "tag": "td",
+   "x": 660,
+   "y": 0,
+   "w": 99.297,
+   "h": 80,
+   "text": [
+    [
+     660,
+     30,
+     18.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(2)",
+   "id": "c1b",
+   "tag": "td",
+   "x": 759.297,
+   "y": 0,
+   "w": 100.703,
+   "h": 80,
+   "text": [
+    [
+     759.297,
+     0,
+     19.094,
+     20
+    ],
+    [
+     759.297,
+     20,
+     15.5,
+     20
+    ],
+    [
+     759.297,
+     40,
+     18.75,
+     20
+    ],
+    [
+     759.297,
+     60,
+     18.875,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "multicol_nested_table_marks",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

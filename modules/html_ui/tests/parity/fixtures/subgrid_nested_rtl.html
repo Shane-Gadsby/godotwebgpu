@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>subgrid_nested_rtl</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;grid-template-columns:60px 1fr 60px;width:400px;gap:8px;background:#eee;direction:rtl}
+.s{display:grid;grid-template-columns:subgrid;grid-column:1 / 4;background:#cfc;padding:0 5px}
+.t{display:grid;grid-template-columns:subgrid;grid-column:2 / 4;background:#fcf}
+.s div, .t div{background:#ccf}
+</style>
+</head>
+<body>
+<div class="g" id="g"><div class="s" id="s"><div id="a">a</div><div class="t" id="t"><div id="b">bb bb bb</div><div id="c">c</div></div></div><div id="x">x</div><div id="y">y y</div><div id="z" style="width:30px">z</div></div>
+</body>
+</html>

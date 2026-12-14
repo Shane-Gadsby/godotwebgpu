@@ -1,0 +1,165 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 48,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 48,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 48,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "s",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 340,
+   "y": 0,
+   "w": 55,
+   "h": 20,
+   "text": [
+    [
+     386.016,
+     0,
+     8.984,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)",
+   "id": "t",
+   "tag": "div",
+   "x": 5,
+   "y": 0,
+   "w": 327,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(1)",
+   "id": "b",
+   "tag": "div",
+   "x": 68,
+   "y": 0,
+   "w": 264,
+   "h": 20,
+   "text": [
+    [
+     264.219,
+     0,
+     67.781,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)>div:nth-child(2)",
+   "id": "c",
+   "tag": "div",
+   "x": 5,
+   "y": 0,
+   "w": 55,
+   "h": 20,
+   "text": [
+    [
+     50.859,
+     0,
+     9.141,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "x",
+   "tag": "div",
+   "x": 340,
+   "y": 28,
+   "w": 60,
+   "h": 20,
+   "text": [
+    [
+     391.266,
+     28,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "y",
+   "tag": "div",
+   "x": 68,
+   "y": 28,
+   "w": 264,
+   "h": 20,
+   "text": [
+    [
+     309.516,
+     28,
+     22.484,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "z",
+   "tag": "div",
+   "x": 30,
+   "y": 28,
+   "w": 30,
+   "h": 20,
+   "text": [
+    [
+     51.156,
+     28,
+     8.844,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "subgrid_nested_rtl",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

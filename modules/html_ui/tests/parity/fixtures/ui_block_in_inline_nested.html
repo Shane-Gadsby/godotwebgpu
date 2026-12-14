@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_block_in_inline_nested</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#a{width:300px}
+#o{padding:0 4px;border:1px solid #000}
+#i{padding:0 3px;border:1px solid #666}
+.blk{height:20px;margin:2px 0;background:#ccc}
+#e{padding:0 5px}
+#p{width:300px;margin-top:10px}
+</style>
+</head>
+<body>
+<div id="a">start <span id="o">outer <i id="i">inner <div class="blk" id="b1">block</div> after</i> tail</span> end</div><div id="p">before <span id="e"><div class="blk" id="b2">only block</div></span> after</div>
+</body>
+</html>

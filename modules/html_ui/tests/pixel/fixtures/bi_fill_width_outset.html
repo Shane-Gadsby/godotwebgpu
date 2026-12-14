@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>bi_fill_width_outset</title>
+<style>
+body{margin:0;background:#c9d3e0}
+
+.b{position:absolute;border:12px solid #f0f;border-image:url(../art/frame48.png) 16 fill}
+#a{left:30px;top:30px;width:70px;height:40px;border-image-repeat:round}
+#b{left:170px;top:30px;width:70px;height:40px;border-image-outset:10px;border-image-width:1}
+#c{left:290px;top:30px;width:50px;height:40px;border-image-width:2;border-image-outset:0 6px 12px 0}
+#d{left:30px;top:150px;width:90px;height:60px;border-image-slice:33.3333% 25% 16 fill;border-image-width:auto 8px}
+#e{left:200px;top:150px;width:100px;height:60px;border-image-width:30% 10px;border-image-slice:8 24}
+
+</style>
+</head>
+<body>
+<div class="b" id="a"></div><div class="b" id="b"></div><div class="b" id="c"></div><div class="b" id="d"></div><div class="b" id="e"></div>
+</body>
+</html>

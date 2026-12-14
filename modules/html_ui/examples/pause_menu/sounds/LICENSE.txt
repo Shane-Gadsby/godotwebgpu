@@ -1,0 +1,2 @@
+The UI sounds in this folder were synthesised for this example (layered modal bodies, noise ticks and a short room, 48 kHz
+mono). They are released under CC0 1.0: use them for anything.

@@ -1,0 +1,207 @@
+/*
+ * One style sheet for the project's Theme and for an HtmlView page.
+ *
+ * theme.tres is the project theme and its `stylesheet` is this file. A type selector names a theme type: `button` is the
+ * Button theme type and, in the page, <button>; the case does not matter. A class beside it (button.danger) is a type
+ * variation (Control.theme_type_variation = "danger"). :hover, :active, :disabled, :focus, :checked and :read-only are the
+ * states. `Type[item="name"]` reaches any single item by its name. Custom properties are shared by both sides, and
+ * --Type-item sets any item (--VBoxContainer-separation), or --item inside a rule for the type.
+ */
+
+:root {
+	--bg: #14161c;
+	--surface: #1e222b;
+	--surface-hi: #2a303c;
+	--surface-lo: #171a21;
+	--border: #3a4252;
+	--text: #e6e9ef;
+	--muted: #8b93a3;
+	--accent: #4f8cff;
+	--accent-hi: #6fa0ff;
+	--danger: #e5484d;
+	--radius: 8px;
+	--gap: 8px;
+	/* A button's text is centred on the line box (ascent plus descent), which is how Chrome and Godot both place it. The font's
+	 * descent is deeper than a letter's x-height is tall, so the letters sit about a pixel low in the box: a pixel less above and
+	 * a pixel more below puts them in the middle. The numbers belong to this font and size (Noto Sans, 15px). */
+	--button-pad-top: 5px;
+	--button-pad-bottom: 7px;
+
+	/* The theme's default font and size. */
+	font-family: "Noto Sans", "Inter", sans-serif;
+	font-size: 15px;
+}
+
+/* ---- Buttons: the same rule styles <button> in the page and Button in the scene ---- */
+
+button {
+	background: var(--surface-hi);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: var(--button-pad-top) 14px var(--button-pad-bottom);
+}
+button:hover {
+	color: #ffffff;
+	background: #343b4a;
+	border-color: var(--accent);
+}
+button:active {
+	background: var(--surface-lo);
+}
+button:disabled {
+	background: var(--surface);
+	color: var(--muted);
+}
+/* The focus box is drawn over the others: it is made only by a rule that names :focus. */
+button:focus {
+	background: transparent;
+	border: 2px solid var(--accent);
+}
+
+button.accent {
+	background: var(--accent);
+	color: white;
+	border-color: var(--accent-hi);
+}
+button.accent:hover {
+	background: var(--accent-hi);
+}
+button.danger {
+	background: var(--danger);
+	color: white;
+	border-color: transparent;
+}
+button.danger:hover {
+	background: #f06a6f;
+}
+
+/* ---- Controls with no HTML twin ---- */
+
+LineEdit {
+	background: var(--surface-lo);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	padding: 6px 10px;
+}
+LineEdit:focus {
+	background: transparent;
+	border: 2px solid var(--accent);
+}
+LineEdit:read-only {
+	background: var(--surface);
+	color: var(--muted);
+}
+
+PanelContainer,
+Panel {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	padding: 12px;
+	box-shadow: 0 4px 12px #00000066;
+}
+
+Label {
+	color: var(--text);
+}
+Label.muted {
+	color: var(--muted);
+}
+Label.title {
+	color: white;
+	font-size: 24px;
+	font-weight: 700;
+}
+
+/* A project theme's Button rules reach every Button subclass (CheckBox, OptionButton...) unless the subclass has its own: Godot looks up
+ * the theme first, then the type chain. So the check boxes say what they look like. */
+CheckBox,
+CheckButton {
+	background: none;
+	border: none;
+	padding: 4px 6px;
+	color: var(--text);
+	--checkbox_checked_color: var(--accent-hi);
+	--checkbox_unchecked_color: var(--muted);
+}
+CheckBox:hover {
+	background: none;
+	border: none;
+	color: var(--accent-hi);
+}
+CheckBox:active {
+	background: none;
+	border: none;
+}
+CheckBox:disabled {
+	background: none;
+	border: none;
+	color: var(--muted);
+}
+
+ProgressBar {
+	background: var(--surface-lo);
+	border-radius: 6px;
+	border: 1px solid var(--border);
+}
+ProgressBar[item="fill"] {
+	background: var(--accent);
+	border-radius: 6px;
+}
+
+HSlider {
+	background: var(--border);
+	border-radius: 3px;
+	padding: 2px;
+}
+HSlider[item="grabber_area"],
+HSlider[item="grabber_area_highlight"] {
+	background: var(--accent);
+	border-radius: 3px;
+}
+
+TabContainer {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 0 8px 8px 8px;
+	padding: 10px;
+}
+TabContainer[item="tab_selected"] {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 8px 8px 0 0;
+	padding: 6px 14px;
+	color: white;
+}
+TabContainer[item="tab_unselected"],
+TabContainer[item="tab_hovered"] {
+	background: var(--surface-lo);
+	border: 1px solid var(--border);
+	border-radius: 8px 8px 0 0;
+	padding: 6px 14px;
+}
+TabContainer[item="tab_hovered"] {
+	background: var(--surface-hi);
+}
+
+/* Spacing is shared too: gap is the separation of a box container. */
+VBoxContainer,
+HBoxContainer {
+	gap: var(--gap);
+}
+
+/* ---- Only the page: a context in the selector is for HtmlView alone ---- */
+
+.page button,
+.page input {
+	font: inherit;
+}
+.page input[type="text"] {
+	background: var(--surface-lo);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	padding: 6px 10px;
+}

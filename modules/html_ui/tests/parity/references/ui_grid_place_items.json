@@ -1,0 +1,141 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 322,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 322,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 302,
+   "h": 152,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "c",
+   "tag": "div",
+   "x": 110.109,
+   "y": 60,
+   "w": 81.766,
+   "h": 32,
+   "text": [
+    [
+     116.109,
+     66,
+     69.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "g2",
+   "tag": "div",
+   "x": 0,
+   "y": 162,
+   "w": 800,
+   "h": 50,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 44.469,
+   "y": 192,
+   "w": 11.047,
+   "h": 20,
+   "text": [
+    [
+     44.469,
+     192,
+     11.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 115.875,
+   "y": 192,
+   "w": 68.234,
+   "h": 20,
+   "text": [
+    [
+     115.875,
+     192,
+     68.234,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "c2",
+   "tag": "div",
+   "x": 244.156,
+   "y": 192,
+   "w": 11.688,
+   "h": 20,
+   "text": [
+    [
+     244.156,
+     192,
+     11.688,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "g3",
+   "tag": "div",
+   "x": 0,
+   "y": 222,
+   "w": 300,
+   "h": 100,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "x",
+   "tag": "div",
+   "x": 120,
+   "y": 257,
+   "w": 60,
+   "h": 30,
+   "text": []
+  }
+ ],
+ "fixture": "ui_grid_place_items",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

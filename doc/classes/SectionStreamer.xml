@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SectionStreamer" inherits="Node" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Loads parts of a world in the background and puts them in the scene tree without a hitch.
+	</brief_description>
+	<description>
+		A [SectionStreamer] loads scenes (the "sections" of a large world, such as a stretch of a race track or a city block) on background threads and adds them to the scene tree a few nodes at a time, so that a section appearing never costs a long frame.
+		It does three things that [method ResourceLoader.load_threaded_request] alone leaves to the main thread. The scene file and its textures and meshes are loaded by [ResourceLoader]'s threads (the GPU uploads of a section can be spread over frames too, see [method RenderingServer.streaming_set_quality]). The scene is instantiated on a worker thread. And the nodes are added to the tree, and later removed and freed, within a time budget per frame ([member attach_budget_ms]), instead of all at once.
+		[codeblock]
+		var streamer := SectionStreamer.new()
+		add_child(streamer)
+		streamer.section_ready.connect(func(id, node): print("section ", id, " is in"))
+		var id := streamer.load_section("res://sections/section_3.scn", self, Transform3D(Basis(), Vector3(0, 0, -750)))
+		# Later, when the player has passed it:
+		streamer.unload_section(id)
+		[/codeblock]
+		[b]How a section reaches the tree:[/b] the section's root node is added to the parent first, empty, and its children follow over the next frames. Scripts on the root that look for their children in [code]_ready()[/code] will not find them yet. Give the root a method called [code]_section_ready()[/code] instead: it is called once, after every child is in the tree, just before [signal section_ready] is emitted. The same goes for children that reach for each other in [code]_ready()[/code] by path: they are added in scene order, so a child can find the siblings that come before it.
+		[b]Note:[/b] [SectionStreamer] needs threads. Check [method is_supported] and fall back to ordinary [method PackedScene.instantiate] on a platform where it returns [code]false[/code] (a web export without thread support).
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_pending_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of sections that are not ready yet: loading, being instantiated or attached, or being removed.
+			</description>
+		</method>
+		<method name="get_section_ids" qualifiers="const">
+			<return type="PackedInt32Array" />
+			<description>
+				Returns the ids of every section this streamer knows, in the order they were requested.
+			</description>
+		</method>
+		<method name="get_section_node" qualifiers="const">
+			<return type="Node" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Returns the root node of the section [param id], or [code]null[/code] while it is still loading or being instantiated, or if the section is unknown.
+			</description>
+		</method>
+		<method name="get_section_state" qualifiers="const">
+			<return type="int" enum="SectionStreamer.SectionState" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Returns what the section [param id] is doing, or [constant SECTION_STATE_UNKNOWN] if there is no such section.
+			</description>
+		</method>
+		<method name="has_section" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Returns [code]true[/code] if this streamer knows the section [param id]: it was requested and has not been unloaded or failed.
+			</description>
+		</method>
+		<method name="is_section_ready" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Returns [code]true[/code] if every node of the section [param id] is in the scene tree.
+			</description>
+		</method>
+		<method name="is_supported" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this platform can load and instantiate in the background. It is [code]false[/code] on a web export without thread support.
+			</description>
+		</method>
+		<method name="load_section">
+			<return type="int" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="parent" type="Node" default="null" />
+			<param index="2" name="transform" type="Transform3D" default="Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)" />
+			<description>
+				Starts loading the scene at [param path] and returns an id for the section, or [code]0[/code] on failure. The streamer must be inside the scene tree.
+				The scene's root is added as a child of [param parent] (this streamer's own parent is not assumed: pass the node you want, or [code]null[/code] to add it to the streamer itself). If the root is a [Node3D], its transform is set to [param transform] before it enters the tree.
+				Emits [signal section_ready] when everything is in, or [signal section_failed] if the scene could not be loaded.
+			</description>
+		</method>
+		<method name="unload_section">
+			<return type="int" enum="Error" />
+			<param index="0" name="id" type="int" />
+			<description>
+				Removes the section [param id]: a section still loading is discarded when it arrives, one in the tree has its nodes removed and freed over the next frames within the budget, then the root. Emits [signal section_unloaded] at the end. Returns [constant ERR_DOES_NOT_EXIST] if there is no such section.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="attach_budget_ms" type="float" setter="set_attach_budget_ms" getter="get_attach_budget_ms" default="-1.0">
+			How long, in milliseconds, this streamer may spend per frame adding and removing nodes. At least one node is added per frame however large it is, so the budget can be exceeded by the cost of a single big child. A negative value follows [method RenderingServer.streaming_get_attach_budget_ms], which comes from [member ProjectSettings.rendering/streaming/quality]. [code]0[/code] means no limit.
+		</member>
+	</members>
+	<signals>
+		<signal name="section_failed">
+			<param index="0" name="id" type="int" />
+			<param index="1" name="path" type="String" />
+			<description>
+				Emitted when a section could not be loaded or instantiated. It is forgotten afterwards.
+			</description>
+		</signal>
+		<signal name="section_ready">
+			<param index="0" name="id" type="int" />
+			<param index="1" name="node" type="Object" />
+			<description>
+				Emitted when every node of a section is in the scene tree. [param node] is the section's root.
+			</description>
+		</signal>
+		<signal name="section_unloaded">
+			<param index="0" name="id" type="int" />
+			<description>
+				Emitted when a section has been fully removed and freed (or discarded before it arrived).
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="SECTION_STATE_UNKNOWN" value="0" enum="SectionState">
+			There is no such section.
+		</constant>
+		<constant name="SECTION_STATE_LOADING" value="1" enum="SectionState">
+			The scene file and its resources are being loaded by [ResourceLoader].
+		</constant>
+		<constant name="SECTION_STATE_INSTANTIATING" value="2" enum="SectionState">
+			The scene is being instantiated on a worker thread.
+		</constant>
+		<constant name="SECTION_STATE_ATTACHING" value="3" enum="SectionState">
+			The section's root is in the tree and its children are being added within the budget.
+		</constant>
+		<constant name="SECTION_STATE_READY" value="4" enum="SectionState">
+			Every node of the section is in the tree.
+		</constant>
+		<constant name="SECTION_STATE_DETACHING" value="5" enum="SectionState">
+			The section is being removed and freed within the budget.
+		</constant>
+	</constants>
+</class>

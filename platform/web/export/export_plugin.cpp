@@ -35,11 +35,13 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
+#include "core/io/file_access_compressed.h"
 #include "core/io/pck_packer.h"
 #include "core/io/zip_io.h"
 #include "core/os/os.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
+#include "editor/export/scene_feature_texture_scan.h"
 #include "editor/export/shader_baker/shader_baker_export_plugin.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/import/resource_importer_texture_settings.h"
@@ -48,12 +50,14 @@
 #include "scene/resources/image_texture.h"
 #include "servers/audio/audio_server.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
 #include "modules/svg/image_loader_svg.h"
 
-Error EditorExportPlatformWeb::_extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa) {
+Error EditorExportPlatformWeb::_extract_template(const String &p_template, const String &p_dir, const String &p_name, bool pwa, bool p_webgl_half) {
 	Ref<FileAccess> io_fa;
 	zlib_filefunc_def io = zipio_create_io(&io_fa);
 	unzFile pkg = unzOpen2(p_template.utf8().get_data(), &io);
@@ -86,6 +90,21 @@ Error EditorExportPlatformWeb::_extract_template(const String &p_template, const
 		if (!pwa && (file == "godot.service.worker.js" || file == "godot.offline.html")) {
 			continue;
 		}
+		String dst_file = file.replace("godot", p_name);
+		if (p_webgl_half) {
+			// The WebGL 2 build of a fallback export: its Emscripten glue and its engine, beside the WebGPU build's.
+			// The page, the worklet and the rest come from the WebGPU template.
+			const String webgl_name = WebRenderer::get_webgl_executable(p_name);
+			if (file == "godot.glue.js") {
+				dst_file = webgl_name + ".js";
+			} else if (file == "godot.wasm" || file == "godot.side.wasm") {
+				dst_file = file.replace("godot", webgl_name);
+			} else {
+				continue;
+			}
+		} else if (file == "godot.glue.js") {
+			continue; // Only a fallback export loads it.
+		}
 		Vector<uint8_t> data;
 		data.resize(info.uncompressed_size);
 
@@ -95,7 +114,7 @@ Error EditorExportPlatformWeb::_extract_template(const String &p_template, const
 		unzCloseCurrentFile(pkg);
 
 		//write
-		String dst = p_dir.path_join(file.replace("godot", p_name));
+		String dst = p_dir.path_join(dst_file);
 		Ref<FileAccess> f = FileAccess::open(dst, FileAccess::WRITE);
 		if (f.is_null()) {
 			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Could not write file: \"%s\"."), dst));
@@ -237,6 +256,9 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		args.push_back("--render-thread");
 		args.push_back("separate");
 	}
+	// The renderer (variant/renderer): the driver the shell asks for, the WebGL 2 build beside it in a fallback export, and
+	// the Compatibility command line of a WebGL 2 export.
+	WebRenderer::apply_to_config(p_preset->get("variant/renderer"), get_project_setting(p_preset, "rendering/renderer/rendering_method.web"), p_name, config, args);
 	config["args"] = args;
 	config["fileSizes"] = p_file_sizes;
 	// Present only when _save_shader_pack() wrote one. The shell preloads it next
@@ -256,14 +278,6 @@ void EditorExportPlatformWeb::_fix_html(Vector<uint8_t> &p_html, const Ref<Edito
 		config["shaderExtras"] = p_name + ".shaders_extra.bin";
 	}
 	config["ensureCrossOriginIsolationHeaders"] = (bool)p_preset->get("progressive_web_app/ensure_cross_origin_isolation_headers");
-
-	// Pass the rendering driver so the HTML shell can pre-initialize WebGPU if needed.
-	String rendering_method = get_project_setting(p_preset, "rendering/renderer/rendering_method.web");
-	if (rendering_method == "forward_plus" || rendering_method == "mobile") {
-		config["renderingDriver"] = "webgpu";
-	} else {
-		config["renderingDriver"] = "opengl3";
-	}
 
 	// The start screen, read by the shell (and by custom shells) from the config.
 	Dictionary start_button;
@@ -472,6 +486,14 @@ Error EditorExportPlatformWeb::_build_pwa(const Ref<EditorExportPreset> &p_prese
 			opt_cache_files.push_back(name + suffix);
 		}
 	}
+	if (WebRenderer::get_plan(p_preset->get("variant/renderer")).has_fallback) {
+		// The WebGL 2 build of a fallback export, fetched only by a browser without WebGPU.
+		opt_cache_files.push_back(name + ".webgl.js");
+		opt_cache_files.push_back(name + ".webgl.wasm");
+		if (extensions) {
+			opt_cache_files.push_back(name + ".webgl.side.wasm");
+		}
+	}
 	if (extensions) {
 		opt_cache_files.push_back(name + ".side.wasm");
 		for (int i = 0; i < p_shared_objects.size(); i++) {
@@ -574,7 +596,8 @@ void EditorExportPlatformWeb::get_preset_features(const Ref<EditorExportPreset> 
 	} else {
 		r_features->push_back("web_noextensions");
 	}
-	if (p_preset->get("shader_baker/enabled")) {
+	// A WebGL 2 export has no RenderingDevice shaders to bake; a fallback export bakes for its WebGPU half.
+	if (p_preset->get("shader_baker/enabled") && _get_renderer_plan(p_preset).webgpu_shader_files) {
 		// Only meaningful for the WebGPU renderer (rendering/rendering_device/driver.web
 		// == "webgpu"); ShaderBakerExportPlugin::_initialize_container_format() itself
 		// no-ops via ShaderBakerExportPluginPlatformWebGPU::matches_driver() otherwise.
@@ -587,9 +610,16 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/debug", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/release", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
 
+	// The WebGL 2 build of a fallback export, when it is not the one in the template folder (the "web_webgl*" templates).
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/webgl_debug", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "custom_template/webgl_release", PROPERTY_HINT_GLOBAL_FILE, "*.zip"), ""));
+
+	// Which renderer the export runs (WebRenderer::Mode): WebGPU, WebGL 2, or both with the choice made in the browser.
+	// WebGPU keeps every export made before this option as it was. Its enum hint is the order of WebRenderer::Mode.
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "variant/renderer", PROPERTY_HINT_ENUM, WebRenderer::get_enum_hint()), int(WebRenderer::MODE_WEBGPU), true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/extensions_support"), false)); // GDExtension support.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/thread_support"), false, true)); // Thread support (i.e. run with or without COEP/COOP headers).
-	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/separate_render_thread"), true)); // Render on the web render thread (threads only).
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "variant/separate_render_thread"), false)); // Render on the web render thread (threads only). Off by default: webgpu_notes/TASKS.md 2.91.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_desktop"), true)); // S3TC
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "vram_texture_compression/for_mobile"), false)); // ETC or ETC2, depending on renderer
 	// With both families exported, ship each in a pack of its own and let the
@@ -721,6 +751,14 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
 	if (p_option == "custom_template/debug" || p_option == "custom_template/release") {
 		return advanced_options_enabled;
 	}
+	if (p_option == "custom_template/webgl_debug" || p_option == "custom_template/webgl_release") {
+		return advanced_options_enabled && WebRenderer::get_plan(p_preset->get("variant/renderer")).has_fallback;
+	}
+
+	// A WebGL 2 export has no WebGPU shaders to bake, and no WebGPU-only startup.
+	if (p_option.begins_with("shader_baker/") && !WebRenderer::get_plan(p_preset->get("variant/renderer")).webgpu_shader_files) {
+		return false;
+	}
 
 	if (p_option == "threads/godot_pool_size" || p_option == "threads/emscripten_pool_size" || p_option == "variant/separate_render_thread") {
 		return p_preset->get("variant/thread_support").operator bool();
@@ -804,6 +842,22 @@ HashMap<String, Variant> EditorExportPlatformWeb::get_custom_project_settings(co
 	if (!bool(p_preset->get("rendering/occlusion_culling"))) {
 		settings["rendering/occlusion_culling/use_occlusion_culling"] = false;
 	}
+	// Which native-only features the scene shader compiles in on the web: what the project uses, so a project that uses
+	// none keeps every texture slot for its materials (RendererRD::SceneFeatureTextures, TASKS.md 4.122). The shader
+	// baker bakes with the same answer.
+	const WebRenderer::Plan plan = _get_renderer_plan(p_preset);
+	if (plan.webgpu_build) {
+		const int64_t scene_feature_textures = scene_feature_textures_for_export(p_preset);
+		if (scene_feature_textures != int64_t(p_preset->get_project_setting(RendererRD::SceneFeatureTextures::SETTING))) {
+			settings[RendererRD::SceneFeatureTextures::SETTING] = scene_feature_textures;
+		}
+	}
+	if (!plan.webgpu_build) {
+		// A WebGL 2 export runs Compatibility whatever the project's web renderer says. The command line the shell
+		// passes (WebRenderer::get_webgl_args) decides at startup; this keeps what the project reads of its own
+		// setting in agreement.
+		settings["rendering/renderer/rendering_method.web"] = "gl_compatibility";
+	}
 	return settings;
 }
 
@@ -831,10 +885,13 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 	bool valid = false;
 	bool extensions = (bool)p_preset->get("variant/extensions_support");
 	bool thread_support = (bool)p_preset->get("variant/thread_support");
+	const WebRenderer::Plan plan = _get_renderer_plan(p_preset);
+	// The template the page itself comes from: WebGPU's, or the WebGL 2 one in a WebGL 2 export.
+	const bool main_is_webgl = !plan.webgpu_build;
 
 	// Look for export templates (first official, and if defined custom templates).
-	bool dvalid = exists_export_template(_get_template_name(extensions, thread_support, true), &err);
-	bool rvalid = exists_export_template(_get_template_name(extensions, thread_support, false), &err);
+	bool dvalid = exists_export_template(_get_template_name(extensions, thread_support, true, main_is_webgl), &err);
+	bool rvalid = exists_export_template(_get_template_name(extensions, thread_support, false, main_is_webgl), &err);
 
 	if (p_preset->get("custom_template/debug") != "") {
 		dvalid = FileAccess::exists(p_preset->get("custom_template/debug"));
@@ -849,8 +906,51 @@ bool EditorExportPlatformWeb::has_valid_export_configuration(const Ref<EditorExp
 		}
 	}
 
+	// The WebGL 2 build of a fallback export is a template of its own, which has to be there in the flavour (debug or
+	// release) the export is for: an export without it would silently have no fallback.
+	if (plan.has_fallback) {
+		String webgl_err;
+		bool webgl_dvalid = exists_export_template(_get_template_name(extensions, thread_support, true, true), &webgl_err);
+		bool webgl_rvalid = exists_export_template(_get_template_name(extensions, thread_support, false, true), &webgl_err);
+		if (p_preset->get("custom_template/webgl_debug") != "") {
+			webgl_dvalid = FileAccess::exists(p_preset->get("custom_template/webgl_debug"));
+		}
+		if (p_preset->get("custom_template/webgl_release") != "") {
+			webgl_rvalid = FileAccess::exists(p_preset->get("custom_template/webgl_release"));
+		}
+		// Each flavour needs both of its builds.
+		dvalid = dvalid && webgl_dvalid;
+		rvalid = rvalid && webgl_rvalid;
+		if (!webgl_dvalid || !webgl_rvalid) {
+			err += vformat(TTR("The WebGL 2 export template for the \"WebGPU with WebGL 2 fallback\" renderer is missing (%s). Install templates that include the \"web_webgl\" ones, or choose the \"WebGPU\" renderer."), webgl_err.strip_edges()) + "\n";
+		}
+	}
+
 	valid = dvalid || rvalid;
 	r_missing_templates = !valid;
+
+	// WebGPU fork: the shader baker keys its cache on the editor's commit, so a template from any other commit
+	// (an editor updated without its templates, or templates from another local build) finds none of the baked
+	// shaders and compiles every one at load: 60-100 s instead of a few. Exporting still works, so this is a
+	// warning, and the export dialog offers the template manager beside it (r_missing_templates on a valid
+	// configuration). Only the editor's own hash is searched for, so a build without git is never warned.
+	// Only the WebGPU build reads baked shaders, so a WebGL 2 template is not asked.
+	if (valid && plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled"))) {
+		for (int i = 0; i < 2; i++) {
+			const bool debug = i == 0;
+			if (!(debug ? dvalid : rvalid)) {
+				continue;
+			}
+			String path = String(p_preset->get(debug ? "custom_template/debug" : "custom_template/release")).strip_edges();
+			if (path.is_empty()) {
+				path = find_export_template(_get_template_name(extensions, thread_support, debug));
+			}
+			if (get_template_bake_match(path, { "godot.side.wasm", "godot.wasm" }) == TEMPLATE_BAKE_MISMATCH) {
+				err += vformat(TTR("%s was built with another shader toolchain than this editor: its baked shaders will not load (slow first start)."), path.get_file()) + "\n";
+				r_missing_templates = true;
+			}
+		}
+	}
 
 	if (!err.is_empty()) {
 		r_error = err;
@@ -875,9 +975,17 @@ bool EditorExportPlatformWeb::has_valid_project_configuration(const Ref<EditorEx
 		}
 	}
 
+	// The renderer must fit the project's: WebGPU runs Forward+ and Mobile only, and a WebGPU template shows a Compatibility
+	// project a black canvas (TASKS.md §3 trap 44). Say so here, where the export stops, rather than ship it.
+	const String rendering_method = get_project_setting(p_preset, "rendering/renderer/rendering_method.web");
+	const WebRenderer::Plan renderer_plan = _get_renderer_plan(p_preset);
+	if (renderer_plan.webgpu_build && !WebRenderer::is_rd_method(rendering_method)) {
+		err += TTR("The project renders with Compatibility on the web (\"rendering/renderer/rendering_method.web\"), which WebGPU templates cannot run: the page would be black. Set the preset's \"Renderer\" (variant/renderer) to \"WebGL 2 (Compatibility)\", or set the project's web renderer to Forward+ or Mobile.") + "\n";
+		valid = false;
+	}
+
 	// Warn if WebGPU rendering is selected.
-	String rendering_method = get_project_setting(p_preset, "rendering/renderer/rendering_method.web");
-	if (rendering_method == "forward_plus" || rendering_method == "mobile") {
+	if (renderer_plan.webgpu_build && WebRenderer::is_rd_method(rendering_method)) {
 		err += TTR("WebGPU rendering is experimental. Ensure your target browsers support WebGPU.") + "\n";
 
 		// Without shader baking, every specialized (spec-constant-patched) shader
@@ -1085,6 +1193,297 @@ Error EditorExportPlatformWeb::_save_shader_extras(const String &p_path, bool &r
 	return OK;
 }
 
+// Renderer features this fork built for native drivers that a WebGPU export cannot run, or does not run yet. Each one
+// falls back quietly at run time (an is_*_supported() that answers false), so without a word at export a project that
+// uses one sees the fallback and reports it as a bug. Detection is conservative, like the shader baker's variant scan:
+// a project setting that turns the feature on, or its property, method or class name anywhere in a scene, resource,
+// script or import file. Godot stores only properties that differ from their defaults, and every property here
+// defaults to off, so a name in a scene means it is set. See webgpu_notes/TASKS.md §4.121; remove a feature's entry
+// when its web port lands (board tasks 150-152 and the ones after them).
+enum WebNativeOnlyFeature {
+	WEB_NATIVE_ONLY_RAYTRACING,
+	WEB_NATIVE_ONLY_DLSS,
+	WEB_NATIVE_ONLY_FSR3,
+	WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION,
+	WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY,
+	WEB_NATIVE_ONLY_GPU_DRIVEN,
+	WEB_NATIVE_ONLY_LOW_LATENCY,
+	WEB_NATIVE_ONLY_ASYNC_COMPUTE,
+	WEB_NATIVE_ONLY_STREAMING_PACING,
+	// Not a native-only feature: materials built in scripts, whose shaders the export cannot bake (they do not exist until
+	// the script runs), so the web converts them when first drawn. Shares the scan. TASKS.md §4.124.
+	WEB_SCRIPT_BUILT_MATERIALS,
+	WEB_NATIVE_ONLY_MAX,
+	// What the Compatibility renderer lacks (a WebGL 2 or fallback export), found by the same scan: features of Forward+
+	// and Mobile that a project can use and that render nothing under Compatibility. TASKS.md §4.130.
+	WEB_COMPAT_LIGHTING = WEB_NATIVE_ONLY_MAX, // VoxelGI, SDFGI.
+	WEB_COMPAT_SCREEN_EFFECTS, // SSR, SSAO, SSIL.
+	WEB_COMPAT_FOG, // Volumetric fog, FogVolume.
+	WEB_COMPAT_COMPUTE, // RenderingDevice (compute shaders in scripts).
+	WEB_COMPAT_QUALITY, // TAA, FSR 2 and other temporal or compute upscalers, occlusion culling.
+	WEB_SCAN_MAX,
+};
+
+struct WebNativeOnlyMarker {
+	const char *text;
+	WebNativeOnlyFeature feature;
+};
+
+static const WebNativeOnlyMarker web_native_only_markers[] = {
+	{ "raytracing_shadows", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "raytracing_ambient_occlusion", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "raytracing_reflections", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "raytracing_global_illumination", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "set_raytracing_quality", WEB_NATIVE_ONLY_RAYTRACING },
+	{ "SCALING_3D_MODE_DLSS", WEB_NATIVE_ONLY_DLSS },
+	{ "scaling_3d_mode = 6", WEB_NATIVE_ONLY_DLSS },
+	{ "dlss_frame_generation", WEB_NATIVE_ONLY_DLSS },
+	{ "dlss_ray_reconstruction", WEB_NATIVE_ONLY_DLSS },
+	{ "SCALING_3D_MODE_FSR3", WEB_NATIVE_ONLY_FSR3 },
+	{ "scaling_3d_mode = 7", WEB_NATIVE_ONLY_FSR3 },
+	{ "fsr3_frame_generation", WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION },
+	{ "\"generate/virtual_geometry\": true", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "generate_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "set_virtual_geometry", WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY },
+	{ "gpu_driven_enabled", WEB_NATIVE_ONLY_GPU_DRIVEN },
+	{ "set_low_latency_mode", WEB_NATIVE_ONLY_LOW_LATENCY },
+	{ "set_async_compute_enabled", WEB_NATIVE_ONLY_ASYNC_COMPUTE },
+	{ "StandardMaterial3D.new(", WEB_SCRIPT_BUILT_MATERIALS },
+	{ "ORMMaterial3D.new(", WEB_SCRIPT_BUILT_MATERIALS },
+	{ "new StandardMaterial3D(", WEB_SCRIPT_BUILT_MATERIALS },
+	{ "new ORMMaterial3D(", WEB_SCRIPT_BUILT_MATERIALS },
+	{ "VoxelGI", WEB_COMPAT_LIGHTING },
+	{ "sdfgi_enabled = true", WEB_COMPAT_LIGHTING },
+	{ "ssr_enabled = true", WEB_COMPAT_SCREEN_EFFECTS },
+	{ "ssao_enabled = true", WEB_COMPAT_SCREEN_EFFECTS },
+	{ "ssil_enabled = true", WEB_COMPAT_SCREEN_EFFECTS },
+	{ "volumetric_fog_enabled = true", WEB_COMPAT_FOG },
+	{ "FogVolume", WEB_COMPAT_FOG },
+	{ "create_local_rendering_device", WEB_COMPAT_COMPUTE },
+	{ "RDShaderFile", WEB_COMPAT_COMPUTE },
+	{ "get_rendering_device", WEB_COMPAT_COMPUTE },
+	{ "use_taa = true", WEB_COMPAT_QUALITY },
+};
+
+static bool _web_bytes_contain(const Vector<uint8_t> &p_bytes, const char *p_needle) {
+	const int64_t needle_len = strlen(p_needle);
+	const int64_t size = p_bytes.size();
+	const uint8_t *data = p_bytes.ptr();
+	for (int64_t i = 0; i + needle_len <= size; i++) {
+		const void *found = memchr(data + i, p_needle[0], size - needle_len - i + 1);
+		if (found == nullptr) {
+			return false;
+		}
+		i = (const uint8_t *)found - data;
+		if (memcmp(data + i, p_needle, needle_len) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static Vector<uint8_t> _web_read_for_scan(const String &p_path) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
+	if (f.is_null()) {
+		return Vector<uint8_t>();
+	}
+	// Big binary files are meshes and textures, not scenes; their bytes would only cost time.
+	constexpr uint64_t MAX_SCAN_BYTES = 64 * 1024 * 1024;
+	if (f->get_length() > MAX_SCAN_BYTES) {
+		return Vector<uint8_t>();
+	}
+	uint8_t header[4] = {};
+	f->get_buffer(header, 4);
+	if (header[0] == 'R' && header[1] == 'S' && header[2] == 'C' && header[3] == 'C') {
+		// A compressed binary resource; the same unwrapping ResourceLoaderBinary does.
+		Ref<FileAccessCompressed> fac;
+		fac.instantiate();
+		if (fac->open_after_magic(f) != OK || fac->get_length() > MAX_SCAN_BYTES) {
+			return Vector<uint8_t>();
+		}
+		Vector<uint8_t> bytes;
+		bytes.resize(fac->get_length());
+		fac->get_buffer(bytes.ptrw(), bytes.size());
+		return bytes;
+	}
+	f->seek(0);
+	Vector<uint8_t> bytes;
+	bytes.resize(f->get_length());
+	f->get_buffer(bytes.ptrw(), bytes.size());
+	return bytes;
+}
+
+static void _web_scan_dir_for_native_only(const String &p_dir, Vector<String> *r_found) {
+	static const char *scanned_extensions[] = { "tscn", "tres", "scn", "res", "gd", "gdb", "cs", "import" };
+	constexpr int MAX_FILES_NAMED = 3;
+
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	if (da.is_null()) {
+		return;
+	}
+	if (p_dir != "res://" && da->file_exists(".gdignore")) {
+		return;
+	}
+
+	LocalVector<String> subdirs;
+	da->list_dir_begin();
+	for (String name = da->get_next(); !name.is_empty(); name = da->get_next()) {
+		if (name.begins_with(".")) {
+			continue; // ".", "..", ".godot", hidden folders.
+		}
+		const String path = p_dir.path_join(name);
+		if (da->current_is_dir()) {
+			subdirs.push_back(path);
+			continue;
+		}
+		const String ext = name.get_extension().to_lower();
+		bool scanned = false;
+		for (const char *e : scanned_extensions) {
+			if (ext == e) {
+				scanned = true;
+				break;
+			}
+		}
+		if (!scanned) {
+			continue;
+		}
+		const Vector<uint8_t> bytes = _web_read_for_scan(path);
+		if (bytes.is_empty()) {
+			continue;
+		}
+		bool feature_seen[WEB_SCAN_MAX] = {};
+		for (const WebNativeOnlyMarker &marker : web_native_only_markers) {
+			if (feature_seen[marker.feature] || r_found[marker.feature].size() >= MAX_FILES_NAMED) {
+				continue;
+			}
+			if (_web_bytes_contain(bytes, marker.text)) {
+				feature_seen[marker.feature] = true;
+				// An import file names the asset it configures.
+				r_found[marker.feature].push_back(ext == "import" ? path.get_basename() : path);
+			}
+		}
+	}
+	da->list_dir_end();
+
+	for (const String &subdir : subdirs) {
+		_web_scan_dir_for_native_only(subdir, r_found);
+	}
+}
+
+void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportPreset> &p_preset) {
+	const WebRenderer::Plan plan = _get_renderer_plan(p_preset);
+	Vector<String> found[WEB_SCAN_MAX];
+
+	// Project settings first: they say where, without a file.
+	auto setting_on = [&](const char *p_setting) -> bool {
+		const Variant value = get_project_setting(p_preset, p_setting);
+		return value.get_type() == Variant::BOOL ? bool(value) : int(value) > 0;
+	};
+	auto check_setting = [&](WebNativeOnlyFeature p_feature, const char *p_setting) {
+		if (setting_on(p_setting)) {
+			found[p_feature].push_back(vformat("project setting \"%s\"", p_setting));
+		}
+	};
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/shadows/quality");
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/ambient_occlusion/quality");
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/reflections/quality");
+	check_setting(WEB_NATIVE_ONLY_RAYTRACING, "rendering/raytracing/global_illumination/quality");
+	const int scaling_mode = int(get_project_setting(p_preset, "rendering/scaling_3d/mode"));
+	if (scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_DLSS) {
+		found[WEB_NATIVE_ONLY_DLSS].push_back("project setting \"rendering/scaling_3d/mode\"");
+	} else if (scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR3) {
+		found[WEB_NATIVE_ONLY_FSR3].push_back("project setting \"rendering/scaling_3d/mode\"");
+	}
+	check_setting(WEB_NATIVE_ONLY_DLSS, "rendering/scaling_3d/dlss_frame_generation");
+	check_setting(WEB_NATIVE_ONLY_DLSS, "rendering/scaling_3d/dlss_ray_reconstruction");
+	check_setting(WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION, "rendering/scaling_3d/fsr3_frame_generation");
+	check_setting(WEB_NATIVE_ONLY_GPU_DRIVEN, "rendering/gpu_driven/enabled");
+	check_setting(WEB_NATIVE_ONLY_LOW_LATENCY, "rendering/low_latency/mode");
+	check_setting(WEB_NATIVE_ONLY_ASYNC_COMPUTE, "rendering/rendering_device/async_compute/enabled");
+	// Upload pacing works on the web, but only with loader threads to hold back: without thread support a section loads
+	// on the main thread, which cannot wait for the next frame's allowance.
+	if (!bool(p_preset->get("variant/thread_support"))) {
+		check_setting(WEB_NATIVE_ONLY_STREAMING_PACING, "rendering/streaming/quality");
+	}
+
+	// Compatibility's own gaps, from the project settings.
+	if (plan.webgl_build) {
+		check_setting(WEB_COMPAT_QUALITY, "rendering/anti_aliasing/quality/use_taa");
+		check_setting(WEB_COMPAT_QUALITY, "rendering/occlusion_culling/use_occlusion_culling");
+		if (scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2) {
+			found[WEB_COMPAT_QUALITY].push_back("project setting \"rendering/scaling_3d/mode\"");
+		}
+	}
+
+	_web_scan_dir_for_native_only("res://", found);
+
+	const String category = TTR("WebGPU");
+	const String compat_category = TTR("WebGL 2");
+	for (int i = 0; i < WEB_SCAN_MAX; i++) {
+		if (found[i].is_empty()) {
+			continue;
+		}
+		const bool is_compat_gap = i >= WEB_COMPAT_LIGHTING;
+		// The native-only warnings say what the WebGPU build lacks and the script-built material one is about the shader
+		// baker, so they are for exports with a WebGPU build; the Compatibility ones for exports with a WebGL 2 build.
+		if (is_compat_gap ? !plan.webgl_build : !plan.webgpu_build) {
+			continue;
+		}
+		const String where = String(", ").join(found[i]);
+		String message;
+		switch (WebNativeOnlyFeature(i)) {
+			case WEB_NATIVE_ONLY_RAYTRACING:
+				message = TTR("Hardware ray tracing (used in %s) needs ray queries, which WebGPU does not have. On the web the viewport renders without it: the Environment's SSAO, SSIL and SSR and the normal shadow maps are used where they are enabled.");
+				break;
+			case WEB_NATIVE_ONLY_DLSS:
+				message = TTR("NVIDIA DLSS (used in %s) runs only on native Vulkan with NVIDIA's library, which cannot run in a browser. On the web the viewport upscales with FSR 2 at the same quality's resolution, and DLSS Frame Generation and Ray Reconstruction do nothing.");
+				break;
+			case WEB_NATIVE_ONLY_FSR3:
+				message = TTR("FSR 3 upscaling (used in %s) needs 32-bit image atomics, which WebGPU does not have. On the web the viewport upscales with FSR 2 at the same quality's resolution.");
+				break;
+			case WEB_NATIVE_ONLY_FSR3_FRAME_GENERATION:
+				message = TTR("FSR 3 frame generation (used in %s) needs control of when frames are presented, which a browser keeps to itself. On the web it does nothing.");
+				break;
+			case WEB_NATIVE_ONLY_VIRTUAL_GEOMETRY:
+				message = TTR("Virtual geometry (used in %s) needs multi-draw indirect with a GPU draw count, which WebGPU does not have yet. On the web these meshes draw as ordinary meshes at full detail, and their virtual geometry data is still exported, making the download bigger. For a web-only project, turn off the \"generate/virtual_geometry\" import option.");
+				break;
+			case WEB_NATIVE_ONLY_GPU_DRIVEN:
+				message = TTR("GPU-driven culling (used in %s) needs multi-draw indirect with a GPU draw count, which WebGPU does not have yet. On the web the usual CPU culling is used (with occlusion culling where it is enabled).");
+				break;
+			case WEB_NATIVE_ONLY_LOW_LATENCY:
+				message = TTR("Low latency mode (used in %s) paces frames against the display, which a browser does for the page itself. On the web it does nothing.");
+				break;
+			case WEB_NATIVE_ONLY_ASYNC_COMPUTE:
+				message = TTR("Async compute (used in %s) needs a second GPU queue, and WebGPU has one. On the web it does nothing.");
+				break;
+			case WEB_NATIVE_ONLY_STREAMING_PACING:
+				message = TTR("Streaming upload pacing (used in %s) holds loader threads back to the per-frame upload budget, and this export has no thread support, so it loads on the main thread. The upload budget is not applied; turn on \"variant/thread_support\" to apply it.");
+				break;
+			case WEB_SCRIPT_BUILT_MATERIALS:
+				message = TTR("Materials created in scripts (in %s) do not exist when the project is exported, so their shaders cannot be baked: on the web each one is converted when it is first drawn, which takes time at load. To have them baked, save such a material as a resource (.tres) and load it instead.");
+				break;
+			case WEB_COMPAT_LIGHTING:
+				message = TTR("VoxelGI and SDFGI (used in %s) need compute shaders, which the Compatibility renderer does not have. In a WebGL 2 export they do not light the scene; bake lighting with LightmapGI instead.");
+				break;
+			case WEB_COMPAT_SCREEN_EFFECTS:
+				message = TTR("Screen-space reflections, ambient occlusion and indirect lighting (used in %s) need the RenderingDevice, which the Compatibility renderer does not have. In a WebGL 2 export they are off.");
+				break;
+			case WEB_COMPAT_FOG:
+				message = TTR("Volumetric fog and FogVolume (used in %s) need compute shaders, which the Compatibility renderer does not have. In a WebGL 2 export only the depth fog of the Environment renders.");
+				break;
+			case WEB_COMPAT_COMPUTE:
+				message = TTR("RenderingDevice compute shaders (used in %s) do not exist in the Compatibility renderer. In a WebGL 2 export the script gets no RenderingDevice.");
+				break;
+			case WEB_COMPAT_QUALITY:
+				message = TTR("TAA, FSR 1 and 2 upscaling and occlusion culling (used in %s) are features of Forward+ and Mobile. In a WebGL 2 export the viewport renders without them (FSR upscaling falls back to bilinear).");
+				break;
+			case WEB_SCAN_MAX:
+				break;
+		}
+		add_message(EXPORT_MESSAGE_WARNING, is_compat_gap ? compat_category : category, vformat(message, where));
+	}
+}
+
 Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
 	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
 
@@ -1104,17 +1503,32 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	}
 
 	// Find the correct template
+	const WebRenderer::Plan renderer_plan = _get_renderer_plan(p_preset);
+	const bool extensions_support = (bool)p_preset->get("variant/extensions_support");
+	const bool thread_support_enabled = (bool)p_preset->get("variant/thread_support");
 	String template_path = p_debug ? custom_debug : custom_release;
 	template_path = template_path.strip_edges();
 	if (template_path.is_empty()) {
-		bool extensions = (bool)p_preset->get("variant/extensions_support");
-		bool thread_support = (bool)p_preset->get("variant/thread_support");
-		template_path = find_export_template(_get_template_name(extensions, thread_support, p_debug));
+		// The WebGPU template, or the WebGL 2 one in a WebGL 2 export (the page itself comes from it).
+		template_path = find_export_template(_get_template_name(extensions_support, thread_support_enabled, p_debug, !renderer_plan.webgpu_build));
 	}
 
 	if (!template_path.is_empty() && !FileAccess::exists(template_path)) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("Template file not found: \"%s\"."), template_path));
 		return ERR_FILE_NOT_FOUND;
+	}
+
+	// A fallback export also carries the WebGL 2 build.
+	String webgl_template_path;
+	if (renderer_plan.has_fallback) {
+		webgl_template_path = String(p_preset->get(p_debug ? "custom_template/webgl_debug" : "custom_template/webgl_release")).strip_edges();
+		if (webgl_template_path.is_empty()) {
+			webgl_template_path = find_export_template(_get_template_name(extensions_support, thread_support_enabled, p_debug, true));
+		}
+		if (webgl_template_path.is_empty() || !FileAccess::exists(webgl_template_path)) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Templates"), vformat(TTR("The WebGL 2 template for the \"WebGPU with WebGL 2 fallback\" renderer was not found: \"%s\"."), _get_template_name(extensions_support, thread_support_enabled, p_debug, true)));
+			return ERR_FILE_NOT_FOUND;
+		}
 	}
 
 	// Export pck and shared objects
@@ -1188,6 +1602,26 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 		// Message is supplied by the subroutine method.
 		return error;
 	}
+	if (renderer_plan.has_fallback) {
+		error = _extract_template(webgl_template_path, base_dir, base_name, pwa, true);
+		if (error) {
+			return error;
+		}
+	} else {
+		// A fallback export's leftovers from an earlier export of this name are not this export's files.
+		for (const char *suffix : { ".webgl.js", ".webgl.wasm", ".webgl.side.wasm" }) {
+			if (FileAccess::exists(base_path + suffix)) {
+				DirAccess::remove_absolute(base_path + suffix);
+			}
+		}
+	}
+
+	// WebGPU fork: the same check as has_valid_export_configuration(), in the export log too, which is all a
+	// command-line export shows.
+	// A dlink template carries the engine in its side module.
+	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled")) && get_template_bake_match(template_path, { "godot.side.wasm", "godot.wasm" }) == TEMPLATE_BAKE_MISMATCH) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Prepare Templates"), vformat(TTR("The template \"%s\" was built with a different shader toolchain (shader compiler, converter or cache format) than this editor, so none of the shaders this editor bakes will match it and the game will compile every shader on first launch. Install the templates from this editor's own release (Editor > Manage Export Templates), or build them from the same commit."), template_path));
+	}
 
 	// A template built before the shell learned to preload the shader pack
 	// would start the game without it: nothing fails, the shaders are simply
@@ -1201,6 +1635,9 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 			add_message(EXPORT_MESSAGE_WARNING, TTR("Export"), TTR("The export template predates separate shader packs, so the baked shaders in \"index.shaders.pck\" will not be loaded at runtime and every shader will be compiled from source on first launch. Rebuild the web export templates from this editor's commit, or disable \"shader_baker/separate_pack\".").replace("index.shaders.pck", shader_pack_path.get_file()));
 		}
 	}
+
+	// The WebGPU build lacks the native-only features; the WebGL 2 build (Compatibility) lacks some more.
+	_warn_native_only_features(p_preset);
 
 	// Sounds on the web default to Sample playback, which the browser plays outside AudioServer's mixer, so bus
 	// effects never process them. Say so at export rather than leave a missing reverb to be reported as a bug.
@@ -1250,6 +1687,12 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 	f = FileAccess::open(base_path + ".wasm", FileAccess::READ);
 	if (f.is_valid()) {
 		file_sizes[base_name + ".wasm"] = (uint64_t)f->get_length();
+	}
+	if (renderer_plan.has_fallback) {
+		f = FileAccess::open(base_path + ".webgl.wasm", FileAccess::READ);
+		if (f.is_valid()) {
+			file_sizes[base_name + ".webgl.wasm"] = (uint64_t)f->get_length();
+		}
 	}
 
 	// Read the HTML shell file (custom or from template).

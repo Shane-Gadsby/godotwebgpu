@@ -1,0 +1,8 @@
+# The engine's own start-up allocations that the test entry point never frees (method binds of every registered class,
+# singletons): not what the fuzz targets are looking for.
+leak:Main::test_setup
+leak:Main::test_entrypoint
+leak:register_scene_types
+leak:register_server_types
+leak:initialize_class
+leak:ClassDB::

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_percent_sizes</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{display:flex;width:500px;height:100px}
+#a1{width:20%;height:50%}
+#a2{width:30%;height:100%}
+#a3{flex:1;height:25%}
+#b{display:flex;flex-direction:column;width:300px;height:200px;margin-top:10px}
+#b1{height:25%}
+#b2{height:50%;width:50%}
+#b3{flex:1}
+#c{display:flex;width:300px;padding:10px;margin-top:10px}
+#c1{width:50%;margin:0 5%}
+</style>
+</head>
+<body>
+<div id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div></div><div id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div></div><div id="c"><div id="c1">1</div></div>
+</body>
+</html>

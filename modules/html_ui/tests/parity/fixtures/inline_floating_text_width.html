@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_floating_text_width</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{display:inline-block}
+#b{display:inline-block;margin-left:10px}
+#c{width:max-content}
+#d{width:min-content}
+#e{width:fit-content;max-width:200px}
+</style>
+</head>
+<body>
+<div id="row"><span id="a">The quick brown fox jumps over the lazy dog</span><span id="b">short</span></div><div id="c">The quick brown fox jumps over the lazy dog</div><div id="d">The quick brown fox jumps over the lazy dog</div><div id="e">Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump</div>
+</body>
+</html>

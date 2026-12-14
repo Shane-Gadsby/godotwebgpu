@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>emphasis_marks_glyphs</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:20px;line-height:36px}
+body{margin:0;background:#fff;color:#111;overflow:hidden}
+.h{position:absolute;left:10px;width:120px}
+.v{position:absolute;top:150px;height:110px;width:40px;writing-mode:vertical-rl}
+#h1{top:0;text-emphasis:filled sesame}
+#h2{top:36px;text-emphasis:open sesame}
+#h3{top:72px;text-emphasis:filled double-circle}
+#h4{top:108px;text-emphasis:open double-circle}
+#h5{left:150px;top:0;text-emphasis:filled sesame;text-emphasis-position:under right}
+#h6{left:150px;top:36px;text-emphasis:filled double-circle;text-emphasis-position:under right}
+#v1{left:10px;text-emphasis:filled sesame}
+#v2{left:60px;text-emphasis:open sesame}
+#v3{left:110px;text-emphasis:filled double-circle}
+#v4{left:160px;text-emphasis:open double-circle}
+#v5{left:210px;text-emphasis:filled sesame;text-emphasis-position:under left}
+#v6{left:260px;text-emphasis:filled double-circle;text-emphasis-position:under left}
+</style>
+</head>
+<body>
+<div class="h" id="h1">abcdef</div><div class="h" id="h2">abcdef</div><div class="h" id="h3">abcdef</div><div class="h" id="h4">abcdef</div>
+<div class="h" id="h5">abcdef</div><div class="h" id="h6">abcdef</div>
+<div class="v" id="v1">日本語の縦</div><div class="v" id="v2">日本語の縦</div><div class="v" id="v3">日本語の縦</div><div class="v" id="v4">日本語の縦</div><div class="v" id="v5">日本語の縦</div><div class="v" id="v6">日本語の縦</div>
+</body>
+</html>

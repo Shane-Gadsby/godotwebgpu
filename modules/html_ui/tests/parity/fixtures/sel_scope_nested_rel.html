@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_scope_nested_rel</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+p{margin:0;height:10px;width:50px;background:#ddd}
+div{overflow:visible}
+
+
+
+
+.t1 { @scope (.in) { p { width: 61px } } }
+.t2 { @scope (.in2) { :scope { width: 62px } } }
+.t3 { @scope (.in3) { p { width: 63px } } }
+.t4 { @scope (.t4 > .in4) { p { width: 64px } } }
+.t5 { @scope (.in5, &) { p { width: 65px } } }
+.t6 { @scope (.in6) { & p { width: 66px } } }
+.t7 { @scope (.in7) { :scope p, .x { width: 67px } } }
+.t8 { @scope (&) { :scope p { width: 68px } } }
+</style>
+</head>
+<body>
+<div class=in><div class=t1><p id=a1>x</p></div></div>
+<div class=t1><p id=b1>x</p><div class=in><p id=c1>x</p></div></div>
+<div class=in2 id=a2><div class=t2></div></div>
+<div class=t2><div class=in2 id=b2>x</div></div>
+<div class=in3><div class=t3><p id=a3>x</p></div></div>
+<div class=t4><div class=in4><p id=a4>x</p></div></div>
+<div class=t5><p id=a5>x</p></div>
+<div class=in5><div class=t5><p id=b5>x</p></div></div>
+<div class=in6><div class=t6><p id=a6>x</p></div></div>
+<div class=t6><div class=in6><p id=b6>x</p></div></div>
+<div class=in7><div class=t7><p id=a7>x</p></div></div>
+<div class=t7><div class=in7><p id=b7>x</p></div></div>
+<div class=t8><div><p id=a8>x</p></div></div>
+</body>
+</html>

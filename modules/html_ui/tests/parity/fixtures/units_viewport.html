@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>units_viewport</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{margin-bottom:5px}
+#a{width:50vw;height:10vh}
+#b{width:25vw;height:20vmin}
+#c{width:10vmax;height:5vh}
+#d{width:100vw;height:10px}
+#e{width:calc(100vw - 100px);height:calc(10vh + 2px)}
+#f{width:12.5vw;padding:1vh 2vw;height:5vh}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div>
+</body>
+</html>

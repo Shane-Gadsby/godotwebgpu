@@ -1,0 +1,16 @@
+# The files of inputs/known/, where the engine's output deliberately differs from Rider's, and why: `<file>: <reason>`.
+# run.sh refuses a known file with no reason here, one whose output changed from ours/known/, and one that now equals Rider's.
+known/css_comments_selectors.css: a comment inside a selector or between a property, its colon and its value stays where it was written (Rider moves it onto a line of its own)
+known/css_important_vars.css: a custom property whose value is a block ({ x:y }) is left as written (Rider lays the block out)
+known/html_braces_custom.html: a component's tag (`my-card`, inline unless a rule says otherwise) is part of its line, so no line break is put between it and what it holds (Rider breaks inside it as around a block, which shows as a space)
+known/html_comment_in_text.html: Rider adds a space between a comment and the word after it, which shows on the page
+known/html_custom_and_svg.html: components, <svg> and text next to <summary> are inline or may leave the flow, so no line break is added where there was none (Rider adds one, which would show as a space)
+known/html_inline_blocks.html: a button, select or label next to another gets no line break (Rider's would show as a space between two inline blocks)
+known/html_inline_display.html: an element the page's own rules (or its style attribute) make inline, here the li of `li{display:inline}`, gets no white space where it has none (Rider puts a line break between two of them, which shows as a space); elements no rule reaches are laid out as Rider does
+known/html_braces_quotes.html: white space inside a string of a `{{ }}` stays as written (Rider collapses it like any text, which would change the string the page shows); outside a string it collapses as Rider does
+known/html_script_plain.html: a script of type text/plain: Rider puts a blank line before its text, the engine leaves it as it was
+known/html_script_importmap.html: a script of type importmap: Rider leaves its JSON unformatted and puts a blank line before it, the engine leaves it as it was
+known/html_script_unknown_type.html: a script of a type nobody reads (or an empty one): Rider puts a blank line before its text, the engine leaves it as it was
+known/css_nested_at_rule_glue.html: an at-rule block inside the body of another at-rule, followed by a rule (`@layer a { @layer b { } r { } }`, `@media { @media { } q { } }`) or by another at-rule statement: Rider writes the next rule on the line of the `}` with a broken indent (and the second `@layer b; @layer c {` on one line); the engine lays them out as it does everywhere else
+known/html_script_comment_exotic.html: a comment after `else` or between `)` and a statement, a block comment followed by a line comment before `else`, and a template literal on the line after an expression: Rider's indent for these is accidental (the comment at the first column in one place and indented in the next), the engine indents them like any other
+known/html_script_template_edges.html: an HTML template whose body holds only white space (Rider keeps the white space as written), and text after a block element (`<div>a</div> tail`: Rider keeps `tail` on the line of `</div>`, the engine puts it on a line of its own as in any block)

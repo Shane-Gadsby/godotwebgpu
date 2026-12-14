@@ -1,0 +1,5045 @@
+/**************************************************************************/
+/*  canvas_painter.cpp                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "canvas_painter.h"
+
+#include "../layout/layout_frame.h"
+#include "display_list_builder.h"
+#include "filter_effects.h"
+#include "paint_debug.h"
+#include "projection_layer.h"
+
+#include "core/io/image.h"
+#include "scene/resources/font.h"
+#include "servers/rendering/rendering_server.h"
+#include "servers/text/text_server.h"
+
+namespace HtmlUI {
+
+// The single canvas shader every painted box goes through. See the comment on CanvasPainter for why.
+//
+// Data layout of one op row: 64 floats = 16 "vec4 slots" (slot k = floats 4k..4k+3), each float stored as the four bytes
+// of its IEEE bits in one RGBA8 texel. Slot 15.x is the op kind: 0 box, 1 shadow, 2 gradient.
+//   box:      0 centre+half size, 1 radii TL.xy TR.xy, 2 radii BR.xy BL.xy, 3 border widths t r b l, 4 background,
+//             5..8 border colours t r b l, 9 border styles t r b l
+//   shadow:   0..2 the blurred shape (centre+half, radii), 3 colour, 4 (sigma, inset, 0, 0), 5..7 the mask shape
+//   gradient: 0..2 clip shape, 3 (gradient kind, repeating, stop count, 0), 4 tile rect, 5 parameters, 6 (repeat x, repeat y,
+//             first stop, last stop), 7..10 stop positions, 11 the period of repeated tiles (0: the tile's size; mask-repeat: space);
+//             the NEXT row holds the stop colours, one per texel.
+static const char *PAINTER_SHADER = R"(
+shader_type canvas_item;
+
+uniform sampler2D ops : filter_nearest, repeat_disable;
+
+varying flat vec2 v_op;
+varying flat vec4 v_mod;
+varying vec2 v_pos;
+// A box's first five slots (shape, radii, border widths, colour), read once per vertex: a pixel of a box would otherwise fetch
+// 80 texels for them before any maths (task 219). Zero for anything that is not a box.
+varying flat vec4 v_b0;
+varying flat vec4 v_b1;
+varying flat vec4 v_b2;
+varying flat vec4 v_b3;
+varying flat vec4 v_b4;
+// The half size of the part of a box that is its plain background: more than the largest radius and border width from every edge. A pixel
+// inside it needs no signed distances. Negative for anything that is not a box.
+varying flat vec2 v_ih;
+
+float fl(ivec2 b, int i) {
+	uvec4 t = uvec4(texelFetch(ops, b + ivec2(i, 0), 0) * 255.0 + vec4(0.5));
+	return uintBitsToFloat(t.x | (t.y << 8u) | (t.z << 16u) | (t.w << 24u));
+}
+
+vec4 f(ivec2 b, int slot) {
+	return vec4(fl(b, slot * 4), fl(b, slot * 4 + 1), fl(b, slot * 4 + 2), fl(b, slot * 4 + 3));
+}
+
+void vertex() {
+	v_op = UV;
+	v_mod = COLOR;
+	v_pos = VERTEX;
+	v_b0 = vec4(0.0);
+	v_b1 = vec4(0.0);
+	v_b2 = vec4(0.0);
+	v_b3 = vec4(0.0);
+	v_b4 = vec4(0.0);
+	v_ih = vec2(-1.0);
+	if (UV.x >= 2.0) {
+		ivec2 sz = textureSize(ops, 0);
+		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+//@FULL_BEGIN
+		if (int(fl(b, 60) + 0.5) == 0)
+//@FULL_END
+		{
+			v_b0 = f(b, 0);
+			v_b1 = f(b, 1);
+			v_b2 = f(b, 2);
+			v_b3 = f(b, 3);
+			v_b4 = f(b, 4);
+			float inset = max(max(max(v_b1.x, v_b1.y), max(v_b1.z, v_b1.w)), max(max(v_b2.x, v_b2.y), max(v_b2.z, v_b2.w)));
+			inset = max(inset, max(max(v_b3.x, v_b3.y), max(v_b3.z, v_b3.w)));
+			v_ih = v_b0.zw - vec2(inset);
+		}
+	}
+}
+
+float comp(vec4 v, int i) {
+	if (i == 0) {
+		return v.x;
+	}
+	if (i == 1) {
+		return v.y;
+	}
+	if (i == 2) {
+		return v.z;
+	}
+	return v.w;
+}
+
+vec4 over(vec4 src, vec4 dst) {
+	float a = src.a + dst.a * (1.0 - src.a);
+	if (a <= 0.0) {
+		return vec4(0.0);
+	}
+	return vec4((src.rgb * src.a + dst.rgb * dst.a * (1.0 - src.a)) / a, a);
+}
+
+// Signed distance to a rounded rectangle with elliptical corners (negative inside). p is relative to the centre, hs the half
+// size, r this quadrant's corner radii. The ellipse corner uses the gradient-normalised approximation. `inset` moves a curved
+// edge inwards (see shape_sd).
+float sd_corner_box(vec2 p, vec2 hs, vec2 r, float inset) {
+	vec2 a = abs(p);
+	vec2 q = a - (hs - r);
+	if (r.x <= 0.01 || r.y <= 0.01) {
+		return max(a.x - hs.x, a.y - hs.y);
+	}
+	if (q.x > 0.0 && q.y > 0.0) {
+		float k0 = length(q / r);
+		float k1 = length(q / (r * r));
+		return k0 * (k0 - 1.0) / max(k1, 0.000001) + inset;
+	}
+	return max(q.x - r.x, q.y - r.y);
+}
+
+vec2 pick_radius(vec2 p, vec4 r1, vec4 r2) {
+	if (p.x < 0.0) {
+		if (p.y < 0.0) {
+			return r1.xy;
+		}
+		return r2.zw;
+	}
+	if (p.y < 0.0) {
+		return r1.zw;
+	}
+	return r2.xy;
+}
+
+// One corner of a box whose radii may be longer than half a side (a lone large corner: `border-radius: 100% 0 0 0`, whose arc runs
+// on past the middle of the box). sg is the corner's direction (-1 or 1 per axis), r its radii. Outside the corner's own rectangle
+// it does not constrain the shape (-1e9).
+float corner_sd(vec2 p, vec2 hs, vec2 r, vec2 sg, float inset) {
+	if (r.x <= 0.01 || r.y <= 0.01) {
+		return -1.0e9;
+	}
+	vec2 q = (p - sg * (hs - r)) * sg;
+	if (q.x <= 0.0 || q.y <= 0.0) {
+		return -1.0e9;
+	}
+	float k0 = length(q / r);
+	float k1 = length(q / (r * r));
+	return k0 * (k0 - 1.0) / max(k1, 0.000001) + inset;
+}
+
+float shape_sd_general(vec2 p, vec2 hs, vec4 r1, vec4 r2, float inset) {
+	vec2 a = abs(p);
+	float d = max(a.x - hs.x, a.y - hs.y);
+	d = max(d, corner_sd(p, hs, r1.xy, vec2(-1.0, -1.0), inset));
+	d = max(d, corner_sd(p, hs, r1.zw, vec2(1.0, -1.0), inset));
+	d = max(d, corner_sd(p, hs, r2.xy, vec2(1.0, 1.0), inset));
+	d = max(d, corner_sd(p, hs, r2.zw, vec2(-1.0, 1.0), inset));
+	return d;
+}
+
+bool has_long_radius(vec4 s, vec4 r1, vec4 r2) {
+	return max(max(r1.x, r1.z), max(r2.x, r2.z)) > s.z + 0.01 || max(max(r1.y, r1.w), max(r2.y, r2.w)) > s.w + 0.01;
+}
+
+// The distance as the shape is (dashes, shadows, anything measured along the edge).
+float shape_sd_exact(vec2 pos, vec4 s, vec4 r1, vec4 r2) {
+	vec2 p = pos - s.xy;
+	if (has_long_radius(s, r1, r2)) {
+		return shape_sd_general(p, s.zw, r1, r2, 0.0);
+	}
+	return sd_corner_box(p, s.zw, pick_radius(p, r1, r2), 0.0);
+}
+
+// The distance a coverage is made from. Skia fills a rounded rectangle's curves as a path flattened to chords, which lie inside the
+// arc: measured against Chrome 159 (circles 10 to 200 px, radii 2 to 40 px) its curved edge sits 0.05 px inside the true one on
+// average (0.09 at the axes, 0.025 between), so a coverage taken from the true arc is a little heavier at every corner. Straight
+// edges are exact in both.
+const float ARC_INSET = 0.05;
+
+float shape_sd(vec2 pos, vec4 s, vec4 r1, vec4 r2) {
+	vec2 p = pos - s.xy;
+	if (has_long_radius(s, r1, r2)) {
+		return shape_sd_general(p, s.zw, r1, r2, ARC_INSET);
+	}
+	return sd_corner_box(p, s.zw, pick_radius(p, r1, r2), ARC_INSET);
+}
+
+float cov(float d, float aa) {
+	return clamp(0.5 - d / aa, 0.0, 1.0);
+}
+
+//@FULL_BEGIN
+// ---- Dashed and dotted border sides, as Blink draws them (box_border_painter.cc DrawDashedOrDottedBoxSide, styled_stroke_data.cc) ----
+// A side is a line along its centre, from one corner of the outer box to the other, `w` thick: a Skia dash with butt caps (dashes, and
+// dots up to 3 px) or with round caps and a zero-length dash (dots over 3 px). L is the side's length in whole pixels.
+
+// How much of the dashes that start at 0 (dash d, period p) lies in [0, x].
+float dash_total(float x, float d, float p) {
+	float k = floor(x / p);
+	return k * d + min(x - k * p, d);
+}
+
+// The length of [x0, x1] (inside the line, 0 <= x0) covered by dashes starting at 0 with dash d and period p.
+float dash_len(float x0, float x1, float d, float p) {
+	if (x1 <= x0) {
+		return 0.0;
+	}
+	return dash_total(x1, d, p) - dash_total(x0, d, p);
+}
+
+// The same on a closed path of length lf: what lies past either end continues on the other.
+float dash_len_closed(float x0, float x1, float lf, float d, float p) {
+	float on = dash_len(max(x0, 0.0), min(x1, lf), d, p);
+	if (x1 > lf) {
+		on += dash_len(0.0, x1 - lf, d, p);
+	}
+	if (x0 < 0.0) {
+		on += dash_len(lf + x0, lf, d, p);
+	}
+	return on;
+}
+
+// SelectBestDashGap: the gap nearest g0 that lets dashes of length d end both ends of a line L long (a closed path of length L has
+// as many gaps as dashes).
+float best_gap(float L, float d, float g0, bool closed) {
+	float avail = closed ? L : L + g0;
+	float n0 = floor(avail / (d + g0));
+	float n1 = n0 + 1.0;
+	float gaps0 = closed ? n0 : n0 - 1.0;
+	float gaps1 = closed ? n1 : n1 - 1.0;
+	float gap1 = (L - n1 * d) / gaps1;
+	if (gaps0 <= 0.0) {
+		return gap1;
+	}
+	float gap0 = (L - n0 * d) / gaps0;
+	return (gap1 <= 0.0 || abs(gap0 - g0) < abs(gap1 - g0)) ? gap0 : gap1;
+}
+
+float dot_distance(float a, float perp, float first, float step, float kmax, float w) {
+	float k = clamp(floor((a - first) / step + 0.5), 0.0, kmax);
+	float dd = length(vec2(a - (first + k * step), perp - 0.5 * w));
+	// The pixel one dot over can reach too, between two dots.
+	float k2 = (a - first) / step - k > 0.0 ? k + 1.0 : k - 1.0;
+	if (k2 >= 0.0 && k2 <= kmax) {
+		dd = min(dd, length(vec2(a - (first + k2 * step), perp - 0.5 * w)));
+	}
+	return dd;
+}
+
+// The ink share of a pixel (interval [a - h, a + h] along the line, perp px from the outer edge) of a dashed or dotted side of
+// thickness w and length L (whole pixels). closed is a stroked closed path (a rounded box), lf its true length, a the arc length.
+float dash_side(float a, float perp, float L, float lf, float w, bool dotted, float h, float aa, bool closed) {
+	w = floor(w + 0.5);
+	if (dotted && w > 3.0) {
+		// Round dots: a zero-length dash with round caps, step gap + w. A line starts and ends w / 2 in so the caps stay inside.
+		float step = 2.0 * w;
+		if (L >= 2.0 * w) {
+			step = best_gap(L, w, w, closed) + w - 0.01;
+		}
+		float kmax = closed ? floor(lf / step) : floor((L - w) / step);
+		float first = closed ? 0.0 : 0.5 * w; // a closed path is not shortened by the cap
+		float dd = dot_distance(a, perp, first, step, kmax, w);
+		if (closed) {
+			dd = min(dd, dot_distance(a > 0.5 * lf ? a - lf : a + lf, perp, first, step, kmax, w));
+		}
+		return clamp(0.5 + (0.5 * w - dd) / aa, 0.0, 1.0);
+	}
+	float x0 = a - h;
+	float x1 = a + h;
+	if (dotted) {
+		// Dots of 1 to 3 px are dashes of w with a gap of w, and whole dots forced at both ends (EnforceDotsAtEndpoints).
+		float p1 = 0.0;
+		float p2 = L;
+		float cover = 0.0;
+		if (!closed) {
+			float m4 = mod(L, 4.0);
+			float m6 = mod(L, 6.0);
+			bool start_dot = false;
+			bool end_dot = false;
+			float start_growth = 0.0;
+			float start_off = 0.0;
+			float end_growth = 0.0;
+			if ((w == 1.0 && mod(L, 2.0) == 0.0) || (w == 3.0 && m6 == 0.0)) {
+				start_dot = true;
+				start_growth = 1.0;
+				start_off = 1.0;
+			}
+			if ((w == 2.0 && (m4 == 0.0 || m4 == 1.0)) || (w == 3.0 && (m6 == 1.0 || m6 == 2.0))) {
+				start_dot = true;
+				start_off = -1.0;
+			}
+			if ((w == 2.0 && m4 == 0.0) || (w == 3.0 && m6 == 1.0)) {
+				end_dot = true;
+			}
+			if ((w == 2.0 && m4 == 3.0) || (w == 3.0 && (m6 == 4.0 || m6 == 5.0))) {
+				start_dot = true;
+				start_off = 1.0;
+			}
+			if (w == 3.0 && m6 == 5.0) {
+				end_dot = true;
+			} else if (w == 3.0 && m6 == 0.0) {
+				end_dot = true;
+				end_growth = 1.0;
+			}
+			if (start_dot) {
+				cover += max(min(x1, w + start_growth) - max(x0, 0.0), 0.0) / (x1 - x0);
+				p1 = 2.0 * w + start_off;
+			}
+			if (end_dot) {
+				cover += max(min(x1, L) - max(x0, L - w - end_growth), 0.0) / (x1 - x0);
+				p2 = L - (w + end_growth + 1.0);
+			}
+		}
+		float dl = w;
+		bool solid = L <= 2.0 * w;
+		float whole = 3.0 * w + (closed ? w : 0.0);
+		if (!solid && L <= whole) {
+			dl = w * L / whole;
+		}
+		if (closed) {
+			cover += solid ? 1.0 : dash_len_closed(x0, x1, lf, dl, 2.0 * dl) / (x1 - x0);
+		} else {
+			float lo = max(x0, min(p1, p2));
+			float hi = min(x1, max(p1, p2));
+			if (hi > lo) {
+				cover += (solid ? hi - lo : dash_len(lo - p1, hi - p1, dl, 2.0 * dl)) / (x1 - x0);
+			}
+		}
+		return clamp(cover, 0.0, 1.0);
+	}
+	// Dashes: 3w long with a gap of 2w (up to 2 px), else 2w with a gap of w; the gap is fitted so that both ends are dashes.
+	float d = w >= 3.0 ? 2.0 * w : 3.0 * w;
+	float g = w >= 3.0 ? w : 2.0 * w;
+	if (L <= 2.0 * d) {
+		return 1.0;
+	}
+	float two = 2.0 * d + g + (closed ? g : 0.0);
+	if (L <= two) {
+		float mul = L / two;
+		d *= mul;
+		g *= mul;
+	} else {
+		g = best_gap(L, d, g, closed);
+	}
+	if (closed) {
+		return dash_len_closed(x0, x1, lf, d, d + g) / (x1 - x0);
+	}
+	return dash_len(max(x0, 0.0), x1, d, d + g) / (x1 - x0);
+}
+
+// Quarter of an ellipse's perimeter (Ramanujan's approximation; Skia's measure of a conic comes out the same to a fraction of a pixel).
+float quarter_len(vec2 r) {
+	return 0.25 * 3.14159265 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
+}
+
+// The share (0 to 1) of an elliptical quarter's length that lies before the angle t (0 to pi / 2), for the point (a sin t, b cos t),
+// whose speed is sqrt(a^2 cos^2 t + b^2 sin^2 t); four Gauss-Legendre nodes are exact to well under a thousandth of a pixel for
+// these arcs. Skia's dash walks the true arc length, which is not linear in the angle when a != b.
+float ell_speed(float u, float a, float b) {
+	float s = sin(u);
+	float c = cos(u);
+	return sqrt(a * a * c * c + b * b * s * s);
+}
+
+float ell_arc(float t, float a, float b) {
+	float h = 0.5 * t;
+	return h * (0.3478548 * (ell_speed(h * (1.0 - 0.8611363), a, b) + ell_speed(h * (1.0 + 0.8611363), a, b)) + 0.6521452 * (ell_speed(h * (1.0 - 0.3399810), a, b) + ell_speed(h * (1.0 + 0.3399810), a, b)));
+}
+
+// The parameter t of the point (a cos t, b sin t) of an ellipse quarter nearest to d (both coordinates positive): where the dash that
+// covers d sits along the arc. Skia cuts the dashes across the curve, so they are bounded by normals, not by lines through the centre
+// (which slant on an ellipse). Newton's method from the centre's angle.
+float ell_foot(float a, float b, vec2 d) {
+	float t = atan(d.y * a, d.x * b);
+	if (abs(a - b) < 0.01) {
+		return t;
+	}
+	for (int i = 0; i < 5; i++) {
+		float s = sin(t);
+		float c = cos(t);
+		float f = (b * b - a * a) * s * c + a * d.x * s - b * d.y * c;
+		float df = (b * b - a * a) * (c * c - s * s) + a * d.x * c + b * d.y * s;
+		if (abs(df) > 1e-6) {
+			t -= f / df;
+		}
+		t = clamp(t, 0.0, 1.5707963);
+	}
+	return t;
+}
+
+float ell_share(float t, float a, float b) {
+	return ell_arc(t, a, b) / max(ell_arc(1.5707963, a, b), 1e-6);
+}
+
+// A rounded box's dashed or dotted side: Blink strokes the whole closed centre line of the border (the outer edge moved in by half
+// of each width) with one dash pattern that starts on the top edge, after the top left corner, and runs clockwise
+// (DrawCurvedDashedDottedBoxSide); the side only shows through its clip. Returns the ink share of the pixel.
+float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float aa) {
+	vec4 h = floor(0.5 * bw); // Blink's centre line is moved in by whole pixels (an integer Outsets)
+	vec2 tl = s.xy - s.zw;
+	vec2 br = s.xy + s.zw;
+	float lc = tl.x + h.w;
+	float rc = br.x - h.y;
+	float tc = tl.y + h.x;
+	float bc = br.y - h.z;
+	vec2 c_tl = max(r1.xy - vec2(h.w, h.x), vec2(0.0));
+	vec2 c_tr = max(r1.zw - vec2(h.y, h.x), vec2(0.0));
+	vec2 c_br = max(r2.xy - vec2(h.y, h.z), vec2(0.0));
+	vec2 c_bl = max(r2.zw - vec2(h.w, h.z), vec2(0.0));
+	float e1 = max(rc - lc - c_tl.x - c_tr.x, 0.0);
+	float q1 = quarter_len(c_tr);
+	float e2 = max(bc - tc - c_tr.y - c_br.y, 0.0);
+	float q2 = quarter_len(c_br);
+	float e3 = max(rc - lc - c_br.x - c_bl.x, 0.0);
+	float q3 = quarter_len(c_bl);
+	float e4 = max(bc - tc - c_bl.y - c_tl.y, 0.0);
+	float q4 = quarter_len(c_tl);
+	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
+	vec2 p = v_pos;
+	float pos;
+	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
+		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
+		pos = total - q4 + ell_share(ell_foot(c_tl.x, c_tl.y, vec2(q.x * c_tl.x, q.y * c_tl.y)), c_tl.y, c_tl.x) * q4;
+	} else if (c_tr.x > 0.0 && c_tr.y > 0.0 && p.x > rc - c_tr.x && p.y < tc + c_tr.y) {
+		vec2 q = vec2((p.x - (rc - c_tr.x)) / c_tr.x, (tc + c_tr.y - p.y) / c_tr.y);
+		pos = e1 + ell_share(ell_foot(c_tr.y, c_tr.x, vec2(q.y * c_tr.y, q.x * c_tr.x)), c_tr.x, c_tr.y) * q1;
+	} else if (c_br.x > 0.0 && c_br.y > 0.0 && p.x > rc - c_br.x && p.y > bc - c_br.y) {
+		vec2 q = vec2((p.x - (rc - c_br.x)) / c_br.x, (p.y - (bc - c_br.y)) / c_br.y);
+		pos = e1 + q1 + e2 + ell_share(ell_foot(c_br.x, c_br.y, vec2(q.x * c_br.x, q.y * c_br.y)), c_br.y, c_br.x) * q2;
+	} else if (c_bl.x > 0.0 && c_bl.y > 0.0 && p.x < lc + c_bl.x && p.y > bc - c_bl.y) {
+		vec2 q = vec2((lc + c_bl.x - p.x) / c_bl.x, (p.y - (bc - c_bl.y)) / c_bl.y);
+		pos = e1 + q1 + e2 + q2 + e3 + ell_share(ell_foot(c_bl.y, c_bl.x, vec2(q.y * c_bl.y, q.x * c_bl.x)), c_bl.x, c_bl.y) * q3;
+	} else {
+		float dt = abs(p.y - tc);
+		float dr = abs(rc - p.x);
+		float db = abs(bc - p.y);
+		float dl = abs(p.x - lc);
+		float m = min(min(dt, dr), min(db, dl));
+		if (m == dt) {
+			pos = clamp(p.x - (lc + c_tl.x), 0.0, e1);
+		} else if (m == dr) {
+			pos = e1 + q1 + clamp(p.y - (tc + c_tr.y), 0.0, e2);
+		} else if (m == db) {
+			pos = e1 + q1 + e2 + q2 + clamp((rc - c_br.x) - p.x, 0.0, e3);
+		} else {
+			pos = e1 + q1 + e2 + q2 + e3 + q3 + clamp((bc - c_bl.y) - p.y, 0.0, e4);
+		}
+	}
+	vec4 cs = vec4(0.5 * (lc + rc), 0.5 * (tc + bc), 0.5 * (rc - lc), 0.5 * (bc - tc));
+	vec4 cr1 = vec4(c_tl, c_tr);
+	vec4 cr2 = vec4(c_br, c_bl);
+	float n = shape_sd_exact(p, cs, cr1, cr2);
+	return dash_side(pos, abs(n) + 0.5 * w, floor(total), total, w, dotted, 0.5 * aa, aa, true);
+}
+
+//@FULL_END
+
+vec4 draw_box(ivec2 b, float aa) {
+	vec4 s = v_b0;
+	vec4 r1 = v_b1;
+	vec4 r2 = v_b2;
+	vec4 bw = v_b3;
+	vec4 bg = v_b4;
+	if (all(lessThan(abs(v_pos - s.xy), v_ih - vec2(aa + 0.5)))) {
+		return bg;
+	}
+	float cov_o = cov(shape_sd(v_pos, s, r1, r2), aa);
+	// The background and the border are one picture inside the outer shape, and the outer edge's coverage applies to it once (as Blink,
+	// which clips the stack, and paints the border as the ring between two shapes): a border over a background that was each
+	// covered by the edge's partial coverage held both at the rim, a quarter again as much ink as the edge has.
+	vec4 col = bg;
+	if (bw.x + bw.y + bw.z + bw.w > 0.0) {
+		vec4 is = vec4(s.x + 0.5 * (bw.w - bw.y), s.y + 0.5 * (bw.x - bw.z), s.z - 0.5 * (bw.w + bw.y), s.w - 0.5 * (bw.x + bw.z));
+		vec4 ir1 = max(vec4(r1.x - bw.w, r1.y - bw.x, r1.z - bw.y, r1.w - bw.x), vec4(0.0));
+		vec4 ir2 = max(vec4(r2.x - bw.y, r2.y - bw.z, r2.z - bw.w, r2.w - bw.z), vec4(0.0));
+		float cov_i = 0.0;
+		if (is.z > 0.0 && is.w > 0.0) {
+			cov_i = cov(shape_sd(v_pos, is, ir1, ir2), aa);
+		}
+		// The ring between two nested shapes. Where an inner edge lies on the outer one (a side with no border) both coverages
+		// are the same partial value at a fractional position, and the old product cov_o * (1 - cov_i) left a faint line there.
+		float band = max(cov_o - cov_i, 0.0);
+		if (band > 0.0) {
+			vec2 tl = s.xy - s.zw;
+			vec2 br = s.xy + s.zw;
+			float rt = bw.x > 0.0 ? (v_pos.y - tl.y) / bw.x : 1000000.0;
+			float rr = bw.y > 0.0 ? (br.x - v_pos.x) / bw.y : 1000000.0;
+			float rb = bw.z > 0.0 ? (br.y - v_pos.y) / bw.z : 1000000.0;
+			float rl = bw.w > 0.0 ? (v_pos.x - tl.x) / bw.w : 1000000.0;
+			int side = 0;
+			float m = rt;
+			if (rr < m) {
+				side = 1;
+				m = rr;
+			}
+			if (rb < m) {
+				side = 2;
+				m = rb;
+			}
+			if (rl < m) {
+				side = 3;
+				m = rl;
+			}
+			float u = clamp(m, 0.0, 1.0);
+			float w = comp(bw, side);
+			float along = (side == 0 || side == 2) ? v_pos.x - tl.x : v_pos.y - tl.y;
+			vec4 bc = f(b, 5 + side);
+			int st = int(comp(f(b, 9), side) + 0.5);
+			float sc = 1.0;
+//@FULL_BEGIN
+			if (st == 3 || st == 4) {
+				float sl = (side == 0 || side == 2) ? 2.0 * s.z : 2.0 * s.w;
+				sc = dash_side(along, m * w, floor(sl + 0.5), sl, w, st == 4, 0.5 * aa, aa, false);
+				// A side whose inner edge has a rounded end is drawn along the whole rounded path.
+				bool curved = false;
+				if (side == 0) {
+					curved = max(max(ir1.x, ir1.y), max(ir1.z, ir1.w)) > 0.0;
+				} else if (side == 1) {
+					curved = max(max(ir1.z, ir1.w), max(ir2.x, ir2.y)) > 0.0;
+				} else if (side == 2) {
+					curved = max(max(ir2.x, ir2.y), max(ir2.z, ir2.w)) > 0.0;
+				} else {
+					curved = max(max(ir2.z, ir2.w), max(ir1.x, ir1.y)) > 0.0;
+				}
+				if (curved) {
+					sc = path_dash(s, r1, r2, bw, w, st == 4, aa);
+				}
+			} else if (st == 5) {
+				if (w >= 3.0 && u > 0.3333 && u < 0.6667) {
+					sc = 0.0;
+				}
+			} else if (st >= 6) {
+				// groove, ridge, inset and outset (Blink's BoxBorderPainter): each band is the colour made darker or lighter,
+				// by the same rules as Color::Dark() and Color::Light(); black is the one special case (dark 0x54, light 0xa8).
+				bool tl = (side == 0 || side == 3);
+				bool dark = false;
+				if (st == 6) {
+					dark = tl ? u < 0.5 : u >= 0.5;
+				} else if (st == 7) {
+					dark = tl ? u >= 0.5 : u < 0.5;
+				} else if (st == 8) {
+					dark = tl;
+				} else {
+					dark = !tl;
+				}
+				float v = max(bc.r, max(bc.g, bc.b));
+				if (v <= 0.0) {
+					bc.rgb = vec3(dark ? 0.3294 : 0.6588);
+				} else if (dark) {
+					// Too dark already (nearer black than 0x202020): left alone, as Blink does.
+					if (dot(bc.rgb, bc.rgb) > 3.0 * 0.0156) {
+						bc.rgb *= max(0.0, (v - 0.33) / v);
+					}
+				} else {
+					vec3 w = vec3(1.0) - bc.rgb;
+					if (dot(w, w) > 3.0 * 0.0062) { // not nearer white than 0xEBEBEB
+						bc.rgb *= min(1.0, v + 0.33) / v;
+					}
+				}
+			}
+//@FULL_END
+			col = over(vec4(bc.rgb, bc.a * (band / max(cov_o, 0.0001)) * sc), col);
+		}
+	}
+	col.a *= cov_o;
+	return col;
+}
+
+//@FULL_BEGIN
+vec4 draw_shadow(ivec2 b, float aa) {
+	vec4 s0 = f(b, 0);
+	vec4 r1 = f(b, 1);
+	vec4 r2 = f(b, 2);
+	vec4 c = f(b, 3);
+	vec4 prm = f(b, 4);
+	vec4 s1 = f(b, 5);
+	vec4 q1 = f(b, 6);
+	vec4 q2 = f(b, 7);
+	float sigma = max(prm.x, aa * 0.5);
+	float d0 = shape_sd_exact(v_pos, s0, r1, r2);
+	float g = 1.0 / (1.0 + exp(clamp(1.702 * d0 / sigma, -30.0, 30.0)));
+	if (prm.x <= 0.0) {
+		g = cov(d0, aa); // a shadow with no blur is a shape with an edge a pixel wide, as the box's own, not the logistic's tails
+	}
+	float m = cov(shape_sd(v_pos, s1, q1, q2), aa);
+	float a = prm.y > 0.5 ? (1.0 - g) * m : g * (1.0 - m);
+	return vec4(c.rgb, c.a * a);
+}
+
+vec4 stop_color(ivec2 b, int i) {
+	ivec2 q = b + ivec2(0, 1);
+	return f(q, i);
+}
+
+float stop_pos(ivec2 b, int i) {
+	return comp(f(b, 7 + i / 4), i - (i / 4) * 4);
+}
+
+vec4 gradient_at(ivec2 b, float t, int n) {
+	float p0 = stop_pos(b, 0);
+	vec4 c0 = stop_color(b, 0);
+	if (t <= p0) {
+		return c0;
+	}
+	for (int i = 1; i < 16; i++) {
+		if (i >= n) {
+			break;
+		}
+		float p1 = stop_pos(b, i);
+		vec4 c1 = stop_color(b, i);
+		if (t <= p1) {
+			float k = (p1 - p0) <= 0.000001 ? 1.0 : (t - p0) / (p1 - p0);
+			vec4 a = vec4(c0.rgb * c0.a, c0.a);
+			vec4 d = vec4(c1.rgb * c1.a, c1.a);
+			vec4 mixed = mix(a, d, k);
+			if (mixed.a <= 0.0) {
+				return vec4(0.0);
+			}
+			return vec4(mixed.rgb / mixed.a, mixed.a);
+		}
+		p0 = p1;
+		c0 = c1;
+	}
+	return c0;
+}
+
+vec4 draw_gradient(ivec2 b, float aa) {
+	vec4 s = f(b, 0);
+	vec4 r1 = f(b, 1);
+	vec4 r2 = f(b, 2);
+	vec4 hd = f(b, 3);
+	vec4 tile = f(b, 4);
+	vec4 prm = f(b, 5);
+	vec4 rp = f(b, 6);
+	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
+	// A colour under the gradient (a rounded box's background colour) shares its coverage: Blink clips the colour and the bottom layer
+	// together, once, so the colour does not show through the edge pixels a second time.
+	vec4 under = vec4(f(b, 15).yzw, hd.w);
+	vec4 per = f(b, 11); // the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
+	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
+	vec2 lp = v_pos - tile.xy;
+	if (rp.x > 0.5) {
+		lp.x = mod(lp.x, period.x);
+	}
+	if (lp.x < 0.0 || lp.x > tile.z) {
+		return vec4(under.rgb, under.a * clip);
+	}
+	if (rp.y > 0.5) {
+		lp.y = mod(lp.y, period.y);
+	}
+	if (lp.y < 0.0 || lp.y > tile.w) {
+		return vec4(under.rgb, under.a * clip);
+	}
+	float t = 0.0;
+	int kind = int(hd.x + 0.5);
+	if (kind == 0) {
+		t = dot(lp - tile.zw * 0.5, prm.xy) / max(prm.z, 0.0001) + 0.5;
+	} else if (kind == 1) {
+		t = length((lp - prm.xy) / max(prm.zw, vec2(0.0001)));
+	} else {
+		float ang = atan(lp.x - prm.x, -(lp.y - prm.y));
+		t = (ang - prm.z) / 6.28318530718;
+		t = t - floor(t);
+	}
+	if (hd.y > 0.5) {
+		float span = max(rp.w - rp.z, 0.000001);
+		t = rp.z + mod(t - rp.z, span);
+	}
+	vec4 col = gradient_at(b, t, int(hd.z + 0.5));
+	col = over(col, under);
+	col.a *= clip;
+	return col;
+}
+//@FULL_END
+
+void fragment() {
+	if (v_op.x >= 2.0) {
+		ivec2 sz = textureSize(ops, 0);
+		ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+		float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
+		vec4 res;
+//@FULL_BEGIN
+		int kind = int(fl(b, 60) + 0.5);
+		if (kind == 0) {
+			res = draw_box(b, aa);
+		} else if (kind == 1) {
+			res = draw_shadow(b, aa);
+		} else {
+			res = draw_gradient(b, aa);
+		}
+//@FULL_END
+//@SIMPLE_ONLY res = draw_box(b, aa);
+		COLOR = res * v_mod;
+	}
+}
+)";
+
+// The shader of a rounded clip's mask item. A canvas group in CLIP_ONLY mode composites its children through the OWNER's draw:
+// with no material the engine uses its own clip shader (the owner's alpha masks the group's picture), but a custom material
+// replaces that shader, so the owner's own shape was drawn on top and the children never appeared. This variant is the painter
+// shader with the engine's clip-children body: the colour is the group's picture (screen texture), the alpha the rounded
+// shape's coverage. It is a separate shader because using the screen texture makes the engine copy the back buffer for every
+// item that has the material.
+// A clip-path polygon, drawn analytically: row 0 holds (vertex count, 1 for even-odd, 0, 0) and kind 3, the vertices follow, two to a
+// vec4, 30 to a row, on the rows below it. A vertex at 1e30 ends a ring. The shape is anti-aliased by its distance to the nearest edge.
+static const char *POLYGON_SHADER_CODE = R"(
+vec4 draw_polygon(ivec2 b, float aa) {
+	vec4 h = f(b, 0);
+	int n = int(h.x + 0.5);
+	vec2 p = v_pos;
+	float d2 = 1.0e20;
+	int winding = 0;
+	int crossings = 0;
+	vec2 prev = vec2(0.0);
+	bool have = false;
+	for (int i = 0; i < 120; i++) {
+		if (i >= n) {
+			break;
+		}
+		int k = i % 30;
+		vec4 s = f(b + ivec2(0, 1 + i / 30), k / 2);
+		vec2 v = (k % 2 == 0) ? s.xy : s.zw;
+		if (v.x > 1.0e29) {
+			have = false;
+			continue;
+		}
+		if (have) {
+			vec2 e = v - prev;
+			vec2 w = p - prev;
+			float t = clamp(dot(w, e) / max(dot(e, e), 1.0e-12), 0.0, 1.0);
+			vec2 dd = w - e * t;
+			d2 = min(d2, dot(dd, dd));
+			float cr = e.x * w.y - w.x * e.y;
+			if (prev.y <= p.y) {
+				if (v.y > p.y && cr > 0.0) {
+					winding++;
+					crossings++;
+				}
+			} else if (v.y <= p.y && cr < 0.0) {
+				winding--;
+				crossings++;
+			}
+		}
+		prev = v;
+		have = true;
+	}
+	bool inside = h.y > 0.5 ? (crossings % 2 != 0) : (winding != 0);
+	return vec4(1.0, 1.0, 1.0, cov(sqrt(d2) * (inside ? -1.0 : 1.0), aa));
+}
+
+)";
+
+static String mask_shader_code() {
+	String code = PAINTER_SHADER;
+	code = code.replace("uniform sampler2D ops : filter_nearest, repeat_disable;", "uniform sampler2D ops : filter_nearest, repeat_disable;\nuniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;");
+	// The group's picture is premultiplied: a child that draws nothing there (a transparent button) stays transparent instead of black.
+	code = code.replace("COLOR = res * v_mod;", "vec4 group_pic = textureLod(screen_texture, SCREEN_UV, 0.0);\n\tif (group_pic.a > 0.0001) {\n\t\tgroup_pic.rgb /= group_pic.a;\n\t}\n\tCOLOR = vec4(group_pic.rgb, group_pic.a * res.a);");
+	code = code.replace("res = draw_gradient(b, aa);", "res = kind == 3 ? draw_polygon(b, aa) : draw_gradient(b, aa);");
+	code = code.replace("void fragment() {", String(POLYGON_SHADER_CODE) + "void fragment() {");
+	return code;
+}
+
+// The shader of a mask layer (mask-image): the layer is a transparent canvas group, and its own draw (one quad over what the mask can
+// let through) multiplies the group's picture (the screen texture) by the mask. The mask is read from rows of the ops texture: row 0
+// is the header (slot 0: layer count; slot 1 + k: kind (0 none, 1 gradient, 2 image, 3 polygon, 4 rounded), the layer's row offset, mask-composite, 1 for
+// luminance), the layers' rows follow, a gradient as the painter's gradient op (data row and colour row) and an image as one row
+// (slots 0..2 clip shape, 4 tile, 5 image size and where its painted region starts, 6 that region in texels, 7 repeat x and y and
+// the texture), a polygon (kind 3) as the clip-path polygon's rows, a rounded shape (kind 4) as its clip shape in slots 0..2. Layers combine from the last, the bottom one, up, by Porter-Duff as mask-composite says.
+static const char *MASK_LAYER_SHADER_CODE = R"(
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
+uniform sampler2D mask_tex0 : filter_linear, repeat_disable;
+uniform sampler2D mask_tex1 : filter_linear, repeat_disable;
+uniform sampler2D mask_tex2 : filter_linear, repeat_disable;
+uniform sampler2D mask_tex3 : filter_linear, repeat_disable;
+
+vec4 mask_texel(int k, vec2 uv) {
+	if (k == 0) {
+		return textureLod(mask_tex0, uv, 0.0);
+	}
+	if (k == 1) {
+		return textureLod(mask_tex1, uv, 0.0);
+	}
+	if (k == 2) {
+		return textureLod(mask_tex2, uv, 0.0);
+	}
+	return textureLod(mask_tex3, uv, 0.0);
+}
+
+vec2 mask_texture_size(int k) {
+	if (k == 0) {
+		return vec2(textureSize(mask_tex0, 0));
+	}
+	if (k == 1) {
+		return vec2(textureSize(mask_tex1, 0));
+	}
+	if (k == 2) {
+		return vec2(textureSize(mask_tex2, 0));
+	}
+	return vec2(textureSize(mask_tex3, 0));
+}
+
+vec4 draw_mask_image(ivec2 b, float aa, int k) {
+	vec4 s = f(b, 0);
+	vec4 r1 = f(b, 1);
+	vec4 r2 = f(b, 2);
+	vec4 tile = f(b, 4);
+	vec4 im = f(b, 5);
+	vec4 reg = f(b, 6);
+	vec4 rp = f(b, 7);
+	vec4 per = f(b, 3);
+	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
+	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
+	vec2 lp = v_pos - tile.xy;
+	if (rp.x > 0.5) {
+		lp.x = mod(lp.x, period.x);
+	}
+	if (rp.y > 0.5) {
+		lp.y = mod(lp.y, period.y);
+	}
+	// Outside the tile: before it or past it (mask-repeat: space leaves a gap between the tiles).
+	if (lp.x < 0.0 || lp.x > tile.z || lp.y < 0.0 || lp.y > tile.w) {
+		return vec4(0.0);
+	}
+	vec2 tp = lp / tile.zw * im.xy - im.zw;
+	if (tp.x < 0.0 || tp.y < 0.0 || tp.x > reg.z || tp.y > reg.w) {
+		return vec4(0.0);
+	}
+	vec4 c = mask_texel(k, (reg.xy + tp) / mask_texture_size(k));
+	c.a *= clip;
+	return c;
+}
+
+float mask_alpha(ivec2 b, float aa) {
+	int n = int(f(b, 0).x + 0.5);
+	float acc = 0.0;
+	for (int k = 8; k >= 0; k--) {
+		if (k >= n) {
+			continue;
+		}
+		vec4 d = f(b, 1 + k);
+		int kind = int(d.x + 0.5);
+		float a = 0.0;
+		if (kind != 0) {
+			ivec2 rb = b + ivec2(0, int(d.y + 0.5));
+			if (kind == 1 || kind == 2) {
+				vec4 c = kind == 1 ? draw_gradient(rb, aa) : draw_mask_image(rb, aa, int(f(rb, 7).z + 0.5));
+				a = d.w > 0.5 ? dot(c.rgb, vec3(0.2125, 0.7154, 0.0721)) * c.a : c.a;
+			} else if (kind == 3) {
+				a = draw_polygon(rb, aa).a;
+			} else {
+				a = cov(shape_sd(v_pos, f(rb, 0), f(rb, 1), f(rb, 2)), aa);
+			}
+		}
+		if (k == n - 1) {
+			acc = a;
+		} else {
+			int op = int(d.z + 0.5);
+			if (op == 0) {
+				acc = a + acc * (1.0 - a);
+			} else if (op == 1) {
+				acc = a * (1.0 - acc);
+			} else if (op == 2) {
+				acc = a * acc;
+			} else {
+				acc = a * (1.0 - acc) + acc * (1.0 - a);
+			}
+		}
+	}
+	return acc;
+}
+
+void fragment() {
+	ivec2 sz = textureSize(ops, 0);
+	ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+	float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
+	float m = mask_alpha(b, aa);
+	vec4 c = textureLod(screen_texture, SCREEN_UV, 0.0);
+	if (c.a > 0.0001) {
+		c.rgb /= c.a;
+	}
+	COLOR = vec4(c.rgb, c.a * m) * v_mod;
+}
+)";
+
+static String mask_layer_shader_code() {
+	String code = PAINTER_SHADER;
+	const int at = code.find("void fragment() {");
+	return code.substr(0, at) + POLYGON_SHADER_CODE + MASK_LAYER_SHADER_CODE;
+}
+
+// The simple variant of the painter's shader (task 203): the same text without what PAINTER_SHADER marks //@FULL_BEGIN..//@FULL_END
+// (dashes, dots and the other border styles, shadows, gradients and the op kind switch), with the //@SIMPLE_ONLY lines switched on. A run
+// of boxes whose borders are none or solid, text and images runs it. The full shader is one big fragment program whose register use
+// holds its occupancy down for every pixel, whatever the pixel draws (compiling the three kinds out measured 22% of the GPU time of the
+// inventory screen and 29% of the tooltips'). It is made when the first such run is recorded and shared like the full one.
+static String simple_shader_code() {
+	const Vector<String> lines = String(PAINTER_SHADER).split("\n");
+	String out;
+	bool skipping = false;
+	for (const String &line : lines) {
+		if (line.begins_with("//@FULL_BEGIN")) {
+			skipping = true;
+		} else if (line.begins_with("//@FULL_END")) {
+			skipping = false;
+		} else if (!skipping) {
+			out += line.begins_with("//@SIMPLE_ONLY ") ? line.substr(15) : line;
+			out += "\n";
+		}
+	}
+	return out;
+}
+
+// Every shader the painter builds, in one table: the code (one function per kind, which is what the baker bakes: see
+// CanvasPainter::get_shader_codes()) and the shared RID made from it on first use.
+enum SharedShader {
+	PS_FULL, // PAINTER_SHADER
+	PS_SIMPLE,
+	PS_MASK, // rounded clips
+	PS_MASK_LAYER, // mask-image
+	PS_BLEND, // filter_effects.cpp: mix-blend-mode of a group
+	PS_PICTURE, // filter_effects.cpp: a viewport's picture drawn into a canvas group
+	PS_PROJECTION, // projection_layer.cpp: the quad of a plane under a 3D transform
+	PS_PROJECTION_BLEND, // ... blending with the target behind it (mix-blend-mode)
+	PS_FILTER, // filter_effects.cpp: the group variant
+	PS_FILTER_BACKDROP, // ... the backdrop one
+	PS_MAX
+};
+
+static const char *const SHARED_SHADER_NAMES[PS_MAX] = {
+	"painter_full", "painter_simple", "painter_mask", "painter_mask_layer", "blend", "picture", "projection", "projection_blend", "filter", "filter_backdrop"
+};
+
+static String shared_shader_code(SharedShader p_kind) {
+	switch (p_kind) {
+		case PS_FULL:
+			return PAINTER_SHADER;
+		case PS_SIMPLE:
+			return simple_shader_code();
+		case PS_MASK:
+			return mask_shader_code();
+		case PS_MASK_LAYER:
+			return mask_layer_shader_code();
+		case PS_BLEND:
+			return html_ui_blend_shader_code();
+		case PS_PICTURE:
+			return html_ui_picture_shader_code();
+		case PS_PROJECTION:
+			return html_ui_projection_shader_code(false);
+		case PS_PROJECTION_BLEND:
+			return html_ui_projection_shader_code(true);
+		case PS_FILTER:
+			return html_ui_filter_shader_code(false);
+		case PS_FILTER_BACKDROP:
+			return html_ui_filter_shader_code(true);
+		default:
+			break;
+	}
+	return String();
+}
+
+static RID shared_shaders[PS_MAX];
+
+static RID get_shared_shader_rid(SharedShader p_kind) {
+	RID &shader = shared_shaders[p_kind];
+	if (!shader.is_valid() && RenderingServer::get_singleton()) {
+		shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shader, shared_shader_code(p_kind));
+	}
+	return shader;
+}
+
+static RID get_blend_shader() {
+	return get_shared_shader_rid(PS_BLEND);
+}
+
+static RID get_picture_shader() {
+	return get_shared_shader_rid(PS_PICTURE);
+}
+
+static RID get_projection_shader(bool p_blend = false) {
+	return get_shared_shader_rid(p_blend ? PS_PROJECTION_BLEND : PS_PROJECTION);
+}
+
+static RID get_filter_shader(bool p_backdrop) {
+	return get_shared_shader_rid(p_backdrop ? PS_FILTER_BACKDROP : PS_FILTER);
+}
+
+static RID get_shared_shader() {
+	return get_shared_shader_rid(PS_FULL);
+}
+
+static RID get_simple_shader() {
+	return get_shared_shader_rid(PS_SIMPLE);
+}
+
+static RID get_mask_layer_shader() {
+	return get_shared_shader_rid(PS_MASK_LAYER);
+}
+
+static RID get_shared_mask_shader() {
+	return get_shared_shader_rid(PS_MASK);
+}
+
+void CanvasPainter::free_shared_shader() {
+	for (RID &shader : shared_shaders) {
+		if (shader.is_valid() && RenderingServer::get_singleton()) {
+			RenderingServer::get_singleton()->free_rid(shader);
+		}
+		shader = RID();
+	}
+}
+
+void CanvasPainter::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
+	for (int i = 0; i < PS_MAX; i++) {
+		r_codes.push_back(Pair<String, String>(String("html_ui_") + SHARED_SHADER_NAMES[i], shared_shader_code(SharedShader(i))));
+	}
+}
+
+bool CanvasPainter::is_available() const {
+	return RenderingServer::get_singleton() && get_shared_shader().is_valid();
+}
+
+void CanvasPainter::free_resources() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs) {
+		return;
+	}
+	if (material.is_valid()) {
+		rs->free_rid(material);
+	}
+	if (ops_texture.is_valid()) {
+		rs->free_rid(ops_texture);
+	}
+	if (mask_material.is_valid()) {
+		rs->free_rid(mask_material);
+	}
+	if (simple_material.is_valid()) {
+		rs->free_rid(simple_material);
+	}
+	material = RID();
+	mask_material = RID();
+	simple_material = RID();
+	ops_texture = RID();
+	tex_pages = 0;
+	tex_rows = 0;
+}
+
+void CanvasPainter::set_brightness(float p_brightness) {
+	p_brightness = MAX(0.0f, p_brightness);
+	if (brightness == p_brightness) {
+		return;
+	}
+	brightness = p_brightness;
+	if (root) {
+		RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
+	}
+}
+
+void CanvasPainter::clear() {
+	_clear_tree();
+	stack.clear();
+	parent_item = RID();
+	stats = Stats();
+}
+
+void CanvasPainter::_free_node(Node *p_node) {
+	if (p_node->shared_user) {
+		share_users.erase(p_node);
+	}
+	if (p_node->kind == Node::VIEWPORT && p_node->share_id != 0 && !p_node->shared_user) {
+		Node **owner = share_owners.getptr(p_node->share_id);
+		if (owner && *owner == p_node) {
+			share_owners.erase(p_node->share_id);
+		}
+	}
+	for (Node *child : p_node->children) {
+		_free_node(child);
+	}
+	for (Node *step : p_node->chain) {
+		_free_node(step);
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs && p_node->item.is_valid()) {
+		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
+		stats.freed++;
+	}
+	if (rs && p_node->viewport.is_valid()) {
+		rs->free_rid(p_node->viewport);
+	}
+	if (rs && p_node->anchor.is_valid()) {
+		rs->free_rid(p_node->anchor);
+	}
+	if (rs && p_node->canvas.is_valid()) {
+		rs->free_rid(p_node->canvas);
+	}
+	if (rs && p_node->extra_item.is_valid()) {
+		rs->free_rid(p_node->extra_item);
+		stats.freed++;
+	}
+	if (rs && p_node->material.is_valid()) {
+		rs->free_rid(p_node->material);
+	}
+	if (rs && p_node->extra_material.is_valid()) {
+		rs->free_rid(p_node->extra_material);
+	}
+	_free_range(p_node->row_start, p_node->row_count);
+	memdelete(p_node);
+}
+
+void CanvasPainter::_clear_tree() {
+	if (root) {
+		_free_node(root);
+		root = nullptr;
+	}
+	for (uint32_t i = 0; i < row_used.size(); i++) {
+		row_used[i] = 0;
+	}
+	row_hint = 0;
+}
+
+RID CanvasPainter::_new_item(RID p_parent) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	RID item = rs->canvas_item_create();
+	rs->canvas_item_set_parent(item, p_parent);
+	return item;
+}
+
+RID CanvasPainter::_run() {
+	if (rows_only) {
+		return RID(); // _rewrite_rows(): nothing is drawn, so no item is needed
+	}
+	Level &lv = stack[stack.size() - 1];
+	if (lv.draws_on_item) {
+		return lv.item;
+	}
+	if (!lv.run.is_valid()) {
+		lv.run = _new_item(lv.item);
+		RenderingServer::get_singleton()->canvas_item_set_material(lv.run, material);
+	}
+	return lv.run;
+}
+
+void CanvasPainter::_ensure_capacity(int p_rows) {
+	p_rows = MAX(p_rows, 1);
+	if (ops_texture.is_valid() && p_rows <= tex_rows * tex_pages) {
+		return; // Never shrinks: the item quads hold the texture width, and a smaller one saves little.
+	}
+	int rows_per_page = 64;
+	while (rows_per_page < p_rows && rows_per_page < 4096) {
+		rows_per_page *= 2;
+	}
+	const int pages = (p_rows + rows_per_page - 1) / rows_per_page;
+	// A bigger (or first) texture: recreate it. Only called with the tree cleared, since the quads hold the texture width.
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (ops_texture.is_valid()) {
+		rs->free_rid(ops_texture);
+	}
+	tex_rows = rows_per_page;
+	tex_pages = pages;
+	const int width = 64 * tex_pages;
+	ops_bytes.resize((int64_t)width * tex_rows * 4);
+	ops_bytes.fill(0);
+	row_used.resize((uint32_t)tex_rows * tex_pages);
+	for (uint32_t i = 0; i < row_used.size(); i++) {
+		row_used[i] = 0;
+	}
+	row_hint = 0;
+	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
+	ops_texture = rs->texture_2d_create(img);
+	if (!material.is_valid()) {
+		material = rs->material_create();
+		rs->material_set_shader(material, get_shared_shader());
+	}
+	rs->material_set_param(material, "ops", ops_texture);
+	if (mask_material.is_valid()) {
+		rs->material_set_param(mask_material, "ops", ops_texture);
+	}
+	if (simple_material.is_valid()) {
+		rs->material_set_param(simple_material, "ops", ops_texture);
+	}
+}
+
+// First fit over the rows of the texture; -1 when no run of p_count free rows is left.
+int CanvasPainter::_alloc_range(int p_count) {
+	if (p_count <= 0) {
+		return 0;
+	}
+	const int total = (int)row_used.size();
+	int run = 0;
+	for (int i = row_hint; i < total; i++) {
+		if (row_used[i]) {
+			run = 0;
+			continue;
+		}
+		run++;
+		if (run == p_count) {
+			const int start = i - p_count + 1;
+			for (int r = start; r <= i; r++) {
+				row_used[r] = 1;
+			}
+			while (row_hint < total && row_used[row_hint]) {
+				row_hint++;
+			}
+			return start;
+		}
+	}
+	return -1;
+}
+
+void CanvasPainter::_free_range(int p_start, int p_count) {
+	for (int r = p_start; r < p_start + p_count && r < (int)row_used.size(); r++) {
+		row_used[r] = 0;
+	}
+	if (p_count > 0) {
+		row_hint = MIN(row_hint, p_start);
+	}
+}
+
+float *CanvasPainter::_alloc_rows(int p_count, int &r_row) {
+	// A two-row op must not straddle a page boundary.
+	if (p_count > 1 && (next_row % tex_rows) + p_count > tex_rows) {
+		next_row += tex_rows - (next_row % tex_rows);
+	}
+	if (next_row + p_count > row_limit) {
+		ERR_PRINT_ONCE("html_ui: a painter node needs more rows than its bound.");
+		alloc_failed = true;
+		return nullptr;
+	}
+	r_row = next_row;
+	next_row += p_count;
+	rows_dirty = true;
+	const int width = 64 * tex_pages;
+	const int page = r_row / tex_rows;
+	const int y = r_row % tex_rows;
+	float *base = reinterpret_cast<float *>(ops_bytes.ptrw()) + (size_t)y * width + (size_t)page * 64;
+	// Rows are reused across replays: clear the ones handed out.
+	for (int r = 0; r < p_count; r++) {
+		float *row = base + (size_t)r * width;
+		for (int i = 0; i < 64; i++) {
+			row[i] = 0.0f;
+		}
+	}
+	return base;
+}
+
+// ---- Keys and digests
+
+static _FORCE_INLINE_ uint64_t hmix(uint64_t p_h, uint64_t p_w) {
+	p_h = (p_h ^ p_w) * 0x9E3779B97F4A7C15ULL;
+	return p_h ^ (p_h >> 32);
+}
+
+static uint64_t hbytes(uint64_t p_h, const void *p_data, size_t p_size) {
+	const uint8_t *b = static_cast<const uint8_t *>(p_data);
+	while (p_size >= 8) {
+		uint64_t w;
+		memcpy(&w, b, 8);
+		p_h = hmix(p_h, w);
+		b += 8;
+		p_size -= 8;
+	}
+	if (p_size > 0) {
+		uint64_t w = 0;
+		memcpy(&w, b, p_size);
+		p_h = hmix(p_h, w ^ ((uint64_t)p_size << 56));
+	}
+	return p_h;
+}
+
+static _FORCE_INLINE_ uint64_t hfloat(uint64_t p_h, float p_v) {
+	uint32_t bits;
+	memcpy(&bits, &p_v, 4);
+	return hmix(p_h, bits);
+}
+
+static uint64_t hshadow(uint64_t p_h, const Shadow &p_s) {
+	p_h = hbytes(p_h, &p_s.color, sizeof(Color));
+	p_h = hfloat(p_h, p_s.offset_x);
+	p_h = hfloat(p_h, p_s.offset_y);
+	p_h = hfloat(p_h, p_s.blur);
+	p_h = hfloat(p_h, p_s.spread);
+	return hmix(p_h, (p_s.inset ? 1 : 0) | (p_s.current_color ? 2 : 0));
+}
+
+static uint64_t hlength(uint64_t p_h, const Length &p_l) {
+	p_h = hmix(p_h, (uint64_t)p_l.kind);
+	p_h = hfloat(p_h, p_l.px);
+	p_h = hfloat(p_h, p_l.percent);
+	return hmix(p_h, p_l.calc.is_valid() ? (uint64_t)p_l.calc->get_instance_id() : 0);
+}
+
+static uint64_t hgradient(uint64_t p_h, const Gradient &p_g) {
+	p_h = hmix(p_h, (uint64_t)p_g.kind | ((uint64_t)p_g.repeating << 8) | ((uint64_t)p_g.to_corner << 16) | ((uint64_t)p_g.radial_circle << 24) | ((uint64_t)p_g.radial_extent << 32));
+	p_h = hfloat(p_h, p_g.angle_deg);
+	for (int i = 0; i < 2; i++) {
+		p_h = hlength(p_h, p_g.radial_size[i]);
+		p_h = hlength(p_h, p_g.center[i]);
+	}
+	for (const ColorStop &cs : p_g.stops) {
+		p_h = hbytes(p_h, &cs.color, sizeof(Color));
+		p_h = hlength(p_h, cs.position);
+		p_h = hmix(p_h, cs.is_hint ? 1 : 0);
+	}
+	return hmix(p_h, (uint64_t)p_g.stops.size());
+}
+
+static _FORCE_INLINE_ void put4(float *p_row, int p_slot, float a, float b, float c, float d) {
+	p_row[p_slot * 4 + 0] = a;
+	p_row[p_slot * 4 + 1] = b;
+	p_row[p_slot * 4 + 2] = c;
+	p_row[p_slot * 4 + 3] = d;
+}
+
+static _FORCE_INLINE_ void put_color(float *p_row, int p_slot, const Color &p_color) {
+	put4(p_row, p_slot, p_color.r, p_color.g, p_color.b, p_color.a);
+}
+
+static void put_shape(float *p_row, int p_slot, const RoundedRect &p_shape) {
+	const Vector2 hs = p_shape.rect.size * 0.5f;
+	const Vector2 c = p_shape.rect.position + hs;
+	put4(p_row, p_slot, c.x, c.y, hs.x, hs.y);
+	put4(p_row, p_slot + 1, p_shape.radii[0].x, p_shape.radii[0].y, p_shape.radii[1].x, p_shape.radii[1].y);
+	put4(p_row, p_slot + 2, p_shape.radii[2].x, p_shape.radii[2].y, p_shape.radii[3].x, p_shape.radii[3].y);
+}
+
+void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
+	if (rows_only) {
+		return; // the quad is as it was: only the row it addresses has new numbers
+	}
+	const int width = 64 * tex_pages;
+	const int page = p_row / tex_rows;
+	const int y = p_row % tex_rows;
+	// The engine multiplies this source rectangle (pixels) by 1 / texture size to make the UV the shader reads back as the row
+	// address. Left of 4 * width means "an op": plain draws have UV in [0, 1].
+	const Rect2 src(Vector2(4.0f * width + page * 64, (float)y), Vector2());
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(p_item, p_rect, ops_texture, src, Color(1, 1, 1, 1));
+	if (record_digest) { // not the row: where the data went is the allocator's business
+		cur_digest = hbytes(cur_digest, &p_rect, sizeof(Rect2));
+	}
+}
+
+// A box is drawn on whole device pixels, as Blink does (PixelSnappedIntRect): each edge is rounded to a pixel, the size is the
+// difference of the rounded edges. A border one pixel wide then covers exactly one row of pixels wherever the layout put the box
+// (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
+// (style_apply.cpp _snap_border_width). Radii keep their size.
+void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_interior) {
+	RoundedRect shape = p_op.shape;
+	if (p_snap) {
+		shape.rect = snap_box_rect(shape.rect);
+	}
+	// A box that snaps to nothing draws nothing (its row stays allocated: the ranges were counted from the ops).
+	const bool empty = p_snap && (shape.rect.size.x <= 0.0f || shape.rect.size.y <= 0.0f);
+	Rect2 strips[4];
+	int strip_count = 0;
+	if (p_interior) {
+		// The interior is a plain rectangle of the run of interiors before this run: the shader draws only the strips around it, and
+		// nothing at all (no row) where the box is its interior.
+		strip_count = _ring_strips(shape.rect.grow(1.0f), *p_interior, strips);
+		if (strip_count == 0 || empty) {
+			return;
+		}
+	}
+	int row;
+	float *f = _alloc_rows(1, row);
+	ERR_FAIL_NULL(f);
+	put_shape(f, 0, shape);
+	put4(f, 3, p_op.border_widths[0], p_op.border_widths[1], p_op.border_widths[2], p_op.border_widths[3]);
+	put_color(f, 4, p_op.color);
+	for (int i = 0; i < 4; i++) {
+		put_color(f, 5 + i, p_op.border_colors[i]);
+	}
+	put4(f, 9, p_op.border_styles[0], p_op.border_styles[1], p_op.border_styles[2], p_op.border_styles[3]);
+	put4(f, 15, 0, 0, 0, 0);
+	if (p_interior) {
+		for (int i = 0; i < strip_count; i++) {
+			_draw_quad(_run(), strips[i], row);
+		}
+		return;
+	}
+	_draw_quad(_run(), empty ? Rect2(shape.rect.position, Vector2()) : shape.rect.grow(1.0f), row);
+}
+
+// The ring of a box: p_outer (the box's quad, a pixel bigger than the box) without p_interior, as up to four rectangles that share the edges of
+// the interior exactly. None where the interior is the box itself.
+int CanvasPainter::_ring_strips(const Rect2 &p_outer, const Rect2 &p_interior, Rect2 *r_strips) {
+	int n = 0;
+	if (p_interior.is_equal_approx(p_outer.grow(-1.0f))) {
+		return 0; // the interior is the whole box, on whole device pixels: no edge to anti-alias, no ring
+	}
+	const Vector2 o0 = p_outer.position;
+	const Vector2 o1 = p_outer.get_end();
+	const Vector2 i0 = p_interior.position;
+	const Vector2 i1 = p_interior.get_end();
+	if (i0.y > o0.y) {
+		r_strips[n++] = Rect2(o0.x, o0.y, o1.x - o0.x, i0.y - o0.y);
+	}
+	if (o1.y > i1.y) {
+		r_strips[n++] = Rect2(o0.x, i1.y, o1.x - o0.x, o1.y - i1.y);
+	}
+	if (i0.x > o0.x) {
+		r_strips[n++] = Rect2(o0.x, i0.y, i0.x - o0.x, i1.y - i0.y);
+	}
+	if (o1.x > i1.x) {
+		r_strips[n++] = Rect2(i1.x, i0.y, o1.x - i1.x, i1.y - i0.y);
+	}
+	return n;
+}
+
+// The rows a mask layer needs: the header and each layer's, which may not straddle a page (so the range has that much slack).
+int CanvasPainter::_mask_rows(const MaskSpec &p_mask) const {
+	int rows = 1;
+	for (const MaskLayerSpec &l : p_mask.layers) {
+		rows += _mask_layer_rows(l);
+	}
+	return rows + rows - 1;
+}
+
+int CanvasPainter::_mask_layer_rows(const MaskLayerSpec &p_layer) const {
+	switch (p_layer.kind) {
+		case MaskLayerSpec::GRADIENT:
+			return 2;
+		case MaskLayerSpec::IMAGE:
+		case MaskLayerSpec::ROUNDED:
+			return 1;
+		case MaskLayerSpec::POLYGON:
+			return p_layer.polygon_index >= 0 && list && p_layer.polygon_index < list->polygons.size() ? 1 + ((int)MIN(list->polygons[p_layer.polygon_index].points.size(), 120u) + 29) / 30 : 0;
+		default:
+			return 0;
+	}
+}
+
+uint64_t CanvasPainter::_mask_digest(const PaintOp &p_op, const MaskSpec &p_mask) const {
+	return hbytes(hfloat(hbytes(0x3A5C1ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity), &p_mask.hash, sizeof(uint64_t));
+}
+
+// Writes the rows of a mask into the node's range and draws its quad (again): see MASK_LAYER_SHADER_CODE for the layout.
+void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	_begin_record(p_node->item, p_node->row_start, p_node->row_count);
+	const int n = MIN((int)p_mask.layers.size(), MaskSpec::MAX_LAYERS + 1);
+	int needed = 1;
+	for (int k = 0; k < n; k++) {
+		needed += _mask_layer_rows(p_mask.layers[k]);
+	}
+	int row;
+	float *f = _alloc_rows(needed, row);
+	ERR_FAIL_NULL(f);
+	const int width = 64 * tex_pages;
+	put4(f, 0, (float)n, 0, 0, 0);
+	int offset = 1;
+	int textures = 0;
+	RID slot_texture[MaskSpec::MAX_TEXTURES]; // layers that read the same texture (a packed picture) share a sampler
+	for (int k = 0; k < n; k++) {
+		const MaskLayerSpec &l = p_mask.layers[k];
+		int image_slot = -1;
+		if (l.kind == MaskLayerSpec::IMAGE) {
+			for (int t = 0; t < textures && image_slot < 0; t++) {
+				image_slot = slot_texture[t] == l.texture ? t : -1;
+			}
+		}
+		float *lf = f + (size_t)offset * width;
+		int kind = 0;
+		int used = 0;
+		if (l.kind == MaskLayerSpec::GRADIENT && l.gradient_index >= 0 && l.gradient_index < list->gradients.size()) {
+			used = 2;
+			kind = _write_gradient(lf, list->gradients[l.gradient_index], l.tile, l.clip, l.repeat_flags, Color(0, 0, 0, 0), l.period) ? 1 : 0;
+		} else if (l.kind == MaskLayerSpec::IMAGE && (image_slot >= 0 || textures < MaskSpec::MAX_TEXTURES)) {
+			used = 1;
+			kind = 2;
+			put_shape(lf, 0, l.clip);
+			put4(lf, 4, l.tile.position.x, l.tile.position.y, l.tile.size.x, l.tile.size.y);
+			put4(lf, 5, l.image_size.x, l.image_size.y, l.image_offset.x, l.image_offset.y);
+			put4(lf, 6, l.region.position.x, l.region.position.y, l.region.size.x, l.region.size.y);
+			put4(lf, 3, l.period.x, l.period.y, 0, 0);
+			if (image_slot < 0) {
+				image_slot = textures++;
+				slot_texture[image_slot] = l.texture;
+				rs->material_set_param(p_node->material, vformat("mask_tex%d", image_slot), l.texture);
+			}
+			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)image_slot, 0);
+			put4(lf, 15, 5, 0, 0, 0);
+		} else if (l.kind == MaskLayerSpec::ROUNDED) {
+			used = 1;
+			kind = 4;
+			put_shape(lf, 0, l.clip);
+		} else if (l.kind == MaskLayerSpec::POLYGON && l.polygon_index >= 0 && l.polygon_index < list->polygons.size()) {
+			used = _mask_layer_rows(l);
+			kind = 3;
+			_write_polygon(lf, list->polygons[l.polygon_index]);
+		}
+		put4(f, 1 + k, (float)kind, (float)offset, (float)l.composite, l.luminance ? 1.0f : 0.0f);
+		offset += used;
+	}
+	put4(f, 15, 4, 0, 0, 0);
+	rs->canvas_item_clear(p_node->item);
+	_draw_quad(p_node->item, p_mask.rect, row);
+	p_node->material_hash = p_mask.hash;
+}
+
+void CanvasPainter::_apply_mask(Node *p_node, const PaintOp &p_push, const MaskSpec &p_mask) {
+	_write_mask(p_node, p_mask);
+	_end_record(p_node);
+	if (record_digest) {
+		p_node->digest = _mask_digest(p_push, p_mask);
+	}
+}
+
+// The rows a clip's mask item needs: one for a rounded shape; a polygon a header and its vertices, which may not straddle a page.
+int CanvasPainter::_layer_rows(const Spec &p_spec) const {
+	if (p_spec.kind != Node::LAYER) {
+		return 0;
+	}
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	return op.mask_index >= 0 && op.mask_index < list->masks.size() ? _mask_rows(list->masks[op.mask_index]) : 0;
+}
+
+int CanvasPainter::_clip_rows(const PaintOp &p_op) const {
+	if (p_op.polygon_index < 0 || !list || p_op.polygon_index >= list->polygons.size()) {
+		return 1;
+	}
+	const int rows = 1 + ((int)list->polygons[p_op.polygon_index].points.size() + 29) / 30;
+	return rows + rows - 1;
+}
+
+void CanvasPainter::_draw_polygon(const PaintOp &p_op) {
+	ERR_FAIL_INDEX(p_op.polygon_index, list->polygons.size());
+	const PolygonSpec &poly = list->polygons[p_op.polygon_index];
+	const int rows = 1 + ((int)MIN(poly.points.size(), 120u) + 29) / 30;
+	int row;
+	float *f = _alloc_rows(rows, row);
+	ERR_FAIL_NULL(f);
+	_write_polygon(f, poly);
+	_draw_quad(_run(), poly.bounds.grow(1.0f), row);
+}
+
+// The rows of a polygon at f: the header, then 30 vertices to a row (see POLYGON_SHADER_CODE).
+void CanvasPainter::_write_polygon(float *f, const PolygonSpec &p_poly) {
+	const int n = MIN((int)p_poly.points.size(), 120);
+	const int width = 64 * tex_pages;
+	put4(f, 0, (float)n, p_poly.evenodd ? 1.0f : 0.0f, 0, 0);
+	put4(f, 15, 3, 0, 0, 0);
+	for (int i = 0; i < n; i++) {
+		float *r = f + (size_t)(1 + i / 30) * width;
+		const int k = i % 30;
+		float *slot = r + (k / 2) * 4 + (k % 2) * 2;
+		slot[0] = p_poly.points[i].x;
+		slot[1] = p_poly.points[i].y;
+	}
+}
+
+void CanvasPainter::_draw_shadow(const PaintOp &p_op) {
+	const Shadow &sh = p_op.shadow;
+	if (sh.color.a <= 0.0f) {
+		return;
+	}
+	int row;
+	float *f = _alloc_rows(1, row);
+	ERR_FAIL_NULL(f);
+	const float sigma = MAX(sh.blur, 0.0f) * 0.5f;
+	// The box that casts it is on whole pixels (the shadow is that box moved by its offset, which may be a fraction).
+	RoundedRect box = p_op.shape;
+	box.rect = snap_box_rect(box.rect);
+	if (box.rect.size.x <= 0.0f || box.rect.size.y <= 0.0f) {
+		return;
+	}
+	RoundedRect caster;
+	Rect2 quad;
+	if (!sh.inset) {
+		// The shadow of the border box: moved by the offset, grown by the spread (corners grow with it unless square).
+		caster.rect = Rect2(box.rect.position + Vector2(sh.offset_x, sh.offset_y), box.rect.size).grow(sh.spread);
+		for (int i = 0; i < 4; i++) {
+			const Vector2 r = box.radii[i];
+			caster.radii[i] = Vector2((r.x > 0 && r.y > 0) ? MAX(r.x + sh.spread, 0.0f) : 0.0f, (r.x > 0 && r.y > 0) ? MAX(r.y + sh.spread, 0.0f) : 0.0f);
+		}
+		quad = caster.rect.grow(3.0f * sigma + 1.0f);
+	} else {
+		// The hole the light shines through: the padding box moved by the offset and SHRUNK by the spread.
+		caster.rect = Rect2(box.rect.position + Vector2(sh.offset_x, sh.offset_y), box.rect.size).grow(-sh.spread);
+		for (int i = 0; i < 4; i++) {
+			const Vector2 r = box.radii[i];
+			caster.radii[i] = Vector2(MAX(r.x - sh.spread, 0.0f), MAX(r.y - sh.spread, 0.0f));
+		}
+		quad = box.rect.grow(1.0f);
+	}
+	put_shape(f, 0, caster);
+	put_color(f, 3, sh.color);
+	put4(f, 4, sigma, sh.inset ? 1.0f : 0.0f, 0, 0);
+	put_shape(f, 5, box);
+	put4(f, 15, 1, 0, 0, 0);
+	_draw_quad(_run(), quad, row);
+}
+
+struct ResolvedStop {
+	Color color;
+	float pos = 0.0f;
+};
+
+// Fills in omitted stop positions (CSS Images 3 "color stop fixup") and makes them non-decreasing. Colour hints are dropped
+// (the transition is linear instead of biased).
+static void resolve_stops(const Gradient &p_gradient, float p_reference, bool p_conic, LocalVector<ResolvedStop> &r_stops) {
+	LocalVector<bool> has_pos;
+	for (const ColorStop &cs : p_gradient.stops) {
+		if (cs.is_hint) {
+			continue;
+		}
+		ResolvedStop rs;
+		rs.color = cs.color;
+		const bool specified = cs.position.kind != Length::AUTO;
+		if (specified) {
+			if (p_conic) {
+				rs.pos = cs.position.px / 360.0f + cs.position.percent / 100.0f;
+			} else {
+				rs.pos = (p_reference > 0.0f ? cs.position.px / p_reference : 0.0f) + cs.position.percent / 100.0f;
+			}
+		}
+		r_stops.push_back(rs);
+		has_pos.push_back(specified);
+	}
+	const int n = r_stops.size();
+	if (n == 0) {
+		return;
+	}
+	if (!has_pos[0]) {
+		r_stops[0].pos = 0.0f;
+		has_pos[0] = true;
+	}
+	if (!has_pos[n - 1]) {
+		r_stops[n - 1].pos = MAX(1.0f, r_stops[0].pos);
+		has_pos[n - 1] = true;
+	}
+	float last = r_stops[0].pos;
+	for (int i = 1; i < n; i++) {
+		if (has_pos[i]) {
+			r_stops[i].pos = MAX(r_stops[i].pos, last);
+			last = r_stops[i].pos;
+		}
+	}
+	int i = 1;
+	while (i < n) {
+		if (has_pos[i]) {
+			i++;
+			continue;
+		}
+		int j = i;
+		while (j < n && !has_pos[j]) {
+			j++;
+		}
+		const float a = r_stops[i - 1].pos;
+		const float b = r_stops[j].pos;
+		for (int k = i; k < j; k++) {
+			r_stops[k].pos = a + (b - a) * (float)(k - i + 1) / (float)(j - i + 1);
+		}
+		i = j;
+	}
+}
+
+// The geometry of a gradient laid over a box of `size`: what draw_gradient() reads (params), the length its stop positions in px are
+// relative to, and the kind (0 linear, 1 radial, 2 conic). Shared by the shader's rows and the CPU rasteriser.
+static void gradient_geometry(const Gradient &g, const Vector2 &size, float *params, float &reference, int &kind) {
+	for (int i = 0; i < 4; i++) {
+		params[i] = 0.0f;
+	}
+	reference = 1.0f;
+	kind = 0;
+	if (g.kind == Gradient::LINEAR) {
+		float angle = Math::deg_to_rad(g.angle_deg);
+		if (g.to_corner != 0) {
+			// `to <corner>`: the angle whose 50% line passes through the two other corners (CSS Images 3 section 3.1.1).
+			const float base = Math::atan2(size.y, size.x);
+			const bool top = g.to_corner & 1, right = g.to_corner & 2, bottom = g.to_corner & 4, left = g.to_corner & 8;
+			if (top && right) {
+				angle = base;
+			} else if (bottom && right) {
+				angle = (float)Math::PI - base;
+			} else if (bottom && left) {
+				angle = (float)Math::PI + base;
+			} else if (top && left) {
+				angle = -base;
+			} else if (top) {
+				angle = 0.0f;
+			} else if (right) {
+				angle = (float)Math::PI * 0.5f;
+			} else if (bottom) {
+				angle = (float)Math::PI;
+			} else {
+				angle = (float)Math::PI * 1.5f;
+			}
+		}
+		const Vector2 dir(Math::sin(angle), -Math::cos(angle));
+		const float len = Math::abs(size.x * dir.x) + Math::abs(size.y * dir.y);
+		params[0] = dir.x;
+		params[1] = dir.y;
+		params[2] = len;
+		reference = len;
+		kind = 0;
+	} else if (g.kind == Gradient::RADIAL) {
+		const float cx = g.center[0].resolve(size.x);
+		const float cy = g.center[1].resolve(size.y);
+		float rx, ry;
+		if (g.radial_size[0].kind != Length::AUTO) {
+			rx = g.radial_size[0].resolve(size.x);
+			ry = g.radial_circle || g.radial_size[1].kind == Length::AUTO ? rx : g.radial_size[1].resolve(size.y);
+		} else {
+			const float dl = cx, dr = size.x - cx, dt = cy, db = size.y - cy;
+			const float cs_x = MIN(Math::abs(dl), Math::abs(dr)), cs_y = MIN(Math::abs(dt), Math::abs(db));
+			const float fs_x = MAX(Math::abs(dl), Math::abs(dr)), fs_y = MAX(Math::abs(dt), Math::abs(db));
+			switch (g.radial_extent) {
+				case 0:
+					rx = g.radial_circle ? MIN(cs_x, cs_y) : cs_x;
+					ry = g.radial_circle ? rx : cs_y;
+					break;
+				case 1:
+					if (g.radial_circle) {
+						rx = ry = Math::sqrt(cs_x * cs_x + cs_y * cs_y);
+					} else {
+						rx = cs_x * (float)Math::SQRT2;
+						ry = cs_y * (float)Math::SQRT2;
+					}
+					break;
+				case 2:
+					rx = g.radial_circle ? MAX(fs_x, fs_y) : fs_x;
+					ry = g.radial_circle ? rx : fs_y;
+					break;
+				default:
+					if (g.radial_circle) {
+						rx = ry = Math::sqrt(fs_x * fs_x + fs_y * fs_y);
+					} else {
+						rx = fs_x * (float)Math::SQRT2;
+						ry = fs_y * (float)Math::SQRT2;
+					}
+					break;
+			}
+		}
+		params[0] = cx;
+		params[1] = cy;
+		params[2] = MAX(rx, 0.001f);
+		params[3] = MAX(ry, 0.001f);
+		reference = params[2];
+		kind = 1;
+	} else {
+		params[0] = g.center[0].resolve(size.x);
+		params[1] = g.center[1].resolve(size.y);
+		params[2] = Math::deg_to_rad(g.angle_deg);
+		reference = 1.0f;
+		kind = 2;
+	}
+}
+
+// Fills the two rows of a gradient at f (its data, then the colours of its stops) for one tile. False when there is nothing to draw.
+// p_underlay: a colour under the gradient inside the same coverage (a rounded box's background colour; alpha 0 for none).
+bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay, const Vector2 &p_period) {
+	if (tile.size.x <= 0.0f || tile.size.y <= 0.0f || g.stops.size() < 1) {
+		return false;
+	}
+	const int width = 64 * tex_pages;
+
+	float params[4];
+	float reference;
+	int kind;
+	gradient_geometry(g, tile.size, params, reference, kind);
+
+	LocalVector<ResolvedStop> stops;
+	resolve_stops(g, reference, g.kind == Gradient::CONIC, stops);
+	if (stops.is_empty()) {
+		return false;
+	}
+	const int n = MIN((int)stops.size(), 16);
+	// Too many stops: keep the first 15 and the last.
+	if ((int)stops.size() > 16) {
+		stops[15] = stops[stops.size() - 1];
+	}
+
+	put_shape(f, 0, p_shape);
+	put4(f, 3, (float)kind, g.repeating ? 1.0f : 0.0f, (float)n, p_underlay.a);
+	put4(f, 4, tile.position.x, tile.position.y, tile.size.x, tile.size.y);
+	put4(f, 5, params[0], params[1], params[2], params[3]);
+	put4(f, 6, (p_repeat_flags & 1) ? 1.0f : 0.0f, (p_repeat_flags & 2) ? 1.0f : 0.0f, stops[0].pos, stops[n - 1].pos);
+	float positions[16] = {};
+	for (int i = 0; i < n; i++) {
+		positions[i] = stops[i].pos;
+	}
+	for (int i = 0; i < 4; i++) {
+		put4(f, 7 + i, positions[i * 4], positions[i * 4 + 1], positions[i * 4 + 2], positions[i * 4 + 3]);
+	}
+	put4(f, 11, p_period.x, p_period.y, 0, 0);
+	put4(f, 15, 2, p_underlay.r, p_underlay.g, p_underlay.b);
+	float *colors = f + width;
+	for (int i = 0; i < n; i++) {
+		put_color(colors, i, stops[i].color);
+	}
+	return true;
+}
+
+// The gradient as a picture, on the CPU, the way draw_gradient() colours it (p_size is the box it is laid over, p_px the picture's size;
+// a pixel is the colour at its centre). For the places that cut a gradient up (a sliced mask-border), which the shader cannot.
+Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 &p_size, const Vector2i &p_px) {
+	if (p_size.x <= 0.0f || p_size.y <= 0.0f || p_px.x <= 0 || p_px.y <= 0 || p_gradient.stops.is_empty()) {
+		return Ref<Image>();
+	}
+	float params[4];
+	float reference;
+	int kind;
+	gradient_geometry(p_gradient, p_size, params, reference, kind);
+	LocalVector<ResolvedStop> stops;
+	resolve_stops(p_gradient, reference, p_gradient.kind == Gradient::CONIC, stops);
+	if (stops.is_empty()) {
+		return Ref<Image>();
+	}
+	const int n = stops.size();
+	Vector<uint8_t> data;
+	data.resize(p_px.x * p_px.y * 4);
+	uint8_t *w = data.ptrw();
+	for (int y = 0; y < p_px.y; y++) {
+		for (int x = 0; x < p_px.x; x++) {
+			const Vector2 lp((x + 0.5f) / p_px.x * p_size.x, (y + 0.5f) / p_px.y * p_size.y);
+			float t;
+			if (kind == 0) {
+				t = (lp - p_size * 0.5f).dot(Vector2(params[0], params[1])) / MAX(params[2], 0.0001f) + 0.5f;
+			} else if (kind == 1) {
+				t = ((lp - Vector2(params[0], params[1])) / Vector2(MAX(params[2], 0.0001f), MAX(params[3], 0.0001f))).length();
+			} else {
+				const float ang = Math::atan2(lp.x - params[0], -(lp.y - params[1]));
+				t = (ang - params[2]) / (float)Math::TAU;
+				t = t - Math::floor(t);
+			}
+			if (p_gradient.repeating) {
+				const float span = MAX(stops[n - 1].pos - stops[0].pos, 0.000001f);
+				t = stops[0].pos + Math::fposmod(t - stops[0].pos, span);
+			}
+			Color c = stops[0].color;
+			if (t > stops[0].pos) {
+				c = stops[n - 1].color;
+				for (int i = 1; i < n; i++) {
+					if (t <= stops[i].pos) {
+						const float p0 = stops[i - 1].pos, p1 = stops[i].pos;
+						const float k = (p1 - p0) <= 0.000001f ? 1.0f : (t - p0) / (p1 - p0);
+						const Color a = stops[i - 1].color, b = stops[i].color;
+						const Color pa(a.r * a.a, a.g * a.a, a.b * a.a, a.a), pb(b.r * b.a, b.g * b.a, b.b * b.a, b.a);
+						const Color m = pa.lerp(pb, k);
+						c = m.a <= 0.0f ? Color(0, 0, 0, 0) : Color(m.r / m.a, m.g / m.a, m.b / m.a, m.a);
+						break;
+					}
+				}
+			}
+			uint8_t *px = w + (y * p_px.x + x) * 4;
+			px[0] = (uint8_t)CLAMP((int)Math::round(c.r * 255.0f), 0, 255);
+			px[1] = (uint8_t)CLAMP((int)Math::round(c.g * 255.0f), 0, 255);
+			px[2] = (uint8_t)CLAMP((int)Math::round(c.b * 255.0f), 0, 255);
+			px[3] = (uint8_t)CLAMP((int)Math::round(c.a * 255.0f), 0, 255);
+		}
+	}
+	return Image::create_from_data(p_px.x, p_px.y, false, Image::FORMAT_RGBA8, data);
+}
+
+void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
+	ERR_FAIL_INDEX(p_op.gradient_index, list->gradients.size());
+	const Gradient &g = list->gradients[p_op.gradient_index];
+	if (p_op.src_rect.size.x <= 0.0f || p_op.src_rect.size.y <= 0.0f || g.stops.size() < 1) {
+		return;
+	}
+	int row;
+	float *f = _alloc_rows(2, row);
+	ERR_FAIL_NULL(f);
+	// The shape the gradient is clipped to is a box: on whole pixels like the box's own background, or the edge of a fractionally placed
+	// box shows as half a pixel of the gradient (the tile itself is placed on pixels by the builder).
+	RoundedRect shape = p_op.shape;
+	shape.rect = snap_box_rect(shape.rect);
+	if (shape.rect.size.x <= 0.0f || shape.rect.size.y <= 0.0f) {
+		return;
+	}
+	if (_write_gradient(f, g, p_op.src_rect, shape, p_op.repeat_flags, p_op.color)) {
+		_draw_quad(_run(), shape.rect.grow(1.0f), row);
+	}
+}
+
+void CanvasPainter::_draw_image(const PaintOp &p_op) {
+	if (!p_op.texture.is_valid()) {
+		return;
+	}
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, p_op.color);
+	if (record_digest) {
+		cur_digest = hbytes(hmix(cur_digest, p_op.texture.get_id()), &p_op.shape.rect, sizeof(Rect2));
+		cur_digest = hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &p_op.color, sizeof(Color));
+	}
+}
+
+void CanvasPainter::_draw_stylebox(const PaintOp &p_op) {
+	if (!list || p_op.resource_index < 0 || p_op.resource_index >= list->styleboxes.size() || list->styleboxes[p_op.resource_index].is_null()) {
+		return;
+	}
+	list->styleboxes[p_op.resource_index]->draw(_run(), p_op.shape.rect);
+	if (record_digest) {
+		cur_digest = hbytes(hmix(hmix(cur_digest, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial()), &p_op.shape.rect, sizeof(Rect2));
+	}
+}
+
+// Gives a -godot-material layer's own RenderingServer material the uniforms of the material resource, then the ones CSS and script
+// set. Uniforms an earlier replay set that are gone now go back to the shader's default.
+void CanvasPainter::_apply_material(Node *p_node, const MaterialSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!p_node->material.is_valid() || p_spec.material.is_null() || p_spec.material->get_shader().is_null()) {
+		return;
+	}
+	HashMap<StringName, Variant> values;
+	List<PropertyInfo> uniforms;
+	p_spec.material->get_shader()->get_shader_uniform_list(&uniforms);
+	for (const PropertyInfo &pi : uniforms) {
+		const StringName name = pi.name;
+		const Variant v = p_spec.material->get_shader_parameter(name);
+		if (v.get_type() != Variant::NIL) {
+			values[name] = v;
+		}
+	}
+	for (const ShaderParam &sp : p_spec.params) {
+		values[sp.name] = sp.value;
+	}
+	for (const StringName &old : p_node->material_params) {
+		if (!values.has(old)) {
+			rs->material_set_param(p_node->material, old, Variant());
+		}
+	}
+	p_node->material_params.clear();
+	for (const KeyValue<StringName, Variant> &kv : values) {
+		Variant v = kv.value;
+		if (v.get_type() == Variant::OBJECT) {
+			Ref<Resource> res = v;
+			v = res.is_valid() ? Variant(res->get_rid()) : Variant();
+		}
+		rs->material_set_param(p_node->material, kv.key, v);
+		p_node->material_params.push_back(kv.key);
+	}
+	p_node->material_hash = p_spec.params_hash;
+}
+
+// The variance (px^2) of each mip level of the back buffer, which the engine blurs as it makes it (CopyEffects::gaussian_blur: each
+// level adds a Gaussian of about 1.8 of its own texels, so the deviation roughly doubles per level). Measured on the compute
+// path (Forward+) by blurring an edge and reading the width of its slope, and the same on the raster path (Mobile, a lighter 13-tap kernel;
+// the last three of its levels are extrapolated, the 8 bit buffer cannot show their slope).
+static PackedFloat32Array _filter_lod_variances() {
+	static const float compute_path[8] = { 0.0f, 12.8f, 60.9f, 260.0f, 1049.0f, 4200.0f, 16800.0f, 67000.0f };
+	static const float raster_path[8] = { 0.0f, 3.0f, 13.2f, 41.0f, 204.0f, 860.0f, 3600.0f, 15000.0f };
+	static const bool mobile = RenderingServer::get_singleton() && RenderingServer::get_singleton()->get_current_rendering_method() != "forward_plus";
+	const float *src = mobile ? raster_path : compute_path;
+	PackedFloat32Array a;
+	a.resize(8);
+	for (int i = 0; i < 8; i++) {
+		a.write[i] = src[i];
+	}
+	return a;
+}
+
+// A filter's uniforms and the rect its draw covers: on the group's own item for a filter layer, on the node's second item for a
+// backdrop filter.
+void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!p_node->material.is_valid()) {
+		return;
+	}
+	const RID m = p_node->material;
+	rs->material_set_param(m, "rect_size", p_spec.rect.size);
+	rs->material_set_param(m, "sigma", p_spec.sigma);
+	rs->material_set_param(m, "pre_count", p_spec.pre_count);
+	rs->material_set_param(m, "post_count", p_spec.post_count);
+	PackedFloat32Array stages;
+	stages.resize(FilterSpec::MAX_STAGES * 5 * 4);
+	for (int i = 0; i < stages.size(); i++) {
+		stages.write[i] = p_spec.stages[i];
+	}
+	rs->material_set_param(m, "stages", stages);
+	rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
+	PackedFloat32Array params;
+	PackedFloat32Array colors;
+	params.resize(FilterSpec::MAX_SHADOWS * 4);
+	colors.resize(FilterSpec::MAX_SHADOWS * 4);
+	for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
+		for (int k = 0; k < 4; k++) {
+			params.write[i * 4 + k] = p_spec.shadow_params[i][k];
+		}
+		colors.write[i * 4 + 0] = p_spec.shadow_color[i].r;
+		colors.write[i * 4 + 1] = p_spec.shadow_color[i].g;
+		colors.write[i * 4 + 2] = p_spec.shadow_color[i].b;
+		colors.write[i * 4 + 3] = p_spec.shadow_color[i].a;
+	}
+	rs->material_set_param(m, "shadow_params", params);
+	rs->material_set_param(m, "shadow_color", colors);
+	rs->material_set_param(m, "op_count", p_spec.op_count);
+	PackedFloat32Array ops;
+	ops.resize(FilterSpec::MAX_OPS);
+	for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
+		ops.write[i] = (float)p_spec.ops[i];
+	}
+	rs->material_set_param(m, "fops", ops);
+	rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
+	rs->material_set_param(m, "strength", p_spec.strength);
+	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
+	rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
+	rs->material_set_param(m, "lod_var", _filter_lod_variances());
+	const RID target = p_spec.backdrop ? p_node->extra_item : p_node->item;
+	rs->canvas_item_clear(target);
+	rs->canvas_item_add_rect(target, p_spec.rect, Color(1, 1, 1, 1));
+	p_node->material_hash = p_spec.hash;
+}
+
+// The outline of a glyph as closed polylines in px (y down, from the glyph's origin): the font's own contours, with the curves
+// flattened. Empty for a font with no outlines (a bitmap font). A stroke drawn along them has miter joins, as Chrome's text stroke does.
+static void glyph_outline_polylines(const RID &p_font, int p_size, int64_t p_index, Vector<PackedVector2Array> &r_out) {
+	const Dictionary contours = TS->font_get_glyph_contours(p_font, p_size, p_index);
+	if (!contours.has("points") || !contours.has("contours")) {
+		return;
+	}
+	const PackedVector3Array points = contours["points"];
+	const PackedInt32Array ends = contours["contours"];
+	int begin = 0;
+	for (int c = 0; c < ends.size(); c++) {
+		const int end = ends[c];
+		const int n = end - begin + 1;
+		if (n < 2 || end >= points.size()) {
+			begin = end + 1;
+			continue;
+		}
+		auto at = [&](int i) { return Vector2(points[begin + i % n].x, points[begin + i % n].y); };
+		auto tag = [&](int i) { return (int)points[begin + i % n].z & 3; }; // 1 on the curve, 0 a conic control, 2 a cubic control
+		// Start on a point of the curve: the first, else the last, else the middle of the two controls round the seam. The walk then
+		// covers the points after the start up to the one before it again.
+		Vector2 start;
+		int first;
+		int count;
+		if (tag(0) == 1) {
+			start = at(0);
+			first = 1;
+			count = n - 1;
+		} else if (tag(n - 1) == 1) {
+			start = at(n - 1);
+			first = 0;
+			count = n - 1;
+		} else {
+			start = (at(0) + at(n - 1)) * 0.5f;
+			first = 0;
+			count = n;
+		}
+		PackedVector2Array line;
+		line.push_back(start);
+		Vector2 cur = start;
+		auto conic = [&](const Vector2 &p_c, const Vector2 &p_to) {
+			const float len = (p_c - cur).length() + (p_to - p_c).length();
+			const int steps = CLAMP((int)(len / 1.5f) + 2, 3, 24);
+			for (int k = 1; k <= steps; k++) {
+				const float t = (float)k / steps;
+				line.push_back(cur * ((1 - t) * (1 - t)) + p_c * (2 * (1 - t) * t) + p_to * (t * t));
+			}
+			cur = p_to;
+		};
+		auto cubic = [&](const Vector2 &p_c1, const Vector2 &p_c2, const Vector2 &p_to) {
+			const float len = (p_c1 - cur).length() + (p_c2 - p_c1).length() + (p_to - p_c2).length();
+			const int steps = CLAMP((int)(len / 1.5f) + 2, 3, 32);
+			for (int k = 1; k <= steps; k++) {
+				const float t = (float)k / steps;
+				const float u = 1 - t;
+				line.push_back(cur * (u * u * u) + p_c1 * (3 * u * u * t) + p_c2 * (3 * u * t * t) + p_to * (t * t * t));
+			}
+			cur = p_to;
+		};
+		int i = first;
+		const int stop = first + count;
+		while (i < stop) {
+			const int t0 = tag(i);
+			if (t0 == 1) {
+				cur = at(i);
+				line.push_back(cur);
+				i++;
+			} else if (t0 == 0) {
+				const Vector2 control = at(i);
+				if (i + 1 < stop && tag(i + 1) == 0) {
+					conic(control, (control + at(i + 1)) * 0.5f); // two controls in a row: the curve ends halfway between them
+					i++;
+				} else if (i + 1 < stop) {
+					conic(control, at(i + 1));
+					i += 2;
+				} else {
+					conic(control, start); // the last control: the curve closes on the start
+					i++;
+				}
+			} else if (i + 1 < stop) {
+				cubic(at(i), at(i + 1), i + 2 < stop ? at(i + 2) : start);
+				i += 3;
+			} else {
+				i++;
+			}
+		}
+		if (!cur.is_equal_approx(start)) {
+			line.push_back(start);
+		}
+		if (line.size() >= 3) {
+			r_out.push_back(line);
+		}
+		begin = end + 1;
+	}
+}
+
+// The text server strokes a glyph with round joins; Chrome's text stroke has miter joins (limit 4). The sharp corners of the outline
+// get the wedge between the round join and the miter tip, in the stroke's colour: p_half is half the stroke's width, and the glyph is
+// drawn p_scale times its size under a transform that scales it back (as the ring is).
+static void draw_miter_corners(const RID &p_font, const RID &p_canvas, int p_size, const Vector2 &p_origin, int64_t p_index, const Color &p_color, float p_half, float p_scale) {
+	Vector<PackedVector2Array> lines;
+	glyph_outline_polylines(p_font, p_size, p_index, lines);
+	if (lines.is_empty() || p_half <= 0.0f) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const Vector2 anchor(Math::floor(4.0f * (p_origin.x * p_scale + 0.125f)) / 4.0f, Math::floor(p_origin.y * p_scale));
+	const float h = p_half * p_scale;
+	Vector<Color> colors;
+	colors.push_back(p_color);
+	colors.push_back(p_color);
+	colors.push_back(p_color);
+	colors.push_back(p_color);
+	for (const PackedVector2Array &line : lines) {
+		const int n = line.size() - 1; // the last point is the first again
+		for (int i = 0; i < n; i++) {
+			const Vector2 prev = line[(i + n - 1) % n], at = line[i], next = line[i + 1];
+			Vector2 d1 = at - prev, d2 = next - at;
+			if (d1.length_squared() < 0.0001f || d2.length_squared() < 0.0001f) {
+				continue;
+			}
+			d1 = d1.normalized();
+			d2 = d2.normalized();
+			// A corner is a turn of more than about 30 degrees: the smaller steps of a flattened curve are smooth.
+			if (d1.dot(d2) > 0.87f) {
+				continue;
+			}
+			// The normals on the outer side of the turn (the side the join opens on).
+			Vector2 o1(d1.y, -d1.x), o2(d2.y, -d2.x);
+			if (o1.dot(d2) > 0.0f) {
+				o1 = -o1;
+			}
+			if (o2.dot(d1) < 0.0f) {
+				o2 = -o2;
+			}
+			const float denom = 1.0f + o1.dot(o2);
+			if (denom < 0.0001f) {
+				continue;
+			}
+			const Vector2 tip = (o1 + o2) * (1.0f / denom); // in units of the half width
+			if (tip.length() > 4.0f) {
+				continue; // past the miter limit: the join stays as the text server drew it
+			}
+			const Vector2 c = anchor + at * p_scale;
+			Vector<Vector2> wedge;
+			wedge.push_back(c + o1 * h);
+			wedge.push_back(c + tip * h);
+			wedge.push_back(c + o2 * h);
+			wedge.push_back(c);
+			rs->canvas_item_add_polygon(p_canvas, wedge, colors);
+		}
+	}
+}
+
+// TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
+// is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
+// positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
+void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx, bool p_union, int p_glyph_from, int p_glyph_to) {
+	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
+		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
+	}
+	if (!p_msdf && p_outline <= 0.0f && !p_fx) {
+		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
+		return;
+	}
+	const bool rtl = TS->shaped_text_get_direction(p_shaped) == TextServer::DIRECTION_RTL;
+	const int ellipsis_pos = TS->shaped_text_get_ellipsis_pos(p_shaped);
+	const int trim_pos = TS->shaped_text_get_trim_pos(p_shaped);
+	const Glyph *ellipsis_glyphs = TS->shaped_text_get_ellipsis_glyphs(p_shaped);
+	const int ellipsis_count = TS->shaped_text_get_ellipsis_glyph_count(p_shaped);
+	const int count = TS->shaped_text_get_glyph_count(p_shaped);
+	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_shaped);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	RID last_from;
+	RID last_to;
+	Vector2 ofs;
+	// p_index: the glyph's place in the shaped text, which p_fx has the state of (-1 for the ellipsis' glyphs).
+	auto draw = [&](const Glyph &p_glyph, int p_index) {
+		RID font = p_glyph.font_rid;
+		if (font != last_from) {
+			last_from = font;
+			last_to = FontResolver::msdf_twin_rid(font);
+		}
+		for (int j = 0; j < p_glyph.repeat; j++) {
+			// (a glyph outside the range still moves the pen)
+			const bool in_range = p_index < 0 ? p_glyph_to < 0 : (p_index >= p_glyph_from && (p_glyph_to < 0 || p_index < p_glyph_to));
+			if (in_range && p_glyph.font_rid.is_valid()) {
+				Color color = p_color;
+				bool turned = false;
+				bool shown = true;
+				Vector2 glyph_pos = ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off);
+				if (p_fx) {
+					GlyphFx fx;
+					if (p_index >= 0 && p_index < p_fx->count) {
+						fx = p_fx->states[p_index];
+					} else {
+						fx.visible = p_fx->all_visible;
+					}
+					shown = fx.visible;
+					if (shown) {
+						if (p_fx->alpha_only) {
+							color.a *= fx.tint.a;
+						} else if (fx.replace_rgb) {
+							color = Color(fx.tint.r, fx.tint.g, fx.tint.b, p_color.a * fx.tint.a);
+						} else {
+							color = p_color * fx.tint;
+						}
+						if (fx.has_transform()) {
+							// About the middle of the glyph's cell, in the space the glyph is drawn in (the stroke's is p_scale times the text's).
+							const float k = p_outline > 0.0f ? p_scale : 1.0f;
+							const Vector2 pivot = (glyph_pos + Vector2(p_glyph.advance * 0.5f, -(float)p_glyph.font_size * 0.35f)) * k;
+							const float c = Math::cos(fx.rotation), sn = Math::sin(fx.rotation);
+							Transform2D lin;
+							lin.columns[0] = Vector2(c * fx.sx, sn * fx.sx);
+							lin.columns[1] = Vector2(-sn * fx.sy, c * fx.sy);
+							lin.columns[2] = pivot + Vector2(fx.dx, fx.dy) * k - lin.basis_xform(pivot);
+							rs->canvas_item_add_set_transform(p_canvas, p_fx->base * lin);
+							turned = true;
+						}
+					}
+				}
+				if (shown) {
+					if (p_outline > 0.0f) {
+						// The stroke: the glyphs' outline ring at p_scale times the size (a ring is a whole number of pixels wide), drawn under a
+						// transform that scales it back, so a half-pixel radius is a one-pixel ring at twice the size.
+						TS->font_draw_glyph_outline(font, p_canvas, (int64_t)Math::round(p_glyph.font_size * p_scale), (int64_t)Math::round(p_outline * p_scale), glyph_pos * p_scale, p_glyph.index, color);
+						if (color.a >= 0.999f || p_union) {
+							draw_miter_corners(font, p_canvas, p_glyph.font_size, glyph_pos, p_glyph.index, color, p_outline * 0.25f, p_scale);
+						}
+					} else {
+						TS->font_draw_glyph(last_to.is_valid() ? last_to : font, p_canvas, p_glyph.font_size, glyph_pos, p_glyph.index, color);
+					}
+				}
+				if (turned) {
+					rs->canvas_item_add_set_transform(p_canvas, p_fx->base);
+				}
+			}
+			ofs.x += p_glyph.advance;
+		}
+	};
+	if (rtl && ellipsis_pos >= 0) {
+		for (int i = ellipsis_count - 1; i >= 0; i--) {
+			draw(ellipsis_glyphs[i], -1);
+		}
+	}
+	for (int i = 0; i < count; i++) {
+		if (trim_pos >= 0) {
+			if (rtl) {
+				if (i < trim_pos) {
+					continue;
+				}
+			} else if (i >= trim_pos) {
+				break;
+			}
+		}
+		draw(glyphs[i], i);
+	}
+	if (!rtl && ellipsis_pos >= 0) {
+		for (int i = 0; i < ellipsis_count; i++) {
+			draw(ellipsis_glyphs[i], -1);
+		}
+	}
+}
+
+// The text of a fragment laid out in a vertical frame, drawn in its own flow. Layout shaped the text horizontally, as a line in the
+// frame of its flow, and placed it by what it measured; here every glyph is put where the line puts it: along the page's y axis from
+// the line's start (its end, bottom to top, for sideways-lr), upright glyphs with the vertical origin the text server gives a glyph
+// shaped for vertical text (the middle of the cell across the line, and the font's vertical origin along it).
+void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf, const GlyphFx *p_fx, bool p_alpha_only) {
+	const int count = TS->shaped_text_get_glyph_count(p_frag.shaped);
+	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
+	if (count <= 0 || !glyphs) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (p_frag.combined) {
+		// text-combine-upright: the characters side by side, as on a horizontal line, squeezed to fit and centred in the one-em cell.
+		const float natural = (float)TS->shaped_text_get_size(p_frag.shaped).x;
+		const Vector2 centre = p_frag.rect.get_center() + p_offset;
+		const float baseline = centre.y + ((float)TS->shaped_text_get_ascent(p_frag.shaped) - (float)TS->shaped_text_get_descent(p_frag.shaped)) / 2.0f;
+		Transform2D t;
+		t.columns[0].x = p_frag.combine_scale;
+		t.columns[2] = Vector2(centre.x, baseline);
+		rs->canvas_item_add_set_transform(p_canvas, t);
+		_draw_glyphs(p_frag.shaped, p_canvas, Vector2(-natural / 2.0f, 0), p_color, p_msdf);
+		rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+		return;
+	}
+	const bool slr = p_frag.flow == FRAME_SLR;
+	const float y0 = (slr ? p_frag.rect.position.y + p_frag.rect.size.y : p_frag.rect.position.y);
+	const Vector2i range = TS->shaped_text_get_range(p_frag.shaped);
+	const float letter = p_style ? p_style->letter_spacing : 0.0f;
+	const float word = p_style ? p_style->word_spacing : 0.0f;
+	// Per glyph: is it upright, and how far does it advance the line.
+	struct Cell {
+		bool upright;
+		float advance;
+	};
+	LocalVector<Cell> cells;
+	cells.resize(count);
+	float total = 0.0f;
+	for (int i = 0; i < count; i++) {
+		const Glyph &g = glyphs[i];
+		const int ci = p_frag.text_start + (g.start - range.x);
+		const char32_t ch = ci >= 0 && ci < p_box.text.length() ? p_box.text[ci] : (char32_t)' ';
+		const bool virtual_glyph = (g.flags & TextServer::GRAPHEME_IS_VIRTUAL) != 0; // the line-break and justification marks the text server adds
+		const bool upright = !virtual_glyph && p_frag.central && g.font_rid.is_valid() && char_is_upright(ch, p_frag.orientation);
+		float adv = virtual_glyph ? 0.0f : upright ? upright_glyph_advance(TS.ptr(), g)
+												   : g.advance;
+		if (g.count > 0 && !virtual_glyph) {
+			adv += letter;
+			if (ch == 0x20 || ch == 0xA0) {
+				adv += word;
+			}
+		}
+		cells[i] = { upright, adv * (float)MAX(1, (int)g.repeat) };
+		total += cells[i].advance;
+	}
+	// The glyphs were shaped at a whole-pixel size: stretch the line to the length layout gave it, for the small differences that makes.
+	float stretch = 1.0f;
+	if (!p_frag.ellipsis && total > 1.0f && p_frag.rect.size.y > 1.0f) {
+		const float ratio = p_frag.rect.size.y / total;
+		if (Math::abs(ratio - 1.0f) > 0.0005f && Math::abs(ratio - 1.0f) < 0.03f) {
+			stretch = ratio;
+		}
+	}
+	// Local coordinates of a sideways glyph: u along the line, v across it towards the line's under side. Sideways text is turned a
+	// quarter clockwise (vertical-rl, vertical-lr, sideways-rl) or counter-clockwise (sideways-lr), its alphabetic baseline on the
+	// alphabetic baseline of the fragment.
+	Transform2D turned;
+	if (slr) {
+		turned.columns[0] = Vector2(0, -1);
+		turned.columns[1] = Vector2(1, 0);
+	} else {
+		turned.columns[0] = Vector2(0, 1);
+		turned.columns[1] = Vector2(-1, 0);
+	}
+	turned.columns[2] = Vector2(p_frag.alpha_baseline, y0) + p_offset;
+	bool is_turned = false;
+	float u = p_frag.inset;
+	RID last_from, last_to;
+	bool has_fx_t = false;
+	HashMap<uint64_t, float> face_shifts; // (font, size) -> how far its upright glyphs stand off the line's central baseline
+	for (int i = 0; i < count; i++) {
+		const Glyph &g = glyphs[i];
+		const Cell &cell = cells[i];
+		// A typewriter and the colour of a text effect reach vertical text; so do the offsets of the glyphs that stand upright.
+		const GlyphFx *gfx = p_fx ? &p_fx[i] : nullptr;
+		Color glyph_color = p_color;
+		if (gfx) {
+			if (p_alpha_only) {
+				glyph_color.a *= gfx->tint.a; // a text-shadow of its own colour takes the opacity of the effects, not their colour
+			} else if (gfx->replace_rgb) {
+				glyph_color = Color(gfx->tint.r, gfx->tint.g, gfx->tint.b, p_color.a * gfx->tint.a);
+			} else {
+				glyph_color = p_color * gfx->tint;
+			}
+		}
+		if (gfx && !gfx->visible) {
+			// not shown yet: it keeps its place in the line
+		} else if (g.font_rid.is_valid() && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+			// What the effects do to the glyph's place, turn and size: about the middle of its cell, in the page's axes (so a glyph that
+			// stands upright and one that lies on its side turn the same way, and a lift is a lift).
+			Transform2D fx_t;
+			if (gfx && gfx->has_transform() && (cell.upright ? gfx->has_linear_transform() : true)) {
+				const Vector2 pivot = cell.upright ? Vector2(p_frag.baseline, y0 + (u + cell.advance * 0.5f) * stretch) + p_offset : turned.xform(Vector2((u + cell.advance * 0.5f) * stretch, -(float)g.font_size * 0.35f));
+				const float c = Math::cos(gfx->rotation), sn = Math::sin(gfx->rotation);
+				fx_t.columns[0] = Vector2(c * gfx->sx, sn * gfx->sx);
+				fx_t.columns[1] = Vector2(-sn * gfx->sy, c * gfx->sy);
+				fx_t.columns[2] = pivot + Vector2(gfx->dx, gfx->dy) - fx_t.basis_xform(pivot);
+				has_fx_t = true;
+			} else {
+				has_fx_t = false;
+			}
+			if (g.font_rid != last_from) {
+				last_from = g.font_rid;
+				last_to = p_msdf ? FontResolver::msdf_twin_rid(g.font_rid) : RID();
+			}
+			const RID font = last_to.is_valid() ? last_to : g.font_rid;
+			for (int j = 0; j < MAX(1, (int)g.repeat); j++) {
+				if (cell.upright) {
+					if (is_turned) {
+						rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+						is_turned = false;
+					}
+					const uint64_t key = (g.font_rid.get_id() * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(uint32_t)g.index << 12) ^ (uint64_t)g.font_size;
+					Vector2 origin;
+					if (const Vector2 *found = upright_origins.getptr(key)) {
+						origin = *found;
+					} else {
+						// What the text server's own vertical shaping gives this glyph: shape the character alone, upright.
+						const int ci = p_frag.text_start + (g.start - range.x);
+						RID one = TS->create_shaped_text(TextServer::DIRECTION_LTR, TextServer::ORIENTATION_VERTICAL);
+						TypedArray<RID> chain;
+						chain.push_back(g.font_rid);
+						TS->shaped_text_add_string(one, String::chr(ci >= 0 && ci < p_box.text.length() ? p_box.text[ci] : (char32_t)' '), chain, g.font_size);
+						const Glyph *vg = TS->shaped_text_get_glyphs(one);
+						origin = TS->shaped_text_get_glyph_count(one) > 0 && vg ? Vector2(vg[0].x_off, vg[0].y_off) : Vector2(-g.advance / 2.0f, g.font_size * 0.88f);
+						TS->free_rid(one);
+						upright_origins[key] = origin;
+					}
+					// A glyph from another face than the line's own (a fallback for the CJK in Latin text) stands on the central baseline of its
+					// face's ascent and descent, which is not the line's: Chrome sets it that much to the right of the line's (the difference of
+					// the two halves of ascent minus descent, from the rounded metrics of each).
+					float face_shift = 0.0f;
+					if (p_frag.central && p_frag.alpha_baseline != p_frag.baseline) {
+						const uint64_t face_key = (g.font_rid.get_id() << 8) ^ (uint64_t)g.font_size;
+						if (const float *known = face_shifts.getptr(face_key)) {
+							face_shift = *known;
+						} else {
+							const float size_k = (float)g.font_size / 1000.0f;
+							const float face_asc = Math::round((float)TS->font_get_ascent(g.font_rid, 1000) * size_k);
+							const float face_desc = Math::round((float)TS->font_get_descent(g.font_rid, 1000) * size_k);
+							face_shift = (face_asc - face_desc) * 0.5f - Math::abs(p_frag.alpha_baseline - p_frag.baseline);
+							face_shifts[face_key] = face_shift;
+						}
+					}
+					// (a translation alone moves the glyph; a turn or a scale goes through a transform of its own)
+					const Vector2 pos = Vector2(p_frag.baseline + face_shift, y0 + u * stretch) + origin + p_offset + (gfx && !has_fx_t ? Vector2(gfx->dx, gfx->dy) : Vector2());
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, fx_t);
+					}
+					TS->font_draw_glyph(font, p_canvas, g.font_size, pos, g.index, glyph_color);
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+					}
+				} else {
+					if (!is_turned) {
+						rs->canvas_item_add_set_transform(p_canvas, turned);
+						is_turned = true;
+					}
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, fx_t * turned);
+					}
+					TS->font_draw_glyph(font, p_canvas, g.font_size, Vector2(u * stretch + g.x_off, g.y_off), g.index, glyph_color);
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, turned);
+					}
+				}
+				if (g.repeat > 1) {
+					u += cell.advance / (float)g.repeat;
+				}
+			}
+		}
+		if (g.repeat <= 1) {
+			u += cell.advance;
+		}
+	}
+	if (is_turned) {
+		rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+	}
+	if (p_style && p_style->text_decoration_line != 0 && p_frag.rect.size.y > 0.0f) {
+		// The decoration lines run down the line, on the sides the line calls under and over: the left for underline in vertical-rl and
+		// vertical-lr (the right in sideways-lr), the right for overline. For text on the central baseline the underline sits at the edge of
+		// the content area, where Chrome has it; for text on the alphabetic baseline, at the font's underline offset from the baseline.
+		float thickness = MAX(MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(p_frag.shaped)), Math::floor(0.1f * p_style->font_size)); // (Chrome's lines are a tenth of the font size)
+		if (p_style->text_decoration_thickness.kind == Length::FIXED && p_style->text_decoration_thickness.px > 0.0f) {
+			thickness = p_style->text_decoration_thickness.px;
+		}
+		const float under_sign = slr ? 1.0f : -1.0f; // towards the under side
+		const float ascent = (float)TS->shaped_text_get_ascent(p_frag.shaped);
+		const float underline_position = MAX((float)TS->shaped_text_get_underline_position(p_frag.shaped), 0.14f * p_style->font_size);
+		const float y = p_frag.rect.position.y + p_offset.y, h = p_frag.rect.size.y;
+		const Color color = p_offset == Vector2() ? p_style->text_decoration_color : p_color; // a text-shadow's decorations are in its colour
+		if (p_style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
+			// The side: the left of vertical text (the right in sideways-lr), unless text-underline-position says left or right.
+			bool on_right = slr;
+			if (p_frag.central) { // (Chrome keeps the line of sideways text on its under side whatever left and right say)
+				if (p_style->text_underline_position & TEXT_UNDERLINE_RIGHT) {
+					on_right = true;
+				} else if (p_style->text_underline_position & TEXT_UNDERLINE_LEFT) {
+					on_right = false;
+				}
+			}
+			const float offset = p_style->text_underline_offset.kind == Length::FIXED ? p_style->text_underline_offset.resolve(p_style->font_size) : 0.0f;
+			float x;
+			if (p_frag.central) {
+				// A thin line keeps inside the content area's edge; a thicker one is centred on it (Chrome).
+				if (thickness < 1.5f) {
+					x = on_right ? p_frag.rect.get_end().x - 0.5f - thickness : p_frag.rect.position.x + 0.5f;
+				} else {
+					x = (on_right ? p_frag.rect.get_end().x : p_frag.rect.position.x) - thickness * 0.5f;
+				}
+				x += on_right ? offset : -offset;
+			} else {
+				const float sign = on_right ? 1.0f : -1.0f;
+				x = p_frag.alpha_baseline + sign * underline_position - thickness * 0.5f;
+				if (p_style->text_underline_offset.kind == Length::FIXED) {
+					x = p_frag.alpha_baseline + (on_right ? offset : -offset - thickness);
+				}
+			}
+			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
+		}
+		if (p_style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
+			float x;
+			if (p_frag.central) {
+				x = slr ? p_frag.rect.position.x - 1.5f - thickness : p_frag.rect.get_end().x + 1.5f - thickness;
+			} else {
+				x = p_frag.alpha_baseline - under_sign * ascent - (slr ? 0.0f : thickness);
+			}
+			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
+		}
+		if (p_style->text_decoration_line & TEXT_DECORATION_LINE_THROUGH) {
+			const float x = (p_frag.central ? p_frag.baseline : p_frag.alpha_baseline - under_sign * ascent * 0.32f) - thickness * 0.5f;
+			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
+		}
+	}
+}
+
+void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color, const GlyphFx *p_fx) {
+	if (!p_style || p_style->text_emphasis_shape == 0 || !p_frag.shaped.is_valid() || p_frag.combined) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const bool vertical = p_frag.flow != FRAME_H;
+	const bool slr = p_frag.flow == FRAME_SLR;
+	const float em = p_style->font_size;
+	const Color color = p_style->text_emphasis_color_auto ? p_color : p_style->text_emphasis_color;
+	const int count = TS->shaped_text_get_glyph_count(p_frag.shaped);
+	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
+	const Vector2i range = TS->shaped_text_get_range(p_frag.shaped);
+	if (count <= 0 || !glyphs) {
+		return;
+	}
+	// The side the marks go: over a horizontal line, to the right of a vertical one (left with `left`, or in sideways-lr, where over is the left).
+	// the marks sit against the content area, their middle a little into the room beside it (Chrome's measured)
+	const float reach = 0.1f * em * (p_style->text_emphasis_shape == 1 ? 1.0f : 1.9f);
+	float across;
+	if (vertical) {
+		across = p_style->text_emphasis_left ? p_frag.rect.position.x - reach : p_frag.rect.get_end().x + reach;
+	} else {
+		across = p_style->text_emphasis_under ? p_frag.rect.get_end().y + reach : p_frag.rect.position.y - reach;
+	}
+	float along = vertical ? (slr ? p_frag.rect.get_end().y : p_frag.rect.position.y) : p_frag.rect.position.x;
+	along += p_frag.inset * (slr ? -1.0f : 1.0f);
+	const float dir = slr ? -1.0f : 1.0f;
+	auto ring = [&](const Vector2 &p_c, float p_r, int p_n, float p_w) {
+		Vector<Vector2> pts;
+		for (int k = 0; k < p_n; k++) {
+			const float a = Math::TAU * (float)k / (float)p_n;
+			pts.push_back(p_c + Vector2(Math::cos(a), Math::sin(a)) * p_r);
+		}
+		pts.push_back(pts[0]);
+		rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), p_w, true);
+	};
+	// A mark drawn as a glyph, as Blink does: the character in the text's font (and its fallbacks) at half the size, its box centred on the
+	// character, clear of the content area. With p_must_have, false when no font has the glyph (the mark is then drawn as a shape).
+	auto draw_mark_string = [&](const String &p_text, float p_mid, bool p_must_have) -> bool {
+		Ref<Font> mark_font = FontResolver::resolve(*p_style);
+		if (mark_font.is_null() || mark_font->get_rids().is_empty() || p_text.is_empty()) {
+			return false;
+		}
+		RID mark = TS->create_shaped_text();
+		TS->shaped_text_add_string(mark, p_text.substr(0, 1), mark_font->get_rids(), MAX(1, (int)Math::round(em * 0.5f)), Dictionary(), String());
+		TS->shaped_text_shape(mark);
+		if (p_must_have) {
+			const Glyph *mg = TS->shaped_text_get_glyphs(mark);
+			if (TS->shaped_text_get_glyph_count(mark) < 1 || !mg || !mg[0].font_rid.is_valid() || mg[0].index == 0) {
+				TS->free_rid(mark);
+				return false;
+			}
+		}
+		const float mark_adv = (float)TS->shaped_text_get_size(mark).x;
+		const float mark_asc = (float)TS->shaped_text_get_ascent(mark), mark_desc = (float)TS->shaped_text_get_descent(mark);
+		Vector2 origin;
+		if (vertical) {
+			// beside the content area on the side the marks go, the mark's box centred on the character
+			const float side = p_style->text_emphasis_left ? -1.0f : 1.0f;
+			const float edge = p_style->text_emphasis_left ? p_frag.rect.position.x : p_frag.rect.get_end().x;
+			origin = Vector2(edge + side * (mark_asc + mark_desc) * 0.5f - mark_adv * 0.5f, p_mid + (mark_asc - mark_desc) * 0.5f);
+		} else {
+			// Blink: the mark's descent (its ascent under) clears the text's content area
+			origin = Vector2(p_mid - mark_adv * 0.5f, p_style->text_emphasis_under ? p_frag.rect.get_end().y + mark_asc : p_frag.rect.position.y - mark_desc);
+		}
+		TS->shaped_text_draw(mark, p_canvas, origin, -1, -1, color);
+		TS->free_rid(mark);
+		return true;
+	};
+	for (int i = 0; i < count; i++) {
+		const Glyph &g = glyphs[i];
+		if (g.flags & TextServer::GRAPHEME_IS_VIRTUAL) {
+			continue;
+		}
+		const int ci = p_frag.text_start + (g.start - range.x);
+		const char32_t ch = ci >= 0 && ci < p_box.text.length() ? p_box.text[ci] : (char32_t)' ';
+		float adv = g.advance * (float)MAX(1, (int)g.repeat);
+		if (vertical && p_frag.central && g.font_rid.is_valid() && char_is_upright(ch, p_frag.orientation)) {
+			adv = upright_glyph_advance(TS.ptr(), g) * (float)MAX(1, (int)g.repeat);
+		}
+		adv += p_style->letter_spacing;
+		const bool blank = ch <= 0x20 || ch == 0xA0 || ch == 0x3000 || ch == 0x200B;
+		if (!blank && g.count > 0 && (!p_fx || p_fx[i].visible)) {
+			const float mid = along + dir * adv * 0.5f;
+			const Vector2 c = vertical ? Vector2(across, mid) : Vector2(mid, across);
+			const float filled = p_style->text_emphasis_filled ? 1.0f : 0.0f;
+			switch (p_style->text_emphasis_shape) {
+				case 1: { // dot: the sizes are the glyphs' (U+2022 and U+25E6 at half the font size), measured against Chrome
+					const float r = em * 0.079f;
+					if (filled > 0.0f) {
+						rs->canvas_item_add_circle(p_canvas, c, r, color);
+					} else {
+						ring(c, em * 0.07f, 16, MAX(0.6f, em * 0.03f));
+					}
+				} break;
+				case 2: { // circle (U+25CF and U+25CB)
+					const float r = em * 0.18f;
+					if (filled > 0.0f) {
+						rs->canvas_item_add_circle(p_canvas, c, r, color);
+					} else {
+						const float stroke = MAX(0.7f, em * 0.04f);
+						ring(c, r - stroke * 0.5f, 24, stroke);
+					}
+				} break;
+				case 3: { // double circle: a ring with a dot in it (U+25C9 and U+25CE), the sizes measured from Noto Sans CJK's glyphs
+					const float stroke = MAX(0.5f, em * 0.03f);
+					ring(c, em * 0.175f, 24, stroke);
+					if (filled > 0.0f) {
+						rs->canvas_item_add_circle(p_canvas, c, em * 0.12f, color);
+					} else {
+						ring(c, em * 0.07f, 16, stroke);
+					}
+				} break;
+				case 6: { // a string: its first character, in the text's font at half the size (Blink's emphasis mark font)
+					draw_mark_string(p_style->text_emphasis_string, mid, false);
+				} break;
+				case 4: { // triangle: the glyph is ▲, pointing up whichever way the text runs
+					const float w = em * 0.211f, h = em * 0.359f;
+					Vector<Vector2> pts;
+					pts.push_back(c + Vector2(0, -h * 0.5f));
+					pts.push_back(c + Vector2(-w, h * 0.5f));
+					pts.push_back(c + Vector2(w, h * 0.5f));
+					if (filled > 0.0f) {
+						Vector<Color> cols;
+						cols.push_back(color);
+						rs->canvas_item_add_polygon(p_canvas, pts, cols);
+					} else {
+						pts.push_back(pts[0]);
+						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), MAX(0.7f, em * 0.035f), true);
+					}
+				} break;
+				default: { // sesame (U+FE45 and U+FE46): the silhouette of Noto Sans CJK's tadpole, in ems of the text's font, about the mark's middle
+					static const float SESAME_FILLED[][2] = { { -0.163f, -0.150f }, { -0.141f, -0.160f }, { -0.119f, -0.155f }, { -0.098f, -0.150f }, { -0.076f, -0.140f }, { -0.054f, -0.130f }, { -0.033f, -0.125f }, { -0.011f, -0.115f }, { 0.011f, -0.100f }, { 0.033f, -0.090f }, { 0.054f, -0.075f }, { 0.076f, -0.060f }, { 0.098f, -0.040f }, { 0.119f, -0.020f }, { 0.141f, 0.020f }, { 0.163f, 0.095f }, { 0.163f, 0.105f }, { 0.141f, 0.150f }, { 0.119f, 0.165f }, { 0.098f, 0.165f }, { 0.076f, 0.160f }, { 0.054f, 0.135f }, { 0.033f, 0.095f }, { 0.011f, 0.055f }, { -0.011f, 0.015f }, { -0.033f, -0.010f }, { -0.054f, -0.040f }, { -0.076f, -0.065f }, { -0.098f, -0.085f }, { -0.119f, -0.105f }, { -0.141f, -0.125f }, { -0.163f, -0.145f } };
+					static const float SESAME_OPEN[][2] = { { -0.155f, -0.145f }, { -0.134f, -0.165f }, { -0.114f, -0.155f }, { -0.093f, -0.150f }, { -0.072f, -0.140f }, { -0.052f, -0.135f }, { -0.031f, -0.125f }, { -0.010f, -0.115f }, { 0.010f, -0.105f }, { 0.031f, -0.095f }, { 0.052f, -0.080f }, { 0.072f, -0.065f }, { 0.093f, -0.045f }, { 0.114f, -0.020f }, { 0.134f, 0.005f }, { 0.155f, 0.060f }, { 0.155f, 0.120f }, { 0.134f, 0.150f }, { 0.114f, 0.160f }, { 0.093f, 0.165f }, { 0.072f, 0.160f }, { 0.052f, 0.140f }, { 0.031f, 0.110f }, { 0.010f, 0.075f }, { -0.010f, 0.040f }, { -0.031f, 0.010f }, { -0.052f, -0.020f }, { -0.072f, -0.050f }, { -0.093f, -0.080f }, { -0.114f, -0.100f }, { -0.134f, -0.120f }, { -0.155f, -0.135f } };
+					const float (*shape)[2] = filled > 0.0f ? SESAME_FILLED : SESAME_OPEN;
+					Vector<Vector2> pts;
+					for (int k = 0; k < 32; k++) {
+						pts.push_back(c + Vector2(shape[k][0], shape[k][1]) * em);
+					}
+					if (filled > 0.0f) {
+						Vector<Color> cols;
+						cols.push_back(color);
+						rs->canvas_item_add_polygon(p_canvas, pts, cols);
+					} else {
+						pts.push_back(pts[0]);
+						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), MAX(0.5f, em * 0.025f), true);
+					}
+				} break;
+			}
+		}
+		along += dir * adv;
+	}
+}
+
+void CanvasPainter::_draw_text(const PaintOp &p_op) {
+	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
+	const Box &box = tree->boxes[p_op.box];
+	ERR_FAIL_INDEX(p_op.text_fragment, box.text_fragments.size());
+	const TextFragment &frag = box.text_fragments[p_op.text_fragment];
+	if (!frag.shaped.is_valid()) {
+		return;
+	}
+	const ComputedStyle *style = frag.style ? frag.style : box.style; // the first line of a block with ::first-line has its own
+	RID run = _run();
+	// A typewriter or text effects: the state of each glyph of the fragment (paint/text_fx_frame.h).
+	const GlyphFx *fx_states = nullptr;
+	int fx_count = 0;
+	bool fx_all_visible = true;
+	if (p_op.fx_begin >= 0 && list && p_op.fx_count > 0 && p_op.fx_begin + p_op.fx_count <= list->glyph_fx.size()) {
+		fx_states = list->glyph_fx.ptr() + p_op.fx_begin;
+		fx_count = p_op.fx_count;
+		for (int i = 0; i < fx_count; i++) {
+			fx_all_visible = fx_all_visible && fx_states[i].visible;
+		}
+	}
+	if (frag.flow != FRAME_H) {
+		if (style) {
+			for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
+				const Shadow &sh = style->text_shadow[i];
+				_draw_vertical_text(box, frag, style, run, Vector2(sh.offset_x, sh.offset_y), sh.color, p_op.text_msdf && style, fx_states, !sh.current_color);
+			}
+		}
+		_draw_vertical_text(box, frag, style, run, Vector2(), p_op.color, p_op.text_msdf && style, fx_states);
+		_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
+		return;
+	}
+	const Vector2 origin(frag.rect.position.x + frag.inset, frag.baseline);
+	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
+		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
+		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
+		cur_digest = hmix(cur_digest, p_op.text_msdf ? 1 : 0);
+		cur_digest = hfloat(cur_digest, p_op.stroke_width);
+		cur_digest = hbytes(cur_digest, &p_op.stroke_color, sizeof(Color));
+		cur_digest = hmix(cur_digest, (p_op.stroke_first ? 1 : 0) | (p_op.text_part << 1));
+		cur_digest = hmix(cur_digest, ((uint64_t)(uint32_t)p_op.glyph_from << 32) | (uint32_t)p_op.glyph_to);
+		const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
+		const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
+		for (int64_t g = 0; g < glyph_count; g++) {
+			cur_digest = hmix(cur_digest, (uint64_t)glyphs[g].index | ((uint64_t)glyphs[g].count << 32) | ((uint64_t)glyphs[g].repeat << 48));
+			cur_digest = hmix(cur_digest, glyphs[g].font_rid.get_id());
+			cur_digest = hfloat(hfloat(hfloat(cur_digest, glyphs[g].advance), glyphs[g].x_off), glyphs[g].y_off);
+			cur_digest = hmix(cur_digest, (uint64_t)glyphs[g].font_size);
+		}
+		if (style) {
+			for (const Shadow &sh : style->text_shadow) {
+				cur_digest = hshadow(cur_digest, sh);
+			}
+			cur_digest = hmix(cur_digest, style->text_decoration_line);
+		}
+	}
+	// Layout measures letter- and word-spacing itself (inline_layout.cpp keeps the TextServer's spacing at 0), so the glyphs
+	// are given the same spacing here, rounded to whole pixels as the TextServer takes it; the stretch below absorbs the rest.
+	if (style && (style->letter_spacing != 0.0f || style->word_spacing != 0.0f)) {
+		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_GLYPH, (int64_t)Math::round(style->letter_spacing));
+		TS->shaped_text_set_spacing(frag.shaped, TextServer::SPACING_SPACE, (int64_t)Math::round(style->word_spacing));
+	}
+	// Layout places text at fractional font sizes by scaling the advances, but the glyphs were shaped at the rounded integer
+	// size: stretch the run horizontally about its origin so it fills the laid-out width exactly (only for the small
+	// differences that rounding causes; letter-spacing, justification or ellipsis make the widths differ on purpose).
+	RenderingServer *rs_text = RenderingServer::get_singleton();
+	// MSDF glyphs scale to any size, so the fractional part of font-size can show: the text server shaped at the rounded size, and the
+	// bitmap path only stretches horizontally to the laid-out width. Here the glyphs also stretch vertically, by the same factor.
+	const bool msdf = p_op.text_msdf && style;
+	float size_ratio = 1.0f;
+	if (msdf) {
+		const Glyph *g0 = TS->shaped_text_get_glyphs(frag.shaped);
+		if (TS->shaped_text_get_glyph_count(frag.shaped) > 0 && g0[0].font_size > 0) {
+			size_ratio = CLAMP(style->font_size / (float)g0[0].font_size, 0.75f, 1.34f);
+		}
+		if (!msdf_resolved.has(style)) { // once a replay for each style, not once for each fragment drawn
+			msdf_resolved.insert(style);
+			FontResolver::resolve_msdf(*style); // Registers the MSDF fonts the glyphs below look up.
+		}
+	}
+	bool scaled = false;
+	Transform2D base_transform; // what the run is drawn under: the stretch below, or nothing
+	if (!frag.ellipsis) {
+		const float shaped_w = (float)TS->shaped_text_get_size(frag.shaped).x;
+		if (shaped_w > 1.0f && frag.rect.size.x > 1.0f) {
+			const float ratio = frag.rect.size.x / shaped_w;
+			if (Math::abs(ratio - 1.0f) > 0.0005f && Math::abs(ratio - 1.0f) < 0.03f) {
+				Transform2D t;
+				t.columns[0].x = ratio;
+				t.columns[2].x = origin.x * (1.0f - ratio);
+				if (msdf) {
+					t.columns[1].y = size_ratio;
+					t.columns[2].y = origin.y * (1.0f - size_ratio);
+				}
+				rs_text->canvas_item_add_set_transform(run, t);
+				base_transform = t;
+				scaled = true;
+			}
+		}
+	}
+	if (msdf && !scaled && Math::abs(size_ratio - 1.0f) > 0.0005f) {
+		Transform2D t;
+		t.columns[1].y = size_ratio;
+		t.columns[2].y = origin.y * (1.0f - size_ratio);
+		rs_text->canvas_item_add_set_transform(run, t);
+		base_transform = t;
+		scaled = true;
+	}
+	// A translucent stroke is drawn on its own, in a group (PaintOp::text_part).
+	const bool do_stroke = p_op.text_part != 2;
+	const bool do_rest = p_op.text_part != 1;
+	if (style && do_rest) {
+		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
+		GlyphFxDraw shadow_fx;
+		if (fx_states) {
+			shadow_fx.states = fx_states;
+			shadow_fx.count = fx_count;
+			shadow_fx.base = base_transform;
+			shadow_fx.all_visible = fx_all_visible;
+		}
+		for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
+			const Shadow &sh = style->text_shadow[i];
+			shadow_fx.alpha_only = !sh.current_color; // a shadow in the text's own colour takes an effect's colour; one of its own colour only its opacity
+			_draw_glyphs(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), sh.color, msdf, 0.0f, 1.0f, fx_states ? &shadow_fx : nullptr);
+		}
+	}
+	// -webkit-text-stroke: Chrome centres the stroke on the outline, which is a ring of the glyph's outline as wide as the stroke. The
+	// text server's outline of size N is such a ring N/2 px wide, in whole pixels: so N is twice the stroke width, and a width that is
+	// not a half pixel multiple is made at 2, 3 or 4 times the size, whichever gets nearest, and scaled back. paint-order says
+	// whether the fill covers the inner half of the ring.
+	auto draw_stroke_of = [&](const RID &p_shaped, const Vector2 &p_origin, bool p_use_fx) {
+		if (p_op.stroke_width <= 0.0f || !do_stroke) {
+			return;
+		}
+		const float n = p_op.stroke_width * 2.0f;
+		float best_error = 1e9f;
+		float scale = 1.0f;
+		for (int k = 1; k <= 4; k++) {
+			const float e = Math::abs(n * k - Math::round(n * k)) / k;
+			if (e < best_error - 0.001f) {
+				best_error = e;
+				scale = (float)k;
+			}
+		}
+		if (Math::round(n * scale) < 1.0f) {
+			return;
+		}
+		const Transform2D stroke_base = base_transform * Transform2D().scaled(Vector2(1.0f / scale, 1.0f / scale));
+		rs_text->canvas_item_add_set_transform(run, stroke_base);
+		GlyphFxDraw stroke_fx;
+		if (fx_states && p_use_fx) {
+			stroke_fx.states = fx_states;
+			stroke_fx.count = fx_count;
+			stroke_fx.base = stroke_base;
+			stroke_fx.alpha_only = true;
+			stroke_fx.all_visible = fx_all_visible;
+		}
+		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr, p_op.text_part == 1, p_use_fx ? p_op.glyph_from : 0, p_use_fx ? p_op.glyph_to : -1); // (the ellipsis is a text of its own: the range is of the line's glyphs)
+		rs_text->canvas_item_add_set_transform(run, base_transform);
+	};
+	auto draw_stroke = [&]() { draw_stroke_of(frag.shaped, origin, true); };
+	if (p_op.stroke_first) {
+		draw_stroke();
+	}
+	GlyphFxDraw fill_fx;
+	if (fx_states) {
+		fill_fx.states = fx_states;
+		fill_fx.count = fx_count;
+		fill_fx.base = base_transform;
+		fill_fx.all_visible = fx_all_visible;
+	}
+	if (do_rest) {
+		_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf, 0.0f, 1.0f, fx_states ? &fill_fx : nullptr);
+	}
+	if (!p_op.stroke_first) {
+		draw_stroke();
+	}
+	if (frag.ellipsis && style && fx_all_visible) {
+		// text-overflow: ellipsis and the last line of a -webkit-line-clamp: layout cut the text and left room for the ellipsis after it.
+		Ref<Font> font = FontResolver::resolve(*style);
+		if (font.is_valid()) {
+			RID ellipsis = TS->create_shaped_text();
+			TS->shaped_text_add_string(ellipsis, String::chr(0x2026), font->get_rids(), MAX(1, (int)Math::round(style->font_size)), Dictionary(), String());
+			const float ellipsis_x = frag.ellipsis_leading ? -(float)TS->shaped_text_get_width(ellipsis) : frag.rect.size.x;
+			// The ellipsis is text like the rest: -webkit-text-stroke strokes it, on the same side of the fill.
+			const Vector2 ellipsis_origin = origin + Vector2(ellipsis_x, 0);
+			if (p_op.stroke_first && p_op.glyph_to < 0) {
+				draw_stroke_of(ellipsis, ellipsis_origin, false);
+			}
+			if (do_rest) {
+				_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
+			}
+			if (!p_op.stroke_first && p_op.glyph_to < 0) {
+				draw_stroke_of(ellipsis, ellipsis_origin, false);
+			}
+			TS->free_rid(ellipsis);
+		}
+	}
+	if (scaled) {
+		rs_text->canvas_item_add_set_transform(run, Transform2D());
+	}
+	if (!do_rest) {
+		return;
+	}
+	_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
+	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		float thickness = MAX(MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(frag.shaped)), Math::floor(0.1f * style->font_size)); // (Chrome's lines are a tenth of the font size)
+		if (style->text_decoration_thickness.kind == Length::FIXED && style->text_decoration_thickness.px > 0.0f) {
+			thickness = style->text_decoration_thickness.px;
+		}
+		const float ascent = (float)TS->shaped_text_get_ascent(frag.shaped);
+		const Color color = style->text_decoration_color;
+		// With glyphs not shown yet (a typewriter) the lines run under the shown ones only.
+		Vector<Vector2> spans; // x and width
+		if (fx_states && !fx_all_visible) {
+			const int count = (int)TS->shaped_text_get_glyph_count(frag.shaped);
+			const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
+			const float ratio = base_transform.columns[0].x;
+			float run_start = 0.0f, ofs_x = 0.0f;
+			bool open = false;
+			for (int i = 0; i < count && i < fx_count; i++) {
+				const float advance = glyphs[i].advance * (float)MAX(1, (int)glyphs[i].repeat);
+				const bool shown = fx_states[i].visible && !(glyphs[i].flags & TextServer::GRAPHEME_IS_VIRTUAL);
+				if (shown && !open) {
+					run_start = ofs_x;
+					open = true;
+				} else if (!shown && open) {
+					spans.push_back(Vector2(origin.x + run_start * ratio, (ofs_x - run_start) * ratio));
+					open = false;
+				}
+				ofs_x += advance;
+			}
+			if (open) {
+				spans.push_back(Vector2(origin.x + run_start * ratio, (ofs_x - run_start) * ratio));
+			}
+		} else {
+			spans.push_back(Vector2(frag.rect.position.x, frag.rect.size.x));
+		}
+		for (const Vector2 &span : spans) {
+			const float x = span.x, w = span.y;
+			if (style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
+				float top = frag.baseline + (float)TS->shaped_text_get_underline_position(frag.shaped) - thickness * 0.5f;
+				if (style->text_underline_offset.kind == Length::FIXED || (style->text_underline_position & TEXT_UNDERLINE_UNDER)) {
+					// text-underline-offset is the distance of the line's top edge from the baseline (from the bottom of the em box with
+					// `under`); `under` alone puts the line below the descent.
+					const float under_base = (style->text_underline_position & TEXT_UNDERLINE_UNDER) ? Math::floor(0.2f * style->font_size + 0.9f) : 0.0f;
+					const float offset = style->text_underline_offset.kind == Length::FIXED ? style->text_underline_offset.resolve(style->font_size) : 0.0f;
+					top = frag.baseline + under_base + offset;
+				}
+				rs->canvas_item_add_rect(run, Rect2(x, top, w, thickness), color);
+			}
+			if (style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
+				rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent, w, thickness), color);
+			}
+			if (style->text_decoration_line & TEXT_DECORATION_LINE_THROUGH) {
+				rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent * 0.32f - thickness * 0.5f, w, thickness), color);
+			}
+		}
+	}
+}
+
+// Everything a draw op puts on the canvas, and nothing else (no box ids, no list positions), so that the key of a run of ops
+// stays the same when the ops around it come and go.
+// An op that points at nothing outside itself has a key that depends on the op, its box and the box's text alone: it stays the same while the
+// box does, which is what lets the display list hand the op on to the next build with its key (PaintCache).
+static bool hash_is_portable(const PaintOp &p_op) {
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_SHADOW:
+		case PAINT_TEXT:
+		case PAINT_PUSH_CLIP:
+		case PAINT_POP_CLIP:
+		case PAINT_PUSH_LAYER:
+		case PAINT_POP_LAYER:
+			return p_op.gradient_index < 0 && p_op.resource_index < 0 && p_op.filter_index < 0 && p_op.viewport_index < 0 && p_op.polygon_index < 0 && p_op.mask_index < 0 && p_op.fx_begin < 0;
+		default:
+			return false;
+	}
+}
+
+uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
+	if (p_op.paint_hash != 0) {
+		return p_op.paint_hash;
+	}
+	const uint64_t h = _hash_op_compute(p_op);
+	if (hash_is_portable(p_op)) {
+		p_op.paint_hash = h ? h : 1;
+	}
+	return h;
+}
+
+uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
+	uint64_t h = hmix(0x51ED270B0A5D4C3BULL, (uint64_t)p_op.type);
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_OUTLINE:
+		case PAINT_FOCUS_RING:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hbytes(h, &p_op.color, sizeof(Color));
+			h = hbytes(h, p_op.border_widths, sizeof(p_op.border_widths));
+			h = hbytes(h, p_op.border_colors, sizeof(p_op.border_colors));
+			h = hbytes(h, p_op.border_styles, sizeof(p_op.border_styles));
+			break;
+		case PAINT_SHADOW:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hshadow(h, p_op.shadow);
+			break;
+		case PAINT_GRADIENT:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
+			h = hmix(h, p_op.repeat_flags);
+			h = hbytes(h, &p_op.color, sizeof(Color));
+			if (list && p_op.gradient_index >= 0 && p_op.gradient_index < list->gradients.size()) {
+				h = hgradient(h, list->gradients[p_op.gradient_index]);
+			}
+			break;
+		case PAINT_IMAGE:
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
+			h = hbytes(h, &p_op.color, sizeof(Color));
+			h = hmix(h, p_op.texture.get_id());
+			h = hmix(h, p_op.nearest ? 1 : 0);
+			break;
+		case PAINT_STYLEBOX:
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->styleboxes.size() && list->styleboxes[p_op.resource_index].is_valid()) {
+				h = hmix(hmix(h, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial());
+			}
+			break;
+		case PAINT_TEXT: {
+			h = hbytes(h, &p_op.color, sizeof(Color));
+			h = hmix(h, p_op.text_msdf ? 1 : 0);
+			if (p_op.fx_begin >= 0 && list && p_op.fx_count > 0 && p_op.fx_begin + p_op.fx_count <= list->glyph_fx.size()) {
+				// What a typewriter or text effects made of each glyph: a run is recorded again only when one of them changed.
+				h = hmix(h, 0xF7C0DE00ULL + (uint64_t)p_op.fx_count);
+				for (int i = 0; i < p_op.fx_count; i++) {
+					const GlyphFx &g = list->glyph_fx[p_op.fx_begin + i];
+					h = hmix(h, g.visible ? 1 : 0);
+					if (g.visible) {
+						h = hfloat(hfloat(hfloat(hfloat(hfloat(h, g.dx), g.dy), g.rotation), g.sx), g.sy);
+						h = hbytes(h, &g.tint, sizeof(Color));
+						h = hmix(h, g.replace_rgb ? 1 : 0);
+					}
+				}
+			}
+			if (p_op.stroke_width > 0.0f) {
+				h = hfloat(h, p_op.stroke_width);
+				h = hbytes(h, &p_op.stroke_color, sizeof(Color));
+				h = hmix(h, (p_op.stroke_first ? 0x57F1 : 0x57F2) + ((uint64_t)p_op.text_part << 16));
+				h = hmix(h, ((uint64_t)(uint32_t)p_op.glyph_from << 32) | (uint32_t)p_op.glyph_to);
+			}
+			if (!tree || p_op.box >= (BoxId)tree->boxes.size()) {
+				break;
+			}
+			const Box &box = tree->boxes[p_op.box];
+			if (p_op.text_fragment < 0 || p_op.text_fragment >= box.text_fragments.size()) {
+				break;
+			}
+			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
+			h = hbytes(h, &frag.rect, sizeof(Rect2));
+			h = hfloat(h, frag.baseline);
+			h = hfloat(h, frag.inset);
+			h = hmix(h, frag.ellipsis ? 1 : 0);
+			if (frag.flow != 0) {
+				h = hmix(h, (uint64_t)frag.flow | (frag.central ? 0x100 : 0) | (frag.baseline_x ? 0x200 : 0) | ((uint64_t)frag.orientation << 12));
+				h = hfloat(h, frag.alpha_baseline);
+			}
+			// The glyphs themselves, not the shaped text's RID: a layout from scratch makes every RID new and draws the same.
+			if (frag.shaped.is_valid()) {
+				const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
+				const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
+				for (int64_t g = 0; g < glyph_count; g++) {
+					const Glyph &gl = glyphs[g];
+					h = hmix(h, (uint64_t)(uint32_t)gl.index | ((uint64_t)(uint32_t)gl.count << 32));
+					h = hmix(h, gl.font_rid.get_id());
+					h = hmix(h, (uint64_t)(uint32_t)gl.font_size | ((uint64_t)(uint32_t)gl.repeat << 32));
+					h = hmix(h, (uint64_t)gl.flags);
+					h = hfloat(hfloat(hfloat(h, gl.advance), gl.x_off), gl.y_off);
+				}
+			}
+			if (const ComputedStyle *style = frag.style ? frag.style : box.style) {
+				h = hfloat(h, style->letter_spacing);
+				h = hfloat(h, style->word_spacing);
+				for (const Shadow &sh : style->text_shadow) {
+					h = hshadow(h, sh);
+				}
+				h = hmix(h, style->text_decoration_line);
+				if (style->text_decoration_line != 0) {
+					h = hbytes(h, &style->text_decoration_color, sizeof(Color));
+					h = hlength(h, style->text_decoration_thickness);
+					h = hlength(h, style->text_underline_offset);
+					h = hmix(h, style->text_underline_position);
+				}
+			}
+		} break;
+		case PAINT_PUSH_CLIP:
+			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hmix(h, p_op.force_mask ? 0xF0CE : 0);
+			if (list && p_op.polygon_index >= 0 && p_op.polygon_index < list->polygons.size()) {
+				const PolygonSpec &poly = list->polygons[p_op.polygon_index];
+				h = hmix(h, poly.evenodd ? 0xE0E0 : 0xB0B0);
+				for (const Vector2 &v : poly.points) {
+					h = hfloat(hfloat(h, v.x), v.y);
+				}
+			}
+			break;
+		case PAINT_SHADER_IMAGE:
+			// Which shader, and where: its uniforms change the item, not the key (MaterialSpec::params_hash is the spec's `extra`).
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->materials.size()) {
+				const Ref<ShaderMaterial> &mat = list->materials[p_op.resource_index].material;
+				h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? mat->get_shader()->get_rid().get_id() : 0);
+			}
+			break;
+		case PAINT_BACKDROP_FILTER:
+			// Its params change the item, not the key (FilterSpec::hash is the spec's `extra`); only the shader's variant is structural.
+			h = hmix(h, list && p_op.filter_index >= 0 && p_op.filter_index < list->filters.size() && list->filters[p_op.filter_index].mipmaps ? 2 : 1);
+			break;
+		case PAINT_PUSH_LAYER:
+			if (p_op.viewport_index >= 0) {
+				// Its rect, transform, opacity and blend mode change the layer's items, not the key (ViewportSpec::hash is the spec's `extra`).
+				if (list && p_op.viewport_index < list->viewports.size()) {
+					const ViewportSpec &vs = list->viewports[p_op.viewport_index];
+					if (!vs.stages.is_empty()) {
+						// A chain of steps, each a group of its own: their kinds and shaders are the structure.
+						h = hmix(h, 0x71E3D05 + vs.stages.size());
+						for (const ViewportStage &st : vs.stages) {
+							if (st.filter >= 0 && st.filter < list->filters.size()) {
+								h = hmix(h, list->filters[st.filter].mipmaps ? 2 : 1);
+							} else if (st.material >= 0 && st.material < list->materials.size()) {
+								const Ref<ShaderMaterial> &mat = list->materials[st.material].material;
+								h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? 3 + mat->get_shader()->get_rid().get_id() : 3);
+							}
+						}
+						break;
+					}
+					if (vs.filter >= 0 && vs.filter < list->filters.size()) {
+						h = hmix(h, list->filters[vs.filter].mipmaps ? 0x71E3D03 : 0x71E3D02); // a filter group around the picture
+						break;
+					}
+				}
+				if (list && p_op.viewport_index < list->viewports.size() && !list->viewports[p_op.viewport_index].projected && list->viewports[p_op.viewport_index].blend == 0) {
+					h = hmix(h, 0x71E3D04); // drawn as a picture over what is there, not by the blend shader
+					break;
+				}
+				if (list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].share_user) {
+					h = hmix(h, 0x71E3D08); // a piece of a cut plane that draws another piece's picture
+					break;
+				}
+				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? (list->viewports[p_op.viewport_index].blend != 0 ? 0x71E3D07 : 0x71E3D01) : 0x71E3D00);
+				break;
+			}
+			if (list && p_op.mask_index >= 0 && p_op.mask_index < list->masks.size()) {
+				// A mask layer: the structure of its mask (what it reads), not its geometry (MaskSpec::hash is the spec's `extra`), and not the
+				// transform or the opacity, which are the node's params.
+				const MaskSpec &mask = list->masks[p_op.mask_index];
+				h = hmix(h, 0x3A5C0000ULL + mask.layers.size());
+				h = hfloat(h, p_op.ancestor_alpha);
+				for (const MaskLayerSpec &l : mask.layers) {
+					h = hmix(h, (uint64_t)l.kind | ((uint64_t)l.composite << 8) | ((uint64_t)(l.luminance ? 1 : 0) << 16));
+					h = hmix(h, l.texture.get_id());
+				}
+				break;
+			}
+			if (list && p_op.filter_index >= 0 && p_op.filter_index < list->filters.size()) {
+				// A filter layer is keyed on all of it but the filter's own params (FilterSpec::hash is the spec's `extra`).
+				h = hfloat(h, p_op.opacity);
+				h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+				h = hfloat(h, p_op.ancestor_alpha);
+				h = hmix(h, list->filters[p_op.filter_index].mipmaps ? 0xF117E02 : 0xF117E01);
+				break;
+			}
+			if (p_op.resource_index >= 0 && list && p_op.resource_index < list->materials.size()) {
+				// -godot-material: the key holds everything; nothing of such a layer moves in place.
+				h = hfloat(h, p_op.opacity);
+				h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+				if (p_op.ancestor_alpha != 1.0f) {
+					h = hfloat(h, p_op.ancestor_alpha);
+				}
+				const Ref<ShaderMaterial> &mat = list->materials[p_op.resource_index].material;
+				h = hmix(h, mat.is_valid() ? (uint64_t)mat->get_instance_id() : 0);
+				h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? mat->get_shader()->get_rid().get_id() : 0);
+				h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+				break;
+			}
+			// Only whether it is a group-opacity layer: the transform and the exact opacity are the node's params, so scrolling
+			// or animating a layer moves its item and keeps everything recorded below it.
+			h = hmix(h, p_op.opacity < 1.0f ? (p_op.group_opacity ? 2 : 1) : 0);
+			break;
+		default:
+			break;
+	}
+	return h;
+}
+
+// What a box or a shadow puts on the canvas apart from the numbers of its op row: the rectangles of its quads. A run's key is made of
+// these, and what the rows hold goes into the run's `rows` key, so a box that only changes colour (or a radius, or a border colour) is a
+// run with the same commands and other rows (_rewrite_rows()). Other ops have no rows: their key is p_full, all of them. p_interior is
+// the interior of a box whose run draws only its ring (_box_interior()).
+uint64_t CanvasPainter::_hash_op_commands(const PaintOp &p_op, uint64_t p_full, const Rect2 *p_interior) const {
+	uint64_t h = hmix(0xC0DD5ULL, (uint64_t)p_op.type);
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_OUTLINE:
+		case PAINT_FOCUS_RING: {
+			const Rect2 r = snap_box_rect(p_op.shape.rect);
+			h = hbytes(h, &r, sizeof(Rect2));
+			if (p_interior) {
+				h = hbytes(h, p_interior, sizeof(Rect2));
+				h = hfloat(h, render_scale);
+			}
+			return h;
+		}
+		case PAINT_SHADOW: {
+			// The row exists, and the quad has its size, as the shadow's colour is visible and its shape and offsets say.
+			const Shadow &sh = p_op.shadow;
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			h = hmix(h, (sh.color.a > 0.0f ? 1 : 0) | (sh.inset ? 2 : 0));
+			h = hfloat(hfloat(hfloat(hfloat(h, sh.offset_x), sh.offset_y), sh.blur), sh.spread);
+			return h;
+		}
+		default:
+			return p_full;
+	}
+}
+
+// Finds the ops that change from one replay to the next. The display list takes an op it did not rebuild from the last list with its hash
+// (PaintOp::paint_hash), so only an op the display list built anew is hashed here and compared with what the same place of the same box
+// drew last time. An op that differed is "hot" (PaintOp::paint_hot is this replay's number) for HOT_QUIET replays, and _build_specs() cuts
+// the runs around it: a text that changes every frame then sits in a run of its own, and its neighbours keep theirs.
+void CanvasPainter::_track_ops() {
+	const int n = list->ops.size();
+	replay_serial++;
+	op_hot.resize(n);
+	for (int i = 0; i < n; i++) {
+		op_hot[i] = 0;
+	}
+	if (!hot_cuts_enabled || !root) {
+		return; // the first replay of a page records everything anyway: what it would remember of every op is not worth its time
+	}
+	if ((int)op_track.size() > n * 4 + 4096) {
+		op_track.clear(); // the page moved on: what it remembers is not worth keeping
+	}
+	uint64_t prev_base = 0;
+	int ordinal = 0;
+	int hot_total = 0;
+	uint32_t prev_hot = 0;
+	for (int i = 0; i < n; i++) {
+		const PaintOp &op = list->ops[i];
+		switch (op.type) {
+			case PAINT_BOX:
+			case PAINT_SHADOW:
+			case PAINT_GRADIENT:
+			case PAINT_IMAGE:
+			case PAINT_TEXT:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING:
+			case PAINT_STYLEBOX:
+				break;
+			default:
+				continue;
+		}
+		// A box is made again when its text or its content changes (layout rebuilds the subtree): the DOM node it paints stays.
+		uint64_t owner = (uint64_t)op.box | (1ULL << 40);
+		if (op.box != INVALID_BOX && (uint32_t)op.box < tree->boxes.size() && tree->boxes[op.box].node != INVALID_NODE) {
+			owner = (uint64_t)tree->boxes[op.box].node;
+		}
+		const uint64_t base = hmix(hmix(0x7AC4ULL, owner), (uint64_t)op.type | ((uint64_t)(uint32_t)op.text_fragment << 8));
+		ordinal = base == prev_base ? ordinal + 1 : 0;
+		prev_base = base;
+		if (op.paint_hash == 0) {
+			uint64_t h = _hash_op(op);
+			if ((op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW) && !_fill_eligible(op)) {
+				h = _hash_op_commands(op, h, nullptr); // a change of rows alone is no reason to cut the run (_rewrite_rows())
+			}
+			const uint64_t id = hmix(base, (uint64_t)ordinal);
+			OpTrack *t = op_track.getptr(id);
+			if (!t) {
+				OpTrack fresh;
+				fresh.hash = h;
+				op_track.insert(id, fresh);
+				op.paint_hot = 0;
+			} else {
+				if (t->hash != h) {
+					t->hash = h;
+					t->changed = replay_serial;
+				}
+				op.paint_hot = t->changed;
+			}
+		}
+		const bool hot = op.paint_hot != 0 && replay_serial - op.paint_hot <= HOT_QUIET;
+		// The hot ops of one DOM node that follow each other (the lines of a paragraph) share a run.
+		const uint32_t hot_id = hot ? (uint32_t)((owner * 0x9E3779B97F4A7C15ULL) >> 33) | 1 : 0;
+		op_hot[i] = hot_id;
+		hot_total += (hot_id != 0 && hot_id != prev_hot) ? 1 : 0;
+		prev_hot = hot_id;
+	}
+	// Each group of hot ops gets a run of its own, so the bound is on how many groups there are: ops that change in too many places (an
+	// animation of everything) gain nothing from cuts, which would only add items. Once off, the cuts come back when under half the bound.
+	cuts_off = cuts_off ? hot_total > HOT_OPS_MAX / 2 : hot_total > HOT_OPS_MAX;
+	if (cuts_off) {
+		for (int i = 0; i < n; i++) {
+			op_hot[i] = 0;
+		}
+	}
+}
+
+// The rows a run of ops can need at most (a gradient takes two, and one more for the page boundary it may not straddle).
+int CanvasPainter::_run_rows(int p_begin, int p_end) const {
+	int rows = 0;
+	for (int i = p_begin; i < p_end; i++) {
+		switch (list->ops[i].type) {
+			case PAINT_BOX:
+			case PAINT_SHADOW:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING:
+				rows += 1;
+				break;
+			case PAINT_GRADIENT:
+				rows += 3;
+				break;
+			default:
+				break;
+		}
+	}
+	return rows;
+}
+
+uint64_t CanvasPainter::_rows_digest(int p_start, int p_count) const {
+	uint64_t h = 0xD16E57ULL;
+	const int width = 64 * tex_pages;
+	const float *base = reinterpret_cast<const float *>(ops_bytes.ptr());
+	for (int r = p_start; r < p_start + p_count; r++) {
+		const float *row = base + (size_t)(r % tex_rows) * width + (size_t)(r / tex_rows) * 64;
+		bool zero = true;
+		for (int i = 0; i < 64 && zero; i++) {
+			zero = row[i] == 0.0f && !Math::is_nan(row[i]);
+		}
+		if (!zero) { // Padding rows (a gradient that may not straddle a page) are zero, wherever they fall.
+			h = hbytes(h, row, 64 * sizeof(float));
+		}
+	}
+	return h;
+}
+
+uint64_t CanvasPainter::_fold_digest(const Node *p_node) const {
+	uint64_t h = hmix((uint64_t)p_node->kind + 1, p_node->digest);
+	h = hmix(h, (uint64_t)p_node->children.size());
+	for (const Node *child : p_node->children) {
+		h = hmix(h, _fold_digest(child));
+	}
+	return h;
+}
+
+uint64_t CanvasPainter::get_recorded_digest() const {
+	return root ? _fold_digest(root) : 0;
+}
+
+bool CanvasPainter::_check_node(const Node *p_node, LocalVector<int> &r_owner, int p_depth, String &r_error) const {
+	if (p_node->row_count > 0) {
+		if (p_node->row_start < 0 || p_node->row_start + p_node->row_count > (int)row_used.size()) {
+			r_error = "a node's rows lie outside the texture";
+			return false;
+		}
+		for (int r = p_node->row_start; r < p_node->row_start + p_node->row_count; r++) {
+			if (!row_used[r]) {
+				r_error = vformat("row %d of a node is not marked used", r);
+				return false;
+			}
+			if (r_owner[r]) {
+				r_error = vformat("row %d is owned twice", r);
+				return false;
+			}
+			r_owner[r] = 1;
+		}
+		if (record_digest && p_node->rows_digest != _rows_digest(p_node->row_start, p_node->row_count)) {
+			r_error = vformat("the rows %d..%d changed after their node was recorded", p_node->row_start, p_node->row_start + p_node->row_count - 1);
+			return false;
+		}
+	}
+	int k = 0;
+	for (const Node *child : p_node->children) {
+		if (child->index != k) {
+			r_error = vformat("a child has draw index %d, expected %d", child->index, k);
+			return false;
+		}
+		k++;
+		if (!_check_node(child, r_owner, p_depth + 1, r_error)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CanvasPainter::check_integrity(String &r_error) const {
+	if (!root) {
+		return true;
+	}
+	LocalVector<int> owner;
+	owner.resize(row_used.size());
+	for (uint32_t i = 0; i < owner.size(); i++) {
+		owner[i] = 0;
+	}
+	if (!_check_node(root, owner, 0, r_error)) {
+		return false;
+	}
+	for (uint32_t i = 0; i < owner.size(); i++) {
+		if (row_used[i] && !owner[i]) {
+			r_error = vformat("row %d is marked used and no node owns it", (int)i);
+			return false;
+		}
+	}
+	return true;
+}
+
+// ---- Recording
+
+void CanvasPainter::_begin_record(RID p_item, int p_start, int p_count) {
+	stack.clear();
+	Level lv;
+	lv.item = p_item;
+	lv.run = p_item;
+	lv.draws_on_item = true;
+	stack.push_back(lv);
+	next_row = p_start;
+	row_limit = p_start + p_count;
+	cur_digest = 0xC0FFEEULL;
+}
+
+// Gives back the rows the node did not use and, for the tests, digests what it recorded.
+void CanvasPainter::_end_record(Node *p_node) {
+	const int used = next_row - p_node->row_start;
+	if (used < p_node->row_count) {
+		_free_range(p_node->row_start + used, p_node->row_count - used);
+		p_node->row_count = used;
+	}
+	if (record_digest) {
+		p_node->cmd_digest = cur_digest;
+		p_node->rows_digest = _rows_digest(p_node->row_start, p_node->row_count);
+		p_node->digest = hmix(cur_digest, p_node->rows_digest);
+	}
+	stack.clear();
+}
+
+// A plain rectangle that covers a good part of the screen (a page or panel background) costs far more through the painter's shader than
+// the engine's own rectangle does: that shader holds every border, dash and corner case, so the card runs it at low occupancy over
+// every pixel (a full 1080p page background was 0.27 ms of GPU, the Control version of the page 0.12 ms in all). Such a box is drawn
+// as a rectangle of the default canvas shader instead, when that gives the same pixels: no corner, no border, and every edge on a
+// whole device pixel (the engine's rectangle has no anti-aliased edge), and not inside a layer, whose transform could move the edges.
+bool CanvasPainter::_fill_eligible(const PaintOp &p_op) const {
+	if (p_op.type != PAINT_BOX || p_op.color.a <= 0.0f || p_op.shape.is_rounded()) {
+		return false;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (p_op.border_widths[i] > 0.0f) {
+			return false;
+		}
+	}
+	const Rect2 r = snap_box_rect(p_op.shape.rect);
+	if (r.size.x * r.size.y < FILL_MIN_AREA) {
+		return false;
+	}
+	const float edges[4] = { r.position.x, r.position.y, r.position.x + r.size.x, r.position.y + r.size.y };
+	for (int i = 0; i < 4; i++) {
+		const float d = edges[i] * render_scale;
+		if (Math::abs(d - Math::round(d)) > 0.002f) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The part of a box that is its plain background, as a rectangle on whole device pixels: inside every corner's curve and the borders, plus a
+// pixel where a curve or a border begins, so that no pixel of it has an anti-aliased edge or a border in it. The
+// painter draws that part as a rectangle of the default canvas shader and its shader only the ring around it (the signed distances cost
+// 3.5 times a plain rectangle a pixel, and a box is mostly interior). The interior is chosen, so it snaps even where the box does not.
+// False for a box too small to be worth four more quads.
+bool CanvasPainter::_box_interior(const PaintOp &p_op, Rect2 &r_interior) const {
+	if (!split_boxes || p_op.type != PAINT_BOX || p_op.color.a <= 0.0f) {
+		return false;
+	}
+	const Rect2 r = snap_box_rect(p_op.shape.rect);
+	if (r.size.x <= 0.0f || r.size.y <= 0.0f) {
+		return false;
+	}
+	const Vector2 *rad = p_op.shape.radii; // top left, top right, bottom right, bottom left
+	const float *bw = p_op.border_widths; // top, right, bottom, left
+	// A corner of the interior may lie on the curve of the corner's ellipse, which is 1 - 1 / sqrt(2) of the radius from the box's corner on
+	// both axes; the curve of the inner edge of the border is the same with the radius less the border's width, from the border's corner.
+	static const float K = 0.2929f;
+	auto corner = [&](float p_radius, float p_border) { return p_border + K * MAX(p_radius - p_border, 0.0f); };
+	const float left = MAX(bw[3], MAX(corner(rad[0].x, bw[3]), corner(rad[3].x, bw[3])));
+	const float top = MAX(bw[0], MAX(corner(rad[0].y, bw[0]), corner(rad[1].y, bw[0])));
+	const float right = MAX(bw[1], MAX(corner(rad[1].x, bw[1]), corner(rad[2].x, bw[1])));
+	const float bottom = MAX(bw[2], MAX(corner(rad[2].y, bw[2]), corner(rad[3].y, bw[2])));
+	const float s = MAX(render_scale, 0.1f);
+	const float x0 = Math::ceil((r.position.x + left) * s - 0.002f) + (left > 0.0f ? 1.0f : 0.0f);
+	const float y0 = Math::ceil((r.position.y + top) * s - 0.002f) + (top > 0.0f ? 1.0f : 0.0f);
+	const float x1 = Math::floor((r.position.x + r.size.x - right) * s + 0.002f) - (right > 0.0f ? 1.0f : 0.0f);
+	const float y1 = Math::floor((r.position.y + r.size.y - bottom) * s + 0.002f) - (bottom > 0.0f ? 1.0f : 0.0f);
+	if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) < INTERIOR_MIN_AREA * s * s) {
+		return false;
+	}
+	r_interior = Rect2(x0 / s, y0 / s, (x1 - x0) / s, (y1 - y0) / s);
+	return true;
+}
+
+// The rectangle that holds everything an op draws, for deciding whether a later interior may be drawn before it. False when it cannot be
+// bounded cheaply (outlines, styleboxes, text with strokes, shadows or effects, vertical text). Ops that draw nothing give an empty rect.
+bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
+	r_bounds = Rect2();
+	switch (p_op.type) {
+		case PAINT_SLOT:
+			return true;
+		case PAINT_BOX:
+			r_bounds = snap_box_rect(p_op.shape.rect).grow(1.0f);
+			return true;
+		case PAINT_SHADOW:
+		case PAINT_GRADIENT:
+		case PAINT_IMAGE:
+			r_bounds = paint_op_bounds(*tree, p_op).grow(2.0f);
+			return true;
+		case PAINT_TEXT: {
+			if (p_op.stroke_width > 0.0f || p_op.fx_count != 0 || p_op.box == INVALID_BOX || (uint32_t)p_op.box >= tree->boxes.size()) {
+				return false;
+			}
+			const Box &box = tree->boxes[p_op.box];
+			if (p_op.text_fragment < 0 || p_op.text_fragment >= box.text_fragments.size()) {
+				return false;
+			}
+			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
+			const ComputedStyle *style = frag.style ? frag.style : box.style;
+			if (frag.flow != FRAME_H || !style || !style->text_shadow.is_empty()) {
+				return false;
+			}
+			r_bounds = frag.rect.grow(2.0f); // a glyph can reach a little past its line box
+			return true;
+		}
+		default:
+			return false;
+	}
+}
+
+// A layer whose children land on the same device pixels as they would without it: a plain layer (no viewport, material, filter, mask or
+// group picture, no fade) that moves them by a whole number of device pixels (a scroll position, or no move at all). A plain rectangle
+// or an interior inside it keeps its whole-pixel edges.
+bool CanvasPainter::_layer_keeps_pixels(const PaintOp &p_op) const {
+	if (p_op.viewport_index >= 0 || p_op.resource_index >= 0 || p_op.filter_index >= 0 || p_op.mask_index >= 0 || p_op.group_opacity || p_op.opacity < 1.0f) {
+		return false;
+	}
+	const Transform2D &t = p_op.transform;
+	if (t.columns[0] != Vector2(1, 0) || t.columns[1] != Vector2(0, 1)) {
+		return false;
+	}
+	const Vector2 d = t.columns[2] * render_scale;
+	return Math::abs(d.x - Math::round(d.x)) <= 0.002f && Math::abs(d.y - Math::round(d.y)) <= 0.002f;
+}
+
+// An op the simple variant of the shader draws as the full one does: a box or outline whose borders are none or solid, and what draws
+// no op row of its own (text, images, styleboxes). Shadows and gradients, and any box with a dashed, dotted, double or relief side, are
+// the full shader's.
+bool CanvasPainter::_simple_eligible(const PaintOp &p_op) const {
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_OUTLINE:
+		case PAINT_FOCUS_RING:
+			for (int i = 0; i < 4; i++) {
+				if (p_op.border_widths[i] > 0.0f && p_op.border_styles[i] > BORDER_SOLID) {
+					return false;
+				}
+			}
+			return true;
+		case PAINT_IMAGE:
+		case PAINT_STYLEBOX:
+		case PAINT_TEXT:
+			return true;
+		default:
+			return false;
+	}
+}
+
+void CanvasPainter::_record_fill_run(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->row_start = 0;
+	p_node->row_count = 0;
+	cur_digest = 0xC0FFEEULL;
+	if (p_spec.interiors) {
+		stats.interior_runs++;
+		for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+			Rect2 inner;
+			if (!hoisted[i] || !_box_interior(list->ops[i], inner)) {
+				continue;
+			}
+			const Color &color = list->ops[i].color;
+			rs->canvas_item_add_rect(p_node->item, inner, color);
+			if (record_digest) {
+				cur_digest = hbytes(hbytes(cur_digest, &inner, sizeof(Rect2)), &color, sizeof(Color));
+			}
+		}
+		if (record_digest) {
+			p_node->rows_digest = 0;
+			p_node->digest = hmix(cur_digest, 0);
+		}
+		return;
+	}
+	stats.fill_runs++;
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		const PaintOp &op = list->ops[i];
+		if (track_repaints) {
+			stats.repainted.push_back(op.shape.rect);
+			stats.repainted_ops.push_back(i);
+		}
+		const Rect2 r = snap_box_rect(op.shape.rect);
+		if (r.size.x > 0.0f && r.size.y > 0.0f) {
+			rs->canvas_item_add_rect(p_node->item, r, op.color);
+		}
+		if (record_digest) {
+			cur_digest = hbytes(hbytes(cur_digest, &r, sizeof(Rect2)), &op.color, sizeof(Color));
+		}
+	}
+	if (record_digest) {
+		p_node->rows_digest = 0;
+		p_node->digest = hmix(cur_digest, 0);
+	}
+}
+
+void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
+	const int rows = _run_rows(p_spec.op_begin, p_spec.op_end);
+	const int start = _alloc_range(rows);
+	if (start < 0) {
+		alloc_failed = true;
+		return;
+	}
+	p_node->row_start = start;
+	p_node->row_count = rows;
+	_begin_record(p_node->item, start, rows);
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		const PaintOp &op = list->ops[i];
+		if (track_repaints) {
+			const Rect2 bounds = paint_op_bounds(*tree, op);
+			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
+				stats.repainted.push_back(bounds);
+				stats.repainted_ops.push_back(i);
+			}
+		}
+		switch (op.type) {
+			case PAINT_BOX:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING: {
+				Rect2 inner;
+				const bool split = hoisted[i] && _box_interior(op, inner);
+				_draw_box(op, true, split ? &inner : nullptr);
+			} break;
+			case PAINT_SHADOW:
+				_draw_shadow(op);
+				break;
+			case PAINT_GRADIENT:
+				_draw_gradient(op);
+				break;
+			case PAINT_IMAGE:
+				_draw_image(op);
+				break;
+			case PAINT_STYLEBOX:
+				_draw_stylebox(op);
+				break;
+			case PAINT_TEXT:
+				_draw_text(op);
+				break;
+			default:
+				break; // PAINT_SLOT: the view positions the Control; nothing is drawn.
+		}
+	}
+	_end_record(p_node);
+}
+
+// The opacity of a layer that is a canvas group (a filter or a material): the group draws its picture with `self_modulate`, which its
+// children do not inherit. What the layers around it pass down (a plain opacity layer is a modulate the items below it inherit) is
+// taken back for the children, and goes onto the picture instead, so that it applies once.
+void CanvasPainter::_set_group_opacity(RID p_item, const PaintOp &p_op) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const float inherited = MAX(p_op.ancestor_alpha, 0.001f);
+	rs->canvas_item_set_modulate(p_item, Color(1, 1, 1, 1.0f / inherited));
+	rs->canvas_item_set_self_modulate(p_item, Color(1, 1, 1, p_op.opacity * inherited));
+}
+
+void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (p_spec.kind == Node::VIEWPORT) {
+		_record_viewport(p_node, p_spec);
+		return;
+	}
+	if (p_spec.kind == Node::CLIP) {
+		if (_clip_is_scissor(op, p_spec.square)) {
+			if (p_spec.square) {
+				stats.square_clips++;
+			}
+			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
+			rs->canvas_item_set_clip(p_node->item, true);
+			_apply_clip(p_node, op);
+			return;
+		}
+		// A rounded clip: the item draws the shape itself and, as a clip-only canvas group, masks its children with it.
+		if (!mask_material.is_valid()) {
+			mask_material = rs->material_create();
+			rs->material_set_shader(mask_material, get_shared_mask_shader());
+			rs->material_set_param(mask_material, "ops", ops_texture);
+		}
+		rs->canvas_item_set_material(p_node->item, mask_material);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_CLIP_ONLY, 5.0f, false, 0.0f, false);
+		const int count = _clip_rows(op);
+		const int start = _alloc_range(count);
+		if (start < 0) {
+			alloc_failed = true;
+			return;
+		}
+		p_node->row_start = start;
+		p_node->row_count = count;
+		_begin_record(p_node->item, start, count);
+		if (op.polygon_index >= 0) {
+			_draw_polygon(op);
+		} else {
+			PaintOp mask;
+			mask.shape = op.shape;
+			mask.color = Color(1, 1, 1, 1);
+			_draw_box(mask, false);
+		}
+		_end_record(p_node);
+		return;
+	}
+	if (track_repaints) {
+		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
+	}
+	if (op.mask_index >= 0 && op.mask_index < list->masks.size()) {
+		// mask-image: a transparent canvas group whose own draw, a quad over what the mask lets through, runs the mask shader over the picture.
+		rs->canvas_item_set_transform(p_node->item, op.transform);
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_mask_layer_shader());
+		rs->material_set_param(p_node->material, "ops", ops_texture);
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		_set_group_opacity(p_node->item, op);
+		const MaskSpec &mask = list->masks[op.mask_index];
+		const int count = _mask_rows(mask);
+		const int start = _alloc_range(count);
+		if (start < 0) {
+			alloc_failed = true;
+			return;
+		}
+		p_node->row_start = start;
+		p_node->row_count = count;
+		_write_mask(p_node, mask);
+		_end_record(p_node);
+		if (record_digest) {
+			p_node->digest = _mask_digest(op, mask);
+		}
+		return;
+	}
+	if (op.filter_index >= 0 && op.filter_index < list->filters.size()) {
+		rs->canvas_item_set_transform(p_node->item, op.transform);
+		// filter: a canvas group whose own draw runs the filter shader over the picture of the element and what is inside it. The
+		// group's region is the layer's rect plus what the blur reaches past it, so the mip levels the taps read are made.
+		const FilterSpec &fs = list->filters[op.filter_index];
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_filter_shader(false));
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		float total2 = fs.sigma * fs.sigma;
+		for (int s = 0; s < fs.shadow_count; s++) {
+			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+		}
+		const float reach = MIN(6.0f * Math::sqrt(total2), 400.0f);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + reach, false, 0.0f, fs.mipmaps);
+		_set_group_opacity(p_node->item, op);
+		_apply_filter(p_node, fs);
+		if (record_digest) {
+			p_node->digest = hbytes(hfloat(hbytes(0x1A4E3ULL, &op.transform, sizeof(Transform2D)), op.opacity), &fs.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (op.resource_index >= 0 && op.resource_index < list->materials.size() && list->materials[op.resource_index].material.is_valid() && list->materials[op.resource_index].material->get_shader().is_valid()) {
+		rs->canvas_item_set_transform(p_node->item, op.transform);
+		// -godot-material: a canvas group whose own draw (a rect over the box and the margin round it) runs the user's shader, which
+		// reads the group's picture as screen_texture. Opacity rides on the group's modulate.
+		const MaterialSpec &spec = list->materials[op.resource_index];
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
+		_apply_material(p_node, spec);
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		_set_group_opacity(p_node->item, op);
+		rs->canvas_item_add_rect(p_node->item, op.shape.rect, Color(1, 1, 1, 1));
+		if (record_digest) {
+			p_node->digest = hbytes(hfloat(hbytes(0x1A4E2ULL, &op.transform, sizeof(Transform2D)), op.opacity), &op.shape.rect, sizeof(Rect2));
+		}
+		return;
+	}
+	_apply_layer(p_node, op);
+}
+
+bool CanvasPainter::_clip_is_scissor(const PaintOp &p_op, bool p_square) const {
+	return (!p_op.shape.is_rounded() || p_square) && !p_op.force_mask && p_op.polygon_index < 0;
+}
+
+// A scissor clip's rectangle changed (and nothing else about it): give the item the new one.
+void CanvasPainter::_apply_clip(Node *p_node, const PaintOp &p_op) {
+	RenderingServer::get_singleton()->canvas_item_set_custom_rect(p_node->item, true, p_op.shape.rect);
+	if (record_digest) {
+		p_node->digest = hbytes(0x5C155ULL, &p_op.shape.rect, sizeof(Rect2));
+	}
+	if (track_repaints) {
+		stats.repainted.push_back(p_op.shape.rect);
+		stats.repainted_ops.push_back((int)(&p_op - list->ops.ptr()));
+	}
+}
+
+uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
+	if (p_op.mask_index >= 0 && list && p_op.mask_index < list->masks.size()) {
+		return hfloat(hbytes(0x3A5CULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	}
+	if (p_op.resource_index >= 0 && list && p_op.resource_index < list->materials.size()) {
+		return 0; // A -godot-material layer is keyed on all of it.
+	}
+	if (p_op.filter_index >= 0 || p_op.viewport_index >= 0) {
+		return 0; // So is a filter layer (its filter's params aside) and a viewport layer, which has params of its own.
+	}
+	const uint64_t h = hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	return p_op.group_opacity ? hfloat(h, p_op.ancestor_alpha) : h;
+}
+
+// Sets a layer item's transform and group opacity (whether it is a group at all is part of its key).
+void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (p_op.mask_index >= 0 && list && p_op.mask_index < list->masks.size()) {
+		rs->canvas_item_set_transform(p_node->item, p_op.transform);
+		_set_group_opacity(p_node->item, p_op);
+		p_node->params = _layer_params(p_op);
+		if (record_digest) {
+			p_node->digest = _mask_digest(p_op, list->masks[p_op.mask_index]);
+		}
+		return;
+	}
+	rs->canvas_item_set_transform(p_node->item, p_op.transform);
+	if (p_op.opacity < 1.0f && p_op.group_opacity) {
+		// A real group: the subtree is drawn into the group's picture, which fades as one (items that overlap composite before they fade).
+		// (An item with nothing to draw is a group only when it fits its children, which also makes the engine draw the picture.)
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, true, 0.0f, false);
+		_set_group_opacity(p_node->item, p_op);
+	} else if (p_op.opacity < 1.0f) {
+		// A modulate its items inherit: each fades by itself, right when nothing overlaps.
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, p_op.opacity));
+	}
+	p_node->params = _layer_params(p_op);
+	if (record_digest) {
+		p_node->digest = p_node->params;
+	}
+}
+
+// backdrop-filter. The engine copies the back buffer for an item that asks (`copy_to_backbuffer`) before drawing it, and a second item
+// whose material reads the screen texture then sees that copy, so: the node's own item asks for the copy and has nothing to draw,
+// its child draws the filter shader's output over the border box. Two items, so that the copy is made before the child's mip
+// levels are (the engine builds those when the draw that needs them comes up, and only copies on the item that asks).
+void CanvasPainter::_record_backdrop(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (op.filter_index < 0 || op.filter_index >= list->filters.size()) {
+		return;
+	}
+	const FilterSpec &fs = list->filters[op.filter_index];
+	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	p_node->extra_item = _new_item(p_node->item);
+	stats.created++;
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, get_filter_shader(true));
+	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+	_apply_filter(p_node, fs);
+	if (record_digest) {
+		p_node->digest = hbytes(0xBAC4D50ULL, &fs.hash, sizeof(uint64_t));
+	}
+}
+
+// A shader() image: a leaf item with the user's shader as its material, drawing one rect (UV 0..1 across it). Its uniforms change in
+// place (material_set_param) when only they differ from the last replay.
+void CanvasPainter::_record_shader(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (op.resource_index < 0 || op.resource_index >= list->materials.size()) {
+		return;
+	}
+	const MaterialSpec &spec = list->materials[op.resource_index];
+	if (spec.material.is_null() || spec.material->get_shader().is_null()) {
+		return;
+	}
+	if (track_repaints) {
+		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
+	}
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
+	_apply_material(p_node, spec);
+	rs->canvas_item_set_material(p_node->item, p_node->material);
+	rs->canvas_item_add_rect(p_node->item, op.shape.rect, Color(1, 1, 1, 1));
+	if (record_digest) {
+		p_node->digest = hbytes(0x5AADE2ULL, &op.shape.rect, sizeof(Rect2));
+	}
+}
+
+uint64_t CanvasPainter::_viewport_hash(const ViewportSpec &p_spec) const {
+	return hfloat(hmix(p_spec.hash, 0x71E3), render_scale);
+}
+
+// mix-blend-mode, isolation. The layer's items are drawn into a viewport of their own (the children of the node attach to its
+// canvas, under an anchor item that maps the page's coordinates onto the viewport), and the node's own two items composite its
+// picture: the first asks the engine for a copy of the render target behind it, the second draws the picture over its rect with
+// the blend shader, which reads that copy as the backdrop.
+void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (op.viewport_index < 0 || op.viewport_index >= list->viewports.size()) {
+		return;
+	}
+	if (track_repaints) {
+		const ViewportSpec &tracked = list->viewports[op.viewport_index];
+		stats.repainted.push_back(tracked.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
+	}
+	if (list->viewports[op.viewport_index].share_user) {
+		_record_shared_plane(p_node, list->viewports[op.viewport_index]);
+		return;
+	}
+	p_node->viewport = rs->viewport_create();
+	p_node->canvas = rs->canvas_create();
+	rs->viewport_attach_canvas(p_node->viewport, p_node->canvas);
+	rs->viewport_set_transparent_background(p_node->viewport, true);
+	// A blend or a backdrop filter inside reads the copy of what the viewport has drawn so far: its alpha says where nothing is yet.
+	rs->viewport_set_keep_back_buffer_alpha(p_node->viewport, true);
+	// Only while its picture is drawn by a visible item: a hidden page costs no render.
+	rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+	rs->viewport_set_disable_3d(p_node->viewport, true);
+	rs->viewport_set_active(p_node->viewport, true);
+	if (parent_viewport.is_valid()) {
+		rs->viewport_set_parent_viewport(p_node->viewport, parent_viewport);
+	}
+	p_node->anchor = _new_item(p_node->canvas);
+	stats.created++;
+	const ViewportSpec &spec = list->viewports[op.viewport_index];
+	if (spec.projected) {
+		// A projected plane needs nothing of the target behind it: its quad is drawn like any item, by the projection shader.
+		if (spec.blend != 0) {
+			rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+		}
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_projection_shader(spec.blend != 0));
+		rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+		rs->material_set_param(p_node->material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D1ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (!spec.stages.is_empty()) {
+		_record_stages(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D6ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (spec.filter >= 0 && spec.filter < list->filters.size()) {
+		// The filter's own canvas group, whose only content is the viewport's picture (the item `extra_item`), so what the picture holds
+		// is no canvas group nested in it.
+		const FilterSpec &fs = list->filters[spec.filter];
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_filter_shader(false));
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		float total2 = fs.sigma * fs.sigma;
+		for (int s = 0; s < fs.shadow_count; s++) {
+			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+		}
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + MIN(6.0f * Math::sqrt(total2), 400.0f), false, 0.0f, fs.mipmaps);
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->extra_material = rs->material_create();
+		rs->material_set_shader(p_node->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->extra_material);
+		rs->material_set_param(p_node->extra_material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D2ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (spec.blend == 0) {
+		// Normal blending: the picture is drawn over what is there like any item (premultiplied, faded by the item's alpha), with no
+		// copy of the render target and no blend shader.
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->extra_material = rs->material_create();
+		rs->material_set_shader(p_node->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->extra_material);
+		rs->material_set_param(p_node->extra_material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D4ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	p_node->extra_item = _new_item(p_node->item);
+	stats.created++;
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, get_blend_shader());
+	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+	rs->material_set_param(p_node->material, "picture", rs->viewport_get_texture(p_node->viewport));
+	_apply_viewport(p_node, spec);
+	if (record_digest) {
+		p_node->digest = hbytes(0x71E3D0ULL, &list->viewports[op.viewport_index].hash, sizeof(uint64_t));
+	}
+}
+
+// A filter list that mixes shaders and CSS functions. The page's picture of the element is drawn into the first viewport; each step
+// is a canvas group (a shader's, or the filter shader's) whose only content is the picture of the one before; every step but the last
+// is drawn into a viewport of its own, the last into the page. Nothing nests: every group holds one picture.
+void CanvasPainter::_record_stages(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const int n = p_spec.stages.size();
+	for (int k = 0; k < n; k++) {
+		Node *g = p_node;
+		if (k < n - 1) {
+			g = memnew(Node);
+			g->kind = Node::LAYER;
+			g->viewport = rs->viewport_create();
+			g->canvas = rs->canvas_create();
+			rs->viewport_attach_canvas(g->viewport, g->canvas);
+			rs->viewport_set_transparent_background(g->viewport, true);
+			rs->viewport_set_update_mode(g->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+			rs->viewport_set_clear_mode(g->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+			rs->viewport_set_disable_3d(g->viewport, true);
+			rs->viewport_set_active(g->viewport, true);
+			if (parent_viewport.is_valid()) {
+				rs->viewport_set_parent_viewport(g->viewport, parent_viewport);
+			}
+			g->anchor = _new_item(g->canvas);
+			g->item = _new_item(g->anchor);
+			stats.created += 2;
+			p_node->chain.push_back(g);
+		}
+		const ViewportStage &st = p_spec.stages[k];
+		g->extra_item = _new_item(g->item);
+		stats.created++;
+		g->extra_material = rs->material_create();
+		rs->material_set_shader(g->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(g->extra_item, g->extra_material);
+		g->material = rs->material_create();
+		if (st.filter >= 0 && st.filter < list->filters.size()) {
+			const FilterSpec &fs = list->filters[st.filter];
+			rs->material_set_shader(g->material, get_filter_shader(false));
+			float total2 = fs.sigma * fs.sigma;
+			for (int s = 0; s < fs.shadow_count; s++) {
+				total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+			}
+			rs->canvas_item_set_canvas_group_mode(g->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + MIN(6.0f * Math::sqrt(total2), 400.0f), false, 0.0f, fs.mipmaps);
+		} else if (st.material >= 0 && st.material < list->materials.size() && list->materials[st.material].material.is_valid() && list->materials[st.material].material->get_shader().is_valid()) {
+			rs->material_set_shader(g->material, list->materials[st.material].material->get_shader()->get_rid());
+			rs->canvas_item_set_canvas_group_mode(g->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		}
+		rs->canvas_item_set_material(g->item, g->material);
+	}
+	_apply_stages(p_node, p_spec);
+}
+
+void CanvasPainter::_apply_stages(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const float scale = MAX(render_scale, 0.1f);
+	const int n = p_spec.stages.size();
+	// The element's own picture: the page's coordinates onto the viewport, as for any viewport layer.
+	rs->viewport_set_size(p_node->viewport, MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale)), MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale)));
+	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+	Rect2 input = p_spec.rect;
+	RID texture = rs->viewport_get_texture(p_node->viewport);
+	for (int k = 0; k < n; k++) {
+		const ViewportStage &st = p_spec.stages[k];
+		Node *g = k < n - 1 ? p_node->chain[k] : p_node;
+		if (k < n - 1) {
+			rs->viewport_set_size(g->viewport, MAX(1, (int)Math::ceil(st.rect.size.x * scale)), MAX(1, (int)Math::ceil(st.rect.size.y * scale)));
+			rs->canvas_item_set_transform(g->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -st.rect.position * scale));
+		}
+		rs->material_set_param(g->extra_material, "picture", texture);
+		rs->canvas_item_clear(g->extra_item);
+		rs->canvas_item_add_rect(g->extra_item, input, Color(1, 1, 1, 1));
+		if (st.filter >= 0 && st.filter < list->filters.size()) {
+			_apply_filter(g, list->filters[st.filter]);
+		} else if (st.material >= 0 && st.material < list->materials.size()) {
+			_apply_material(g, list->materials[st.material]);
+			rs->canvas_item_clear(g->item);
+			rs->canvas_item_add_rect(g->item, st.rect, Color(1, 1, 1, 1));
+		}
+		if (k == n - 1) {
+			// The last step fades its picture once: the plain layers around it are taken back for it (see _set_group_opacity).
+			const float inherited = MAX(p_spec.inherited, 0.001f);
+			rs->canvas_item_set_transform(g->item, p_spec.transform);
+			rs->canvas_item_set_modulate(g->item, Color(1, 1, 1, 1.0f / inherited));
+			rs->canvas_item_set_self_modulate(g->item, Color(1, 1, 1, p_spec.opacity));
+		} else {
+			texture = rs->viewport_get_texture(g->viewport);
+		}
+		input = st.rect;
+	}
+	p_node->material_hash = _viewport_hash(p_spec);
+}
+
+// A piece of a cut plane that has no content of its own: its quad is drawn by the projection shader from the picture of the piece that has
+// the content (ViewportSpec::share_id), which is found by the id.
+void CanvasPainter::_record_shared_plane(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->shared_user = true;
+	p_node->share_id = p_spec.share_id;
+	share_users.push_back(p_node);
+	if (p_spec.blend != 0) {
+		rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	}
+	p_node->extra_item = _new_item(p_node->item);
+	stats.created++;
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, get_projection_shader(p_spec.blend != 0));
+	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+	_apply_viewport(p_node, p_spec);
+	if (record_digest) {
+		p_node->digest = hbytes(0x71E3D8ULL, &p_spec.hash, sizeof(uint64_t));
+	}
+}
+
+void CanvasPainter::_link_shared(Node *p_node) {
+	Node **owner = share_owners.getptr(p_node->share_id);
+	if (!owner || !(*owner)->viewport.is_valid() || !p_node->material.is_valid()) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID texture = rs->viewport_get_texture((*owner)->viewport);
+	if (texture != p_node->applied_picture) {
+		rs->material_set_param(p_node->material, "picture", texture);
+		p_node->applied_picture = texture;
+	}
+}
+
+// After a replay: the pieces that draw a picture find it again (its node may have been made new).
+void CanvasPainter::_relink_shared() {
+	for (Node *user : share_users) {
+		_link_shared(user);
+	}
+}
+
+void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!p_node->viewport.is_valid() && !p_node->shared_user) {
+		return;
+	}
+	if (!p_spec.stages.is_empty()) {
+		_apply_stages(p_node, p_spec);
+		return;
+	}
+	if (p_spec.projected) {
+		// The picture is drawn `resolution` times finer than the page; the polygon of the projected rect carries it to the screen.
+		const float scale = MAX(render_scale, 0.1f) * MAX(p_spec.resolution, 1.0f);
+		const int width = MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale));
+		const int height = MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale));
+		if (!p_node->shared_user) {
+			rs->viewport_set_size(p_node->viewport, width, height);
+			// A static plane's picture is rendered when it is new or has a new size (an empty texture); the changes of what is in it are
+			// caught where the node is matched. Any other plane's picture is rendered every frame it is seen.
+			if (!p_spec.is_static) {
+				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+			} else if (!p_node->vp_static || p_node->vp_width != width || p_node->vp_height != height) {
+				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+			}
+			p_node->vp_static = p_spec.is_static;
+			p_node->vp_width = width;
+			p_node->vp_height = height;
+			rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+			if (p_spec.share_id != 0) {
+				p_node->share_id = p_spec.share_id;
+				share_owners[p_spec.share_id] = p_node; // the pieces drawn from this picture find it by the id
+			}
+		}
+		rs->canvas_item_set_transform(p_node->item, Transform2D());
+		rs->canvas_item_clear(p_node->extra_item);
+		const ProjectedQuad quad = html_ui_project_quad(Matrix4::from_floats(p_spec.matrix), p_spec.rect, p_spec.piece.is_empty() ? nullptr : &p_spec.piece);
+		if (quad.visible) {
+			Vector<Color> colors;
+			colors.resize(quad.points.size());
+			colors.fill(Color(1, 1, 1, 1));
+			rs->canvas_item_add_polygon(p_node->extra_item, quad.points, colors);
+			rs->material_set_param(p_node->material, "inv0", Vector3((real_t)quad.inverse[0], (real_t)quad.inverse[1], (real_t)quad.inverse[2]));
+			rs->material_set_param(p_node->material, "inv1", Vector3((real_t)quad.inverse[3], (real_t)quad.inverse[4], (real_t)quad.inverse[5]));
+			rs->material_set_param(p_node->material, "inv2", Vector3((real_t)quad.inverse[6], (real_t)quad.inverse[7], (real_t)quad.inverse[8]));
+			// What the texture covers in plane coordinates (it is a pixel or less larger than the rect, being whole pixels).
+			rs->material_set_param(p_node->material, "tex_rect", Vector4(p_spec.rect.position.x, p_spec.rect.position.y, width / scale, height / scale));
+		}
+		if (p_spec.blend != 0) {
+			rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
+		}
+		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
+		p_node->material_hash = _viewport_hash(p_spec);
+		if (p_node->shared_user) {
+			_link_shared(p_node);
+		}
+		return;
+	}
+	const float scale = MAX(render_scale, 0.1f);
+	rs->viewport_set_size(p_node->viewport, MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale)), MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale)));
+	// Page coordinates to viewport pixels: the rect's corner to the origin, then the scale.
+	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+	rs->canvas_item_set_transform(p_node->item, p_spec.transform);
+	rs->canvas_item_clear(p_node->extra_item);
+	if (p_spec.filter < 0 && p_spec.blend == 0) {
+		const float inherited = MAX(p_spec.inherited, 0.001f);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, 1.0f / inherited));
+		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
+		rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+		p_node->material_hash = _viewport_hash(p_spec);
+		return;
+	}
+	if (p_spec.filter >= 0 && list && p_spec.filter < list->filters.size()) {
+		// The filter group fades its picture once: the plain layers around it are taken back for it (see _set_group_opacity).
+		const float inherited = MAX(p_spec.inherited, 0.001f);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, 1.0f / inherited));
+		rs->canvas_item_set_self_modulate(p_node->item, Color(1, 1, 1, p_spec.opacity));
+		rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+		_apply_filter(p_node, list->filters[p_spec.filter]);
+		p_node->material_hash = _viewport_hash(p_spec);
+		return;
+	}
+	rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+	rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
+	rs->material_set_param(p_node->material, "opacity", p_spec.opacity);
+	p_node->material_hash = _viewport_hash(p_spec);
+}
+
+void CanvasPainter::set_environment(RID p_parent_viewport, float p_scale) {
+	p_scale = Math::round(CLAMP(p_scale, 0.1f, 16.0f) * 100.0f) / 100.0f;
+	parent_viewport = p_parent_viewport;
+	render_scale = p_scale;
+}
+
+CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
+	const Spec &spec = specs[p_spec];
+	Node *node = memnew(Node);
+	node->kind = spec.kind;
+	node->key = spec.key;
+	node->content = spec.content;
+	node->kids = spec.kids;
+	node->params = spec.params;
+	node->loose = spec.loose;
+	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
+	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
+	stats.created++;
+	if (spec.kind == Node::RUN) {
+		_setup_run(node, spec);
+	} else if (spec.kind == Node::BACKDROP) {
+		_record_backdrop(node, spec);
+	} else if (spec.kind == Node::SHADER) {
+		_record_shader(node, spec);
+	} else {
+		_record_group(node, spec);
+		_reconcile(node, p_spec);
+	}
+	return node;
+}
+
+// Gives a run's item its material and filter and records the run into it (an item that is new, or one that was cleared).
+void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	RID want; // a run of plain rectangles takes the engine's own shader
+	if (!p_spec.fill) {
+		if (p_spec.simple) {
+			if (!simple_material.is_valid()) {
+				simple_material = rs->material_create();
+				rs->material_set_shader(simple_material, get_simple_shader());
+				rs->material_set_param(simple_material, "ops", ops_texture);
+			}
+			want = simple_material;
+			stats.simple_runs++;
+		} else {
+			want = material;
+		}
+	}
+	if (p_node->run_material != want) {
+		rs->canvas_item_set_material(p_node->item, want);
+		p_node->run_material = want;
+	}
+	const bool nearest = p_spec.nearest && !p_spec.fill;
+	if (p_node->nearest != nearest) {
+		rs->canvas_item_set_default_texture_filter(p_node->item, nearest ? RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST : RSE::CANVAS_ITEM_TEXTURE_FILTER_DEFAULT);
+		p_node->nearest = nearest;
+	}
+	p_node->rows = p_spec.rows;
+	if (p_spec.fill) {
+		_record_fill_run(p_node, p_spec);
+	} else {
+		_record_run(p_node, p_spec);
+	}
+}
+
+// A run whose commands changed takes the item of a node that would be freed (or of itself): the item is cleared and the run recorded into
+// it again, which saves a pair of server calls and a free, and keeps the item's place among its siblings.
+CanvasPainter::Node *CanvasPainter::_recycle_run(Node *p_node, const Spec &p_spec) {
+	RenderingServer::get_singleton()->canvas_item_clear(p_node->item);
+	if (p_node->row_count > 0) {
+		_free_range(p_node->row_start, p_node->row_count);
+	}
+	p_node->row_start = 0;
+	p_node->row_count = 0;
+	p_node->key = p_spec.key;
+	p_node->content = p_spec.content;
+	p_node->digest = 0;
+	p_node->rows_digest = 0;
+	p_node->cmd_digest = 0;
+	stats.created++;
+	stats.recycled++;
+	_setup_run(p_node, p_spec);
+	return p_node;
+}
+
+// A run that matched on its commands and not on its rows: the quads are as they were, so the rows are written again in place and uploaded
+// with the texture, and no canvas item is touched. False when the rows do not come out the same in number (then the caller records it again).
+bool CanvasPainter::_rewrite_rows(Node *p_node, const Spec &p_spec) {
+	const bool had_failed = alloc_failed;
+	alloc_failed = false;
+	rows_only = true;
+	next_row = p_node->row_start;
+	row_limit = p_node->row_start + p_node->row_count;
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		const PaintOp &op = list->ops[i];
+		switch (op.type) {
+			case PAINT_BOX:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING: {
+				Rect2 inner;
+				const bool split = hoisted[i] && _box_interior(op, inner);
+				_draw_box(op, true, split ? &inner : nullptr);
+			} break;
+			case PAINT_SHADOW:
+				_draw_shadow(op);
+				break;
+			default:
+				continue; // draws no row
+		}
+		if (track_repaints) {
+			const Rect2 bounds = paint_op_bounds(*tree, op);
+			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
+				stats.repainted.push_back(bounds);
+				stats.repainted_ops.push_back(i);
+			}
+		}
+	}
+	rows_only = false;
+	const bool ok = !alloc_failed && next_row == p_node->row_start + p_node->row_count;
+	alloc_failed = had_failed;
+	if (!ok) {
+		return false;
+	}
+	p_node->rows = p_spec.rows;
+	if (record_digest) {
+		p_node->rows_digest = _rows_digest(p_node->row_start, p_node->row_count);
+		p_node->digest = hmix(p_node->cmd_digest, p_node->rows_digest);
+	}
+	stack.clear();
+	stats.rows_rewritten++;
+	return true;
+}
+
+// Makes p_node's children the nodes of spec p_spec: nodes with the same key are kept, the rest are freed or recorded.
+void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
+	LocalVector<Node *> old;
+	for (Node *child : p_node->children) {
+		old.push_back(child);
+	}
+	p_node->children.clear();
+	LocalVector<uint8_t> taken;
+	taken.resize(old.size());
+	for (uint32_t i = 0; i < taken.size(); i++) {
+		taken[i] = 0;
+	}
+	LocalVector<Node *> matched;
+	LocalVector<int> spec_of;
+	HashMap<uint64_t, LocalVector<int>> by_key;
+	HashMap<uint64_t, LocalVector<int>> by_loose;
+	bool indexed = false;
+	bool loose_indexed = false;
+	uint32_t cursor = 0;
+	for (int s = specs[p_spec].first_child; s >= 0; s = specs[s].next) {
+		const uint64_t key = specs[s].key;
+		Node *match = nullptr;
+		while (cursor < old.size() && taken[cursor]) {
+			cursor++;
+		}
+		if (cursor < old.size() && old[cursor]->key == key) {
+			match = old[cursor];
+			taken[cursor] = 1;
+			cursor++;
+		} else if (old.size() > 0) {
+			if (!indexed) {
+				for (uint32_t i = 0; i < old.size(); i++) {
+					if (!taken[i]) {
+						by_key[old[i]->key].push_back((int)i);
+					}
+				}
+				indexed = true;
+			}
+			if (LocalVector<int> *candidates = by_key.getptr(key)) {
+				for (int idx : *candidates) {
+					if (!taken[idx]) {
+						taken[idx] = 1;
+						match = old[idx];
+						break;
+					}
+				}
+			}
+		}
+		matched.push_back(match);
+		spec_of.push_back(s);
+	}
+	// A scissor clip that changed its rectangle and nothing else is the same clip: the specs no node matched exactly are paired, in order,
+	// with the nodes of their `loose` key that nobody matched (_apply_clip() gives it the new rectangle).
+	for (uint32_t k = 0; k < matched.size(); k++) {
+		const uint64_t loose = specs[spec_of[k]].loose;
+		if (matched[k] || loose == 0) {
+			continue;
+		}
+		if (!loose_indexed) {
+			for (uint32_t i = 0; i < old.size(); i++) {
+				if (!taken[i] && old[i]->loose != 0) {
+					by_loose[old[i]->loose].push_back((int)i);
+				}
+			}
+			loose_indexed = true;
+		}
+		if (LocalVector<int> *candidates = by_loose.getptr(loose)) {
+			for (int idx : *candidates) {
+				if (!taken[idx]) {
+					taken[idx] = 1;
+					matched[k] = old[idx];
+					break;
+				}
+			}
+		}
+	}
+	// Free before recording, so the rows of what goes can be taken by what comes. A run that goes keeps its item for a run that comes
+	// (_recycle_run()): its rows are free at once, the item is cleared when a new run takes it, and what nobody takes is freed after.
+	LocalVector<Node *> spare;
+	for (uint32_t i = 0; i < old.size(); i++) {
+		if (!taken[i]) {
+			if (old[i]->kind == Node::RUN && old[i]->item.is_valid()) {
+				_free_range(old[i]->row_start, old[i]->row_count);
+				old[i]->row_start = 0;
+				old[i]->row_count = 0;
+				spare.push_back(old[i]);
+			} else {
+				_free_node(old[i]);
+			}
+		}
+	}
+	uint32_t spare_next = 0;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (uint32_t k = 0; k < matched.size(); k++) {
+		Node *node = matched[k];
+		const Spec &spec = specs[spec_of[k]];
+		if (node) {
+			if (spec.kind == Node::LAYER && node->params != spec.params) {
+				_apply_layer(node, list->ops[spec.op_begin]);
+			}
+			if (spec.kind == Node::CLIP && node->params != spec.params) {
+				_apply_clip(node, list->ops[spec.op_begin]);
+				node->params = spec.params;
+				node->key = spec.key;
+			}
+			if (spec.kind == Node::RUN && node->rows != spec.rows) {
+				if (!_rewrite_rows(node, spec)) {
+					_recycle_run(node, spec);
+				}
+				node->content = spec.content;
+			} else if (node->content != spec.content) {
+				_reconcile(node, spec_of[k]);
+				node->content = spec.content;
+				if (node->kind == Node::VIEWPORT) {
+					const PaintOp &push = list->ops[spec.op_begin];
+					if (node->kids != spec.kids) {
+						node->kids = spec.kids;
+						// What is drawn into a static plane's picture changed: render it again (once more).
+						if (node->viewport.is_valid() && push.viewport_index >= 0 && push.viewport_index < list->viewports.size() && list->viewports[push.viewport_index].projected && list->viewports[push.viewport_index].is_static) {
+							rs->viewport_set_update_mode(node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+						}
+					}
+					if (push.viewport_index >= 0 && push.viewport_index < list->viewports.size() && node->material_hash != _viewport_hash(list->viewports[push.viewport_index])) {
+						_apply_viewport(node, list->viewports[push.viewport_index]);
+					}
+				}
+				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP || node->kind == Node::SHADER) && node->material.is_valid()) {
+					const PaintOp &push = list->ops[spec.op_begin];
+					if (push.mask_index >= 0 && push.mask_index < list->masks.size()) {
+						if (node->material_hash != list->masks[push.mask_index].hash) {
+							_apply_mask(node, push, list->masks[push.mask_index]);
+						}
+					} else if (push.filter_index >= 0 && push.filter_index < list->filters.size()) {
+						if (node->material_hash != list->filters[push.filter_index].hash) {
+							_apply_filter(node, list->filters[push.filter_index]);
+						}
+					} else if (push.resource_index >= 0 && push.resource_index < list->materials.size() && node->material_hash != list->materials[push.resource_index].params_hash) {
+						_apply_material(node, list->materials[push.resource_index]);
+					}
+				}
+			} else {
+				stats.kept++;
+			}
+		} else if (spec.kind == Node::RUN && spare_next < spare.size()) {
+			node = _recycle_run(spare[spare_next++], spec);
+		} else {
+			node = _create_node(p_node, spec_of[k]);
+		}
+		if (node->index != (int)k) {
+			// Sibling canvas items are sorted by draw index (unstable otherwise): keep the list's order.
+			rs->canvas_item_set_draw_index(node->item, (int)k);
+			node->index = (int)k;
+		}
+		p_node->children.push_back(node);
+		if (alloc_failed) {
+			// The caller starts again with a bigger texture. Nodes not reached yet are freed with the tree.
+			for (uint32_t j = k + 1; j < matched.size(); j++) {
+				if (matched[j]) {
+					p_node->children.push_back(matched[j]);
+				}
+			}
+			for (; spare_next < spare.size(); spare_next++) {
+				_free_node(spare[spare_next]);
+			}
+			return;
+		}
+	}
+	for (; spare_next < spare.size(); spare_next++) {
+		_free_node(spare[spare_next]);
+	}
+}
+
+// ---- Cutting the display list into nodes
+
+int CanvasPainter::_add_spec(int p_parent, const Spec &p_spec) {
+	const int idx = (int)specs.size();
+	specs.push_back(p_spec);
+	Spec &parent = specs[p_parent];
+	if (parent.last_child >= 0) {
+		specs[parent.last_child].next = idx;
+	} else {
+		parent.first_child = idx;
+	}
+	specs[p_parent].last_child = idx;
+	return idx;
+}
+
+// A rounded clip (overflow: hidden with a border-radius) is a canvas group in clip mode: an offscreen pass per clip and a mask draw, which
+// costs far more on the GPU than a scissor does (a HUD with three rounded progress bars: 0.34 of its 0.47 ms). Most of them clip content that
+// never reaches a corner (a bar's label, a row of icons), where the mask changes nothing a scissor on the same rectangle would not. So a
+// rounded clip whose content provably stays out of its four corner boxes is recorded as a scissor. Ink that cannot be bounded cheaply
+// (layers, filters, outlines, vertical or animated text, text shadows, strokes, styleboxes) keeps the mask.
+// Fills square_clips with 1 at the index of each such PAINT_PUSH_CLIP.
+void CanvasPainter::_find_square_clips() {
+	const int n = list->ops.size();
+	square_clips.resize(n);
+	for (int i = 0; i < n; i++) {
+		square_clips[i] = 0;
+	}
+	struct Open {
+		int op = 0;
+		Rect2 ink;
+		bool has_ink = false;
+		bool bounded = true;
+	};
+	LocalVector<Open> open;
+	auto add = [&](const Rect2 &p_rect) {
+		if (open.is_empty() || p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f) {
+			return;
+		}
+		Open &o = open[open.size() - 1];
+		o.ink = o.has_ink ? o.ink.merge(p_rect) : p_rect;
+		o.has_ink = true;
+	};
+	auto unbounded = [&]() {
+		for (Open &o : open) {
+			o.bounded = false;
+		}
+	};
+	for (int i = 0; i < n; i++) {
+		const PaintOp &op = list->ops[i];
+		switch (op.type) {
+			case PAINT_PUSH_CLIP: {
+				Open o;
+				o.op = i;
+				o.bounded = op.shape.is_rounded() && !op.force_mask && op.polygon_index < 0;
+				open.push_back(o);
+			} break;
+			case PAINT_POP_CLIP: {
+				if (open.is_empty()) {
+					break;
+				}
+				const Open o = open[open.size() - 1];
+				open.resize(open.size() - 1);
+				const PaintOp &push = list->ops[o.op];
+				const Rect2 rect = push.shape.rect;
+				bool square = o.bounded;
+				if (square && o.has_ink) {
+					const Rect2 ink = o.ink.intersection(rect);
+					const Vector2 *r = push.shape.radii; // top left, top right, bottom right, bottom left
+					const Rect2 corners[4] = {
+						Rect2(rect.position, r[0]),
+						Rect2(Vector2(rect.position.x + rect.size.x - r[1].x, rect.position.y), r[1]),
+						Rect2(Vector2(rect.position.x + rect.size.x - r[2].x, rect.position.y + rect.size.y - r[2].y), r[2]),
+						Rect2(Vector2(rect.position.x, rect.position.y + rect.size.y - r[3].y), r[3]),
+					};
+					for (int c = 0; c < 4 && square; c++) {
+						square = !(r[c].x > 0.0f && r[c].y > 0.0f && ink.size.x > 0.0f && ink.size.y > 0.0f && ink.intersects(corners[c]));
+					}
+				}
+				square_clips[o.op] = square ? 1 : 0;
+				if (!open.is_empty()) {
+					open[open.size() - 1].bounded = open[open.size() - 1].bounded && o.bounded;
+					add(o.has_ink ? o.ink.intersection(rect) : Rect2());
+				}
+			} break;
+			case PAINT_PUSH_LAYER:
+			case PAINT_POP_LAYER:
+			case PAINT_BACKDROP_FILTER:
+			case PAINT_SHADER_IMAGE:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING:
+			case PAINT_STYLEBOX:
+				unbounded();
+				break;
+			case PAINT_SLOT:
+				break;
+			case PAINT_TEXT: {
+				if (open.is_empty()) {
+					break;
+				}
+				bool ok = op.stroke_width <= 0.0f && op.fx_count == 0 && op.box != INVALID_BOX && (uint32_t)op.box < tree->boxes.size();
+				if (ok) {
+					const Box &box = tree->boxes[op.box];
+					ok = op.text_fragment >= 0 && op.text_fragment < box.text_fragments.size();
+					if (ok) {
+						const TextFragment &frag = box.text_fragments[op.text_fragment];
+						const ComputedStyle *style = frag.style ? frag.style : box.style;
+						ok = frag.flow == FRAME_H && style && style->text_shadow.is_empty();
+						if (ok) {
+							add(frag.rect.grow(2.0f)); // a glyph can reach a little past its line box
+						}
+					}
+				}
+				if (!ok) {
+					unbounded();
+				}
+			} break;
+			default:
+				add(paint_op_bounds(*tree, op));
+				break;
+		}
+	}
+}
+
+void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_list) {
+	// Runs end where the op's own hash says so (about one op in 32, after at least 8), so the cuts find their places again
+	// after an op is inserted or removed; and they end at RUN_MAX in any case.
+	static const int RUN_MIN = 8;
+	static const int RUN_MAX = 128;
+	static const uint32_t SPAN_INK_MAX = 512; // where a span's companion ends because the ink after it is long (a hoisted box is tested against all of it)
+	static const uint64_t RUN_MASK = 31;
+	struct Frame {
+		int spec = 0;
+		int begin = -1;
+		int end = -1;
+		int count = 0;
+		uint64_t key = 0;
+		uint64_t acc = 0;
+		bool nearest = false;
+		bool fill = false; // the run is plain rectangles, drawn without the painter shader (_fill_eligible())
+		bool simple = true; // every op so far is _simple_eligible(): the run takes the simple variant of the shader
+		uint32_t hot = 0; // the ops of the run changed lately (_track_ops()): the group they belong to; a run of them is cut from the ones around it
+		uint64_t rows = 0; // what the op rows of the run hold (Spec::rows)
+		bool is_layer = false; // a PUSH_LAYER frame that can move the pixels of what is below it (_layer_keeps_pixels()): no box below it is drawn as a plain rectangle
+	};
+	int layers_open = 0;
+	tree = &p_tree;
+	list = &p_list;
+	_find_square_clips();
+	hot_runs = 0;
+	_track_ops();
+	hoisted.resize(p_list.ops.size());
+	for (uint32_t i = 0; i < hoisted.size(); i++) {
+		hoisted[i] = 0;
+	}
+	// A span is the runs between two groups (a clip, a layer, a backdrop or a shader image). The interiors of the span's boxes that can move
+	// before what is drawn around them go into one item of plain rectangles (a "companion", Spec::interiors) placed before the first run that
+	// has one; the shader runs after it draw the rings. An interior may move there only when nothing drawn between the companion and the
+	// box reaches it: run_ink is where those ops draw (from the run that got the companion on). Ink that cannot be bounded stops the
+	// hoisting for the rest of the span.
+	LocalVector<Rect2> run_ink;
+	bool run_unbounded = false;
+	bool run_hoists = false; // the run being built has a hoisted interior
+	uint64_t run_hoist_key = 0; // what the hoisted ops of the run being built draw
+	int span_comp = -1; // the spec of the span's companion, once it has one
+	specs.clear();
+	Spec root_spec;
+	root_spec.kind = Node::ROOT;
+	specs.push_back(root_spec);
+	LocalVector<Frame> frames;
+	frames.push_back(Frame());
+
+	auto flush_run = [&]() {
+		Frame &f = frames[frames.size() - 1];
+		if (f.count == 0) {
+			return;
+		}
+		if (run_hoists) {
+			if (span_comp < 0) {
+				Spec inner;
+				inner.kind = Node::RUN;
+				inner.fill = true;
+				inner.interiors = true;
+				inner.key = 0xA11D9ULL;
+				inner.op_begin = f.begin;
+				span_comp = _add_spec(f.spec, inner);
+			}
+			Spec &inner = specs[span_comp];
+			inner.key = hmix(inner.key, run_hoist_key);
+			inner.op_end = f.end;
+		}
+		if (span_comp < 0) {
+			run_ink.clear(); // what the span drew so far comes before the companion
+			run_unbounded = false;
+		}
+		run_hoists = false;
+		run_hoist_key = 0;
+		Spec run;
+		run.kind = Node::RUN;
+		const bool simple = f.simple && !f.fill;
+		run.key = hmix(f.key, f.nearest ? (simple ? 0xA11D2 : 0xA11CF) : (f.fill ? 0xA11D0 : (simple ? 0xA11D1 : 0xA11CE)));
+		run.nearest = f.nearest;
+		run.fill = f.fill;
+		run.simple = simple;
+		run.rows = f.rows;
+		hot_runs += f.hot != 0 ? 1 : 0;
+		run.content = hmix(run.key, run.rows);
+		run.op_begin = f.begin;
+		run.op_end = f.end;
+		_add_spec(f.spec, run);
+		f.acc = hmix(f.acc, run.content);
+		f.begin = -1;
+		f.count = 0;
+		f.key = 0;
+		f.rows = 0;
+	};
+	auto close_span = [&]() {
+		if (span_comp >= 0) {
+			Spec &inner = specs[span_comp];
+			inner.content = inner.key;
+			Frame &f = frames[frames.size() - 1];
+			f.acc = hmix(f.acc, inner.content);
+			span_comp = -1;
+		}
+		run_ink.clear();
+		run_unbounded = false;
+	};
+	auto close_group = [&]() {
+		flush_run();
+		close_span();
+		const Frame f = frames[frames.size() - 1];
+		frames.resize(frames.size() - 1);
+		layers_open -= f.is_layer ? 1 : 0;
+		Spec &group = specs[f.spec];
+		group.kids = f.acc;
+		group.content = hmix(hmix(hmix(group.key, group.params), group.extra), f.acc);
+		Frame &parent = frames[frames.size() - 1];
+		parent.acc = hmix(parent.acc, group.content);
+	};
+
+	for (int i = 0; i < p_list.ops.size(); i++) {
+		const PaintOp &op = p_list.ops[i];
+		switch (op.type) {
+			case PAINT_SLOT:
+				break;
+			case PAINT_PUSH_CLIP:
+			case PAINT_PUSH_LAYER: {
+				flush_run();
+				close_span();
+				Spec group;
+				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : (op.viewport_index >= 0 ? Node::VIEWPORT : Node::LAYER);
+				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
+				if (op.type == PAINT_PUSH_CLIP && square_clips[i]) {
+					group.square = true;
+					group.key = hmix(group.key, 0x5C1A5ULL);
+				}
+				if (op.type == PAINT_PUSH_CLIP && _clip_is_scissor(op, group.square)) {
+					// A scissor is only its rectangle: a clip that is resized (a bar that fills) and nothing else keeps its item and what is
+					// inside it (_reconcile() pairs it by `loose` when no node has its exact key), and the rectangle is a param of the node,
+					// as a layer's transform is (_apply_clip()).
+					group.loose = hmix(hmix(0x5C155D0ULL, (uint64_t)group.kind), group.square ? 0x5C1A5ULL : 0);
+					group.params = hbytes(0x5C155ULL, &op.shape.rect, sizeof(Rect2));
+				}
+				if (op.type == PAINT_PUSH_LAYER) {
+					group.params = _layer_params(op);
+					if (op.viewport_index >= 0 && op.viewport_index < p_list.viewports.size()) {
+						group.extra = _viewport_hash(p_list.viewports[op.viewport_index]);
+					} else if (op.filter_index >= 0 && op.filter_index < p_list.filters.size()) {
+						group.extra = p_list.filters[op.filter_index].hash;
+					} else if (op.mask_index >= 0 && op.mask_index < p_list.masks.size()) {
+						group.extra = p_list.masks[op.mask_index].hash;
+					} else if (op.resource_index >= 0 && op.resource_index < p_list.materials.size()) {
+						group.extra = p_list.materials[op.resource_index].params_hash;
+					}
+				}
+				group.op_begin = i;
+				group.op_end = i + 1;
+				Frame f;
+				f.spec = _add_spec(frames[frames.size() - 1].spec, group);
+				f.is_layer = op.type == PAINT_PUSH_LAYER && !_layer_keeps_pixels(op);
+				layers_open += f.is_layer ? 1 : 0;
+				frames.push_back(f);
+			} break;
+			case PAINT_BACKDROP_FILTER: {
+				flush_run();
+				close_span();
+				Spec backdrop;
+				backdrop.kind = Node::BACKDROP;
+				backdrop.key = hmix(_hash_op(op), (uint64_t)backdrop.kind);
+				backdrop.extra = op.filter_index >= 0 && op.filter_index < p_list.filters.size() ? p_list.filters[op.filter_index].hash : 0;
+				backdrop.content = hmix(backdrop.key, backdrop.extra);
+				backdrop.op_begin = i;
+				backdrop.op_end = i + 1;
+				Frame &f = frames[frames.size() - 1];
+				_add_spec(f.spec, backdrop);
+				f.acc = hmix(f.acc, backdrop.content);
+			} break;
+			case PAINT_SHADER_IMAGE: {
+				flush_run();
+				close_span();
+				Spec shader;
+				shader.kind = Node::SHADER;
+				shader.key = hmix(_hash_op(op), (uint64_t)shader.kind);
+				shader.extra = op.resource_index >= 0 && op.resource_index < p_list.materials.size() ? p_list.materials[op.resource_index].params_hash : 0;
+				shader.content = hmix(shader.key, shader.extra);
+				shader.op_begin = i;
+				shader.op_end = i + 1;
+				Frame &f = frames[frames.size() - 1];
+				_add_spec(f.spec, shader);
+				f.acc = hmix(f.acc, shader.content);
+			} break;
+			case PAINT_POP_CLIP:
+			case PAINT_POP_LAYER:
+				if (frames.size() > 1) {
+					close_group();
+				}
+				break;
+			default: {
+				const uint64_t h = _hash_op(op);
+				Frame &f = frames[frames.size() - 1];
+				// A run is drawn by one canvas item, whose texture filter is one: images that sample nearest get runs of their own.
+				const bool nearest = op.type == PAINT_IMAGE && op.nearest;
+				const bool fill = layers_open == 0 && _fill_eligible(op);
+				const bool simple = !fill && _simple_eligible(op);
+				const uint32_t hot_op = op_hot[i];
+				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple || hot_op != f.hot)) { // a group of hot ops is a run of its own
+					flush_run();
+				}
+				if (f.count == 0 && run_ink.size() > SPAN_INK_MAX) {
+					close_span(); // a long span: what a box is checked against stays short, the next companion starts after this
+				}
+				f.nearest = nearest;
+				f.fill = fill;
+				f.simple = simple;
+				f.hot = hot_op;
+				if (f.count == 0) {
+					f.begin = i;
+				}
+				f.end = i + 1;
+				f.count++;
+				uint64_t key_h = h; // what the run of the op's companion (a hoisted interior) draws
+				Rect2 inner;
+				bool hoist = !fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
+				for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
+					hoist = !run_ink[k].intersects(inner);
+				}
+				Rect2 ink;
+				if (hoist) {
+					hoisted[i] = 1;
+					run_hoists = true;
+					// What the interior's rectangle draws: where, and in which colour (the rest of the box is the ring's, and its rows').
+					key_h = hbytes(hbytes(hfloat(hmix(0x401C0DEULL, (uint64_t)op.type), render_scale), &inner, sizeof(Rect2)), &op.color, sizeof(Color));
+					run_hoist_key = hmix(run_hoist_key, key_h);
+					Rect2 strips[4];
+					const int n = _ring_strips(snap_box_rect(op.shape.rect).grow(1.0f), inner, strips);
+					for (int k = 0; k < n; k++) {
+						run_ink.push_back(strips[k]);
+					}
+				} else if (!_ink_bounds(op, ink)) {
+					run_unbounded = true;
+				} else if (ink.size.x > 0.0f && ink.size.y > 0.0f) {
+					run_ink.push_back(ink);
+				}
+				// Boxes and shadows of a shader run: the key holds the quads, the rows' key the numbers they address.
+				uint64_t cmd_h = key_h;
+				if (!fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW)) {
+					cmd_h = _hash_op_commands(op, h, hoist ? &inner : nullptr);
+					f.rows = hmix(f.rows, h);
+				}
+				f.key = hmix(f.key, cmd_h);
+				if (f.count >= RUN_MAX || (hot_op == 0 && f.count >= RUN_MIN && (cmd_h >> 7 & RUN_MASK) == 0)) {
+					flush_run();
+				}
+			} break;
+		}
+	}
+	// Anything left open (an unbalanced list) closes with the replay.
+	while (frames.size() > 1) {
+		close_group();
+	}
+	flush_run();
+	close_span();
+	Frame &top = frames[0];
+	specs[0].content = hmix(top.acc, 0x2007);
+}
+
+// ---- Replay
+
+void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, RID p_parent, bool p_full) {
+	tree = &p_tree;
+	list = &p_list;
+	if (!is_available() || !p_parent.is_valid()) {
+		clear();
+		return;
+	}
+	msdf_resolved.clear();
+	_build_specs(p_tree, p_list);
+	stats = Stats();
+	stats.hot_cuts = hot_runs;
+	bool full = p_full || !root || parent_item != p_parent || !ops_texture.is_valid();
+	parent_item = p_parent;
+	rows_dirty = false;
+	alloc_failed = false;
+	if (!full) {
+		if (root->content == specs[0].content) {
+			stats.rows = _count_rows_used(); // Nothing changed: no item is touched, nothing is uploaded.
+			stats.untouched = true;
+			return;
+		}
+		_reconcile(root, 0);
+		root->content = specs[0].content;
+		full = alloc_failed;
+	}
+	if (full) {
+		_clear_tree();
+		stats = Stats();
+		stats.full = true;
+		alloc_failed = false;
+		int rows = 1;
+		for (const Spec &spec : specs) {
+			rows += spec.kind == Node::RUN ? (spec.fill ? 0 : _run_rows(spec.op_begin, spec.op_end)) : (spec.kind == Node::CLIP ? _clip_rows(list->ops[spec.op_begin]) : _layer_rows(spec));
+		}
+		_ensure_capacity(rows + rows / 4 + 16);
+		root = memnew(Node);
+		root->kind = Node::ROOT;
+		root->item = _new_item(p_parent);
+		// Sibling canvas items sort by draw index, and a child Control of the view has its child index (0 for the first):
+		// the page must sort below all of them, or the Control at index 0 ties with it and draws under the page.
+		RenderingServer::get_singleton()->canvas_item_set_draw_index(root->item, -1);
+		if (brightness != 1.0f) {
+			RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
+		}
+		root->content = specs[0].content;
+		stats.created++;
+		_reconcile(root, 0);
+		ERR_FAIL_COND_MSG(alloc_failed, "html_ui: display list exceeds the ops texture.");
+	}
+	stack.clear();
+	_relink_shared();
+	stats.rows = _count_rows_used();
+	if (rows_dirty) {
+		_upload();
+	}
+}
+
+int CanvasPainter::count_items() const {
+	if (!root) {
+		return 0;
+	}
+	int n = 0;
+	LocalVector<const Node *> todo;
+	todo.push_back(root);
+	while (!todo.is_empty()) {
+		const Node *node = todo[todo.size() - 1];
+		todo.resize(todo.size() - 1);
+		if (node != root) {
+			n++;
+		}
+		for (const Node *c : node->children) {
+			todo.push_back(c);
+		}
+	}
+	return n;
+}
+
+void CanvasPainter::get_viewport_rids(LocalVector<RID> &r_rids) const {
+	if (!root) {
+		return;
+	}
+	LocalVector<const Node *> todo;
+	todo.push_back(root);
+	while (!todo.is_empty()) {
+		const Node *node = todo[todo.size() - 1];
+		todo.resize(todo.size() - 1);
+		if (node->kind == Node::VIEWPORT && node->viewport.is_valid()) {
+			r_rids.push_back(node->viewport);
+		}
+		for (const Node *c : node->children) {
+			todo.push_back(c);
+		}
+	}
+}
+
+int CanvasPainter::_count_rows_used() const {
+	int n = 0;
+	for (uint32_t i = 0; i < row_used.size(); i++) {
+		n += row_used[i] ? 1 : 0;
+	}
+	return n;
+}
+
+void CanvasPainter::_upload() {
+	if (!ops_texture.is_valid()) {
+		return;
+	}
+	const int width = 64 * tex_pages;
+	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
+	RenderingServer::get_singleton()->texture_2d_update(ops_texture, img);
+	stats.uploaded = true;
+	rows_dirty = false;
+}
+
+} // namespace HtmlUI

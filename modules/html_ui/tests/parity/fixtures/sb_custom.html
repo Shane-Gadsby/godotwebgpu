@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sb_custom</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.box{position:absolute;top:10px;width:200px;height:100px;background:#eee}.tall{height:300px;background:#cde}.wide{width:400px;height:20px;background:#dec}#a{left:10px;overflow:scroll}#a::-webkit-scrollbar{width:10px;height:6px}#b{left:230px;overflow:auto}#b::-webkit-scrollbar{width:20px}#c{left:450px;overflow:auto}#c::-webkit-scrollbar{display:none}#d{left:10px;top:130px;overflow:auto;scrollbar-width:thin}#d::-webkit-scrollbar{width:30px}#e{left:230px;top:130px;overflow:scroll}#e::-webkit-scrollbar{width:0;height:0}
+</style>
+</head>
+<body>
+<div id="a" class="box"><div id="a1" style="height:20px">a1</div></div><div id="b" class="box"><div id="b1" class="tall">b1</div></div><div id="c" class="box"><div id="c1" class="tall">c1</div></div><div id="d" class="box"><div id="d1" class="tall">d1</div></div><div id="e" class="box"><div id="e1" style="height:20px">e1</div></div>
+</body>
+</html>

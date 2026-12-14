@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ShipPropulsion3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Thrust and a rudder for a floating [RigidBody3D].
+	</brief_description>
+	<description>
+		A propeller and a rudder for a boat, as forces on a [RigidBody3D] that floats (put a [Buoyancy3D] on it). Place this node where the propeller is: the thrust pushes along its forward direction (-Z), and only as hard as the propeller is under water. The rudder sits [member rudder_offset] behind it.
+		[b]Thrust[/b] follows an open water propeller: the engine follows [member throttle] with a lag ([member engine_response]), the thrust grows with the square of the engine speed and falls as the ship picks up speed, to nothing at [member free_speed] times the throttle. Reverse is [member reverse_ratio] as strong. So a ship's top speed is where its hull drag meets that curve; tune [member max_thrust] and [member free_speed] to the boat.
+		[b]The rudder[/b] is a flat foil: its lift grows with the angle between the water that reaches it and the blade, up to the stall angle, and it also makes drag. The water that reaches it includes the propeller's wash, so a boat turns at a standstill with the engine running, and a rudder does nothing to a drifting boat with the engine off, as in life. A positive [member rudder] turns to starboard (right, +X, clockwise from above).
+		[codeblock]
+		@onready var ship: ShipPropulsion3D = $Boat/Propeller
+
+		func _physics_process(_delta):
+		    ship.throttle = Input.get_axis("brake", "accelerate")
+		    ship.rudder = Input.get_axis("turn_left", "turn_right")
+		[/codeblock]
+		It does nothing in the editor, and uses only the physics engine's generic force calls.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_engine_state" qualifiers="const">
+			<return type="float" />
+			<description>
+				The engine's current setting, from -1 to 1: [member throttle] after the lag.
+			</description>
+		</method>
+		<method name="get_forward_speed" qualifiers="const">
+			<return type="float" />
+			<description>
+				The speed along this node's forward direction: negative when the ship is going backwards.
+			</description>
+		</method>
+		<method name="get_propeller_submersion" qualifiers="const">
+			<return type="float" />
+			<description>
+				How much of the propeller is under water, from 0 to 1.
+			</description>
+		</method>
+		<method name="get_rudder_angle" qualifiers="const">
+			<return type="float" />
+			<description>
+				The rudder's current angle in degrees, after it has swung to where [member rudder] asks.
+			</description>
+		</method>
+		<method name="get_speed" qualifiers="const">
+			<return type="float" />
+			<description>
+				The speed of the body in metres per second.
+			</description>
+		</method>
+		<method name="get_thrust" qualifiers="const">
+			<return type="float" />
+			<description>
+				The thrust applied in the last tick, in newtons.
+			</description>
+		</method>
+		<method name="get_yaw_rate" qualifiers="const">
+			<return type="float" />
+			<description>
+				The rate of turn about the world's up axis, in radians per second. A turn to starboard is negative.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="body_path" type="NodePath" setter="set_body_path" getter="get_body_path" default="NodePath(&quot;&quot;)">
+			The [RigidBody3D] to push on. Empty means the parent.
+		</member>
+		<member name="engine_response" type="float" setter="set_engine_response" getter="get_engine_response" default="0.6">
+			The time constant of the engine, in seconds.
+		</member>
+		<member name="fallback_water_level" type="float" setter="set_fallback_water_level" getter="get_fallback_water_level" default="0.0">
+			The height of the flat water used when there is no [WaterSurface3D].
+		</member>
+		<member name="fluid_density" type="float" setter="set_fluid_density" getter="get_fluid_density" default="1025.0">
+			The density of the water in kilograms per cubic metre.
+		</member>
+		<member name="free_speed" type="float" setter="set_free_speed" getter="get_free_speed" default="10.0">
+			The speed in metres per second at which the propeller at full throttle has no thrust left: where the ship would run with no hull drag at all.
+		</member>
+		<member name="max_thrust" type="float" setter="set_max_thrust" getter="get_max_thrust" default="20000.0">
+			The thrust at full throttle with the ship standing still, in newtons.
+		</member>
+		<member name="prop_wash" type="float" setter="set_prop_wash" getter="get_prop_wash" default="0.7">
+			How much of the speed the propeller gives the water reaches the rudder. [code]0[/code] switches the wash off.
+		</member>
+		<member name="propeller_diameter" type="float" setter="set_propeller_diameter" getter="get_propeller_diameter" default="0.6">
+			The diameter of the propeller in metres. It sets how deep the propeller has to be to bite, and how strong its wash is.
+		</member>
+		<member name="reverse_ratio" type="float" setter="set_reverse_ratio" getter="get_reverse_ratio" default="0.5">
+			How strong reverse is next to ahead.
+		</member>
+		<member name="rudder" type="float" setter="set_rudder" getter="get_rudder" default="0.0">
+			The wheel: 1 is hard to starboard, -1 hard to port.
+		</member>
+		<member name="rudder_area" type="float" setter="set_rudder_area" getter="get_rudder_area" default="0.3">
+			The area of the rudder blade in square metres.
+		</member>
+		<member name="rudder_aspect" type="float" setter="set_rudder_aspect" getter="get_rudder_aspect" default="1.5">
+			The aspect ratio of the blade (depth against chord): a deep narrow rudder lifts more and stalls later.
+		</member>
+		<member name="rudder_max_angle" type="float" setter="set_rudder_max_angle" getter="get_rudder_max_angle" default="35.0">
+			The angle of the rudder at full wheel, in degrees.
+		</member>
+		<member name="rudder_offset" type="Vector3" setter="set_rudder_offset" getter="get_rudder_offset" default="Vector3(0, 0, 1.5)">
+			Where the rudder is, relative to this node.
+		</member>
+		<member name="rudder_rate" type="float" setter="set_rudder_rate" getter="get_rudder_rate" default="60.0">
+			How fast the rudder swings, in degrees per second.
+		</member>
+		<member name="rudder_stall_angle" type="float" setter="set_rudder_stall_angle" getter="get_rudder_stall_angle" default="20.0">
+			The angle of attack in degrees at which the rudder stalls and loses lift.
+		</member>
+		<member name="throttle" type="float" setter="set_throttle" getter="get_throttle" default="0.0">
+			The engine order: 1 is full ahead, -1 full astern.
+		</member>
+		<member name="water_path" type="NodePath" setter="set_water_path" getter="get_water_path" default="NodePath(&quot;&quot;)">
+			The [WaterSurface3D] the ship is on. Empty means the first one in the scene, or the flat plane at [member fallback_water_level].
+		</member>
+	</members>
+</class>

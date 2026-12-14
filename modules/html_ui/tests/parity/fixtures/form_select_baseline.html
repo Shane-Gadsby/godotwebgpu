@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="parity-tolerance" content="0.1">
+<title>form_select_baseline</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;overflow:hidden}
+button,input,select,textarea{font-family:Parity}
+body{margin:0}
+.r{height:50px}
+</style>
+</head>
+<body>
+<!-- A select beside text sits where Blink puts its baseline, which is not always where flex centring puts the text: 44 rows, every font size from 8 to 32px under a 16px and a 10px parent. -->
+<div class="r" style="font-size:16px" id="r1">Ag <select id="s1" style="font-size:8px"><option>Mg</option><option>Two longer</option></select> <input id="i1" style="font-size:8px;width:60px" value="Mg"> <button id="b1" style="font-size:8px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r2">Ag <select id="s2" style="font-size:9px"><option>Mg</option><option>Two longer</option></select> <input id="i2" style="font-size:9px;width:60px" value="Mg"> <button id="b2" style="font-size:9px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r3">Ag <select id="s3" style="font-size:10px"><option>Mg</option><option>Two longer</option></select> <input id="i3" style="font-size:10px;width:60px" value="Mg"> <button id="b3" style="font-size:10px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r4">Ag <select id="s4" style="font-size:11px"><option>Mg</option><option>Two longer</option></select> <input id="i4" style="font-size:11px;width:60px" value="Mg"> <button id="b4" style="font-size:11px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r5">Ag <select id="s5" style="font-size:12px"><option>Mg</option><option>Two longer</option></select> <input id="i5" style="font-size:12px;width:60px" value="Mg"> <button id="b5" style="font-size:12px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r6">Ag <select id="s6" style="font-size:13px"><option>Mg</option><option>Two longer</option></select> <input id="i6" style="font-size:13px;width:60px" value="Mg"> <button id="b6" style="font-size:13px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r7">Ag <select id="s7" style="font-size:13.3333px"><option>Mg</option><option>Two longer</option></select> <input id="i7" style="font-size:13.3333px;width:60px" value="Mg"> <button id="b7" style="font-size:13.3333px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r8">Ag <select id="s8" style="font-size:14px"><option>Mg</option><option>Two longer</option></select> <input id="i8" style="font-size:14px;width:60px" value="Mg"> <button id="b8" style="font-size:14px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r9">Ag <select id="s9" style="font-size:15px"><option>Mg</option><option>Two longer</option></select> <input id="i9" style="font-size:15px;width:60px" value="Mg"> <button id="b9" style="font-size:15px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r10">Ag <select id="s10" style="font-size:16px"><option>Mg</option><option>Two longer</option></select> <input id="i10" style="font-size:16px;width:60px" value="Mg"> <button id="b10" style="font-size:16px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r11">Ag <select id="s11" style="font-size:17px"><option>Mg</option><option>Two longer</option></select> <input id="i11" style="font-size:17px;width:60px" value="Mg"> <button id="b11" style="font-size:17px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r12">Ag <select id="s12" style="font-size:18px"><option>Mg</option><option>Two longer</option></select> <input id="i12" style="font-size:18px;width:60px" value="Mg"> <button id="b12" style="font-size:18px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r13">Ag <select id="s13" style="font-size:19px"><option>Mg</option><option>Two longer</option></select> <input id="i13" style="font-size:19px;width:60px" value="Mg"> <button id="b13" style="font-size:19px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r14">Ag <select id="s14" style="font-size:20px"><option>Mg</option><option>Two longer</option></select> <input id="i14" style="font-size:20px;width:60px" value="Mg"> <button id="b14" style="font-size:20px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r15">Ag <select id="s15" style="font-size:21px"><option>Mg</option><option>Two longer</option></select> <input id="i15" style="font-size:21px;width:60px" value="Mg"> <button id="b15" style="font-size:21px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r16">Ag <select id="s16" style="font-size:22px"><option>Mg</option><option>Two longer</option></select> <input id="i16" style="font-size:22px;width:60px" value="Mg"> <button id="b16" style="font-size:22px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r17">Ag <select id="s17" style="font-size:23px"><option>Mg</option><option>Two longer</option></select> <input id="i17" style="font-size:23px;width:60px" value="Mg"> <button id="b17" style="font-size:23px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r18">Ag <select id="s18" style="font-size:24px"><option>Mg</option><option>Two longer</option></select> <input id="i18" style="font-size:24px;width:60px" value="Mg"> <button id="b18" style="font-size:24px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r19">Ag <select id="s19" style="font-size:26px"><option>Mg</option><option>Two longer</option></select> <input id="i19" style="font-size:26px;width:60px" value="Mg"> <button id="b19" style="font-size:26px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r20">Ag <select id="s20" style="font-size:28px"><option>Mg</option><option>Two longer</option></select> <input id="i20" style="font-size:28px;width:60px" value="Mg"> <button id="b20" style="font-size:28px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r21">Ag <select id="s21" style="font-size:30px"><option>Mg</option><option>Two longer</option></select> <input id="i21" style="font-size:30px;width:60px" value="Mg"> <button id="b21" style="font-size:30px">Go</button> Ag</div>
+<div class="r" style="font-size:16px" id="r22">Ag <select id="s22" style="font-size:32px"><option>Mg</option><option>Two longer</option></select> <input id="i22" style="font-size:32px;width:60px" value="Mg"> <button id="b22" style="font-size:32px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r23">Ag <select id="s23" style="font-size:8px"><option>Mg</option><option>Two longer</option></select> <input id="i23" style="font-size:8px;width:60px" value="Mg"> <button id="b23" style="font-size:8px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r24">Ag <select id="s24" style="font-size:9px"><option>Mg</option><option>Two longer</option></select> <input id="i24" style="font-size:9px;width:60px" value="Mg"> <button id="b24" style="font-size:9px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r25">Ag <select id="s25" style="font-size:10px"><option>Mg</option><option>Two longer</option></select> <input id="i25" style="font-size:10px;width:60px" value="Mg"> <button id="b25" style="font-size:10px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r26">Ag <select id="s26" style="font-size:11px"><option>Mg</option><option>Two longer</option></select> <input id="i26" style="font-size:11px;width:60px" value="Mg"> <button id="b26" style="font-size:11px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r27">Ag <select id="s27" style="font-size:12px"><option>Mg</option><option>Two longer</option></select> <input id="i27" style="font-size:12px;width:60px" value="Mg"> <button id="b27" style="font-size:12px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r28">Ag <select id="s28" style="font-size:13px"><option>Mg</option><option>Two longer</option></select> <input id="i28" style="font-size:13px;width:60px" value="Mg"> <button id="b28" style="font-size:13px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r29">Ag <select id="s29" style="font-size:13.3333px"><option>Mg</option><option>Two longer</option></select> <input id="i29" style="font-size:13.3333px;width:60px" value="Mg"> <button id="b29" style="font-size:13.3333px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r30">Ag <select id="s30" style="font-size:14px"><option>Mg</option><option>Two longer</option></select> <input id="i30" style="font-size:14px;width:60px" value="Mg"> <button id="b30" style="font-size:14px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r31">Ag <select id="s31" style="font-size:15px"><option>Mg</option><option>Two longer</option></select> <input id="i31" style="font-size:15px;width:60px" value="Mg"> <button id="b31" style="font-size:15px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r32">Ag <select id="s32" style="font-size:16px"><option>Mg</option><option>Two longer</option></select> <input id="i32" style="font-size:16px;width:60px" value="Mg"> <button id="b32" style="font-size:16px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r33">Ag <select id="s33" style="font-size:17px"><option>Mg</option><option>Two longer</option></select> <input id="i33" style="font-size:17px;width:60px" value="Mg"> <button id="b33" style="font-size:17px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r34">Ag <select id="s34" style="font-size:18px"><option>Mg</option><option>Two longer</option></select> <input id="i34" style="font-size:18px;width:60px" value="Mg"> <button id="b34" style="font-size:18px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r35">Ag <select id="s35" style="font-size:19px"><option>Mg</option><option>Two longer</option></select> <input id="i35" style="font-size:19px;width:60px" value="Mg"> <button id="b35" style="font-size:19px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r36">Ag <select id="s36" style="font-size:20px"><option>Mg</option><option>Two longer</option></select> <input id="i36" style="font-size:20px;width:60px" value="Mg"> <button id="b36" style="font-size:20px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r37">Ag <select id="s37" style="font-size:21px"><option>Mg</option><option>Two longer</option></select> <input id="i37" style="font-size:21px;width:60px" value="Mg"> <button id="b37" style="font-size:21px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r38">Ag <select id="s38" style="font-size:22px"><option>Mg</option><option>Two longer</option></select> <input id="i38" style="font-size:22px;width:60px" value="Mg"> <button id="b38" style="font-size:22px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r39">Ag <select id="s39" style="font-size:23px"><option>Mg</option><option>Two longer</option></select> <input id="i39" style="font-size:23px;width:60px" value="Mg"> <button id="b39" style="font-size:23px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r40">Ag <select id="s40" style="font-size:24px"><option>Mg</option><option>Two longer</option></select> <input id="i40" style="font-size:24px;width:60px" value="Mg"> <button id="b40" style="font-size:24px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r41">Ag <select id="s41" style="font-size:26px"><option>Mg</option><option>Two longer</option></select> <input id="i41" style="font-size:26px;width:60px" value="Mg"> <button id="b41" style="font-size:26px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r42">Ag <select id="s42" style="font-size:28px"><option>Mg</option><option>Two longer</option></select> <input id="i42" style="font-size:28px;width:60px" value="Mg"> <button id="b42" style="font-size:28px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r43">Ag <select id="s43" style="font-size:30px"><option>Mg</option><option>Two longer</option></select> <input id="i43" style="font-size:30px;width:60px" value="Mg"> <button id="b43" style="font-size:30px">Go</button> Ag</div>
+<div class="r" style="font-size:10px" id="r44">Ag <select id="s44" style="font-size:32px"><option>Mg</option><option>Two longer</option></select> <input id="i44" style="font-size:32px;width:60px" value="Mg"> <button id="b44" style="font-size:32px">Go</button> Ag</div>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_block_basic</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+#v{writing-mode:vertical-rl;position:absolute;left:300px;top:20px;width:200px;height:300px;background:#eee}
+#h{position:absolute;left:0;top:400px;width:300px}
+#lr{writing-mode:vertical-lr;position:absolute;left:520px;top:20px;width:200px;height:300px;background:#ddd}
+</style>
+</head>
+<body>
+<div id="v"><span id="a">日本語の縦書き</span> <span id="b">abc 123</span></div>
+<div id="lr"><span id="c">日本語の縦書き</span> <span id="d">abc 123</span></div>
+<div id="h"><span id="e">日本語</span></div>
+</body>
+</html>

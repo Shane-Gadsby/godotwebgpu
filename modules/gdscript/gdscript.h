@@ -95,7 +95,12 @@ class GDScript : public Script {
 	Vector<Variant> static_variables; // Static variable values.
 
 	HashMap<StringName, Variant> constants;
+
 	HashMap<StringName, GDScriptFunction *> member_functions;
+	// Cached for faster access.
+	GDScriptFunction *_get_function = nullptr;
+	GDScriptFunction *_set_function = nullptr;
+
 	HashMap<StringName, Ref<GDScript>> subclasses;
 	HashMap<StringName, MethodInfo> _signals;
 	Dictionary rpc_config;

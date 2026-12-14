@@ -61,4 +61,4 @@ $WorldEnvironment.environment = env
 
 - Forward+ only (desktop and web). Mobile: no SSAO. Compatibility: always its own SSAO.
 - Screen space: like any screen-space AO it cannot see geometry hidden behind other objects or outside the screen, so occlusion fades near the screen edges and behind silhouettes.
-- No multi-bounce (colored) term and no bent normals: GTAO here writes the same single-channel AO texture as ASSAO.
+- No multi-bounce (coloured) term and no bent normals: GTAO here writes the same single-channel AO texture as ASSAO.

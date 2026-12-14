@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Dialogue</title>
+</head>
+<body>
+	<main class="ui-dialogue">
+		<section class="ui-panel dlg-box" role="dialog" aria-labelledby="speaker" aria-describedby="text">
+			<div id="portrait" class="dlg-portrait" aria-hidden="true"></div>
+			<div class="dlg-body">
+				<h1 id="speaker" class="dlg-speaker"></h1>
+				<p id="text" class="dlg-text" aria-live="polite"></p>
+				<ul id="choices" class="dlg-choices" aria-label="Replies"></ul>
+				<p id="advance" class="dlg-advance">
+					<godot-input action="ui_accept"></godot-input> <span id="advance-text">Continue</span>
+				</p>
+			</div>
+		</section>
+	</main>
+</body>
+</html>

@@ -13,6 +13,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync } from 'fs';
 import { join, extname, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import * as launcher from '../lib/launch.mjs';
 import pw from 'playwright';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -47,19 +48,9 @@ async function testBrowser(browserName) {
 
   let browser;
   if (browserName === 'chrome') {
-    browser = await pw.chromium.launch({
-      headless: false,
-      args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer'],
-    });
+    browser = await launcher.launchChrome({ pw, mode: 'real', headless: false });
   } else if (browserName === 'firefox') {
-    browser = await pw.firefox.launch({
-      headless: false,
-      firefoxUserPrefs: {
-        'dom.webgpu.enabled': true,
-        'gfx.webgpu.force-enabled': true,
-        'dom.security.https_first': false,
-      },
-    });
+    browser = await launcher.launchFirefox({ pw, headless: false, prefs: { 'dom.security.https_first': false } });
   } else {
     console.log(`  ${browserName}: SKIP`);
     server.close();

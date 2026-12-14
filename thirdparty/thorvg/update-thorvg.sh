@@ -50,6 +50,7 @@ cat << EOF > ../inc/config.h
 // Added conditionally if respective modules are enabled.
 //#define THORVG_WEBP_LOADER_SUPPORT
 //#define THORVG_JPG_LOADER_SUPPORT
+//#define THORVG_LOTTIE_LOADER_SUPPORT
 
 // For internal debugging:
 //#define THORVG_LOG_ENABLED
@@ -71,6 +72,19 @@ cp -rv src/loaders/svg src/loaders/raw  ../src/loaders/
 cp -rv src/loaders/external_png ../src/loaders/
 cp -rv src/loaders/external_webp ../src/loaders/
 cp -rv src/loaders/external_jpg ../src/loaders/
+
+# Lottie loader (modules/svg builds it only with the `lottie` option, `lottie=no` leaves it out). Without the expression
+# engine: jerryscript is a 5 MB script interpreter, and a layer that uses an expression renders its static value, so it
+# is not copied and THORVG_LOTTIE_EXPRESSIONS_SUPPORT stays undefined. The public header goes next to thorvg.h.
+mkdir ../src/loaders/lottie
+cp -v src/loaders/lottie/*.cpp src/loaders/lottie/*.h ../src/loaders/lottie/
+rm -v ../src/loaders/lottie/thorvg_lottie.h
+cp -v src/loaders/lottie/thorvg_lottie.h ../inc/
+cp -rv src/loaders/lottie/rapidjson ../src/loaders/lottie/
+
+# TrueType reader for text layers in a font held in the file (no OpenType).
+mkdir ../src/loaders/sfnt
+cp -v src/loaders/sfnt/tvgSfntLoader.* src/loaders/sfnt/tvgSfntReader.* src/loaders/sfnt/tvgTtfReader.* ../src/loaders/sfnt/
 
 popd
 rm -rf tmp

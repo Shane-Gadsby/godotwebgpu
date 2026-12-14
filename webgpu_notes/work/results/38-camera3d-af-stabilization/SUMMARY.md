@@ -8,7 +8,7 @@ hooks in `_notification`, one line in `_get_adjusted_camera_transform`, one in `
 
 **Autofocus** (`autofocus_*` group): `autofocus_mode` Manual (default) / Single (AF-S, `autofocus_trigger()`) /
 Continuous (AF-C). Subject: `autofocus_target` (a Node3D, distance along the optical axis) or `autofocus_points`
-(normalized screen points, default center; one physics ray each through the inverse projection, so every projection
+(normalised screen points, default centre; one physics ray each through the inverse projection, so every projection
 mode works; nearest hit wins; `autofocus_collision_mask`). Servo in diopters: `autofocus_time_constant` (exact
 first-order solution per frame, frame-rate independent), `autofocus_hunting` (overshoot fraction: exact underdamped
 second-order solution, damping from OS = exp(-pi z / sqrt(1-z^2)), envelope time constant kept equal to tau).
@@ -20,7 +20,7 @@ with the engine's own CoC, or the Practical band) and `focus_failed`. Also `get_
 user's value back for the save and re-apply after it; a user edit while AF runs becomes the new baseline.
 
 **Handheld shake** (`shake_*` group, off by default): per-axis rotation (deg RMS) and position (m RMS) amplitudes and
-center frequencies, breathing pitch sway (deg RMS, Hz), `shake_seed`, `shake_stabilization` (0..1),
+centre frequencies, breathing pitch sway (deg RMS, Hz), `shake_seed`, `shake_stabilization` (0..1),
 `shake_scale_with_focal_length`. Each axis is 12 seeded sinusoids, stratified log-uniform over f/2..2f (breathing
 +-0.3 octave), phases advanced by the frame delta: exact RMS, deterministic per seed, frame-rate independent, no jump
 when a frequency changes. IS multiplies each partial by 1 - s * HP(f), HP a first-order 0.5 Hz high-pass (the gyro
@@ -43,7 +43,7 @@ With both features off, Camera3D does no extra work (internal process not enable
 - `focus_acquired` once, at error 0.082 D < tolerance 0.093 D (f = 35 mm, N = 16: H = 2.69 m); AF-C follows the
   target to 5 m and re-emits; AF-S does nothing before the trigger, focuses (2.0001 m), stays at 2.0000 m when the
   target moves to 6 m, re-trigger -> 5.9995 m.
-- Ray points: center ray hits wall face at **3.5000 m**; points [center, (0.8, 0.5)] -> nearest post **1.5000 m**;
+- Ray points: centre ray hits wall face at **3.5000 m**; points [centre, (0.8, 0.5)] -> nearest post **1.5000 m**;
   post on layer 2 with mask 1 -> back to 3.5000 m; nothing in view -> focus held, `focus_failed` exactly once.
 - Practical (near 2 / far 10, transitions 1 / 5) focused at 1 m: near 0.8333, far 1.2500, near transition 0.2451,
   far transition 0.0543 = the diopter-model reference to 1e-4; at 4 m: near 2.2222, far 20.000; at 50 m far blur

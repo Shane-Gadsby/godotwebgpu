@@ -87,6 +87,29 @@ enum AccessibilityRole {
 	ROLE_TOOLTIP,
 	ROLE_REGION,
 	ROLE_TEXT_RUN,
+	ROLE_HEADING,
+	ROLE_COMBO_BOX,
+	ROLE_ALERT,
+	ROLE_STATUS,
+	ROLE_METER,
+	ROLE_NAVIGATION,
+	ROLE_MAIN,
+	ROLE_BANNER,
+	ROLE_CONTENT_INFO,
+	ROLE_COMPLEMENTARY,
+	ROLE_FORM,
+	ROLE_SEARCH,
+	ROLE_ARTICLE,
+	ROLE_GROUP,
+	ROLE_PARAGRAPH,
+	ROLE_TOOLBAR,
+	ROLE_DOCUMENT,
+	ROLE_FIGURE,
+	ROLE_ALERT_DIALOG,
+	ROLE_PASSWORD_FIELD,
+	ROLE_SEARCH_FIELD,
+	ROLE_NUMBER_FIELD,
+	ROLE_LIST_MARKER,
 };
 
 enum AccessibilityPopupType {
@@ -94,6 +117,18 @@ enum AccessibilityPopupType {
 	POPUP_LIST,
 	POPUP_TREE,
 	POPUP_DIALOG,
+};
+
+// aria-current: which item of a set is the current one. Not bound to scripting: HtmlView sets it, and only the Windows
+// adapter of AccessKit reads it.
+enum AccessibilityCurrent {
+	CURRENT_NONE,
+	CURRENT_TRUE,
+	CURRENT_PAGE,
+	CURRENT_STEP,
+	CURRENT_LOCATION,
+	CURRENT_DATE,
+	CURRENT_TIME,
 };
 
 enum AccessibilityFlags {
@@ -107,6 +142,8 @@ enum AccessibilityFlags {
 	FLAG_READONLY,
 	FLAG_DISABLED,
 	FLAG_CLIPS_CHILDREN,
+	FLAG_INVALID,
+	FLAG_CHECKED_MIXED,
 };
 
 enum AccessibilityAction {

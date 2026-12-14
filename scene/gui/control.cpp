@@ -369,6 +369,16 @@ bool Control::_set(const StringName &p_name, const Variant &p_value) {
 		return false;
 	}
 
+	if (name == "theme_override_links") {
+		Dictionary links = p_value;
+		data.theme_override_links.clear();
+		for (const KeyValue<Variant, Variant> &kv : links) {
+			data.theme_override_links[kv.key] = kv.value;
+		}
+		_apply_theme_override_links();
+		return true;
+	}
+
 	if (p_value.get_type() == Variant::NIL || (p_value.get_type() == Variant::OBJECT && (Object *)p_value == nullptr)) {
 		if (name.begins_with("theme_override_icons/")) {
 			String dname = name.get_slicec('/', 1);
@@ -449,6 +459,15 @@ bool Control::_get(const StringName &p_name, Variant &r_ret) const {
 
 	if (!sname.begins_with("theme_override")) {
 		return false;
+	}
+
+	if (sname == "theme_override_links") {
+		Dictionary links;
+		for (const KeyValue<String, String> &kv : data.theme_override_links) {
+			links[kv.key] = kv.value;
+		}
+		r_ret = links;
+		return true;
 	}
 
 	if (sname.begins_with("theme_override_icons/")) {
@@ -547,6 +566,10 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 				// Silences warning.
 			} break;
 		}
+	}
+
+	if (!data.theme_override_links.is_empty()) {
+		p_list->push_back(PropertyInfo(Variant::DICTIONARY, "theme_override_links", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE));
 	}
 }
 
@@ -775,6 +798,23 @@ Control *Control::get_root_parent_control() const {
 	return const_cast<Control *>(root);
 }
 
+Rect2 Control::_get_viewport_anchorable_rect() const {
+	Rect2 viewport_rect;
+#ifdef TOOLS_ENABLED
+	Node *edited_scene_root = get_tree()->get_edited_scene_root();
+	Node *scene_root_parent = edited_scene_root ? edited_scene_root->get_parent() : nullptr;
+
+	if (scene_root_parent && get_viewport() == scene_root_parent->get_viewport()) {
+		viewport_rect.size = Size2(GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_width"), GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_height"));
+	} else {
+		viewport_rect = get_viewport()->get_visible_rect();
+	}
+#else
+	viewport_rect = get_viewport()->get_visible_rect();
+#endif // TOOLS_ENABLED
+	return viewport_rect;
+}
+
 Rect2 Control::get_parent_anchorable_rect() const {
 	ERR_READ_THREAD_GUARD_V(Rect2());
 	if (!is_inside_tree()) {
@@ -784,20 +824,18 @@ Rect2 Control::get_parent_anchorable_rect() const {
 	Rect2 parent_rect;
 	if (data.parent_canvas_item) {
 		parent_rect = data.parent_canvas_item->get_anchorable_rect();
-	} else {
-#ifdef TOOLS_ENABLED
-		Node *edited_scene_root = get_tree()->get_edited_scene_root();
-		Node *scene_root_parent = edited_scene_root ? edited_scene_root->get_parent() : nullptr;
-
-		if (scene_root_parent && get_viewport() == scene_root_parent->get_viewport()) {
-			parent_rect.size = Size2(GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_width"), GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_height"));
-		} else {
-			parent_rect = get_viewport()->get_visible_rect();
+		if (data.follows_viewport_size) {
+			// A parent without a size (a Node2D): stretched anchors take the viewport's size on that axis, from the parent's origin.
+			const Size2 viewport_size = _get_viewport_anchorable_rect().size;
+			if (parent_rect.size.x == 0 && data.anchor[SIDE_LEFT] != data.anchor[SIDE_RIGHT]) {
+				parent_rect.size.x = viewport_size.x;
+			}
+			if (parent_rect.size.y == 0 && data.anchor[SIDE_TOP] != data.anchor[SIDE_BOTTOM]) {
+				parent_rect.size.y = viewport_size.y;
+			}
 		}
-
-#else
-		parent_rect = get_viewport()->get_visible_rect();
-#endif // TOOLS_ENABLED
+	} else {
+		parent_rect = _get_viewport_anchorable_rect();
 	}
 
 	return parent_rect;
@@ -3799,6 +3837,124 @@ void Control::_theme_changed() {
 	}
 }
 
+// Theme override links (see set_theme_override_link()).
+
+static String _override_link_key(Theme::DataType p_data_type, const StringName &p_name) {
+	const char *kind = "";
+	switch (p_data_type) {
+		case Theme::DATA_TYPE_COLOR:
+			kind = "colors";
+			break;
+		case Theme::DATA_TYPE_CONSTANT:
+			kind = "constants";
+			break;
+		case Theme::DATA_TYPE_FONT_SIZE:
+			kind = "font_sizes";
+			break;
+		default:
+			break;
+	}
+	return String(kind) + "/" + String(p_name);
+}
+
+// "--name" or "var(--name)" -> "--name"; empty when it is neither.
+static String _override_link_variable(const String &p_expression) {
+	String e = p_expression.strip_edges();
+	if (e.begins_with("var(") && e.ends_with(")")) {
+		e = e.substr(4, e.length() - 5).strip_edges();
+		const int comma = e.find_char(',');
+		if (comma >= 0) {
+			e = e.substr(0, comma).strip_edges();
+		}
+	}
+	return e.begins_with("--") ? e : String();
+}
+
+bool Control::_find_stylesheet_variable(const String &p_name, Variant &r_value) const {
+	// The themes that style this control, nearest first: its own, its ancestors', the project's, the default.
+	for (const Node *n = this; n; n = n->get_parent()) {
+		Ref<Theme> theme;
+		if (const Control *c = Object::cast_to<Control>(n)) {
+			theme = c->data.theme;
+		} else if (const Window *w = Object::cast_to<Window>(n)) {
+			theme = w->get_theme();
+		}
+		if (theme.is_valid() && theme->has_stylesheet_variable(p_name)) {
+			r_value = theme->get_stylesheet_variable(p_name);
+			return true;
+		}
+	}
+	ThemeDB *db = ThemeDB::get_singleton();
+	if (db) {
+		Ref<Theme> project = db->get_project_theme();
+		if (project.is_valid() && project->has_stylesheet_variable(p_name)) {
+			r_value = project->get_stylesheet_variable(p_name);
+			return true;
+		}
+	}
+	return false;
+}
+
+void Control::_apply_theme_override_links() {
+	if (data.theme_override_links.is_empty()) {
+		return;
+	}
+	// A link follows the variable while some theme in scope has it. Without the variable (the style sheet is gone, or the module that
+	// reads it is not built) the override keeps the value it last had, which is what the scene saved.
+	for (const KeyValue<String, String> &kv : data.theme_override_links) {
+		const String kind = kv.key.get_slicec('/', 0);
+		const StringName name = kv.key.get_slicec('/', 1);
+		Variant value;
+		if (!_find_stylesheet_variable(_override_link_variable(kv.value), value)) {
+			continue;
+		}
+		if (kind == "colors") {
+			if (value.get_type() == Variant::COLOR) {
+				data.theme_color_override[name] = value;
+			} else if (value.get_type() == Variant::STRING && Color::html_is_valid(value)) {
+				data.theme_color_override[name] = Color::html(value);
+			}
+		} else if (kind == "constants") {
+			if (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT) {
+				data.theme_constant_override[name] = (int)Math::round((double)value);
+			}
+		} else if (kind == "font_sizes") {
+			if (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT) {
+				data.theme_font_size_override[name] = (int)Math::round((double)value);
+			}
+		}
+	}
+}
+
+void Control::set_theme_override_link(Theme::DataType p_data_type, const StringName &p_name, const String &p_variable) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(p_data_type != Theme::DATA_TYPE_COLOR && p_data_type != Theme::DATA_TYPE_CONSTANT && p_data_type != Theme::DATA_TYPE_FONT_SIZE, "Only colour, constant and font size overrides can follow a style sheet variable.");
+	const String key = _override_link_key(p_data_type, p_name);
+	if (p_variable.strip_edges().is_empty()) {
+		// Unlinking keeps the value the override has now: it becomes an ordinary override.
+		if (data.theme_override_links.erase(key)) {
+			notify_property_list_changed();
+		}
+		return;
+	}
+	ERR_FAIL_COND_MSG(_override_link_variable(p_variable).is_empty(), vformat("'%s' is not a custom property: write '--name' or 'var(--name)'.", p_variable));
+	data.theme_override_links[key] = p_variable.strip_edges();
+	_apply_theme_override_links();
+	notify_property_list_changed();
+	_notify_theme_override_changed();
+}
+
+String Control::get_theme_override_link(Theme::DataType p_data_type, const StringName &p_name) const {
+	ERR_READ_THREAD_GUARD_V(String());
+	const String *link = data.theme_override_links.getptr(_override_link_key(p_data_type, p_name));
+	return link ? *link : String();
+}
+
+bool Control::has_theme_override_link(Theme::DataType p_data_type, const StringName &p_name) const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return data.theme_override_links.has(_override_link_key(p_data_type, p_name));
+}
+
 void Control::_notify_theme_override_changed() {
 	if (!data.bulk_theme_override && is_inside_tree()) {
 		notification(NOTIFICATION_THEME_CHANGED);
@@ -4868,6 +5024,10 @@ void Control::_notification(int p_notification) {
 
 			if (data.parent_canvas_item) {
 				data.parent_canvas_item->connect(SceneStringName(item_rect_changed), callable_mp(this, &Control::_size_changed));
+				if (!Object::cast_to<Control>(data.parent_canvas_item) && _stretch_anchors_fill_viewport_without_parent_rect()) {
+					get_viewport()->connect("size_changed", callable_mp(this, &Control::_size_changed));
+					data.follows_viewport_size = true;
+				}
 			} else {
 				// Connect viewport.
 				Viewport *viewport = get_viewport();
@@ -4880,6 +5040,10 @@ void Control::_notification(int p_notification) {
 			if (data.parent_canvas_item) {
 				data.parent_canvas_item->disconnect(SceneStringName(item_rect_changed), callable_mp(this, &Control::_size_changed));
 				data.parent_canvas_item = nullptr;
+				if (data.follows_viewport_size) {
+					get_viewport()->disconnect("size_changed", callable_mp(this, &Control::_size_changed));
+					data.follows_viewport_size = false;
+				}
 			} else {
 				// Disconnect viewport.
 				Viewport *viewport = get_viewport();
@@ -4924,6 +5088,7 @@ void Control::_notification(int p_notification) {
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
+			_apply_theme_override_links();
 			emit_signal(SceneStringName(theme_changed));
 
 			_invalidate_theme_cache();
@@ -5082,6 +5247,9 @@ void Control::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("remove_theme_font_override", "name"), &Control::remove_theme_font_override);
 	ClassDB::bind_method(D_METHOD("remove_theme_font_size_override", "name"), &Control::remove_theme_font_size_override);
 	ClassDB::bind_method(D_METHOD("remove_theme_color_override", "name"), &Control::remove_theme_color_override);
+	ClassDB::bind_method(D_METHOD("set_theme_override_link", "data_type", "name", "variable"), &Control::set_theme_override_link);
+	ClassDB::bind_method(D_METHOD("get_theme_override_link", "data_type", "name"), &Control::get_theme_override_link);
+	ClassDB::bind_method(D_METHOD("has_theme_override_link", "data_type", "name"), &Control::has_theme_override_link);
 	ClassDB::bind_method(D_METHOD("remove_theme_constant_override", "name"), &Control::remove_theme_constant_override);
 	ClassDB::bind_method(D_METHOD("remove_theme_sound_override", "name"), &Control::remove_theme_sound_override);
 

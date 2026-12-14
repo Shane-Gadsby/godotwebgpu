@@ -1948,6 +1948,10 @@ bool CodeEdit::can_fold_line(int p_line) const {
 		return false;
 	}
 
+	if (use_custom_fold_regions) { // HTML UI
+		return custom_fold_regions.has(p_line);
+	}
+
 	// Check for code region.
 	if (is_line_code_region_end(p_line)) {
 		return false;
@@ -2007,6 +2011,23 @@ bool CodeEdit::can_fold_line(int p_line) const {
 	return false;
 }
 
+void CodeEdit::set_custom_fold_regions(const Vector<Point2i> &p_regions) { // HTML UI
+	use_custom_fold_regions = true;
+	custom_fold_regions.clear();
+	for (const Point2i &r : p_regions) {
+		if (r.y > r.x && (!custom_fold_regions.has(r.x) || custom_fold_regions[r.x] < r.y)) {
+			custom_fold_regions[r.x] = r.y;
+		}
+	}
+	queue_redraw();
+}
+
+void CodeEdit::clear_custom_fold_regions() { // HTML UI
+	use_custom_fold_regions = false;
+	custom_fold_regions.clear();
+	queue_redraw();
+}
+
 bool CodeEdit::_fold_line(int p_line) {
 	ERR_FAIL_INDEX_V(p_line, get_line_count(), false);
 	if (!is_line_folding_enabled() || !can_fold_line(p_line)) {
@@ -2016,6 +2037,15 @@ bool CodeEdit::_fold_line(int p_line) {
 	/* Find the last line to be hidden. */
 	const int line_count = get_line_count() - 1;
 	int end_line = line_count;
+
+	if (use_custom_fold_regions) { // HTML UI
+		end_line = MIN(custom_fold_regions[p_line], line_count);
+		for (int i = p_line + 1; i <= end_line; i++) {
+			_set_line_as_hidden(i, true);
+		}
+		collapse_carets(p_line, get_line(p_line).length(), end_line, get_line(end_line).length(), true);
+		return true;
+	}
 
 	// Fold code region.
 	if (is_line_code_region_start(p_line)) {
@@ -2651,6 +2681,14 @@ void CodeEdit::confirm_code_completion(bool p_replace) {
 		return;
 	}
 
+	if (code_completion_confirm_hook.is_valid()) { // HTML UI
+		const Variant handled = code_completion_confirm_hook.call(p_replace, code_completion_current_selected);
+		if (handled.get_type() == Variant::BOOL && bool(handled)) {
+			cancel_code_completion();
+			return;
+		}
+	}
+
 	char32_t caret_last_completion_char = 0;
 	begin_complex_operation();
 	begin_multicaret_edit();
@@ -2761,6 +2799,11 @@ void CodeEdit::confirm_code_completion(bool p_replace) {
 	if (code_completion_prefixes.has(caret_last_completion_char)) {
 		request_code_completion();
 	}
+}
+
+void CodeEdit::set_code_completion_hooks(const Callable &p_word_hook, const Callable &p_confirm_hook) { // HTML UI
+	code_completion_word_hook = p_word_hook;
+	code_completion_confirm_hook = p_confirm_hook;
 }
 
 void CodeEdit::cancel_code_completion() {
@@ -3999,18 +4042,31 @@ void CodeEdit::_filter_code_completion_candidates_impl() {
 		return;
 	}
 
-	if (caret_column > 0 && line[caret_column - 1] == '(' && !code_completion_forced) {
+	// HTML UI: the owner knows where the word being completed starts (a CSS name has dashes, an attribute colons), and there is no
+	// string or bracket rule to apply: it decides what is worth a list.
+	int hook_start = -1;
+	if (code_completion_word_hook.is_valid()) {
+		const Variant word = code_completion_word_hook.call(caret_line, caret_column);
+		if (word.get_type() == Variant::VECTOR2I) {
+			const Vector2i range = word;
+			if (range.x >= 0 && range.x <= caret_column) {
+				hook_start = range.x;
+			}
+		}
+	}
+
+	if (hook_start < 0 && caret_column > 0 && line[caret_column - 1] == '(' && !code_completion_forced) {
 		cancel_code_completion();
 		return;
 	}
 
 	/* Get string status, are we in one or at the close. */
-	int in_string = is_in_string(caret_line, caret_column);
+	int in_string = hook_start >= 0 ? -1 : is_in_string(caret_line, caret_column);
 	int first_quote_col = -1;
 	if (in_string != -1) {
 		Point2 string_start_pos = get_delimiter_start_position(caret_line, caret_column);
 		first_quote_col = (string_start_pos.y == caret_line) ? string_start_pos.x : -1;
-	} else if (caret_column > 0) {
+	} else if (caret_column > 0 && hook_start < 0) {
 		if (is_in_string(caret_line, caret_column - 1) != -1) {
 			first_quote_col = caret_column - 1;
 		}
@@ -4020,8 +4076,11 @@ void CodeEdit::_filter_code_completion_candidates_impl() {
 	String string_to_complete;
 	bool prev_is_word = false;
 
-	/* Cancel if we are at the close of a string. */
-	if (caret_column > 0 && in_string == -1 && first_quote_col == cofs - 1) {
+	if (hook_start >= 0) { // HTML UI
+		cofs = hook_start;
+		string_to_complete = line.substr(cofs, caret_column - cofs);
+		/* Cancel if we are at the close of a string. */
+	} else if (caret_column > 0 && in_string == -1 && first_quote_col == cofs - 1) {
 		cancel_code_completion();
 		return;
 		/* In a string, therefore we are trying to complete the string text. */
@@ -4053,7 +4112,7 @@ void CodeEdit::_filter_code_completion_candidates_impl() {
 		prev_is_prefix = true;
 	}
 
-	if (!prev_is_word && string_to_complete.is_empty() && (cofs == 0 || !prev_is_prefix)) {
+	if (hook_start < 0 && !prev_is_word && string_to_complete.is_empty() && (cofs == 0 || !prev_is_prefix)) {
 		cancel_code_completion();
 		return;
 	}
@@ -4066,7 +4125,7 @@ void CodeEdit::_filter_code_completion_candidates_impl() {
 	code_completion_base = string_to_complete;
 
 	/* Don't autocomplete setting numerical values. */
-	if (code_completion_base.is_numeric()) {
+	if (hook_start < 0 && code_completion_base.is_numeric()) {
 		cancel_code_completion();
 		return;
 	}

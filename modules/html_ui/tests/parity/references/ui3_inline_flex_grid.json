@@ -1,0 +1,146 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 42,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 42,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "p",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 42,
+   "text": [
+    [
+     0,
+     3,
+     40.578,
+     20
+    ],
+    [
+     72.094,
+     3,
+     59.688,
+     20
+    ],
+    [
+     183.781,
+     3,
+     33.078,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 40.578,
+   "y": 0,
+   "w": 31.516,
+   "h": 26,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>span:nth-child(1)",
+   "id": "x",
+   "tag": "span",
+   "x": 43.578,
+   "y": 3,
+   "w": 11.047,
+   "h": 20,
+   "text": [
+    [
+     43.578,
+     3,
+     11.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>span:nth-child(2)",
+   "id": "y",
+   "tag": "span",
+   "x": 58.625,
+   "y": 3,
+   "w": 10.469,
+   "h": 20,
+   "text": [
+    [
+     58.625,
+     3,
+     10.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 141.781,
+   "y": 0,
+   "w": 42,
+   "h": 42,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(1)",
+   "id": "g1",
+   "tag": "div",
+   "x": 141.781,
+   "y": 0,
+   "w": 20,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(2)",
+   "id": "g2",
+   "tag": "div",
+   "x": 163.781,
+   "y": 0,
+   "w": 20,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(3)",
+   "id": "g3",
+   "tag": "div",
+   "x": 141.781,
+   "y": 22,
+   "w": 20,
+   "h": 20,
+   "text": []
+  }
+ ],
+ "fixture": "ui3_inline_flex_grid",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

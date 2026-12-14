@@ -236,11 +236,53 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		 *
 		 * ``'opengl3'`` (or empty) uses WebGL 2.0.
 		 *
+		 * With :js:attr:`webglFallback` set, ``'webgpu'`` is the preferred driver and the engine
+		 * switches this to ``'opengl3'`` itself when the browser cannot run WebGPU; read the outcome
+		 * with :js:meth:`getRenderingDriver <Engine.prototype.getRenderingDriver>`.
+		 *
 		 * @memberof EngineConfig
 		 * @default
 		 * @type {string}
 		 */
 		renderingDriver: '',
+		/**
+		 * The WebGL 2 build of an export made with the preset's "WebGPU with WebGL 2 fallback"
+		 * renderer, ``{executable: '<name>.webgl', glue: '<name>.webgl.js', args: [...]}``: its engine
+		 * is ``<executable>.wasm`` (and ``<executable>.side.wasm`` with extensions), its JavaScript
+		 * glue is loaded from ``glue`` when it is chosen, and ``args`` are the command line that makes
+		 * it run the Compatibility renderer. The main pack is shared by both builds.
+		 *
+		 * @memberof EngineConfig
+		 * @default
+		 * @type {?Object}
+		 */
+		webglFallback: null,
+		/**
+		 * The engine to download and start, when it is not :js:attr:`executable` (the WebGL 2
+		 * build of a fallback export). Set by the engine.
+		 * @ignore
+		 * @type {?string}
+		 */
+		loadExecutable: null,
+		/**
+		 * The JavaScript glue to load before the engine starts (the WebGL 2 build of a fallback
+		 * export). Set by the engine.
+		 * @ignore
+		 * @type {?string}
+		 */
+		glueScript: null,
+		/**
+		 * Why WebGPU was chosen, until the engine has said so (once its device exists). Set by the engine.
+		 * @ignore
+		 * @type {string}
+		 */
+		rendererReason: '',
+		/**
+		 * Whether the renderer has been chosen (fallback exports). Set by the engine.
+		 * @ignore
+		 * @type {boolean}
+		 */
+		rendererChosen: false,
 		/**
 		 * A pre-initialized WebGPU device to pass to the Emscripten module.
 		 * Required for WebGPU rendering. Must be set before engine init.
@@ -500,6 +542,7 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 		this.serviceWorker = parse('serviceWorker', this.serviceWorker);
 		this.gdextensionLibs = parse('gdextensionLibs', this.gdextensionLibs);
 		this.renderingDriver = parse('renderingDriver', this.renderingDriver);
+		this.webglFallback = parse('webglFallback', this.webglFallback);
 		this.preinitializedWebGPUDevice = parse('preinitializedWebGPUDevice', this.preinitializedWebGPUDevice);
 		this.webgpuWorkerCapable = parse('webgpuWorkerCapable', this.webgpuWorkerCapable);
 		this.fileSizes = parse('fileSizes', this.fileSizes);
@@ -523,6 +566,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 	Config.prototype.getModuleConfig = function (loadPath, response) {
 		let r = response;
 		const gdext = this.gdextensionLibs;
+		// The WebGL 2 build of a fallback export has no audio worklet of its own: it shares the main build's.
+		const fallback = this.webglFallback;
+		const workletBase = (fallback && fallback['executable'] === loadPath) ? this.executable : loadPath;
 		return {
 			'print': this.onPrint,
 			'printErr': this.onPrintError,
@@ -551,7 +597,8 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 				if (!path.startsWith('godot.')) {
 					return path;
 				} else if (path.endsWith('.audio.worklet.js')) {
-					return `${loadPath}.audio.worklet.js`;
+					// Shared by every build of an export: the WebGL 2 build of a fallback export ships none.
+					return `${workletBase}.audio.worklet.js`;
 				} else if (path.endsWith('.js')) {
 					return `${loadPath}.js`;
 				} else if (path in gdext) {

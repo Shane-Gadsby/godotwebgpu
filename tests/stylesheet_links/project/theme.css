@@ -1,0 +1,16 @@
+/* The project's design tokens, the Theme's sheet. */
+@font-face {
+	font-family: "Brand";
+	src: url("brand.ttf");
+}
+
+:root {
+	--radius: 12px;
+	--pad: 8px;
+	--size-lg: 1.5rem;
+	--size-sm: 10px;
+	--ratio: 0.5;
+	--accent: #ff8800;
+	--font-body: "Noto Sans", sans-serif;
+	--font-mono: "Noto Sans Mono", monospace;
+}

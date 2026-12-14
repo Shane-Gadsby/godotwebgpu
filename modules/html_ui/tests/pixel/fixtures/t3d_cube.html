@@ -1,0 +1,22 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#20242c}
+.stage{position:absolute;top:40px;width:200px;height:220px;perspective:700px}
+.cube{position:absolute;left:50px;top:60px;width:100px;height:100px;transform-style:preserve-3d}
+.s1{left:0}.s2{left:200px}
+.s1 .cube{transform:rotateX(-25deg) rotateY(35deg)}
+.s2 .cube{transform:rotateX(20deg) rotateY(-50deg)}
+.face{position:absolute;inset:0;width:100px;height:100px;box-sizing:border-box;border:3px solid rgba(0,0,0,.45)}
+.hide .face{backface-visibility:hidden}
+.front{background:#e5483d;transform:translateZ(50px)}
+.back{background:#f2a33a;transform:rotateY(180deg) translateZ(50px)}
+.right{background:#3fae5b;transform:rotateY(90deg) translateZ(50px)}
+.left{background:#35a8c0;transform:rotateY(-90deg) translateZ(50px)}
+.top{background:#6a5acd;transform:rotateX(90deg) translateZ(50px)}
+.bottom{background:#d96aa7;transform:rotateX(-90deg) translateZ(50px)}
+.face i{position:absolute;left:10px;top:10px;width:24px;height:24px;background:#fff;opacity:.85}
+</style></head><body>
+<div class="stage s1"><div class=cube>
+<div class="face front"><i></i></div><div class="face back"><i></i></div><div class="face right"><i></i></div><div class="face left"><i></i></div><div class="face top"><i></i></div><div class="face bottom"><i></i></div></div></div>
+<div class="stage s2 hide"><div class=cube>
+<div class="face front"><i></i></div><div class="face back"><i></i></div><div class="face right"><i></i></div><div class="face left"><i></i></div><div class="face top"><i></i></div><div class="face bottom"><i></i></div></div></div>
+</body></html>

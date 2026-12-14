@@ -19,7 +19,7 @@ import sys
 LEGS = [
     ("native_vulkan_fp", "native Vulkan F+"),
     ("native_compat", "native Compat (GL)"),
-    ("webgl", "WebGL (4.7.2)"),
+    ("webgl", "WebGL (official)"),
     ("webgpu_mobile", "WebGPU Mobile"),
     ("webgpu_fp", "WebGPU F+"),
     ("firefox_webgpu_fp", "Firefox WebGPU"),

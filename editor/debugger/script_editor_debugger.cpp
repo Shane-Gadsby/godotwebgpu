@@ -54,6 +54,7 @@
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/inspector/editor_property_name_processor.h"
+#include "editor/run/game_view_plugin.h"
 #include "editor/scene/3d/node_3d_editor_plugin.h"
 #include "editor/scene/3d/node_3d_editor_viewport.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
@@ -992,12 +993,26 @@ void ScriptEditorDebugger::_msg_window_title(uint64_t p_thread_id, const Array &
 
 void ScriptEditorDebugger::_msg_editor_shortcut_pressed(uint64_t p_thread_id, const Array &p_data) {
 	ERR_FAIL_COND(p_data.size() != 1);
+
+	Window *wrapper_window = nullptr;
+	GameView *game_view = GameView::get_singleton();
+	if (game_view) {
+		wrapper_window = game_view->get_wrapper_window();
+	}
+	if (!wrapper_window && !GameView::get_dock()->is_visible()) {
+		return;
+	}
+
 	Ref<Shortcut> shortcut = EditorSettings::get_singleton()->get_shortcut(p_data[0]);
 	if (shortcut.is_valid() && shortcut->has_valid_event()) {
 		Ref<InputEventShortcut> s;
 		s.instantiate();
 		s->set_shortcut(shortcut);
-		Input::get_singleton()->parse_input_event(s);
+		if (wrapper_window) {
+			wrapper_window->push_input(s);
+		} else {
+			Input::get_singleton()->parse_input_event(s);
+		}
 	}
 }
 
@@ -1445,6 +1460,21 @@ String ScriptEditorDebugger::get_var_value(const String &p_var) const {
 void ScriptEditorDebugger::_resources_reimported(const PackedStringArray &p_resources) {
 	Array msg = { p_resources };
 	_put_msg("scene:reload_cached_files", msg);
+}
+
+void ScriptEditorDebugger::_resources_reloaded(const PackedStringArray &p_resources) {
+	// Files that changed on disk and are plain text resources a running game may have loaded (style sheets, HTML pages): a Theme
+	// linked to a style sheet, or an HtmlView, shows the change without a restart.
+	PackedStringArray reload;
+	for (const String &path : p_resources) {
+		const String type = ResourceLoader::get_resource_type(path);
+		if (type == "CssStyleSheet" || type == "HtmlDocument") {
+			reload.push_back(path);
+		}
+	}
+	if (!reload.is_empty()) {
+		_resources_reimported(reload);
+	}
 }
 
 int ScriptEditorDebugger::_get_node_path_cache(const NodePath &p_path) {
@@ -2153,6 +2183,7 @@ ScriptEditorDebugger::ScriptEditorDebugger() {
 
 	InspectorDock::get_inspector_singleton()->connect("object_id_selected", callable_mp(this, &ScriptEditorDebugger::_remote_object_selected));
 	EditorFileSystem::get_singleton()->connect("resources_reimported", callable_mp(this, &ScriptEditorDebugger::_resources_reimported));
+	EditorFileSystem::get_singleton()->connect("resources_reload", callable_mp(this, &ScriptEditorDebugger::_resources_reloaded));
 
 	{ // Debugger.
 		VBoxContainer *vbc = memnew(VBoxContainer);

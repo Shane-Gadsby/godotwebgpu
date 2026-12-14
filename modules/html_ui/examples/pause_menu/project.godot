@@ -1,0 +1,25 @@
+; html_ui screens and input example: a pause menu with a modal confirm dialog, a settings screen pushed on a
+; HtmlScreenStack, and an action bar of <godot-input> prompts that follow the device in use.
+; Open this folder with the Godot WebGPU editor (the html_ui module is part of the fork).
+
+config_version=5
+
+[application]
+
+config/name="html_ui pause menu"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+
+[html_ui]
+
+audio/sound_theme="res://sounds/ui_sounds.tres"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

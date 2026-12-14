@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>game_ui</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:14px;line-height:20px}
+body{margin:0;background:#141a2b;color:#e8e4d8;width:800px;height:600px;position:relative}
+.cap{position:absolute;font-size:11px;line-height:14px;color:#8d98b5;letter-spacing:.04em}
+h1{position:absolute;margin:0;font-size:24px;line-height:28px;width:330px;color:#ffe9a8}
+#h1a{left:20px;top:26px}
+#h1b{left:420px;top:26px;text-wrap:balance}
+.frame{position:absolute;left:20px;top:150px;width:200px;height:54px;padding:6px 10px;
+ border:16px solid #daa520;border-image:url(../art/frame48.png) 16 fill / 16px round;box-sizing:content-box}
+.icons{position:absolute;left:270px;top:150px}
+.icons div,.icons img{position:absolute;top:0;width:64px;height:64px}
+.px{background:url(../art/icon8.png) 0 0 / 64px 64px no-repeat}
+#i1{left:0}
+#i2{left:76px;image-rendering:pixelated}
+#i3{left:152px}
+#i4{left:228px;image-rendering:pixelated}
+.panel{position:absolute;box-sizing:border-box;padding:14px 16px;width:230px;height:92px;-godot-stylebox:url(../ui/panel_flat.tres)}
+#p1{left:20px;top:300px}
+#p2{left:270px;top:300px;-godot-stylebox:url(../ui/panel_texture.tres);padding:20px 22px}
+.btn{position:absolute;left:560px;top:320px;width:190px;height:48px;border-radius:10px;background:linear-gradient(#3a4f86,#27365e);
+ border:2px solid #7f95d6;color:#fff;font-weight:700;text-align:center;line-height:44px;font-size:16px;
+ -godot-material:url(../ui/glow.tres);-godot-material-margin:24px;-godot-shader-params:strength 0;transition:-godot-shader-params .4s linear}
+.btn.hot{-godot-shader-params:strength 1.15}
+.card{position:absolute;top:440px;width:220px;padding:10px 12px;background:#1f2740;border:1px solid #3b4670;border-radius:6px}
+.card b{display:block;color:#ffe9a8}
+.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:4px}
+#c1{left:20px}#c2{left:290px}#c3{left:560px}
+</style>
+</head>
+<body>
+<div class="cap" style="left:20px;top:10px">greedy wrapping</div><h1 id="h1a">Choose your destiny and enter the arena</h1>
+<div class="cap" style="left:420px;top:10px">text-wrap: balance</div><h1 id="h1b">Choose your destiny and enter the arena</h1>
+<div class="cap" style="left:20px;top:128px">border-image, nine-slice, round</div>
+<div class="frame">Quest log: the gate is guarded, bring a torch.</div>
+<div class="cap" style="left:270px;top:128px">image-rendering: auto, pixelated, (img) auto, pixelated</div>
+<div class="icons"><div class="px" id="i1"></div><div class="px" id="i2"></div><img id="i3" src="../art/icon8.png"><img id="i4" src="../art/icon8.png" style="image-rendering:pixelated"></div>
+<div class="cap" style="left:20px;top:276px">-godot-stylebox: a StyleBoxFlat</div>
+<div class="panel" id="p1"><b>Inventory</b><br>12 of 40 slots in use</div>
+<div class="cap" style="left:270px;top:276px">-godot-stylebox: a StyleBoxTexture</div>
+<div class="panel" id="p2">Settings and the like, framed by a 9-patch</div>
+<div class="cap" style="left:560px;top:296px">-godot-material: a glow shader, strength animated</div>
+<div class="btn" id="btn">Start the run</div>
+<div class="cap" style="left:20px;top:418px">-webkit-line-clamp: 3</div>
+<div class="card" id="c1"><b>The gate keeper</b><div class="clamp">A grizzled veteran who has stood at the north gate for thirty winters, trading rumours for coin and turning away anyone who cannot name the old password.</div></div>
+<div class="card" id="c2"><b>Short note</b><div class="clamp">Two lines only, so nothing is cut here.</div></div>
+<div class="card" id="c3"><b>The long road</b><div class="clamp">Past the mill, over the ridge, through the pines and down to the river where the ferryman waits for the last boat of the evening.</div></div>
+</body>
+</html>

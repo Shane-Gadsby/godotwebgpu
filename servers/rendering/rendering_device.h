@@ -37,6 +37,7 @@
 #include "core/templates/rb_map.h"
 #include "core/templates/rb_set.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/type_info.h"
 #include "core/variant/typed_array.h"
 #include "servers/display/display_server_enums.h"
@@ -1408,8 +1409,27 @@ public:
 	ColorSpace screen_get_color_space(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	bool screen_get_hdr_output_supported(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	Error screen_free(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
+	// Frame generation (see RenderingDeviceDriver::swap_chain_set_generated_frame): the texture shown between this
+	// frame's predecessor and the frame the screen presents next. A no-op on drivers without it.
+	void screen_set_generated_frame(DisplayServerEnums::WindowID p_screen, RID p_texture, const void *p_context, uint64_t p_frame_start_usec);
+	// Tells the screen's swap chain whether frame generation will be used, so it keeps the extra images it needs.
+	void screen_set_frame_generation_enabled(DisplayServerEnums::WindowID p_screen, bool p_enabled);
+
+	// Low latency (RenderingLowLatency, webgpu_notes/TASKS.md section 2.81). The screen is the window whose swap chain the
+	// driver sleeps and stamps frames on. All no-ops (and `screen_low_latency_is_supported()` false) on drivers without it.
+	bool screen_low_latency_is_supported() const;
+	void screen_low_latency_set_mode(DisplayServerEnums::WindowID p_screen, int p_mode, uint32_t p_minimum_interval_usec);
+	// Blocks until the driver wants the next frame's input sampled. Must not be called with the device lock held.
+	void screen_low_latency_sleep(DisplayServerEnums::WindowID p_screen);
+	void screen_low_latency_marker(DisplayServerEnums::WindowID p_screen, RDD::LatencyMarker p_marker);
+	uint32_t screen_low_latency_get_timings(DisplayServerEnums::WindowID p_screen, RDD::LatencyTimings *r_timings, uint32_t p_max);
+	// Microseconds the CPU spent blocked on the GPU or the display (frame fences, swap chain acquire) since the last call.
+	// The vendor-neutral limiter sleeps before input sampling for what it would block on afterwards.
+	uint64_t take_blocked_usec() { return blocked_usec.bit_and(0) + driver->take_present_blocked_usec(); }
 
 private:
+	SafeNumeric<uint64_t> blocked_usec;
+
 	/********************************/
 	/**** ACCELERATION STRUCTURE ****/
 	/********************************/
@@ -1479,6 +1499,18 @@ public:
 
 	Error blas_build(RID p_blas);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
+
+	// The same, with the instance records already in a buffer instead of in p_instances: a storage buffer made with
+	// BUFFER_CREATION_DEVICE_ADDRESS_BIT and BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT that a compute
+	// shader (or buffer_update()) has filled with p_instance_count records of tlas_instance_size() bytes, laid out as the
+	// device wants them (for Vulkan VkAccelerationStructureInstanceKHR, whose last eight bytes are blas_get_device_address()
+	// of the structure the instance points at, or 0 for an inactive instance). p_blases lists every structure the records
+	// point at, so the build waits for them and a rebuilt one invalidates this structure.
+	Error tlas_build_from_buffer(RID p_tlas, RID p_instance_buffer, uint32_t p_instance_count, Span<RID> p_blases);
+	uint32_t tlas_instance_size() const;
+	// Writes p_instances as the device's instance records into r_data, which holds p_instances.size() * tlas_instance_size() bytes.
+	Error tlas_instances_write(Span<AccelerationStructureInstance> p_instances, uint8_t *r_data);
+	uint64_t blas_get_device_address(RID p_blas);
 
 private:
 	/**********************************/
@@ -1650,7 +1682,14 @@ public:
 
 	void draw_list_draw(DrawListID p_list, bool p_use_indices, uint32_t p_instances = 1, uint32_t p_procedural_vertices = 0, uint32_t p_first_instance = 0);
 	void draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset = 0, uint32_t p_draw_count = 1, uint32_t p_stride = 0);
+	// The number of draws (up to p_max_draw_count) is read from p_count_buffer at p_count_offset when the GPU executes
+	// the draw, so a compute shader can decide it. Needs SUPPORTS_DRAW_INDIRECT_COUNT.
+	void draw_list_draw_indexed_indirect_count(DrawListID p_list, RID p_buffer, uint32_t p_offset, RID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride);
 
+private:
+	void _draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride, RID p_count_buffer, uint32_t p_count_offset);
+
+public:
 	void draw_list_set_viewport(DrawListID p_list, const Rect2i &p_rect);
 	void draw_list_enable_scissor(DrawListID p_list, const Rect2 &p_rect);
 	void draw_list_disable_scissor(DrawListID p_list);
@@ -1767,6 +1806,39 @@ private:
 
 public:
 	ComputeListID compute_list_begin();
+	// Async compute (webgpu_notes/TASKS.md section 2.86). Every compute list begun while one of these is alive is
+	// tagged as one that may run on the async compute queue, beside the main queue's work. A tag does nothing when
+	// the device has no compute queue, or async compute is off: the list is recorded on the main queue as ever.
+	// Wrap passes that nothing else in the frame needs the result of until later (SSAO, SSIL, volumetric fog), and
+	// leave anything alone that a draw list or copy has to touch in between.
+	class AsyncComputeScope {
+		RenderingDevice *rd = nullptr;
+
+	public:
+		AsyncComputeScope() {
+			rd = RenderingDevice::get_singleton();
+			if (rd) {
+				rd->async_compute_scope_depth++;
+			}
+		}
+		~AsyncComputeScope() {
+			if (rd) {
+				rd->async_compute_scope_depth--;
+			}
+		}
+	};
+	bool async_compute_is_supported() const { return async_compute_queue.id != 0; }
+	void async_compute_set_enabled(bool p_enabled) { async_compute_enabled.set_to(p_enabled); }
+	bool async_compute_is_enabled() const { return async_compute_queue.id != 0 && async_compute_enabled.is_set(); }
+	// What the last finished frame did: how many compute lists were tagged async, how many command buffers it was
+	// split into, and how many frames in all ran on two queues.
+	struct AsyncComputeStatistics {
+		uint32_t last_frame_async_lists = 0;
+		uint32_t last_frame_segments = 0;
+		uint64_t frames_split = 0;
+		uint64_t frames_total = 0;
+	};
+	AsyncComputeStatistics async_compute_get_statistics() const;
 	void compute_list_bind_compute_pipeline(ComputeListID p_list, RID p_compute_pipeline);
 	void compute_list_bind_uniform_set(ComputeListID p_list, RID p_uniform_set, uint32_t p_index);
 	void compute_list_set_push_constant(ComputeListID p_list, const void *p_data, uint32_t p_data_size);
@@ -1861,6 +1933,20 @@ private:
 	RDD::CommandQueueID transfer_queue;
 	RDD::CommandQueueID present_queue;
 
+	// Async compute: a second queue (in the main family, or a compute family of its own) and the timeline semaphore
+	// that orders the two. Unset when the driver does not offer it.
+	RDD::CommandQueueFamilyID async_compute_queue_family;
+	RDD::CommandQueueID async_compute_queue;
+	// One timeline semaphore per queue, each signaled only by its own queue's submissions, in order (a timeline may only
+	// be signaled with rising values, and two queues do not run in step). A submission waits for the other queue's.
+	RDD::SemaphoreID async_compute_timeline;
+	RDD::SemaphoreID main_timeline;
+	uint64_t async_compute_timeline_value = 0;
+	uint64_t main_timeline_value = 0;
+	SafeFlag async_compute_enabled;
+	uint32_t async_compute_scope_depth = 0;
+	AsyncComputeStatistics async_compute_statistics;
+
 	/**************************/
 	/**** FRAME MANAGEMENT ****/
 	/**************************/
@@ -1930,6 +2016,18 @@ private:
 		// splitting the final render pass to the swapchain into its own cmd buffer.
 		RDG::CommandBufferPool command_buffer_pool;
 
+		// Async compute: the compute queue family's command pool, and the command buffers of a frame that is split
+		// across the two queues, with the order to submit them in.
+		RDD::CommandPoolID async_command_pool;
+		RDG::AsyncCompute async_compute;
+
+		// Signaled by the last command buffer the frame submitted to the compute queue. The frame's own fence covers it
+		// (the last main queue submission waits for it), but only through a semaphore, and nothing that watches
+		// command buffers can follow that: waiting for this one too says it outright.
+		RDD::FenceID async_fence;
+		bool async_fence_signaled = false;
+		uint32_t profile_segment_count = 0;
+
 		struct Timestamp {
 			String description;
 			uint64_t value = 0;
@@ -1977,6 +2075,7 @@ private:
 	int frame = 0;
 	TightLocalVector<Frame> frames;
 	uint64_t frames_drawn = 0;
+	SafeNumeric<uint32_t> pipeline_compilations_pending;
 
 	// Whenever logic/physics request a graphics operation (not just deleting a resource) that requires
 	// us to flush all graphics commands, we must set frames_pending_resources_for_processing = frames.size().
@@ -1986,15 +2085,30 @@ private:
 	uint32_t frames_pending_resources_for_processing = 0u;
 
 public:
+	// Whether uploads from loader threads can be paced (RenderingStreamingBudget): the main device, on a driver with transfer
+	// workers. WebGPU keeps the stock path.
+	bool supports_streaming_pacing() const { return is_main_instance && !driver->api_trait_get(RDD::API_TRAIT_BUFFER_MAP_RETURNS_SHADOW_COPY); }
+	// Whether RenderingStreamingBudget does anything: where this device paces loader threads itself, and where loader
+	// threads cannot create resources and queue them for the server thread instead (WebGPU), which RenderingServerDefault
+	// paces. That needs loader threads: without threads a section loads on the main thread, and nothing can wait there.
+	bool supports_streaming_budgets() const {
+#ifdef THREADS_ENABLED
+		return supports_streaming_pacing() || (is_main_instance && driver->api_trait_get(RDD::API_TRAIT_REQUIRES_SYNCHRONOUS_PIPELINE_COMPILATION));
+#else
+		return supports_streaming_pacing();
+#endif
+	}
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
 
 private:
-	void _free_pending_resources(int p_frame);
+	void _free_pending_resources(int p_frame, bool p_force = false);
+	bool _pace_upload(uint64_t p_bytes);
 
 	SafeNumeric<uint64_t> texture_memory;
 	SafeNumeric<uint64_t> buffer_memory;
 
 protected:
+	void execute_async_compute_segments(bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence, RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal);
 	void execute_chained_cmds(bool p_present_swap_chain,
 			RenderingDeviceDriver::FenceID p_draw_fence,
 			RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal);
@@ -2080,6 +2194,11 @@ public:
 	DriverWorkarounds get_driver_workarounds() const;
 
 	uint64_t get_frames_drawn() const { return frames_drawn; }
+
+	// Pipelines queued on worker threads that have not finished compiling (PipelineHashMapRD maintains it).
+	void pipeline_compilation_queued() { pipeline_compilations_pending.increment(); }
+	void pipeline_compilation_finished() { pipeline_compilations_pending.decrement(); }
+	uint32_t get_pipeline_compilations_pending() const { return pipeline_compilations_pending.get(); }
 
 	bool is_composite_alpha_supported() const;
 

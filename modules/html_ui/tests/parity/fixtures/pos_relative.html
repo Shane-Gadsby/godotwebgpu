@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_relative</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{height:30px;width:100px;margin-bottom:10px}
+#a{position:relative;top:10px;left:20px}
+#b{position:relative;bottom:5px;right:-15px}
+#c{position:relative;top:10px;bottom:30px}
+#d{position:relative;left:10px;right:50px}
+#e{position:relative;top:10%;left:10%}
+#f{position:relative;top:-10px}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div><div id="g">g</div>
+</body>
+</html>

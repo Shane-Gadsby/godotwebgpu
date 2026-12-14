@@ -6,6 +6,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync, writeFileSync } from 'fs';
 import { join, extname, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome } from '../lib/launch.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i !== -1 ? process.argv[i + 1] : d; };
 const DIR = resolve(arg('dir')), SETTLE = +arg('settle', 15000), MEASURE = +arg('measure', 5000), TOP = +arg('top', 40);
@@ -19,11 +20,7 @@ const server = createServer((q, r) => {
 	r.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'application/octet-stream', 'Content-Length': statSync(f).size, 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }); r.end(readFileSync(f));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const { chromium } = await import(join(HERE, '..', 'scene_smoketest', 'node_modules', 'playwright', 'index.mjs'));
-const browser = await chromium.launch({
-	headless: false, executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist', ...(UNCAPPED ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])],
-});
+const browser = await launchChrome({ mode: 'real', headless: false, uncapped: UNCAPPED });
 const page = await browser.newPage();
 const cdp = await page.context().newCDPSession(page);
 await page.addInitScript(() => { window.__frames = 0; const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = (cb) => raf((t) => { window.__frames++; cb(t); }); });

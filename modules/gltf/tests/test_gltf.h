@@ -50,7 +50,7 @@
 
 namespace TestGltf {
 
-static Node *gltf_import(const String &p_file) {
+static Node *gltf_import(const String &p_file, const HashMap<StringName, Variant> &p_extra_options = HashMap<StringName, Variant>()) {
 	// Setting up importers.
 	Ref<ResourceImporterScene> import_scene;
 	import_scene.instantiate("PackedScene");
@@ -92,6 +92,9 @@ static Node *gltf_import(const String &p_file) {
 	options["extract_path"] = "res://";
 	options["_subresources"] = Dictionary();
 	options["gltf/naming_version"] = 1;
+	for (const KeyValue<StringName, Variant> &kv : p_extra_options) {
+		options[kv.key] = kv.value;
+	}
 
 	// Process gltf file, note that this generates `.scn` resource from the 2nd argument.
 	String scene_file = "res://" + p_file.get_file().get_basename();
@@ -111,7 +114,7 @@ static Node *gltf_import(const String &p_file) {
 	return p_scene;
 }
 
-static Node *gltf_export_then_import(Node *p_root, const String &p_test_name) {
+static Node *gltf_export_then_import(Node *p_root, const String &p_test_name, const HashMap<StringName, Variant> &p_extra_options = HashMap<StringName, Variant>()) {
 	String tempfile = TestUtils::get_temp_path(p_test_name);
 
 	Ref<GLTFDocument> doc;
@@ -124,7 +127,7 @@ static Node *gltf_export_then_import(Node *p_root, const String &p_test_name) {
 	err = doc->write_to_filesystem(state, tempfile + ".gltf");
 	CHECK_MESSAGE(err == OK, "Writing GLTF to cache dir failed.");
 
-	return gltf_import(tempfile + ".gltf");
+	return gltf_import(tempfile + ".gltf", p_extra_options);
 }
 
 void init(const String &p_test, const String &p_copy_target = String()) {

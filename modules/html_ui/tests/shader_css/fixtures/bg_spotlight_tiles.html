@@ -1,0 +1,9 @@
+<!doctype html>
+<meta name="godot-state" content="hover:#p">
+<style>
+body { margin: 0; background: #101010 }
+.s { position: absolute; left: 20px; top: 20px; width: 360px; height: 120px; background-image: shader(url(../shaders/spotlight.gdshader)); background-size: 120px 120px; background-repeat: repeat-x; --shader-radius: 50px; }
+.s2 { position: absolute; left: 20px; top: 160px; width: 360px; height: 120px; background-image: shader(url(../shaders/spotlight.gdshader)); background-size: 120px 120px; background-repeat: repeat-x; --shader-radius: 50px; }
+#p { position: absolute; left: 236px; top: 56px; width: 8px; height: 8px; border-radius: 4px; background: #f00; }
+</style>
+<div class=s></div><div class=s2></div><div id=p></div>

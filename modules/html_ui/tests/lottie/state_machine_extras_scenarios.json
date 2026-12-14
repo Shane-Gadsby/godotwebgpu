@@ -1,0 +1,267 @@
+{
+	"file": "samples/statemachine_extras.lottie",
+	"machine": "extras",
+	"size": [
+		100,
+		100
+	],
+	"config": {
+		"whitelist": [
+			"example.com/*"
+		],
+		"requireUserInteraction": true
+	},
+	"scenarios": [
+		{
+			"name": "background_and_theme",
+			"note": "a state's backgroundColor (cleared by a state without one), SetTheme with an id and with $input, a theme that does not exist, and a theme that outlives the state that set it",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "fire",
+					"name": "to_bg"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "fire",
+					"name": "back"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "fire",
+					"name": "to_theme"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "fire",
+					"name": "back"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "fire",
+					"name": "to_dynamic"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "fire",
+					"name": "back"
+				},
+				{
+					"op": "input",
+					"name": "theme",
+					"value": "red"
+				},
+				{
+					"op": "fire",
+					"name": "to_dynamic"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "fire",
+					"name": "back"
+				},
+				{
+					"op": "fire",
+					"name": "to_missing"
+				},
+				{
+					"op": "probe",
+					"points": [
+						[
+							2,
+							2
+						],
+						[
+							80,
+							20
+						],
+						[
+							30,
+							75
+						],
+						[
+							75,
+							70
+						]
+					]
+				},
+				{
+					"op": "stop"
+				}
+			]
+		},
+		{
+			"name": "open_url",
+			"note": "OpenUrl through the policy (example.com/* after a press): down opens, up is a blocked host, a click resolves $link",
+			"steps": [
+				{
+					"op": "start"
+				},
+				{
+					"op": "pointer",
+					"kind": "down",
+					"x": 50,
+					"y": 50
+				},
+				{
+					"op": "pointer",
+					"kind": "up",
+					"x": 50,
+					"y": 50
+				},
+				{
+					"op": "pointer",
+					"kind": "click",
+					"x": 50,
+					"y": 50
+				},
+				{
+					"op": "stop"
+				}
+			]
+		}
+	]
+}

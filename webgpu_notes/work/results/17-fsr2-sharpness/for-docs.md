@@ -4,7 +4,7 @@
 
 - `0005-godot-reactive-mask-from-alpha.patch` (Godot WebGPU fork only:
   `FFX_FSR2_OPTION_GODOT_REACTIVE_MASK_FROM_ALPHA` makes `LoadReactiveMask()` read the
-  reactivity from the alpha of the color buffer Godot binds, instead of `.r` through
+  reactivity from the alpha of the colour buffer Godot binds, instead of `.r` through
   an alpha-swizzled view, since WebGPU texture views cannot swizzle)
 
 ## features.mjs (fsr2 `parityTol` comment) -- done on the branch, see SUMMARY.md
@@ -19,4 +19,4 @@ view (`RenderSceneBuffersRD::get_internal_texture_reactive()`, alpha broadcast t
 web FSR2 read the scene's red channel as reactivity, and every lit pixel was reactive: softer
 output, 0.55 from native. Any new code that relies on a swizzled view needs the swizzle done in
 the shader instead. `get_internal_texture_reactive()` itself remains (MetalFX uses it, Metal
-honors swizzles).
+honours swizzles).

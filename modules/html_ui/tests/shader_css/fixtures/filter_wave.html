@@ -1,0 +1,8 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #14202e; font: bold 30px sans-serif; color: #fff }
+.w { position: absolute; background: linear-gradient(90deg, #ff6b6b, #feca57, #48dbfb); padding: 20px; box-sizing: border-box; filter: shader(url(../shaders/wave.gdshader), amplitude 7px); -godot-material-margin: 16px; }
+#a { left: 30px; top: 40px; width: 340px; height: 80px; --shader-phase: 0 }
+#b { left: 30px; top: 170px; width: 340px; height: 80px; --shader-phase: 2; --shader-wavelength: 70px; }
+</style>
+<div class=w id=a>Ripple text</div><div class=w id=b>Slow wave</div>

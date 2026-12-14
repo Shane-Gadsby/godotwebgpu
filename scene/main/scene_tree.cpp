@@ -793,6 +793,15 @@ bool SceneTree::process(double p_time) {
 
 void SceneTree::process_timers(double p_delta, bool p_physics_frame) {
 	_THREAD_SAFE_METHOD_
+	// A timeout handler can run a nested main loop iteration (the editor's progress dialog does, when a script started from a timer
+	// saves scenes or rescans files). The nested call would walk the same list: it would time out the timer being handled a second
+	// time and erase it, and the outer loop would then erase it again ("p_element->data != this" in List::erase) and step to a
+	// neighbour the nested call had erased. Timers wait for the outer loop instead.
+	static thread_local bool processing_timers = false;
+	if (processing_timers) {
+		return;
+	}
+	processing_timers = true;
 	const List<Ref<SceneTreeTimer>>::Element *L = timers.back(); // Last element.
 	const double unscaled_delta = Engine::get_singleton()->get_process_step();
 
@@ -821,6 +830,7 @@ void SceneTree::process_timers(double p_delta, bool p_physics_frame) {
 		}
 		E = N;
 	}
+	processing_timers = false;
 }
 
 void SceneTree::process_tweens(double p_delta, bool p_physics) {
@@ -2169,6 +2179,27 @@ SceneTree::SceneTree() {
 
 	const bool use_taa = GLOBAL_DEF_BASIC("rendering/anti_aliasing/quality/use_taa", false);
 	root->set_use_taa(use_taa);
+
+	{
+		// Startup defaults for the root viewport's ray tracing features; a game changes them at run time with
+		// Viewport.set_raytracing_quality(). Ignored (nothing runs) when the GPU has no ray queries.
+		const char *rt_hint = "Off,Low,Medium,High,Ultra";
+		const int rt_shadows = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/shadows/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		const int rt_ao = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/ambient_occlusion/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		const int rt_reflections = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/reflections/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		const int rt_gi = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/raytracing/global_illumination/quality", PROPERTY_HINT_ENUM, rt_hint), 0);
+		root->set_raytracing_quality(Viewport::RAYTRACING_SHADOWS, Viewport::RaytracingQuality(CLAMP(rt_shadows, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+		root->set_raytracing_quality(Viewport::RAYTRACING_AMBIENT_OCCLUSION, Viewport::RaytracingQuality(CLAMP(rt_ao, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+		root->set_raytracing_quality(Viewport::RAYTRACING_REFLECTIONS, Viewport::RaytracingQuality(CLAMP(rt_reflections, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+		root->set_raytracing_quality(Viewport::RAYTRACING_GLOBAL_ILLUMINATION, Viewport::RaytracingQuality(CLAMP(rt_gi, 0, int(Viewport::RAYTRACING_QUALITY_MAX) - 1)));
+	}
+
+	{
+		// Startup default for the root viewport's long-distance directional shadows (Viewport.shadow_clipmap_quality).
+		// Ignored where Viewport.is_shadow_clipmap_supported() is false.
+		const int clipmap_quality = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/clipmap_quality", PROPERTY_HINT_ENUM, "Off,Low,Medium,High,Ultra"), 0);
+		root->set_shadow_clipmap_quality(Viewport::ShadowClipmapQuality(CLAMP(clipmap_quality, 0, int(Viewport::SHADOW_CLIPMAP_QUALITY_MAX) - 1)));
+	}
 
 	const bool use_debanding = GLOBAL_GET("rendering/anti_aliasing/quality/use_debanding");
 	root->set_use_debanding(use_debanding);

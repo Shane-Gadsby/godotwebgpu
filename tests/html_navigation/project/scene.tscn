@@ -1,0 +1,10 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="HtmlDocument" path="res://page.html" id="1_a"]
+
+[sub_resource type="CssStyleSheet" id="CssStyleSheet_x"]
+source = ".card { color: var(--brand); }
+.other { color: red; }"
+
+[node name="Root" type="Control"]
+text = ".card is text here"

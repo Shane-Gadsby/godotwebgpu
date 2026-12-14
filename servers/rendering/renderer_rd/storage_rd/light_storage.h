@@ -169,7 +169,8 @@ private:
 		float flicker_pulse_frequency;
 		float flicker_depth;
 		float flicker_phase;
-		float pad[2];
+		uint32_t rt_shadow_index; // Layer of the screen space shadow texture holding this light's ray traced shadow, 0xFFFFFFFF for none.
+		float pad;
 		float atlas_rect[4]; // in omni, used for atlas uv, in spot, used for projector uv
 		float shadow_matrix[16];
 		float shadow_bias;
@@ -227,7 +228,7 @@ private:
 		float fade_from;
 		float fade_to;
 		uint32_t sscs_index;
-		uint32_t pad;
+		uint32_t rt_shadow; // Bit 0: the screen space shadow texture holds a ray traced shadow, which replaces the shadow map's. Bit 1: the shadow clipmap answers instead of the cascades.
 		uint32_t bake_mode;
 		float volumetric_fog_energy;
 		float shadow_bias[4];
@@ -242,6 +243,11 @@ private:
 		float uv_scale3[2];
 		float uv_scale4[2];
 	};
+
+	bool raytraced_directional_shadows = false;
+	RID shadow_clipmap_light; // The light instance the shadow clipmap answers for this frame, if any.
+	float shadow_clipmap_distance = 0.0;
+	HashMap<RID, uint32_t> raytraced_positional_shadow_layers; // Light instance to layer.
 
 	uint32_t max_directional_lights;
 	DirectionalLightData *directional_lights = nullptr;
@@ -534,6 +540,16 @@ public:
 	virtual uint32_t light_get_shadow_caster_mask(RID p_light) const override;
 	virtual void light_set_bake_mode(RID p_light, RSE::LightBakeMode p_bake_mode) override;
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) override;
+	// Set before update_light_buffers(): every shadowed directional light then takes a layer of the screen space shadow
+	// texture for its ray traced shadow, whether or not it allows contact shadows.
+	void set_raytraced_directional_shadows(bool p_enable) { raytraced_directional_shadows = p_enable; }
+	void set_shadow_clipmap_light(RID p_light_instance, float p_distance) {
+		shadow_clipmap_light = p_light_instance;
+		shadow_clipmap_distance = p_distance;
+	}
+	// The omni and spot lights whose shadows are ray traced, and the layer each one's mask is in.
+	void set_raytraced_positional_shadow_layers(const HashMap<RID, uint32_t> &p_layers) { raytraced_positional_shadow_layers = p_layers; }
+
 	virtual void light_set_allow_contact_shadows(RID p_light, bool p_enable) override;
 	virtual bool light_get_allow_contact_shadows(RID p_light) const override;
 

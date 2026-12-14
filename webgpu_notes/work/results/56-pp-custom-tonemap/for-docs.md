@@ -11,12 +11,12 @@ over by copying the numbers.
 
 The curve maps scene brightness (linear, HDR) to display brightness. Seen on a logarithmic brightness axis, it is a
 straight line through the midtones, joined smoothly to a **toe** in the shadows and a **shoulder** in the highlights.
-Mid gray (0.18) always comes out as 0.18, so changing the curve changes contrast and roll-off without making the
+Mid grey (0.18) always comes out as 0.18, so changing the curve changes contrast and roll-off without making the
 image brighter or darker overall.
 
 | Property | Default | Effect |
 |---|---|---|
-| `tonemap_custom_slope` | 0.88 | Midtone contrast: the steepness of the straight part. Higher = darker shadows and brighter highlights around a fixed mid gray. |
+| `tonemap_custom_slope` | 0.88 | Midtone contrast: the steepness of the straight part. Higher = darker shadows and brighter highlights around a fixed mid grey. |
 | `tonemap_custom_toe` | 0.55 | Shadow compression: how much of the output range the toe covers (it ends at output `1 - toe`). Higher = deeper, more compressed shadows. |
 | `tonemap_custom_shoulder` | 0.26 | Highlight compression: the output level where the shoulder starts. Higher = highlights stay linear longer and reach white sooner; lower = earlier, gentler roll-off. |
 | `tonemap_custom_black_clip` | 0.0 | 0 = shadows approach black without reaching it; above 0 = the darkest values are crushed to pure black. |
@@ -29,7 +29,7 @@ With the defaults the curve is Unreal's default Film curve, a close match of the
 
 1. Select your `WorldEnvironment`'s Environment, open **Tonemap**, set **Mode** to **Custom**. The five Custom
    properties appear (and White disappears: the curve has its own white, set by the shoulder and White Clip).
-2. Set **Exposure** first so mid gray objects look right, then shape the curve: Slope for overall contrast, Toe for
+2. Set **Exposure** first so mid grey objects look right, then shape the curve: Slope for overall contrast, Toe for
    the shadows, Shoulder and White Clip for the highlights.
 
 ### Example
@@ -61,6 +61,6 @@ black_clip, white_clip)` with `RenderingServer.ENV_TONE_MAPPER_CUSTOM`.
 - **Compatibility**: the full curve, applied in the scene shader like the other tonemappers.
 - It is a curve for standard (SDR) output: the result is clipped at 1.0 (as with Filmic and ACES), so it does not use
   extra HDR headroom.
-- It works per color channel (like Filmic): very saturated bright colors shift toward yellow/white as channels reach
-  the shoulder at different times. Unreal also applies a small desaturation and works in a wider color space; this
+- It works per colour channel (like Filmic): very saturated bright colours shift toward yellow/white as channels reach
+  the shoulder at different times. Unreal also applies a small desaturation and works in a wider colour space; this
   curve does neither (see the question `custom-tonemap-gamut`).

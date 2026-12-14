@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_grid</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#g{writing-mode:vertical-rl;display:grid;grid-template-columns:50px 1fr 40px;grid-template-rows:60px auto;gap:8px 4px;width:250px;height:300px;background:#eee;position:absolute;left:10px;top:10px}
+.i{background:#fcc}
+#g2{writing-mode:vertical-lr;display:grid;grid-template-columns:repeat(2,1fr);grid-auto-rows:40px;width:200px;height:200px;background:#ddd;position:absolute;left:300px;top:10px}
+</style>
+</head>
+<body>
+<div id="g"><div class="i" id="a">一</div><div class="i" id="b">二二</div><div class="i" id="c">三</div><div class="i" id="d">四四四</div><div class="i" id="e">五</div><div class="i" id="f">六</div></div>
+<div id="g2"><div class="i" id="a2">一</div><div class="i" id="b2">二</div><div class="i" id="c2">三</div><div class="i" id="d2">四</div><div class="i" id="e2">五</div></div>
+</body>
+</html>

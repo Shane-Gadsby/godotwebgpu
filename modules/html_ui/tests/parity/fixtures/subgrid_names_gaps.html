@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>subgrid_names_gaps</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;grid-template-columns:[a] 80px [b] 1fr [c] 80px [d];grid-template-rows:auto;column-gap:20px;width:480px;background:#eee}
+.s{display:grid;grid-template-columns:subgrid [x] [y] [z] [w];grid-column:a / d;column-gap:4px;background:#cfc}
+.s > div{background:#ccf}
+#i1{grid-column:x / y}
+#i2{grid-column:y / w}
+#i3{grid-column:b / c}
+</style>
+</head>
+<body>
+<div class="g" id="g"><div class="s" id="s"><div id="i1">first</div><div id="i2">second item with some text</div></div>
+<div class="s" id="s2" style="grid-row:2"><div id="j1" style="grid-column:2">j1</div><div id="j2">j2</div></div></div>
+</body>
+</html>

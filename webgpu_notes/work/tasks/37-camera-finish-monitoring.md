@@ -11,7 +11,7 @@ Read `webgpu_notes/work/camera-batch.md` first.
 
 ## Goal
 
-A new "camera finish" pass after tonemapping (it needs the display image and neighbors), at output resolution, skipped
+A new "camera finish" pass after tonemapping (it needs the display image and neighbours), at output resolution, skipped
 entirely when nothing in it is on.
 
 CameraAttributes (user's call):
@@ -24,9 +24,9 @@ CameraAttributes (user's call):
 Camera3D (user's call), new group "Monitoring":
 3. **Zebras**: diagonal stripes over luma above a threshold (IRE %, default 95, second zebra optional at 70%),
    animated like a camera's.
-4. **Focus peaking**: edges in focus highlighted (color, sensitivity), from an edge detector on the display luma (or
+4. **Focus peaking**: edges in focus highlighted (colour, sensitivity), from an edge detector on the display luma (or
    better, the DOF CoC where available: in-focus = CoC below a pixel).
-5. **False color**: exposure map (the ARRI/Atomos-style IRE bands: purple/blue under, green middle gray, pink skin,
+5. **False color**: exposure map (the ARRI/Atomos-style IRE bands: purple/blue under, green middle grey, pink skin,
    yellow/red near clipping; cite the band table used).
 6. **Histogram**: luma or RGB, drawn in a corner (position, size, opacity), computed on the GPU (compute where
    available; Compatibility: document if not).
@@ -41,6 +41,6 @@ not be written into anything other passes read back (they are the last thing dra
 
 Default bit-identical. NR: measured noise sigma reduction on a flat patch with digital noise at ISO 6400 vs strength,
 and edge preservation on a step. Sharpening: step-edge overshoot vs amount; radius in pixels scales with resolution.
-Zebra coverage equals the fraction of pixels above threshold; false color bands match the table on a gray ramp;
+Zebra coverage equals the fraction of pixels above threshold; false colour bands match the table on a grey ramp;
 histogram bins match a CPU histogram of the same frame within quantization. Editor-only vs Visible in Output checked
 in both an editor-hint run and a game run. WebGPU vs native, smoke.

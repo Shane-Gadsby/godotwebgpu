@@ -27,14 +27,14 @@ bright sun bloom through every occluder, and exponential importance sampling wit
 coarse diagonal noise pattern on bright suns.
 
 **RD (Forward+, Mobile, web)**: `RendererRD::LightShafts` (`renderer_rd/effects/light_shafts.*`,
-`shaders/effects/light_shafts.glsl`): 4 raster passes — mask, prefilter, march at a quarter of width and height
-(RGBA16F), composite as an additive blend into the frame's color — run first in
+`shaders/effects/light_shafts.glsl`): 4 raster passes (mask, prefilter, march at a quarter of width and height
+(RGBA16F), composite as an additive blend into the frame's colour) run first in
 `_render_buffers_post_process_and_tonemap()`, before DOF, motion blur, auto exposure, glow and tonemapping. Own push
 constant (64 bytes); no tonemap binding, no CameraEffects change. Depth: the depth texture, or with MSAA the R32F
 resolve (`MODE_MASK_RESOLVED_DEPTH`, the name-based depth classification, as camera motion blur). Mobile skips its
 post-process subpass while shafts are enabled and, with MSAA, resolves depth as for DOF. Created on first use.
 **Compatibility**: `GLES3::LightShafts` (mask + prefilter + march, `drivers/gles3/shaders/effects/light_shafts.glsl`)
-and a `USE_LIGHT_SHAFTS` specialization of `post.glsl` (texunit 6) that adds them in linear light after SSAO, before
+and a `USE_LIGHT_SHAFTS` specialisation of `post.glsl` (texunit 6) that adds them in linear light after SSAO, before
 vignetting and the tone curve; enabling forces the post pass and, like glow, the 10-bit range-4 frame. Single view
 only. `wgsl_precompile.py` lists the 5 variants.
 
@@ -85,7 +85,7 @@ composite x vert/frag; source string appended) and their 20 lines in `scan_refer
 ## What the lead must still run
 
 - Merge conflicts are likely next to task 45's blocks (Environment properties after diffusion filter, `post.glsl`
-  specializations and texunits — mine is texunit 6, `USE_LIGHT_SHAFTS` appended last —, RS bindings,
+  specialisations and texunits (mine is texunit 6, `USE_LIGHT_SHAFTS` appended last), RS bindings,
   `rendering_server_enums.h`, `wgsl_precompile.py`). Regenerate the references after merging.
 - Not run: Forward+ matrix / smoketest (no fixture uses the feature; defaults bit-identical), Firefox, the phone.
 

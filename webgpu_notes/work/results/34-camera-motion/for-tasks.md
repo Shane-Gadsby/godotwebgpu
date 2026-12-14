@@ -16,9 +16,9 @@ so blur length = motion per frame x exposure time / frame time (frame time = the
 Pass (`effects/camera_motion_blur.{h,cpp}`, `shaders/effects/camera_motion_blur.glsl`, its own 128-byte push constant;
 the tonemap push constant and the CameraEffects UBO are untouched): prep (velocity + depth -> motion in output pixels
 and linear depth; the sky gets the camera's motion derived from depth, as MotionVectorsStore does) -> tile max (one
-workgroup per tile, tile = longest blur radius) -> 3x3 neighbor max -> gather (rolling shutter by fixed-point
+workgroup per tile, tile = longest blur radius) -> 3x3 neighbour max -> gather (rolling shutter by fixed-point
 iteration, then McGuire et al. 2012's tile/neighborhood reconstruction with Jimenez 2014's tap weights and fixed-N
-normalization), copied back into the color buffer. Runs in `_render_buffers_post_process_and_tonemap()` after DOF,
+normalisation), copied back into the colour buffer. Runs in `_render_buffers_post_process_and_tonemap()` after DOF,
 before auto exposure and glow. Created on first use (no startup cost); skipped entirely when off.
 `render_forward_clustered.cpp` turns motion vectors on (and resolves them under MSAA) whenever it is on. The shader
 baker's advanced-group scan knows the new property and RS names (web variant pruning, §2.27).
@@ -26,7 +26,7 @@ baker's advanced-group scan knows the new property and RS names (web variant pru
 Findings worth keeping:
 - McGuire's cone/cylinder weights are not energy-exact: a moving edge over a still background came out with a step
   at the edge (0.39 -> 0.87 instead of a ramp through 0.5). Jimenez's weighting (behind x own spread + in front x tap
-  spread, unclaimed taps -> center) reproduces the box shutter exactly for that case.
+  spread, unclaimed taps -> centre) reproduces the box shutter exactly for that case.
 - McGuire's tap spacing (i + 1) / (S + 1) shortens every blur to S / (S + 1) of its length (0.941 at 16 taps, measured);
   stratified taps (i + 0.5 + jitter) / S fix it.
 

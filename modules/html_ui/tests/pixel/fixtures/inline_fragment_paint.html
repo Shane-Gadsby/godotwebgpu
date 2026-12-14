@@ -1,0 +1,22 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Px;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Px;font-size:16px;line-height:26px}
+body{margin:0;background:#fff;color:#102040}
+.c{position:absolute;width:120px}
+.s{padding:0 4px}
+/* A box that is split over lines paints its background, gradient, image and shadow as one piece cut where it breaks (slice), or once for
+   each line as if every piece were a box of its own (clone). */
+#a .s{background:linear-gradient(90deg,#ff5252,#ffd740,#40c4ff);border-radius:8px;border:2px solid #333}
+#b .s{background:linear-gradient(90deg,#ff5252,#ffd740,#40c4ff);border-radius:8px;border:2px solid #333;box-decoration-break:clone}
+#c .s{background:#cfe8ff;box-shadow:3px 3px 0 #1565c0}
+#d .s{background:#cfe8ff;box-shadow:3px 3px 0 #1565c0;box-decoration-break:clone}
+#e .s{background:url(../art/sheet32.png) 0 0/32px 32px;border-radius:6px}
+#f .s{background:radial-gradient(circle at 20% 50%,#fff 0,#7e57c2 60%);box-shadow:0 0 6px 2px rgba(0,0,0,.5);border-radius:10px;box-decoration-break:clone}
+</style></head><body>
+<div class=c id=a style="left:6px;top:6px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=b style="left:140px;top:6px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=c style="left:274px;top:6px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=d style="left:6px;top:130px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=e style="left:140px;top:130px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=f style="left:274px;top:130px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+</body></html>

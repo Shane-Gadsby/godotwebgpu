@@ -1,0 +1,293 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 214,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 214,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 600,
+   "h": 214,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 142.5,
+   "h": 142,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>h3:nth-child(1)",
+   "id": "",
+   "tag": "h3",
+   "x": 9,
+   "y": 9,
+   "w": 124.5,
+   "h": 20,
+   "text": [
+    [
+     9,
+     9,
+     49.891,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 9,
+   "y": 33,
+   "w": 124.5,
+   "h": 40,
+   "text": [
+    [
+     9,
+     33,
+     104.781,
+     20
+    ],
+    [
+     9,
+     53,
+     87.109,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 152.5,
+   "y": 0,
+   "w": 142.5,
+   "h": 142,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>h3:nth-child(1)",
+   "id": "",
+   "tag": "h3",
+   "x": 161.5,
+   "y": 9,
+   "w": 124.5,
+   "h": 20,
+   "text": [
+    [
+     161.5,
+     9,
+     48.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 161.5,
+   "y": 33,
+   "w": 124.5,
+   "h": 20,
+   "text": [
+    [
+     161.5,
+     33,
+     54.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 305,
+   "y": 0,
+   "w": 142.5,
+   "h": 142,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>h3:nth-child(1)",
+   "id": "",
+   "tag": "h3",
+   "x": 314,
+   "y": 9,
+   "w": 124.5,
+   "h": 40,
+   "text": [
+    [
+     314,
+     9,
+     69.984,
+     20
+    ],
+    [
+     314,
+     29,
+     57.688,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 314,
+   "y": 53,
+   "w": 124.5,
+   "h": 80,
+   "text": [
+    [
+     314,
+     53,
+     122.828,
+     20
+    ],
+    [
+     314,
+     73,
+     76.766,
+     20
+    ],
+    [
+     314,
+     93,
+     98.031,
+     20
+    ],
+    [
+     314,
+     113,
+     80.578,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 457.5,
+   "y": 0,
+   "w": 142.5,
+   "h": 142,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)>h3:nth-child(1)",
+   "id": "",
+   "tag": "h3",
+   "x": 466.5,
+   "y": 9,
+   "w": 124.5,
+   "h": 20,
+   "text": [
+    [
+     466.5,
+     9,
+     29.75,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 466.5,
+   "y": 33,
+   "w": 124.5,
+   "h": 20,
+   "text": [
+    [
+     466.5,
+     33,
+     101.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 152,
+   "w": 142.5,
+   "h": 62,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)>h3:nth-child(1)",
+   "id": "",
+   "tag": "h3",
+   "x": 9,
+   "y": 161,
+   "w": 124.5,
+   "h": 20,
+   "text": [
+    [
+     9,
+     161,
+     34.281,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)>p:nth-child(2)",
+   "id": "",
+   "tag": "p",
+   "x": 9,
+   "y": 185,
+   "w": 124.5,
+   "h": 20,
+   "text": [
+    [
+     9,
+     185,
+     118.344,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_card_grid_autofill",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

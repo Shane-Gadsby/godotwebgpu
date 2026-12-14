@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>property_length_width</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+@property --w{syntax:"<length>";inherits:true;initial-value:30px}
+#a{--w:2em;font-size:20px;height:10px;background:#ccc;width:var(--w)}
+#b{font-size:10px;height:10px;background:#999;width:var(--w)}
+#c{height:10px;background:#666;width:var(--w)}
+.plain{--p:2em;font-size:20px;height:10px;background:#bbb;width:var(--p)}
+.plain>div{font-size:10px;height:10px;background:#888;width:var(--p)}
+</style>
+</head>
+<body>
+<div id="a">a<div id="b">b</div></div>
+<div id="c">c</div>
+<div class="plain" id="d"><div id="e">e</div></div>
+</body>
+</html>

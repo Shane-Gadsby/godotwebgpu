@@ -116,14 +116,14 @@ void AudioDriverWeb::_audio_driver_capture(int p_from, int p_samples) {
 	if (read_pos + to_read > max_samples) {
 		const int samples_high = max_samples - read_pos;
 		for (int i = read_pos; i < max_samples; i++) {
-			input_buffer_write(int32_t(input_rb[i] * 32768.f) * (1U << 16));
+			input_buffer_write(int32_t(CLAMP(input_rb[i] * 32767.f, -32768.f, 32767.f)) * (1U << 16));
 		}
 		to_read -= samples_high;
 		read_pos = 0;
 	}
 	// Leftover
 	for (int i = read_pos; i < read_pos + to_read; i++) {
-		input_buffer_write(int32_t(input_rb[i] * 32768.f) * (1U << 16));
+		input_buffer_write(int32_t(CLAMP(input_rb[i] * 32767.f, -32768.f, 32767.f)) * (1U << 16));
 	}
 }
 
@@ -211,6 +211,8 @@ Error AudioDriverWeb::input_stop() {
 	godot_audio_input_stop();
 	lock();
 	input_buffer.clear();
+	input_position = 0;
+	input_size = 0;
 	unlock();
 	return OK;
 }
@@ -355,7 +357,7 @@ void AudioDriverWeb::unregister_sample(const Ref<AudioSample> &p_sample) {
 	}
 }
 
-void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {
+void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_playback, bool p_paused) {
 	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
 	ERR_FAIL_COND_MSG(p_playback->stream.is_null(), "Parameter p_playback->stream is null.");
 	const SampleStream *stream = sample_streams.getptr(p_playback->stream->get_instance_id());
@@ -391,12 +393,15 @@ void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_pla
 	playback->pitch_scale = p_playback->pitch_scale;
 	playback->highshelf_gain = 0.0;
 	playback->highshelf_cutoff_hz = 0.0;
+	playback->hrtf_enabled = false;
+	playback->occlusion_gain = 1.0;
+	playback->occlusion_cutoff_hz = 0.0;
 	playback->buses.resize(1);
 	playback->buses[0] = bus;
 	playback->volumes.resize(real_max_channels);
 	memcpy(playback->volumes.ptr(), volume, sizeof(volume));
 
-	godot_audio_sample_start(playback->id, stream_id, bus, p_playback->offset, p_playback->pitch_scale, volume);
+	godot_audio_sample_start(playback->id, stream_id, bus, p_playback->offset, p_playback->pitch_scale, volume, p_paused);
 }
 
 void AudioDriverWeb::stop_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {
@@ -486,6 +491,98 @@ void AudioDriverWeb::set_sample_playback_highshelf_params(const Ref<AudioSampleP
 	playback->highshelf_gain = p_gain;
 	playback->highshelf_cutoff_hz = p_attenuation_cutoff_hz;
 	godot_audio_sample_set_highshelf(playback->id, p_gain, p_attenuation_cutoff_hz);
+}
+
+bool AudioDriverWeb::is_hrtf_supported() const {
+	return godot_audio_sample_has_hrtf();
+}
+
+void AudioDriverWeb::set_sample_hrtf_set(const Ref<AudioHRTFSet> &p_set) {
+	ERR_FAIL_COND(p_set.is_null());
+	hrtf_set = p_set;
+	const AudioHRTFSet::Grid &grid = p_set->get_grid();
+	LocalVector<int32_t> ring_azimuths;
+	ring_azimuths.resize(grid.ring_azimuths.size());
+	for (uint32_t i = 0; i < grid.ring_azimuths.size(); i++) {
+		ring_azimuths[i] = grid.ring_azimuths[i];
+	}
+	godot_audio_sample_hrtf_set_table(grid.rate, grid.taps, grid.ring_step_deg, (int)ring_azimuths.size(), ring_azimuths.ptr(), grid.filters.ptr(), (int)grid.filters.size(), grid.delays.ptr(), (int)grid.delays.size());
+}
+
+void AudioDriverWeb::set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) {
+	if (hrtf_set.is_null()) {
+		return;
+	}
+	godot_audio_sample_hrtf_set_quality(AudioHRTFSet::get_quality_taps(p_quality, hrtf_set->get_rate()), AudioHRTFSet::get_quality_settings(p_quality).interpolate);
+}
+
+void AudioDriverWeb::set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	if (!playback) {
+		return;
+	}
+	// Only a change crosses into JS: the worklet turns a new direction into a crossfade, so the threshold is the one
+	// AudioHRTFVoice uses.
+	if (!p_enabled) {
+		if (!playback->hrtf_enabled) {
+			return;
+		}
+	} else if (playback->hrtf_enabled) {
+		const Vector3 diff = p_direction - playback->hrtf_direction;
+		if (Math::abs(diff.x) <= AudioHRTFVoice::DIRECTION_EPSILON && Math::abs(diff.y) <= AudioHRTFVoice::DIRECTION_EPSILON && Math::abs(diff.z) <= AudioHRTFVoice::DIRECTION_EPSILON) {
+			return;
+		}
+	}
+	playback->hrtf_enabled = p_enabled;
+	if (p_enabled) {
+		playback->hrtf_direction = p_direction;
+	}
+	godot_audio_sample_set_hrtf(playback->id, p_enabled, p_direction.x, p_direction.y, p_direction.z);
+}
+
+void AudioDriverWeb::set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	// The tracer rounds what it sends (AudioOcclusion::quantize_*), so a result that has settled is equal to the last
+	// one and does not cross into JS.
+	if (!playback || (playback->occlusion_gain == p_gain && playback->occlusion_cutoff_hz == p_cutoff_hz)) {
+		return;
+	}
+	playback->occlusion_gain = p_gain;
+	playback->occlusion_cutoff_hz = p_cutoff_hz;
+	godot_audio_sample_set_occlusion(playback->id, p_gain, p_cutoff_hz);
+}
+
+bool AudioDriverWeb::is_reverb_supported() const {
+	return true;
+}
+
+void AudioDriverWeb::set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone) {
+	ERR_FAIL_COND(p_impulse.is_null());
+	// The browser convolves, so it takes the samples as they are (and prepares them itself).
+	godot_audio_sample_reverb_set_impulse(p_zone, p_impulse->get_rate(), p_impulse->get_frames(), p_impulse->get_channel(0), p_impulse->get_channel(1));
+}
+
+void AudioDriverWeb::set_sample_reverb_level(float p_level) {
+	godot_audio_sample_reverb_set_level(p_level);
+}
+
+void AudioDriverWeb::set_sample_reverb_bus(int p_bus) {
+	godot_audio_sample_reverb_set_bus(p_bus);
+}
+
+void AudioDriverWeb::set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	// A send that has settled is the same as the last one and does not cross into JS.
+	if (!playback || (playback->reverb_send == p_send && playback->reverb_zone == p_zone && playback->reverb_listener_send == p_listener_send)) {
+		return;
+	}
+	playback->reverb_send = p_send;
+	playback->reverb_zone = p_zone;
+	playback->reverb_listener_send = p_listener_send;
+	godot_audio_sample_set_reverb_send(playback->id, p_send, p_zone, p_listener_send);
 }
 
 void AudioDriverWeb::set_sample_bus_count(int p_count) {

@@ -5,15 +5,15 @@ A Godot 4.6 project that programmatically creates a scene exercising **100% of R
 ## What it exercises
 
 ### Environment Shaders
-- `sky.glsl` — Procedural sky with radiance
-- `tonemap.glsl` — ACES tone mapping
-- `ssao.glsl` + blur/importance/interleave — Screen-space ambient occlusion
-- `ssil.glsl` + blur/importance/interleave — Screen-space indirect light
-- `screen_space_reflection.glsl` + downsample/filter/resolve — SSR
-- `volumetric_fog.glsl` + `volumetric_fog_process.glsl` — Volumetric fog
-- `sdfgi_*.glsl` (5 shaders) — Signed distance field GI
-- `voxel_gi.glsl` + `voxel_gi_sdf.glsl` — Voxel-based GI
-- `bokeh_dof.glsl` — Depth of field
+- `sky.glsl`: Procedural sky with radiance
+- `tonemap.glsl`: ACES tone mapping
+- `ssao.glsl` + blur/importance/interleave: Screen-space ambient occlusion
+- `ssil.glsl` + blur/importance/interleave: Screen-space indirect light
+- `screen_space_reflection.glsl` + downsample/filter/resolve: SSR
+- `volumetric_fog.glsl` + `volumetric_fog_process.glsl`: Volumetric fog
+- `sdfgi_*.glsl` (5 shaders): Signed distance field GI
+- `voxel_gi.glsl` + `voxel_gi_sdf.glsl`: Voxel-based GI
+- `bokeh_dof.glsl`: Depth of field
 - Glow/bloom blur shaders
 
 ### Material Shaders (scene_forward_clustered.glsl variants)
@@ -39,39 +39,39 @@ A Godot 4.6 project that programmatically creates a scene exercising **100% of R
 - Vertex grow
 
 ### Lighting & Shadows
-- `cluster_store.glsl` + `cluster_render.glsl` — Light clustering (7 lights)
+- `cluster_store.glsl` + `cluster_render.glsl`: Light clustering (7 lights)
 - Directional shadow (4 splits)
 - Omni point shadow
 - Spot shadow
 - Volumetric light energy
 
 ### Particles
-- `particles.glsl` — GPU particle simulation
-- `particles_copy.glsl` — Particle data copy
+- `particles.glsl`: GPU particle simulation
+- `particles_copy.glsl`: Particle data copy
 - Trail particles (`USE_PARTICLE_TRAILS`)
 - Turbulence
 - Collision (sphere + box)
 - Attractors
 
 ### Instancing & Skinning
-- `skeleton.glsl` — Bone-based vertex skinning
-- MultiMesh instanced rendering (64 instances with colors + custom data)
+- `skeleton.glsl`: Bone-based vertex skinning
+- MultiMesh instanced rendering (64 instances with colours + custom data)
 
 ### Canvas 2D
-- `canvas.glsl` — 2D rendering pipeline
+- `canvas.glsl`: 2D rendering pipeline
 - ColorRect (basic draw)
 - Label (MSDF text rendering)
 - NinePatchRect (nine-patch mode)
 - PointLight2D (canvas lighting path)
 
 ### Post-Processing & AA
-- `taa_resolve.glsl` — Temporal anti-aliasing
-- `motion_vectors.glsl` — Motion vector generation
+- `taa_resolve.glsl`: Temporal anti-aliasing
+- `motion_vectors.glsl`: Motion vector generation
 - FSR2 (temporal upscaling, 6+ compute shaders)
 - Luminance reduction (auto-exposure)
 
 ### Other
-- `decal_data_inc.glsl` — Decal rendering (2 decals: albedo+normal, emission)
+- `decal_data_inc.glsl`: Decal rendering (2 decals: albedo+normal, emission)
 - Reflection probes (real-time + interior with ambient override)
 - Fog volumes (box + ellipsoid shapes)
 - Color correction/adjustment

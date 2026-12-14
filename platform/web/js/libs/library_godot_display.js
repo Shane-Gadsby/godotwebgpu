@@ -139,6 +139,22 @@ const GodotDisplayVK = {
 			elem.focus();
 			elem.setSelectionRange(start, end);
 		},
+		// How much of the bottom of the canvas the keyboard covers, in canvas pixels: 0 unless the keyboard is up. Mobile
+		// browsers shrink the visual viewport (visualViewport.height) and leave window.innerHeight alone; a pinch zoom
+		// shrinks it too, which is not a keyboard, so a scaled viewport counts as none.
+		height: function () {
+			const vv = window.visualViewport;
+			if (!vv || Math.abs(vv.scale - 1) > 0.01) {
+				return 0;
+			}
+			const covered = window.innerHeight - vv.height - vv.offsetTop;
+			if (covered < 1) {
+				return 0;
+			}
+			const rect = GodotConfig.canvas.getBoundingClientRect();
+			const ratio = rect.height > 0 ? GodotConfig.canvas.height / rect.height : 1;
+			return Math.round(covered * ratio);
+		},
 		hide: function () {
 			if (!GodotDisplayVK.textinput || !GodotDisplayVK.textarea) {
 				return;
@@ -889,6 +905,15 @@ const GodotDisplay = {
 		return false;
 	},
 
+	godot_js_display_is_dark_mode__proxy: 'sync',
+	godot_js_display_is_dark_mode__sig: 'i',
+	godot_js_display_is_dark_mode: function () {
+		try {
+			return window.matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0;
+		} catch (e) { /* No matchMedia */ }
+		return 0;
+	},
+
 	/*
 	 * Canvas
 	 */
@@ -1145,6 +1170,12 @@ const GodotDisplay = {
 	godot_js_display_vk_hide__sig: 'v',
 	godot_js_display_vk_hide: function () {
 		GodotDisplayVK.hide();
+	},
+
+	godot_js_display_vk_height__proxy: 'sync',
+	godot_js_display_vk_height__sig: 'i',
+	godot_js_display_vk_height: function () {
+		return GodotDisplayVK.height();
 	},
 
 	godot_js_display_vk_available__proxy: 'sync',

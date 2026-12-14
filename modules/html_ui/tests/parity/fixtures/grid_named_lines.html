@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_named_lines</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{display:grid;width:500px;grid-template-columns:[start] 100px [mid] 1fr [end];grid-template-rows:[top] 30px [bottom] 40px [last];gap:5px}
+#a1{grid-column:start/mid;grid-row:top/bottom}
+#a2{grid-column:mid/end;grid-row:top/last}
+#a3{grid-column:start/end;grid-row:bottom/last}
+#b{display:grid;width:400px;grid-template-columns:repeat(3,[c] 100px);grid-auto-rows:20px;margin-top:10px}
+#b1{grid-column:c 2/span 1}
+#b2{grid-column:c 3}
+</style>
+</head>
+<body>
+<div id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div></div><div id="b"><div id="b1">1</div><div id="b2">2</div></div>
+</body>
+</html>

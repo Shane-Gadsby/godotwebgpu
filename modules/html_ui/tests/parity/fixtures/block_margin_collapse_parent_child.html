@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_margin_collapse_parent_child</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#p{margin-top:10px;margin-bottom:10px}
+#c{margin-top:35px;margin-bottom:25px;height:40px}
+#q{margin-top:50px}
+#q2{margin-top:20px;margin-bottom:20px}
+#q3{margin-top:60px;height:30px}
+</style>
+</head>
+<body>
+<div id="p"><div id="c">c</div></div><div id="q"><div id="q2"><div id="q3">x</div></div></div><div id="after" style="height:10px">after</div>
+</body>
+</html>

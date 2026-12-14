@@ -1,0 +1,7 @@
+<style>
+	:host { display: flex; border: 2px solid #345; -godot-stylebox: none; }
+	.icon { width: 2rem; height: 2rem; }
+</style>
+<span class="icon"><slot name="icon"></slot></span>
+<span class="count" bind:text="label"></span>
+<slot></slot>

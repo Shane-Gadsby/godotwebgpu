@@ -4072,6 +4072,10 @@ String GDScriptEditorLanguage::get_new_script_extension() const {
 	return braced ? String("gdb") : String();
 }
 
+String GDScriptEditorLanguage::get_source_format_name(const String &p_extension) const {
+	return p_extension == "gdb" ? String("Braced GDScript") : String("GDScript");
+}
+
 String GDScriptEditorLanguage::adapt_template_for_path(const String &p_code, const String &p_path) const {
 	// Templates are usually indented `.gd` code. Convert in whichever direction the file needs; code that only parses
 	// in its own form is left as it is.
@@ -4086,6 +4090,56 @@ String GDScriptEditorLanguage::adapt_template_for_path(const String &p_code, con
 	return result.error == OK ? result.output : p_code;
 }
 
+// The formatter's style from the editor's settings: the indentation, the preset, and every formatting setting that was
+// changed from Rider's default. They sit below a project's `.editorconfig`.
+static HashMap<String, String> _get_formatter_settings() {
+	HashMap<String, String> settings;
+	EditorSettings *editor_settings = EditorSettings::get_singleton();
+	if (editor_settings == nullptr) {
+		return settings;
+	}
+	settings["indent_style"] = int(EDITOR_GET("text_editor/behavior/indent/type")) == 1 ? "space" : "tab";
+	settings["indent_size"] = itos(EDITOR_GET("text_editor/behavior/indent/size"));
+	const int preset = EDITOR_GET("text_editor/behavior/formatting/gdscript_preset");
+	settings["gdscript_preset"] = preset == 1 ? "godot" : (preset == 2 ? "js" : "rider");
+
+	struct Setting {
+		const char *name;
+		const char *key;
+	};
+	static const Setting numbers[] = {
+		{ "gdscript_max_line_length", "max_line_length" },
+		{ "gdscript_blank_lines_before_members_min", "gdscript_blank_min_around_top_level" },
+		{ "gdscript_blank_lines_before_members_max", "gdscript_blank_max_around_top_level" },
+		{ "gdscript_blank_lines_in_classes_min", "gdscript_blank_min_around_inner" },
+		{ "gdscript_blank_lines_in_classes_max", "gdscript_blank_max_around_inner" },
+		{ "gdscript_blank_lines_between_variables_max", "gdscript_blank_max_between_variables" },
+		{ "gdscript_blank_lines_in_code_max", "gdscript_blank_max_in_suite" },
+		{ "gdscript_comment_gap", "gdscript_comment_gap" },
+		{ "gdscript_call_continuation_levels", "gdscript_paren_continuation" },
+		{ "gdscript_collection_continuation_levels", "gdscript_bracket_continuation" },
+	};
+	static const Setting flags[] = {
+		{ "gdscript_space_around_eq_in_parameter", "gdscript_space_around_eq_in_parameter" },
+		{ "gdscript_spaces_in_braces", "gdscript_spaces_in_braces" },
+		{ "gdscript_space_within_brackets", "gdscript_space_within_brackets" },
+		{ "gdscript_space_within_parentheses", "gdscript_space_within_parentheses" },
+	};
+	for (const Setting &setting : numbers) {
+		const String name = String("text_editor/behavior/formatting/") + setting.name;
+		if (!editor_settings->has_default_value(name)) {
+			settings[setting.key] = itos(editor_settings->get_setting(name));
+		}
+	}
+	for (const Setting &setting : flags) {
+		const String name = String("text_editor/behavior/formatting/") + setting.name;
+		if (!editor_settings->has_default_value(name)) {
+			settings[setting.key] = bool(editor_settings->get_setting(name)) ? "true" : "false";
+		}
+	}
+	return settings;
+}
+
 bool GDScriptEditorLanguage::can_reformat_code(const String &p_path) const {
 	return GDScriptLanguage::is_gdscript_path(p_path);
 }
@@ -4093,7 +4147,7 @@ bool GDScriptEditorLanguage::can_reformat_code(const String &p_path) const {
 Error GDScriptEditorLanguage::reformat_code(const String &p_code, const String &p_path, String &r_code, int &r_error_line, String &r_error_message, const Vector<Vector2i> &p_line_ranges) const {
 	// `.editorconfig` lookup needs a file system path.
 	const String path = ProjectSettings::get_singleton()->globalize_path(p_path);
-	const GDScriptFormatter::Options options = GDScriptFormatter::get_options_for_path(path);
+	const GDScriptFormatter::Options options = GDScriptFormatter::get_options_for_path(path, String(), _get_formatter_settings());
 	const GDScriptFormatter::Result result = p_line_ranges.is_empty() ? GDScriptFormatter::format(p_code, path, options) : GDScriptFormatter::format_ranges(p_code, path, options, p_line_ranges);
 	if (result.error != OK) {
 		r_error_line = result.line;

@@ -2777,15 +2777,12 @@ void DisplayServerX11::window_set_size(const Size2i p_size, DisplayServerEnums::
 	// Resize the window
 	XResizeWindow(x11_display, wd.x11_window, size.x, size.y);
 
-	for (int timeout = 0; timeout < 50; ++timeout) {
-		XSync(x11_display, False);
-		XGetWindowAttributes(x11_display, wd.x11_window, &xwa);
+	XSync(x11_display, False);
+	XGetWindowAttributes(x11_display, wd.x11_window, &xwa);
 
-		if (old_w != xwa.width || old_h != xwa.height) {
-			break;
-		}
-
-		OS::get_singleton()->delay_usec(10'000);
+	wd.size = Vector2i(xwa.width, xwa.height);
+	if (old_w == xwa.width && old_h == xwa.height) {
+		return;
 	}
 
 	// Keep rendering context window size in sync
@@ -6374,11 +6371,22 @@ ProcessID DisplayServerX11::get_focused_process_id() {
 
 	XGetInputFocus(x11_display, &focused_window, &revert_to);
 
-	if (focused_window == None) {
+	// PointerRoot is no window, and the focused window can be destroyed before its property is read (the embedded game closing):
+	// either is a BadWindow error, printed as an unhandled X error every time the editor polls the focus.
+	if (focused_window == None || focused_window == PointerRoot) {
 		return 0;
 	}
 
-	return get_window_pid(x11_display, focused_window);
+	int (*old_handler)(Display *, XErrorEvent *) = XSetErrorHandler(&bad_window_error_handler);
+	g_bad_window = false;
+	const pid_t pid = get_window_pid(x11_display, focused_window);
+	XSync(x11_display, False);
+	XSetErrorHandler(old_handler);
+	if (g_bad_window) {
+		g_bad_window = false;
+		return 0;
+	}
+	return pid;
 }
 
 Vector<String> DisplayServerX11::get_rendering_drivers_func() {
@@ -7538,14 +7546,17 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, DisplayServ
 
 DisplayServerX11::~DisplayServerX11() {
 	// Send owned clipboard data to clipboard manager before exit.
-	Window x11_main_window = windows[DisplayServerEnums::MAIN_WINDOW_ID].x11_window;
-	if (x11_main_window) {
+	const WindowData *main_window = windows.getptr(DisplayServerEnums::MAIN_WINDOW_ID);
+	if (main_window && main_window->x11_window) {
+		const Window x11_main_window = main_window->x11_window;
 		_clipboard_transfer_ownership(XA_PRIMARY, x11_main_window);
 		_clipboard_transfer_ownership(XInternAtom(x11_display, "CLIPBOARD", 0), x11_main_window);
 	}
 
-	events_thread_done.set();
-	events_thread.wait_to_finish();
+	if (events_thread.is_started()) {
+		events_thread_done.set();
+		events_thread.wait_to_finish();
+	}
 
 	if (native_menu) {
 		memdelete(native_menu);

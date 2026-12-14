@@ -22,4 +22,4 @@ resolution controller. Volumetric fog (temporal reprojection) and SSIL's previou
 ## Wiki (Engine Additions), if the user wants it user-facing
 
 "Changing `Viewport.scaling_3d_scale` while the game runs no longer makes auto exposure flash or FSR 2/TAA shimmer
-for a few frames." (A behavior change of upstream Godot, which resets all three.)
+for a few frames." (A behaviour change of upstream Godot, which resets all three.)

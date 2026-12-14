@@ -14,7 +14,7 @@ State: ready-for-integration, branch work/9 (two commits on webgpu-4.8 @ 7f2bf18
   build-windows.ps1, all CI workflows (cache keys now hash spirv-cross-wgsl + all pass sources; matrix key
   `wgsl-cli`; artifact `wgsl-convert-cli`), `.github/actions/package-editor`, `.pre-commit-config.yaml` exclude,
   test tiers (`WGSL_CONVERT_CLI`, `findWgslCli`). `WGSL_DEBUG_DUMP_PREPROCESSED` replaces
-  `TINT_DEBUG_DUMP_PREPROCESSED`, which `wgsl_cli/main.cpp` still honors (alias, one release). build-linux.sh:
+  `TINT_DEBUG_DUMP_PREPROCESSED`, which `wgsl_cli/main.cpp` still honours (alias, one release). build-linux.sh:
   `--skip-wgsl-cli`, `--skip-tint-cli` kept as an alias. The CLI is C++17 now, 211 objects instead of 573.
 - **smoke.sh** (my call): the interface comparison stays, against stored references made from Tint's output at
   7f2bf18eb2 with a Tint CLI built from the base tree in my scratchpad: `webgpu_tests/spirv_cross_eval/
@@ -40,7 +40,7 @@ State: ready-for-integration, branch work/9 (two commits on webgpu-4.8 @ 7f2bf18
   with Tint, `thirdparty/amd-fsr2` (patch 0004 and the shaders it patches, history; editing one means regenerating the
   other), `spirv-tools/generated/generators.inc` (the SPIR-V generator registry), other tasks' results folders.
 - **Not touched (lead-only)**: CLAUDE.md, README.md, drivers/webgpu/README.md, thirdparty/README.md (delete `## tint`),
-  webgpu_site/* — line-by-line text in `for-docs.md`. TASKS text in `for-tasks.md`.
+  webgpu_site/*. Line-by-line text in `for-docs.md`. TASKS text in `for-tasks.md`.
 - **spirv-headers**: left as is. The broad `unified1` extraction is needed by SPIRV-Tools (DebugInfo, OpenCL,
   NonSemantic), not only by Tint; whether `spirv.hpp11` can go back to the vulkan-sdk pin was not tried.
 
@@ -59,7 +59,7 @@ State: ready-for-integration, branch work/9 (two commits on webgpu-4.8 @ 7f2bf18
   SMOKE OK (smoke-20261025-193751-963228)
   ```
 - Before writing the references: base-tree Tint CLI vs this tree's SPIRV-Cross on the same dump: interface 276/276,
-  text-scan 276/276 in both modes (0 differ) — the references equal what the old smoke compared against.
+  text-scan 276/276 in both modes (0 differ). The references equal what the old smoke compared against.
 - shader_corpus 14/14; preprocessing 291 passed / 0 failed / 1 skipped (static skip, pre-existing); driver unit tests
   379/0; spec_constant_overrides 5/0 offline; wgsl_cache determinism OK (1,609,342 bytes identical); fuzzers built and
   smoke PASS x3.

@@ -16,7 +16,7 @@
     thread inside `RD::ShaderBakeFeatureOverrideScope`, opened by the baker's own callbacks. Every other per-frame
     `has_feature()` (fog, GI, VRS, FP16, depth resolve) had the same exposure without logging anything.
     Found on the way, same root: **FSR 2 built its variant list from `has_feature()` once, at construction**, with no
-    refresh callback, so the bake baked the editor's flavor (FP16 + image atomics) under cache keys the WebGPU runtime
+    refresh callback, so the bake baked the editor's flavour (FP16 + image atomics) under cache keys the WebGPU runtime
     never looks up, and dropped 7 of its stages as unconvertible: a baked web export with FSR 2 found none of its
     seven capability-split passes (all but RCAS) in the cache and compiled them from GLSL when FSR 2 was created (by
     construction of the cache key; the runtime log confirming it is in SUMMARY.md's pending list). A capability-dependent variant must be a shader group with
@@ -46,7 +46,7 @@ interface), so the precompiled table and stored references are unchanged. See SU
 - `fog.cpp`: groups with bake requirements.
 - `scene_shader_forward_mobile.cpp` FP16: groups with bake requirements.
 - `cluster_builder_rd.cpp` (`USE_ATTACHMENT`): both variants always declared, only the selection depends on the device.
-- `emulate_point_size` (forward clustered and mobile): a specialization constant, not text.
+- `emulate_point_size` (forward clustered and mobile): a specialisation constant, not text.
 - `gi.cpp:499`, `fog.cpp:477`, `render_scene_buffers_rd.cpp`, `render_forward_mobile.cpp` depth resolve,
   `texture_storage.cpp` VRS, `render_forward_clustered.cpp` side-effects attachments: runtime decisions, not shader
   text. They were exposed to the leaked override in the editor during a bake and are covered by the scope fix.

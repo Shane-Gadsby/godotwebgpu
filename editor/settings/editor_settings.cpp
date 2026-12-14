@@ -529,7 +529,7 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 	EDITOR_SETTING_USAGE(Variant::BOOL, PROPERTY_HINT_NONE, "interface/editor/appearance/use_embedded_menu", false, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_EDITOR_BASIC_SETTING)
 	EDITOR_SETTING_USAGE(Variant::BOOL, PROPERTY_HINT_NONE, "interface/editor/appearance/use_native_file_dialogs", false, "", PROPERTY_USAGE_DEFAULT)
 	EDITOR_SETTING_USAGE(Variant::BOOL, PROPERTY_HINT_NONE, "interface/editor/appearance/expand_to_title", true, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_RESTART_IF_CHANGED | PROPERTY_USAGE_EDITOR_BASIC_SETTING)
-	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_RANGE, "interface/editor/appearance/max_sticky_tree_items", 6, "0,16")
+	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_RANGE, "interface/editor/appearance/max_sticky_tree_items", is_android_editor ? 0 : 6, "0,16")
 
 	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_RANGE, "interface/editor/fonts/main_font_size", 14, "8,48,1")
 	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_RANGE, "interface/editor/fonts/code_font_size", 14, "8,48,1")
@@ -870,11 +870,30 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 	_initial_set("text_editor/behavior/files/autosave_interval_secs", 0);
 	_initial_set("text_editor/behavior/files/restore_scripts_on_load", true);
 	_initial_set("text_editor/behavior/files/convert_indent_on_save", true);
-	_initial_set("text_editor/behavior/files/reformat_code_on_save", false); // GDB: Languages with a formatter (GDScript).
+	_initial_set("text_editor/behavior/files/reformat_code_on_save", false); // GDB: Languages with a formatter (GDScript, HTML and CSS).
 	_initial_set("text_editor/behavior/files/auto_reload_scripts_on_external_change", true);
 	_initial_set("text_editor/behavior/files/auto_reload_and_parse_scripts_on_save", true);
 	_initial_set("text_editor/behavior/files/open_dominant_script_on_scene_change", false, true);
 	_initial_set("text_editor/behavior/files/drop_preload_resources_as_uid", true, true);
+
+	// Behavior: Formatting. GDScript's Reformat Code (Ctrl+Alt+L) lays code out as Rider does; these are Rider's own defaults,
+	// and its code style settings by another name. A project's `.editorconfig` overrides them (`gdscript_*` keys), and only
+	// a setting that was changed applies over the preset the project chooses (`gdscript_preset`).
+	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_ENUM, "text_editor/behavior/formatting/gdscript_preset", 0, "Rider,Godot Style Guide,JavaScript-like")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_max_line_length", 120, "0,400,1,or_greater") // 0: never wrap.
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_before_members_min", 0, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_before_members_max", 2, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_classes_min", 0, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_classes_max", 1, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_between_variables_max", 1, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_code_max", 1, "0,5,1")
+	_initial_set("text_editor/behavior/formatting/gdscript_space_around_eq_in_parameter", false);
+	_initial_set("text_editor/behavior/formatting/gdscript_spaces_in_braces", false);
+	_initial_set("text_editor/behavior/formatting/gdscript_space_within_brackets", false);
+	_initial_set("text_editor/behavior/formatting/gdscript_space_within_parentheses", false);
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_comment_gap", 2, "1,8,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_call_continuation_levels", 2, "1,4,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_collection_continuation_levels", 1, "1,4,1")
 
 	// Behavior: Diagnostics
 	_initial_set("text_editor/behavior/diagnostics/enable_tooltips", true, true);
@@ -1988,6 +2007,13 @@ HashMap<StringName, Color> EditorSettings::get_godot2_text_editor_theme() {
 	colors["text_editor/theme/highlighting/comment_markers/critical_color"] = Color(0.77, 0.35, 0.35);
 	colors["text_editor/theme/highlighting/comment_markers/warning_color"] = Color(0.72, 0.61, 0.48);
 	colors["text_editor/theme/highlighting/comment_markers/notice_color"] = Color(0.56, 0.67, 0.51);
+
+	colors["text_editor/theme/highlighting/html/property_color"] = Color(0.42, 0.71, 1.0);
+	colors["text_editor/theme/highlighting/html/binding_color"] = Color(0.25, 0.88, 0.75);
+	colors["text_editor/theme/highlighting/html/class_color"] = Color(1.0, 0.71, 0.33);
+	colors["text_editor/theme/highlighting/html/id_color"] = Color(0.95, 0.82, 0.4);
+	colors["text_editor/theme/highlighting/html/pseudo_color"] = Color(0.85, 0.62, 1.0);
+	colors["text_editor/theme/highlighting/html/custom_property_color"] = Color(0.72, 0.64, 1.0);
 
 	colors["text_editor/theme/highlighting/warning_underline_color"] = Color(0.89, 0.7, 0.2);
 	colors["text_editor/theme/highlighting/error_underline_color"] = Color(1.0, 0.0, 0.0);

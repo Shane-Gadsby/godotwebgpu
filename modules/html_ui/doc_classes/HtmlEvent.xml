@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlEvent" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A DOM event delivered to listeners and [code]on:[/code] handlers of an [HtmlView].
+	</brief_description>
+	<description>
+		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, scrollend, scrollsnapchange, scrollsnapchanging, transitionend and animationend. Screens and input add action, actionup, holdstart, holdprogress, holdcomplete, holdcancel, cancel and close (a [code]&lt;dialog&gt;[/code]), and screen-enter and screen-leave (the document element of a screen in an [HtmlScreenStack]).
+		Drag and drop: dragstart, drag and dragend on the dragged element; dragenter, dragover, dragleave and drop on the elements it passes over (all bubble; see [HtmlDataTransfer]). Gestures: [code]-godot-long-press[/code], [code]-godot-doubletap[/code], [code]-godot-swipe[/code], [code]-godot-gesturestart[/code], [code]-godot-pinch[/code], [code]-godot-rotate[/code], [code]-godot-gestureend[/code] and [code]-godot-pan[/code]; they are dispatched at the element under the gesture's start and bubble, and every one but [code]-godot-gestureend[/code] is cancelable. [method prevent_default] on [code]-godot-long-press[/code] stops the context menu and the pick-up of a draggable, on [code]-godot-gesturestart[/code] stops that gesture's pinch and rotate events, on [code]-godot-pan[/code] stops the scroll it would make. The thresholds are project settings under [code]html_ui/gestures/[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="create" qualifiers="static">
+			<return type="HtmlEvent" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="bubbles" type="bool" default="false" />
+			<param index="2" name="cancelable" type="bool" default="false" />
+			<description>
+				Creates an event to pass to [method HtmlElement.dispatch_event].
+			</description>
+		</method>
+		<method name="stop_propagation">
+			<return type="void" />
+			<description>
+				Stops the event from reaching further elements.
+			</description>
+		</method>
+		<method name="stop_immediate_propagation">
+			<return type="void" />
+			<description>
+				Stops the event from reaching further elements and from running the remaining listeners of the current one.
+			</description>
+		</method>
+		<method name="prevent_default">
+			<return type="void" />
+			<description>
+				Cancels the default action (for example a checkbox toggling). Ignored when [member cancelable] is [code]false[/code].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="type" type="String" setter="" getter="get_type">
+			The event type, for example [code]"click"[/code].
+		</member>
+		<member name="target" type="HtmlElement" setter="" getter="get_target">
+			The element the event was dispatched to.
+		</member>
+		<member name="current_target" type="HtmlElement" setter="" getter="get_current_target">
+			The element whose listener is running.
+		</member>
+		<member name="related_target" type="HtmlElement" setter="" getter="get_related_target">
+			The other element of a mouseover, mouseout, mouseenter, mouseleave, focus or blur.
+		</member>
+		<member name="snap_target_block" type="HtmlElement" setter="" getter="get_snap_target_block" experimental="">
+			[code]scrollsnapchange[/code] and [code]scrollsnapchanging[/code]: the element the scroll container is (or would be) snapped to on the block (vertical) axis, or [code]null[/code].
+		</member>
+		<member name="snap_target_inline" type="HtmlElement" setter="" getter="get_snap_target_inline" experimental="">
+			The same on the inline (horizontal) axis.
+		</member>
+		<member name="event_phase" type="int" setter="" getter="get_event_phase">
+			1 capture, 2 at target, 3 bubble.
+		</member>
+		<member name="bubbles" type="bool" setter="" getter="get_bubbles">
+
+		</member>
+		<member name="cancelable" type="bool" setter="" getter="get_cancelable">
+
+		</member>
+		<member name="default_prevented" type="bool" setter="" getter="get_default_prevented">
+
+		</member>
+		<member name="position" type="Vector2" setter="" getter="get_position">
+			Mouse position in the view.
+		</member>
+		<member name="button" type="int" setter="" getter="get_button">
+			0 left, 1 middle, 2 right.
+		</member>
+		<member name="buttons" type="int" setter="" getter="get_buttons">
+			Bit mask of held buttons: 1 left, 2 right, 4 middle.
+		</member>
+		<member name="detail" type="int" setter="" getter="get_detail">
+			Click count.
+		</member>
+		<member name="key" type="String" setter="" getter="get_key">
+			The DOM [code skip-lint]key[/code] value.
+		</member>
+		<member name="code" type="String" setter="" getter="get_code">
+			The DOM [code skip-lint]code[/code] value.
+		</member>
+		<member name="keycode" type="int" setter="" getter="get_keycode">
+			The Godot [enum Key].
+		</member>
+		<member name="repeat" type="bool" setter="" getter="get_repeat">
+
+		</member>
+		<member name="shift_key" type="bool" setter="" getter="get_shift_key">
+
+		</member>
+		<member name="ctrl_key" type="bool" setter="" getter="get_ctrl_key">
+
+		</member>
+		<member name="alt_key" type="bool" setter="" getter="get_alt_key">
+
+		</member>
+		<member name="meta_key" type="bool" setter="" getter="get_meta_key">
+
+		</member>
+		<member name="delta" type="Vector2" setter="" getter="get_delta">
+			Wheel scroll in pixels.
+		</member>
+		<member name="input_event" type="InputEvent" setter="" getter="get_input_event">
+			The Godot input event this came from, or [code]null[/code].
+		</member>
+		<member name="pointer_id" type="int" setter="" getter="get_pointer_id">
+			Which pointer: the mouse is 1, a touch is 2 plus its finger index. 0 for a drag moved with the keyboard or a gamepad.
+		</member>
+		<member name="pointer_type" type="String" setter="" getter="get_pointer_type">
+			[code]"mouse"[/code], [code]"touch"[/code] or [code]"pen"[/code]; [code]"keyboard"[/code] for a drag moved with the keyboard or a gamepad.
+		</member>
+		<member name="pressure" type="float" setter="" getter="get_pressure">
+			The pen pressure, or 0.5 while a mouse button or finger is down and 0 otherwise.
+		</member>
+		<member name="is_primary" type="bool" setter="" getter="get_is_primary">
+			Whether this is the first finger down (always [code]true[/code] for the mouse).
+		</member>
+		<member name="data_transfer" type="HtmlDataTransfer" setter="" getter="get_data_transfer" experimental="">
+			The data of the drag, on every drag and drop event.
+		</member>
+		<member name="scale" type="float" setter="" getter="get_scale" experimental="">
+			Gestures: the factor of the pinch since the gesture began (1 at the start).
+		</member>
+		<member name="scale_delta" type="float" setter="" getter="get_scale_delta" experimental="">
+			[code]-godot-pinch[/code]: the factor of this step alone, so zoom can be multiplied by it.
+		</member>
+		<member name="rotation" type="float" setter="" getter="get_rotation" experimental="">
+			Gestures: the angle in radians the two touches have turned since the gesture began, clockwise on screen.
+		</member>
+		<member name="rotation_delta" type="float" setter="" getter="get_rotation_delta" experimental="">
+			[code]-godot-rotate[/code]: the angle of this step alone.
+		</member>
+		<member name="velocity" type="Vector2" setter="" getter="get_velocity" experimental="">
+			[code]-godot-swipe[/code]: the speed of the swipe in pixels per second.
+		</member>
+		<member name="direction" type="String" setter="" getter="get_direction" experimental="">
+			[code]-godot-swipe[/code]: [code]"left"[/code], [code]"right"[/code], [code]"up"[/code] or [code]"down"[/code], the axis the finger travelled most along. [member delta] is the whole movement.
+		</member>
+		<member name="touch_count" type="int" setter="" getter="get_touch_count" experimental="">
+			Gestures: how many fingers are down (0 for a trackpad gesture).
+		</member>
+		<member name="action" type="String" setter="" getter="get_action" experimental="">
+			For [code skip-lint]action[/code], [code]actionup[/code] and [code]hold*[/code] events: the [InputMap] action. [code skip-lint]action[/code] fires when the action is pressed (with [member repeat] set for auto-repeat), [code]actionup[/code] when it is released; both bubble, and [code skip-lint]action[/code] is cancelable.
+		</member>
+		<member name="strength" type="float" setter="" getter="get_strength" experimental="">
+			For [code skip-lint]action[/code] events: how far the input is pressed, 0 to 1.
+		</member>
+		<member name="progress" type="float" setter="" getter="get_progress" experimental="">
+			For [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code]: how much of the hold-to-confirm time has passed, 0 to 1.
+		</member>
+		<member name="input_name" type="String" setter="" getter="get_input_name">
+			For the [code]statemachineinput[/code] and [code]statemachinefired[/code] events of a [code]&lt;lottie&gt;[/code] playing a dotLottie state machine: the input that changed or was fired.
+		</member>
+		<member name="message" type="String" setter="" getter="get_message">
+			For the [code]statemachinecustom[/code] (a [code]FireCustomEvent[/code] action), [code]statemachineerror[/code] and [code]statemachineinternal[/code] events of a [code]&lt;lottie&gt;[/code]: the text. An [code]OpenUrl[/code] action the machine's policy allows is opened ([method HtmlElement.state_machine_set_open_url_policy]); one whose address is not [code]http[/code], [code]https[/code] or [code]mailto[/code] is reported as [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code], and the page decides what to do with it.
+		</member>
+		<member name="new_state" type="String" setter="" getter="get_new_state">
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover is becoming (or has become). For the [code]statemachinetransition[/code] and [code]statemachinestateenter[/code] events of a [code]&lt;lottie&gt;[/code]: the state entered.
+		</member>
+		<member name="new_value" type="Variant" setter="" getter="get_new_value">
+			For [code]statemachineinput[/code] events: the input's value after the change (a [float], [bool] or [String]).
+		</member>
+		<member name="old_state" type="String" setter="" getter="get_old_state">
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover: [code]"open"[/code] or [code]"closed"[/code], what the popover was. For the [code]statemachinetransition[/code] and [code]statemachinestateexit[/code] events of a [code]&lt;lottie&gt;[/code]: the state left (empty for the first one).
+		</member>
+		<member name="old_value" type="Variant" setter="" getter="get_old_value">
+			For [code]statemachineinput[/code] events: the input's value before the change.
+		</member>
+		<member name="return_value" type="String" setter="" getter="get_return_value">
+			For [code]close[/code] events of a [code]&lt;dialog&gt;[/code]: its return value.
+		</member>
+		<member name="source" type="HtmlElement" setter="" getter="get_source">
+			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover that a button with [code]popovertarget[/code] (or [method HtmlElement.show_popover]) opened: that button. [code]null[/code] otherwise.
+		</member>
+		<member name="view_transition" type="HtmlViewTransition" setter="" getter="get_view_transition">
+			For [code]pageswap[/code] and [code]pagereveal[/code] events: the view transition the page change runs, [code]null[/code] when there is none (a page that did not opt in with [code]@view-transition { navigation: auto }[/code], or one a handler skipped). Its [member HtmlViewTransition.types] can be changed before the transition goes on, and [method HtmlViewTransition.skip_transition] ends it.
+		</member>
+	</members>
+	<constants>
+		<constant name="PHASE_NONE" value="0" enum="Phase">
+
+		</constant>
+		<constant name="PHASE_CAPTURING" value="1" enum="Phase">
+
+		</constant>
+		<constant name="PHASE_AT_TARGET" value="2" enum="Phase">
+
+		</constant>
+		<constant name="PHASE_BUBBLING" value="3" enum="Phase">
+
+		</constant>
+	</constants>
+</class>

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>hidden_until_found_box</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#w{width:400px}
+.box{padding:5px 7px;border:2px solid #333;margin:6px 0;background:#eee}
+#a{width:300px}
+#b{height:80px}
+#c{display:inline-block;padding:4px}
+#d{display:flex}
+#e{display:grid}
+#f{float:left;width:120px}
+#g{position:absolute;left:450px;top:10px}
+#after{clear:both}
+</style>
+</head>
+<body>
+<div id="w">
+<div id="top">before</div>
+<div id="a" class="box" hidden="until-found">Some text that would take two lines in a 300px box when shown, it goes on a bit.<p>and a paragraph</p></div>
+<div id="b" class="box" hidden="UNTIL-FOUND">sized by its height</div>
+<span id="c" class="box" hidden="until-found">inline block content</span>
+<div id="d" class="box" hidden="until-found"><div>one</div><div>two</div></div>
+<div id="e" class="box" hidden="until-found"><div>one</div><div>two</div></div>
+<div id="f" class="box" hidden="until-found">floated text</div>
+<div id="after">after</div>
+<div id="g" class="box" hidden="until-found">absolute text</div>
+<div id="h" class="box" hidden="hidden">display none</div>
+<div id="i" class="box" hidden>display none too</div>
+<div id="j" class="box" hidden="">and this</div>
+<div id="k" class="box" hidden="until-foundx">not until-found: none</div>
+<div id="l" class="box">visible, for the end</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_span_all</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#mc{columns:3;column-gap:20px;width:600px;background:#eee;padding:7px;border:3px solid #888}
+p{margin:12px 0;background:#ccf}
+h2{margin:15px 0 25px;font-size:20px;line-height:24px;background:#fcc;column-span:all}
+</style>
+</head>
+<body>
+<div id="mc"><p id="p0">first first first first first first first first first first</p><h2 id="s1">Span heading</h2><p id="p1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</p><h2 id="s2">Second span</h2>
+<p id="p2" style="break-before:column">forced one two three four five six seven eight nine ten eleven twelve thirteen</p><p id="p3" style="break-before:column">third forced short</p><div id="end"></div></div>
+<div id="after">after</div>
+</body>
+</html>

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>form_parts_video</title><style>
+html{background:Canvas;color:CanvasText;font:14px/18px Arial} body{margin:14px 18px}
+h4{margin:14px 0 6px;font:bold 12px Arial;color:GrayText}
+.r{display:flex;align-items:center;gap:16px;margin:0 0 6px}
+input{font-size:14px}
+.box{box-sizing:border-box;width:150px;height:80px;overflow:auto;resize:both;border:1px solid #767676;background:#fff;padding:4px}
+.pink{accent-color:#e91e63}
+</style></head><body>
+<h4>number: the spin buttons (click, then hold)</h4>
+<div class=r><input id=num type=number value=5 style="width:110px"> <span id=numv>5</span></div>
+<h4>datalist: type, arrows, Enter, the arrow</h4>
+<div class=r><input id=dl list=fruits style="width:200px" placeholder="fruit"><datalist id=fruits><option value=Apple><option value=Apricot label="Fruit: apricot"><option value=Banana><option value=Cherry><option value=Grape></datalist></div>
+<h4>resize on a box that scrolls</h4>
+<div class=r style="align-items:flex-start"><div class=box id=box>drag the corner</div></div>
+<h4>switch: click, drag, restyle</h4>
+<div class=r><label><input id=sw type=checkbox switch> sound</label> <label><input id=sw2 type=checkbox switch checked> music</label></div>
+</body></html>

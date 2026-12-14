@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>flex_grid_rtl_mirror</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:ParityHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Parity,ParityHe;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.w{width:300px;margin-bottom:10px;border:1px solid #000}
+.f{display:flex;height:20px}
+.f div{width:40px;height:20px;background:#ccc}
+.g{display:grid;grid-template-columns:50px 80px 1fr;gap:5px}
+.g div{height:20px;background:#ccc}
+</style>
+</head>
+<body>
+<div class="w" dir="rtl"><div class="f" id="f1"><div id="f1a"></div><div id="f1b" style="width:60px"></div><div id="f1c"></div></div></div>
+<div class="w" dir="rtl"><div class="f" id="f2" style="flex-direction:row-reverse"><div id="f2a"></div><div id="f2b" style="width:60px"></div></div></div>
+<div class="w" dir="rtl"><div class="f" id="f3" style="justify-content:flex-end"><div id="f3a"></div><div id="f3b"></div></div></div>
+<div class="w" dir="rtl"><div class="f" id="f4" style="flex-wrap:wrap-reverse;height:50px"><div id="f4a" style="width:200px"></div><div id="f4b" style="width:200px"></div></div></div>
+<div class="w" dir="rtl"><div class="g" id="g1"><div id="g1a"></div><div id="g1b"></div><div id="g1c"></div></div></div>
+<div class="w" dir="rtl"><div class="g" id="g2" style="justify-content:start;grid-template-columns:50px 50px"><div id="g2a"></div><div id="g2b"></div></div></div>
+<div class="w" dir="rtl"><div class="g" id="g3" style="grid-template-columns:50px 50px"><div id="g3a" style="justify-self:start"></div><div id="g3b" style="justify-self:end"></div></div></div>
+<div class="w" dir="rtl"><div class="g" id="g4" style="grid-template-columns:50px 50px;grid-auto-flow:column"><div id="g4a" style="grid-column:2"></div><div id="g4b"></div></div></div>
+</body>
+</html>

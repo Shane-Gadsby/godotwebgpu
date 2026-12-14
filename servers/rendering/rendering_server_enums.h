@@ -96,6 +96,24 @@ enum PipelineSource {
 	PIPELINE_SOURCE_MAX,
 };
 
+// Renderer features that make every material compile more pipelines than the ones its first frame needs. The renderer
+// finds out which are in use while it renders, so the first frame that uses one waits for all of its pipelines.
+// RenderingServer::precompile_pipelines() names them ahead of time.
+enum PipelineFeature {
+	PIPELINE_FEATURE_MOTION_VECTORS = 1 << 0, // TAA, FSR 2, DLSS, motion blur.
+	PIPELINE_FEATURE_NORMAL_ROUGHNESS = 1 << 1, // Screen-space reflections, SSAO, SSIL, and anything reading the normal and roughness buffer.
+	PIPELINE_FEATURE_SEPARATE_SPECULAR = 1 << 2, // Subsurface scattering.
+	PIPELINE_FEATURE_LIGHTMAPS = 1 << 3,
+	PIPELINE_FEATURE_VOXELGI = 1 << 4,
+	PIPELINE_FEATURE_SDFGI = 1 << 5,
+	PIPELINE_FEATURE_REFLECTION_PROBES = 1 << 6,
+	PIPELINE_FEATURE_FSR2 = 1 << 7, // The FSR 2 upscaler's compute passes. Created in the call, not in the background.
+	PIPELINE_FEATURE_MOTION_BLUR = 1 << 8, // The camera motion blur's compute passes. Created in the call, not in the background.
+	PIPELINE_FEATURE_DLSS = 1 << 9, // NVIDIA DLSS Super Resolution and Frame Generation: the motion vector variants, where the GPU can run DLSS.
+	PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION = 1 << 10, // DLSS Ray Reconstruction's depth pass variants (and the ray tracing passes), where the GPU can run it.
+	PIPELINE_FEATURE_RAYTRACING = 1 << 11, // The ray traced shadows, ambient occlusion, reflections and global illumination passes. Created in the call.
+};
+
 /* SHADER API */
 
 enum ShaderMode {
@@ -475,6 +493,8 @@ enum ViewportScaling3DMode {
 	VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL,
 	VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL,
 	VIEWPORT_SCALING_3D_MODE_NEAREST,
+	VIEWPORT_SCALING_3D_MODE_DLSS,
+	VIEWPORT_SCALING_3D_MODE_FSR3,
 	VIEWPORT_SCALING_3D_MODE_MAX,
 	VIEWPORT_SCALING_3D_MODE_OFF = 255, // for internal use only
 };
@@ -485,6 +505,78 @@ enum ViewportScaling3DType {
 	VIEWPORT_SCALING_3D_TYPE_SPATIAL,
 	VIEWPORT_SCALING_3D_TYPE_MAX,
 };
+
+// The quality levels of VIEWPORT_SCALING_3D_MODE_DLSS. Each one fixes the render resolution (DLAA 1.0, Quality 2/3,
+// Balanced 0.58, Performance 0.5, Ultra Performance 1/3) and the model NVIDIA picks for it.
+enum ViewportDLSSQuality {
+	VIEWPORT_DLSS_QUALITY_DLAA,
+	VIEWPORT_DLSS_QUALITY_QUALITY,
+	VIEWPORT_DLSS_QUALITY_BALANCED,
+	VIEWPORT_DLSS_QUALITY_PERFORMANCE,
+	VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE,
+	VIEWPORT_DLSS_QUALITY_MAX,
+};
+
+// DLSS Frame Generation: how many frames are presented for each one rendered. 2x is all the GPUs the engine supports
+// offer (multi frame generation is for the RTX 50 series and is not driven).
+enum ViewportDLSSFrameGeneration {
+	VIEWPORT_DLSS_FRAME_GENERATION_DISABLED,
+	VIEWPORT_DLSS_FRAME_GENERATION_2X,
+	VIEWPORT_DLSS_FRAME_GENERATION_MAX,
+};
+
+// FSR 3 frame generation (AMD FidelityFX frame interpolation): how many frames are presented for each one rendered.
+enum ViewportFSR3FrameGeneration {
+	VIEWPORT_FSR3_FRAME_GENERATION_DISABLED,
+	VIEWPORT_FSR3_FRAME_GENERATION_2X,
+	VIEWPORT_FSR3_FRAME_GENERATION_MAX,
+};
+
+// The share of the display size DLSS renders at, per quality level (NVIDIA's ratios, DLSS Programming Guide §3.7.1.1).
+inline float dlss_quality_render_scale(ViewportDLSSQuality p_quality) {
+	switch (p_quality) {
+		case VIEWPORT_DLSS_QUALITY_DLAA:
+			return 1.0f;
+		case VIEWPORT_DLSS_QUALITY_QUALITY:
+			return 1.0f / 1.5f;
+		case VIEWPORT_DLSS_QUALITY_BALANCED:
+			return 1.0f / 1.724f;
+		case VIEWPORT_DLSS_QUALITY_PERFORMANCE:
+			return 0.5f;
+		case VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE:
+			return 1.0f / 3.0f;
+		default:
+			return 1.0f;
+	}
+}
+
+// The quality levels of VIEWPORT_SCALING_3D_MODE_FSR3. Each one fixes the render resolution (AMD's FSR 3 upscaler ratios).
+enum ViewportFSR3Quality {
+	VIEWPORT_FSR3_QUALITY_NATIVE_AA,
+	VIEWPORT_FSR3_QUALITY_QUALITY,
+	VIEWPORT_FSR3_QUALITY_BALANCED,
+	VIEWPORT_FSR3_QUALITY_PERFORMANCE,
+	VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE,
+	VIEWPORT_FSR3_QUALITY_MAX,
+};
+
+// The share of the display size FSR 3 renders at, per quality level (ffxFsr3UpscalerGetUpscaleRatioFromQualityMode: 1.5, 1.7, 2.0, 3.0).
+inline float fsr3_quality_render_scale(ViewportFSR3Quality p_quality) {
+	switch (p_quality) {
+		case VIEWPORT_FSR3_QUALITY_NATIVE_AA:
+			return 1.0f;
+		case VIEWPORT_FSR3_QUALITY_QUALITY:
+			return 1.0f / 1.5f;
+		case VIEWPORT_FSR3_QUALITY_BALANCED:
+			return 1.0f / 1.7f;
+		case VIEWPORT_FSR3_QUALITY_PERFORMANCE:
+			return 0.5f;
+		case VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE:
+			return 1.0f / 3.0f;
+		default:
+			return 1.0f;
+	}
+}
 
 // What the dynamic 3D resolution controller is doing (RendererViewport, viewport_set_scaling_3d_dynamic()).
 enum ViewportScaling3DDynamicState {
@@ -508,7 +600,7 @@ enum ViewportScaling3DDynamicSource {
 inline ViewportScaling3DType scaling_3d_mode_type(ViewportScaling3DMode p_mode) {
 	if (p_mode == VIEWPORT_SCALING_3D_MODE_NEAREST || p_mode == VIEWPORT_SCALING_3D_MODE_BILINEAR || p_mode == VIEWPORT_SCALING_3D_MODE_FSR || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL) {
 		return VIEWPORT_SCALING_3D_TYPE_SPATIAL;
-	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) {
+	} else if (p_mode == VIEWPORT_SCALING_3D_MODE_FSR2 || p_mode == VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL || p_mode == VIEWPORT_SCALING_3D_MODE_DLSS || p_mode == VIEWPORT_SCALING_3D_MODE_FSR3) {
 		return VIEWPORT_SCALING_3D_TYPE_TEMPORAL;
 	}
 	return VIEWPORT_SCALING_3D_TYPE_NONE;
@@ -574,6 +666,42 @@ enum ViewportScreenSpaceAA {
 	VIEWPORT_SCREEN_SPACE_AA_MAX,
 };
 
+// Hardware ray tracing features a viewport can switch on (Forward+ on Vulkan only, see RenderingServer::is_raytracing_supported()).
+enum ViewportRaytracingFeature {
+	VIEWPORT_RAYTRACING_SHADOWS,
+	VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION,
+	VIEWPORT_RAYTRACING_REFLECTIONS,
+	VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION,
+	VIEWPORT_RAYTRACING_FEATURE_MAX,
+};
+
+enum ViewportRaytracingQuality {
+	VIEWPORT_RAYTRACING_QUALITY_OFF,
+	VIEWPORT_RAYTRACING_QUALITY_LOW,
+	VIEWPORT_RAYTRACING_QUALITY_MEDIUM,
+	VIEWPORT_RAYTRACING_QUALITY_HIGH,
+	VIEWPORT_RAYTRACING_QUALITY_ULTRA,
+	VIEWPORT_RAYTRACING_QUALITY_MAX,
+};
+
+// How much the directional light's long-distance shadow clipmaps may spend (Forward+ on Vulkan only, see
+// RenderingServer::is_shadow_clipmap_supported()). A level's resolution and the number of levels grow with it.
+enum ViewportShadowClipmapQuality {
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA,
+	VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX,
+};
+
+enum ViewportGPUDrivenQuality {
+	VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM,
+	VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION,
+	VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING,
+	VIEWPORT_GPU_DRIVEN_QUALITY_MAX,
+};
+
 enum ViewportOcclusionCullingBuildQuality {
 	VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW = 0,
 	VIEWPORT_OCCLUSION_BUILD_QUALITY_MEDIUM = 1,
@@ -624,6 +752,9 @@ enum ViewportDebugDraw {
 	VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER,
 	VIEWPORT_DEBUG_DRAW_CLUSTER_AREA_LIGHTS,
 	VIEWPORT_DEBUG_DRAW_AREA_LIGHT_ATLAS,
+	VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS,
+	VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS,
+	VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES,
 };
 
 enum ViewportVRSMode {
@@ -849,6 +980,71 @@ enum EnvironmentLightShaftsQuality {
 	ENV_LIGHT_SHAFTS_QUALITY_HIGH,
 };
 
+enum ParticleLightsQuality {
+	PARTICLE_LIGHTS_QUALITY_OFF,
+	PARTICLE_LIGHTS_QUALITY_LOW,
+	PARTICLE_LIGHTS_QUALITY_MEDIUM,
+	PARTICLE_LIGHTS_QUALITY_HIGH,
+	PARTICLE_LIGHTS_QUALITY_ULTRA,
+};
+
+// How much a HeightmapTerrain3D spends: the detail of each clipmap level, how many layers a pixel blends and whether steep
+// slopes are mapped from the side. See RenderingServer::terrain_set_quality().
+enum TerrainQuality {
+	TERRAIN_QUALITY_LOW,
+	TERRAIN_QUALITY_MEDIUM,
+	TERRAIN_QUALITY_HIGH,
+	TERRAIN_QUALITY_ULTRA,
+};
+
+// What the weather's surface term spends: damp only (Low), plus puddles (Medium), plus the ripples and an authored puddle
+// mask (High). See RenderingServer::weather_set_quality() and webgpu_notes/TASKS.md section 2.88.
+enum WeatherQuality {
+	WEATHER_QUALITY_LOW,
+	WEATHER_QUALITY_MEDIUM,
+	WEATHER_QUALITY_HIGH,
+};
+
+// The numbers of the weather's surface term, see RenderingServer::weather_set_parameter().
+enum WeatherParameter {
+	WEATHER_PARAM_WETNESS,
+	WEATHER_PARAM_PUDDLES,
+	WEATHER_PARAM_RAIN,
+	WEATHER_PARAM_DARKENING,
+	WEATHER_PARAM_PUDDLE_SIZE,
+	WEATHER_PARAM_MAX,
+};
+
+enum EnvironmentAtmosphereQuality {
+	ENV_ATMOSPHERE_QUALITY_LOW,
+	ENV_ATMOSPHERE_QUALITY_MEDIUM,
+	ENV_ATMOSPHERE_QUALITY_HIGH,
+	ENV_ATMOSPHERE_QUALITY_ULTRA,
+};
+
+// Where the light of the volumetric clouds that does not come from the sun comes from.
+enum EnvironmentVolumetricCloudsAmbientSource {
+	ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE,
+	ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR,
+};
+
+enum EnvironmentVolumetricCloudsQuality {
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH,
+	ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA,
+};
+
+// How much the ocean of a WaterSurface3D simulates and draws: the FFT cascades and their resolution, the density of the
+// surface mesh and the steps of its screen-space reflection. See RenderingServer::water_set_quality().
+enum WaterQuality {
+	WATER_QUALITY_LOW,
+	WATER_QUALITY_MEDIUM,
+	WATER_QUALITY_HIGH,
+	WATER_QUALITY_ULTRA,
+};
+
 enum CameraAttributesMotionBlurQuality {
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_LOW,
 	CAMERA_ATTRIBUTES_MOTION_BLUR_QUALITY_MEDIUM,
@@ -1013,6 +1209,7 @@ enum RenderingInfo {
 	RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
 	RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
 	RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION,
+	RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING,
 	RENDERING_INFO_MAX,
 };
 
@@ -1030,6 +1227,32 @@ enum SplashStretchMode {
 };
 
 /* MISC */
+
+// How hard streaming (loading a world in the background) is held to a per-frame budget. See RenderingStreamingBudget.
+enum StreamingQuality {
+	STREAMING_QUALITY_OFF, // Stock behaviour: nothing is paced.
+	STREAMING_QUALITY_RELAXED,
+	STREAMING_QUALITY_BALANCED,
+	STREAMING_QUALITY_STRICT,
+	STREAMING_QUALITY_CUSTOM, // Whatever the individual budgets were last set to.
+	STREAMING_QUALITY_MAX,
+};
+
+// Low latency mode. See RenderingLowLatency.
+enum LowLatencyMode {
+	LOW_LATENCY_DISABLED,
+	LOW_LATENCY_ON,
+	LOW_LATENCY_ON_BOOST, // Also keeps the GPU clocks up (NVIDIA Reflex Boost) or spins the last stretch of the wait (the limiter).
+	LOW_LATENCY_MAX,
+};
+
+// What does the work while the low latency mode is on.
+enum LowLatencyBackend {
+	LOW_LATENCY_BACKEND_NONE, // Nothing: no rendering device.
+	LOW_LATENCY_BACKEND_LIMITER, // The engine's own vendor-neutral frame limiter.
+	LOW_LATENCY_BACKEND_NVIDIA_REFLEX, // NVIDIA Reflex through VK_NV_low_latency2.
+	LOW_LATENCY_BACKEND_MAX,
+};
 
 #ifndef DISABLE_DEPRECATED
 // Never actually used, should be removed when we can break compatibility.

@@ -50,6 +50,9 @@ class ParticlesStorage : public RendererParticlesStorage {
 private:
 	static ParticlesStorage *singleton;
 
+	RSE::ParticleLightsQuality particle_lights_quality = RSE::PARTICLE_LIGHTS_QUALITY_HIGH;
+	HashSet<RID> light_emitter_set; // Emitters with particle lights on.
+
 	/* EFFECTS */
 	SortEffects *sort_effects = nullptr;
 
@@ -76,6 +79,10 @@ private:
 			MAX_ATTRACTORS = 32,
 			MAX_COLLIDERS = 32,
 			MAX_3D_TEXTURES = 7
+		};
+
+		enum {
+			FLAG_INTERPOLATE_EMISSION = 1, // Mirrored in particles.glsl.
 		};
 
 		enum AttractorType {
@@ -139,6 +146,9 @@ private:
 		float emitter_velocity[3];
 		float interp_to_end;
 
+		float emission_motion[3]; // The emitter's velocity over the last step (m/s), for interpolated emission.
+		uint32_t flags; // FLAG_*.
+
 		Attractor attractors[MAX_ATTRACTORS];
 		Collider colliders[MAX_COLLIDERS];
 	};
@@ -176,6 +186,7 @@ private:
 		AABB custom_aabb = AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8));
 		bool use_local_coords = false;
 		bool has_collision_cache = false;
+		bool raytracing_enabled = false; // In the ray traced scene (native Vulkan, Forward+): see particles_get_raytracing_info().
 
 		bool has_sdf_collision = false;
 		Transform2D sdf_collision_transform;
@@ -248,6 +259,18 @@ private:
 		Vector3 emitter_velocity;
 		float interp_to_end = 0.0;
 		float amount_ratio = 1.0;
+
+		// Motion-interpolated emission (GPUParticles3D.interpolate_emission).
+		bool interpolate_emission = false;
+		Vector3 prev_emission_origin;
+		bool prev_emission_origin_valid = false;
+
+		// Particle lights (GPUParticles3D.particle_lights_*); count 0 is off.
+		int light_count = 0;
+		float light_range = 3.0;
+		float light_energy = 4.0;
+		Color light_color = Color(1, 1, 1);
+		uint32_t last_processed_frame = UINT32_MAX;
 
 		Vector<uint8_t> emission_buffer_data;
 
@@ -496,6 +519,65 @@ public:
 	virtual void particles_set_emission_transform(RID p_particles, const Transform3D &p_transform) override;
 	virtual void particles_set_emitter_velocity(RID p_particles, const Vector3 &p_velocity) override;
 	virtual void particles_set_interp_to_end(RID p_particles, float p_interp_to_end) override;
+	virtual void particles_set_emission_interpolation(RID p_particles, bool p_enabled) override;
+	virtual void particles_set_lights(RID p_particles, int p_count, float p_range, float p_energy, const Color &p_color) override;
+	virtual void particles_set_raytracing_enabled(RID p_particles, bool p_enabled) override;
+
+	// What the ray traced scene needs to put a 3D particle system's instances in it: the instance buffer the copy pass
+	// fills (a 3x4 transform, colour and custom data per particle, the layout of a MultiMesh with both), read on the GPU
+	// like a multimesh's. False when the system did not opt in, is 2D, draws trails, or has no buffer yet.
+	struct ParticlesRaytracingInfo {
+		RID buffer;
+		uint32_t instance_count = 0;
+		uint32_t stride = 0; // vec4s per instance.
+		uint32_t first = 0; // vec4 index of the first instance (the current half when motion vectors double the buffer).
+		bool local_coords = false; // The transforms are relative to the node; otherwise they are in world space.
+	};
+	_FORCE_INLINE_ bool particles_get_raytracing_info(RID p_particles, ParticlesRaytracingInfo &r_info) {
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		if (particles == nullptr || !particles->raytracing_enabled || particles->mode != RSE::PARTICLES_MODE_3D || particles->particle_instance_buffer.is_null() || particles->amount <= 0) {
+			return false;
+		}
+		if (particles->trails_enabled && particles->trail_bind_poses.size() > 1) {
+			return false;
+		}
+		r_info.buffer = particles->particle_instance_buffer;
+		r_info.instance_count = particles->amount;
+		r_info.stride = 3 + 1 + 1;
+		r_info.first = particles->instance_motion_vectors_current_offset * r_info.stride;
+		r_info.local_coords = particles->use_local_coords;
+		return true;
+	}
+	virtual void particle_lights_set_quality(RSE::ParticleLightsQuality p_quality) override;
+	virtual RSE::ParticleLightsQuality particle_lights_get_quality() const override { return particle_lights_quality; }
+
+	// More than this many metres of emitter travel in one step is a teleport, not motion to interpolate along.
+	static constexpr float MAX_EMISSION_MOTION_PER_STEP = 256.0f;
+
+	// One emitter that wants to light the scene this frame (see ParticleLightsRD).
+	struct LightEmitter {
+		RID particle_buffer;
+		uint32_t amount = 0; // Particles (not counting trail history).
+		uint32_t trail_size = 1;
+		uint32_t particle_floats = 0; // Floats a particle takes in the buffer.
+		uint32_t count = 0; // Lights the emitter asks for.
+		float range = 0.0;
+		float energy = 0.0;
+		Color color;
+		Transform3D xform; // Local to world, identity in world coordinates.
+		Vector3 center; // World space.
+		float radius = 0.0; // World space, of the emitter's visibility AABB.
+		float distance_sq = 0.0; // To the camera, for ordering.
+	};
+	struct LightEmitterNearest {
+		_FORCE_INLINE_ bool operator()(const LightEmitter &p_a, const LightEmitter &p_b) const {
+			return p_a.distance_sq < p_b.distance_sq;
+		}
+	};
+	// Emitters with lights switched on that were processed this or last frame, nearest to p_camera first, the quality's
+	// distance limit applied.
+	void get_light_emitters(const Vector3 &p_camera, LocalVector<LightEmitter> &r_emitters) const;
+	uint32_t particle_lights_get_max_lights() const;
 
 	virtual bool particles_get_emitting(RID p_particles) override;
 	virtual int particles_get_draw_passes(RID p_particles) const override;

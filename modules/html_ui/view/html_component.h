@@ -1,0 +1,172 @@
+/**************************************************************************/
+/*  html_component.h                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../dom/html_dom.h"
+#include "css_style_sheet.h"
+#include "html_element.h"
+
+#include "core/object/ref_counted.h"
+#include "core/object/script_language.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/vector.h"
+
+class HtmlView;
+class HtmlElement;
+
+// Components (modules/html_ui/DESIGN.md, "Components"): a `.html` file registered under a tag name with a hyphen. Every such
+// element of a document gets the component's template instantiated inside it (light DOM, no shadow DOM), its `<slot>`s
+// receive the element's original children, its `<style>` applies only inside instances, and an optional script beside it
+// gets lifecycle calls. All the work is in this file; HtmlView and HtmlElement only call the hooks listed in DESIGN.md.
+
+// Optional base class for a component's script (`extends HtmlComponent`). A component script may also extend RefCounted:
+// the engine calls `_ready`, `_attribute_changed` and `_removed` by name on whatever the script defines.
+class HtmlComponent : public RefCounted {
+	GDCLASS(HtmlComponent, RefCounted);
+
+	Ref<HtmlElement> host;
+
+protected:
+	static void _bind_methods();
+
+	GDVIRTUAL1(_ready, Ref<HtmlElement>)
+	GDVIRTUAL3(_attribute_changed, String, String, String)
+	GDVIRTUAL0(_removed)
+
+public:
+	void set_host(const Ref<HtmlElement> &p_host) { host = p_host; }
+	Ref<HtmlElement> get_host() const { return host; }
+};
+
+namespace HtmlUI {
+
+// One registered component: where its template and script come from. Process-wide, like the project settings it reads.
+struct ComponentDefinition {
+	String html_path; // Empty when html_source was given directly.
+	String html_source;
+	bool from_source = false;
+	String script_path; // Empty: look beside html_path for a .gd or .gdb of the same base name.
+	Ref<Script> script; // Given directly (register_component_source), wins over script_path.
+	uint32_t version = 0; // Bumped on every (re)registration, so a view reloads a template whose definition changed.
+};
+
+class ComponentRegistry {
+	static HashMap<StringName, ComponentDefinition> &_definitions();
+	static bool scanned;
+	static uint32_t next_version;
+	static void _scan_folder(const String &p_folder, int p_depth);
+
+public:
+	static bool is_valid_tag(const String &p_tag);
+	static void register_path(const String &p_tag, const String &p_html_path, const String &p_script_path);
+	static void register_source(const String &p_tag, const String &p_html, const Ref<Script> &p_script);
+	static void unregister(const String &p_tag);
+	// Registers every `<name>.html` under the project setting `html_ui/components/folder` whose name has a hyphen and which
+	// was not registered by hand. Runs once, on first use; rescan() runs it again.
+	static void ensure_scanned();
+	static void rescan();
+	static bool is_empty();
+	static const ComponentDefinition *find(const StringName &p_tag);
+	static Vector<String> get_tags();
+};
+
+// What an HtmlView keeps for its components: parsed templates, instances and which nodes belong to which instance.
+class ViewComponents {
+	struct Template {
+		bool valid = false;
+		uint32_t definition_version = 0;
+		Vector<NodeId> nodes; // Detached nodes in the view's own Dom; cloned for every instance.
+		Ref<Script> script;
+		Ref<CssStyleSheet> sheet; // The scoped styles, also listed in `sheets`.
+	};
+
+	struct Instance {
+		uint32_t generation = 0;
+		StringName tag;
+		Ref<RefCounted> object; // The script instance, null when the component has no script.
+		bool expanded = false;
+		bool ready = false; // `_ready` has been called.
+	};
+
+	HashMap<StringName, Template> templates;
+	HashMap<NodeId, Instance> instances;
+	HashMap<NodeId, NodeId> scope_of; // Node cloned from a template -> the host whose template it came from.
+	Vector<Ref<CssStyleSheet>> sheets; // Scoped, one per component used in this view.
+	int depth = 0;
+
+	Template *_get_template(HtmlView &p_view, const StringName &p_tag, const ComponentDefinition &p_def);
+	bool _load_template(HtmlView &p_view, const StringName &p_tag, const ComponentDefinition &p_def, Template &r_template);
+	void _expand(HtmlView &p_view, NodeId p_host, const Template &p_template);
+	NodeId _clone(HtmlView &p_view, NodeId p_source, NodeId p_host);
+	void _distribute_slots(HtmlView &p_view, NodeId p_host, Vector<NodeId> &p_light);
+	void _forget_subtree(Dom &p_dom, NodeId p_root);
+	void _destroy_template(HtmlView &p_view, Template &r_template);
+	bool _is_attached(const HtmlView &p_view, NodeId p_node) const;
+	Ref<RefCounted> _instantiate_script(const Ref<Script> &p_script, const String &p_tag);
+	void _call(Object *p_object, const StringName &p_method, const Variant *p_args, int p_argc);
+
+public:
+	// Expands every unexpanded component host in the subtree of p_root (which must be attached to the document), nested
+	// hosts included, then calls `_ready` on the new instances, innermost first.
+	void expand_subtree(HtmlView &p_view, NodeId p_root);
+	// The whole document: after a load.
+	void expand_all(HtmlView &p_view);
+	// Called before a subtree is destroyed: `_removed` on its instances, and forget them.
+	void subtree_removed(HtmlView &p_view, NodeId p_root);
+	// Drops everything (the DOM is about to be replaced); p_notify calls `_removed` first.
+	void clear(HtmlView &p_view, bool p_notify);
+	// `set_attribute`/`remove_attribute` on an expanded host.
+	void attribute_changed(HtmlView &p_view, NodeId p_node, const String &p_name, const String &p_old, const String &p_new);
+	// The component script object `on:click="method"` on p_node resolves to, or nullptr.
+	Object *find_handler_object(NodeId p_node, const StringName &p_method) const;
+	Ref<RefCounted> get_component(NodeId p_node) const;
+	// The host whose template p_node was cloned from, or INVALID_NODE for a node of the page (binding).
+	NodeId get_scope_host(NodeId p_node) const {
+		HashMap<NodeId, NodeId>::ConstIterator it = scope_of.find(p_node);
+		return it ? it->value : INVALID_NODE;
+	}
+	// A node cloned from p_like (a template node of a list) belongs to the same component scope (binding).
+	void adopt_scope(NodeId p_new, NodeId p_like) {
+		HashMap<NodeId, NodeId>::ConstIterator it = scope_of.find(p_like);
+		if (it) {
+			const NodeId host = it->value;
+			scope_of[p_new] = host;
+		}
+	}
+	const Vector<Ref<CssStyleSheet>> &get_sheets() const { return sheets; }
+	bool has_instances() const { return !instances.is_empty(); }
+};
+
+} // namespace HtmlUI
+
+// A component's CSS with every selector scoped to its tag (see the comment above scope_css() in html_component.cpp); exposed
+// for the tests.
+String html_ui_scope_component_css(const String &p_css, const String &p_tag);

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mix_grid_rows_percent_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;grid-template-rows:25% 1fr 50px;height:300px;width:200px;border:1px solid #000}
+#g>div{background:#ddd}
+</style>
+</head>
+<body>
+<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>
+</body>
+</html>

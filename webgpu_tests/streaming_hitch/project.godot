@@ -1,0 +1,20 @@
+config_version=5
+
+[application]
+config/name="StreamTest"
+run/main_scene="res://fly.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+
+[display]
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/vsync/vsync_mode=0
+
+[physics]
+common/physics_ticks_per_second=120
+3d/physics_engine="Jolt Physics"
+
+[rendering]
+rendering_device/driver.linuxbsd="vulkan"
+anti_aliasing/quality/use_taa=true
+textures/default_filters/anisotropic_filtering_level=4

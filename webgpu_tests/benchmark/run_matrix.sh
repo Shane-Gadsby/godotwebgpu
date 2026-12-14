@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Run every benchmark scene on every renderer leg and write results/matrix.tsv (TASKS.md 2.17).
 #   legs: native (Vulkan Forward+), webgl (official template), webgpu_mobile, webgpu_forward_plus
-# Needs a real GPU, system Chrome, and GODOT_WEBGL_BASELINE_ZIP (defaults to the 4.7.2 official template).
+# Needs a real GPU, system Chrome, and GODOT_WEBGL_BASELINE_ZIP (defaults to the official 4.8 template).
 # Usage: ./run_matrix.sh [scene ...]   (default: the 7 README scenes)
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCENES=("$@")
 [[ ${#SCENES[@]} -eq 0 ]] && SCENES=(scene_a_sprites scene_b_pbr scene_c_instances scene_d_particles scene_e_animated scene_f_postfx scene_g_shadows)
-export GODOT_WEBGL_BASELINE_ZIP="${GODOT_WEBGL_BASELINE_ZIP:-$HOME/.local/share/godot/export_templates/4.7.2.stable.official/web_nothreads_release.zip}"
-export GODOT_WEBGL_BASELINE_EDITOR="${GODOT_WEBGL_BASELINE_EDITOR:-/mnt/109313D2109313D2/godot-editors/editors/Godot_v4.7.1-stable_linux.x86_64}"
+export GODOT_WEBGL_BASELINE_ZIP="${GODOT_WEBGL_BASELINE_ZIP:-$HOME/.local/share/godot/export_templates/4.8.stable/web_nothreads_release.zip}"
+export GODOT_WEBGL_BASELINE_EDITOR="${GODOT_WEBGL_BASELINE_EDITOR:-/mnt/109313D2109313D2/godot-editors/editors/4.8-stable/Godot_v4.8-stable_linux.x86_64}"
 # BENCH_UNCAPPED=1 lifts the display cap (see run_benchmark.sh); results go to results_uncapped/ so the capped run is kept.
 OUT="$HERE/results${BENCH_UNCAPPED:+_uncapped}"; mkdir -p "$OUT/logs"
 TSV="$OUT/matrix.tsv"

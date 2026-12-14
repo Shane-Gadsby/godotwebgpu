@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+import { launchChrome } from '../lib/launch.mjs';
 import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname } from 'path';
@@ -20,7 +20,7 @@ function startServer(dir) {
     });
 }
 const { server, port } = await startServer(DIR);
-const browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--use-angle=vulkan', '--use-vulkan=native', '--ignore-gpu-blocklist', '--no-sandbox'] });
+const browser = await launchChrome({ mode: 'real', headless: false, webglOnGpu: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 await page.addInitScript(() => {
     window.ENV = window.ENV || {};

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_inline_block_wrap</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#p{width:360px}
+.ib{display:inline-block;width:100px;height:30px;margin:2px;background:#ccc;vertical-align:top}
+.t{display:inline-block;max-width:120px;vertical-align:middle;border:1px solid #333}
+</style>
+</head>
+<body>
+<div id="p"><span class="ib" id="a"></span><span class="ib" id="b"></span><span class="ib" id="c"></span><span class="ib" id="d"></span> text <span class="t" id="t1">Wrapping text inside inline block here</span> and after</div>
+</body>
+</html>

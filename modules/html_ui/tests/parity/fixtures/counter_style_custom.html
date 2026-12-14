@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>counter_style_custom</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+ol,ul{margin:0;padding-left:0;list-style-position:inside}
+@counter-style quest { system: fixed; symbols: "I" "II" "III" "IV" "V"; suffix: " - "; fallback: upper-alpha }
+@counter-style stars { system: cyclic; symbols: "*" "+" "#"; suffix: " " }
+@counter-style bracket { system: extends decimal; prefix: "["; suffix: "] "; pad: 3 "0" }
+@counter-style neg { system: numeric; symbols: "0" "1"; negative: "(" ")"; suffix: "> " }
+@counter-style wide { system: alphabetic; symbols: "W" "M"; suffix: "::" }
+@counter-style roman2 { system: extends lower-roman; suffix: ") "; prefix: "(" }
+@counter-style tally { system: additive; additive-symbols: 10 "X", 5 "V", 1 "I", 0 "o"; range: 0 20; fallback: upper-alpha }
+@counter-style plain { system: symbolic; symbols: "a" "b"; prefix: ""; suffix: "" }
+@counter-style limited { system: cyclic; symbols: "x"; range: 2 4; fallback: lower-roman }
+.q{list-style-type:quest}.s{list-style-type:stars}.b{list-style-type:bracket}.n{list-style-type:neg}.w{list-style-type:wide}
+.r{list-style-type:roman2}.t{list-style-type:tally}.p{list-style-type:plain}.l{list-style-type:limited}
+</style>
+</head>
+<body>
+<ol id="o1" class="q" start="3"><li id="a1">item</li><li id="a2">item</li><li id="a3">item</li><li id="a4">item</li><li id="a5">item</li></ol>
+<ol id="o2" class="s"><li id="b1">item</li><li id="b2">item</li><li id="b3">item</li><li id="b4">item</li></ol>
+<ol id="o3" class="b" start="8"><li id="c1">item</li><li id="c2">item</li><li id="c3">item</li><li id="c4">item</li></ol>
+<ol id="o4" class="n" start="-2"><li id="d1">item</li><li id="d2">item</li><li id="d3">item</li><li id="d4">item</li></ol>
+<ol id="o5" class="w" start="25"><li id="e1">item</li><li id="e2">item</li><li id="e3">item</li><li id="e4">item</li></ol>
+<ol id="o6" class="r" start="4"><li id="f1">item</li><li id="f2">item</li><li id="f3">item</li></ol>
+<ol id="o7" class="t" start="0"><li id="g1">item</li><li id="g2">item</li><li id="g3">item</li><li id="g4">item</li><li id="g5">item</li><li id="g6">item</li></ol>
+<ol id="o8" class="p" start="1"><li id="h1">item</li><li id="h2">item</li><li id="h3">item</li><li id="h4">item</li><li id="h5">item</li></ol>
+<ol id="o9" class="l" start="1"><li id="i1">item</li><li id="i2">item</li><li id="i3">item</li><li id="i4">item</li><li id="i5">item</li><li id="i6">item</li></ol>
+<ol id="o10" class="t" start="18"><li id="j1">item</li><li id="j2">item</li><li id="j3">item</li><li id="j4">item</li><li id="j5">item</li></ol>
+</body>
+</html>

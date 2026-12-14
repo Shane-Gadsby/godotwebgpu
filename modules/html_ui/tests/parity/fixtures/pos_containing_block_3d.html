@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_containing_block_3d</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+
+/* Each host is 100x60 at a known place; its absolute and fixed children sit at the bottom right of their containing block: the
+   host for the properties that make one (perspective, preserve-3d, translate, rotate, scale, transform), the page for the others. */
+.h{position:static;width:100px;height:60px;margin:0 0 10px 20px}
+.h>.a{position:absolute;right:0;bottom:0;width:20px;height:10px}
+.h>.x{position:fixed;left:0;top:0;width:15px;height:15px}
+#persp{perspective:300px}
+#pres{transform-style:preserve-3d}
+#trans{translate:0 0}
+#rot{rotate:0deg}
+#scl{scale:1}
+#tr3{transform:translateZ(0)}
+#flat{transform-style:flat}
+#back{backface-visibility:hidden}
+#pori{perspective-origin:10% 10%}
+</style>
+</head>
+<body>
+<div class="h" id="none"><div class="a" id="none_a"></div><div class="x" id="none_x"></div></div>
+<div class="h" id="persp"><div class="a" id="persp_a"></div><div class="x" id="persp_x"></div></div>
+<div class="h" id="pres"><div class="a" id="pres_a"></div><div class="x" id="pres_x"></div></div>
+<div class="h" id="trans"><div class="a" id="trans_a"></div><div class="x" id="trans_x"></div></div>
+<div class="h" id="rot"><div class="a" id="rot_a"></div><div class="x" id="rot_x"></div></div>
+<div class="h" id="scl"><div class="a" id="scl_a"></div><div class="x" id="scl_x"></div></div>
+<div class="h" id="tr3"><div class="a" id="tr3_a"></div><div class="x" id="tr3_x"></div></div>
+<div class="h" id="flat"><div class="a" id="flat_a"></div><div class="x" id="flat_x"></div></div>
+<div class="h" id="back"><div class="a" id="back_a"></div><div class="x" id="back_x"></div></div>
+<div class="h" id="pori"><div class="a" id="pori_a"></div><div class="x" id="pori_x"></div></div>
+</body>
+</html>

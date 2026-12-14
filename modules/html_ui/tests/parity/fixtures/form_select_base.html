@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_select_base</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px}
+body{margin:0} select{font:inherit}
+.w{height:60px}
+select,::picker(select){appearance:base-select}
+</style></head><body>
+<div class="w">x <select id="s1"><option>Apple</option><option>Banana</option></select> y</div>
+<div class="w">x <select id="s2" style="padding:6px 8px;border:1px solid #889;border-radius:6px;width:200px"><option>Apple</option><option>Banana</option></select> y</div>
+<div class="w">x <select id="s4" style="padding:6px 8px;line-height:normal"><option>Apple</option><option>Banana</option></select> y</div>
+<div class="w">x <select id="s5" style="font-size:24px"><option>Apple</option><option>Banana</option></select> y</div>
+</body></html>

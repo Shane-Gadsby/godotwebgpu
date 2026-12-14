@@ -1,0 +1,762 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 1206,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 1206,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t1",
+   "tag": "table",
+   "x": 0,
+   "y": 0,
+   "w": 71.766,
+   "h": 110,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 3,
+   "y": 3,
+   "w": 65.766,
+   "h": 104,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 3,
+   "w": 65.766,
+   "h": 51,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "a",
+   "tag": "td",
+   "x": 3,
+   "y": 3,
+   "w": 44,
+   "h": 104,
+   "text": [
+    [
+     5,
+     45,
+     11.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "b",
+   "tag": "td",
+   "x": 49,
+   "y": 3,
+   "w": 19.766,
+   "h": 51,
+   "text": [
+    [
+     51,
+     18.5,
+     15.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 56,
+   "w": 65.766,
+   "h": 51,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "c",
+   "tag": "td",
+   "x": 49,
+   "y": 56,
+   "w": 19.766,
+   "h": 51,
+   "text": [
+    [
+     51,
+     71.5,
+     15.109,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(2)",
+   "id": "t2",
+   "tag": "table",
+   "x": 0,
+   "y": 120,
+   "w": 47.859,
+   "h": 210,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 3,
+   "y": 123,
+   "w": 41.859,
+   "h": 204,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 123,
+   "w": 41.859,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "d",
+   "tag": "td",
+   "x": 3,
+   "y": 123,
+   "w": 26.047,
+   "h": 204,
+   "text": [
+    [
+     5,
+     215,
+     22.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "e",
+   "tag": "td",
+   "x": 31.047,
+   "y": 123,
+   "w": 13.813,
+   "h": 24,
+   "text": [
+    [
+     33.047,
+     125,
+     9.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 149,
+   "w": 41.859,
+   "h": 64,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "f",
+   "tag": "td",
+   "x": 31.047,
+   "y": 149,
+   "w": 13.813,
+   "h": 64,
+   "text": [
+    [
+     33.047,
+     171,
+     5.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(3)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 215,
+   "w": 41.859,
+   "h": 112,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(3)>td:nth-child(1)",
+   "id": "g",
+   "tag": "td",
+   "x": 31.047,
+   "y": 215,
+   "w": 13.813,
+   "h": 112,
+   "text": [
+    [
+     33.047,
+     261,
+     9.813,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(3)",
+   "id": "t3",
+   "tag": "table",
+   "x": 0,
+   "y": 340,
+   "w": 44.125,
+   "h": 136,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 3,
+   "y": 343,
+   "w": 38.125,
+   "h": 130,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 343,
+   "w": 38.125,
+   "h": 51,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "h",
+   "tag": "td",
+   "x": 3,
+   "y": 343,
+   "w": 13.469,
+   "h": 104,
+   "text": [
+    [
+     5,
+     345,
+     9.469,
+     20
+    ],
+    [
+     5,
+     365,
+     9.469,
+     20
+    ],
+    [
+     5,
+     385,
+     9.469,
+     20
+    ],
+    [
+     5,
+     405,
+     9.469,
+     20
+    ],
+    [
+     5,
+     425,
+     9.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "i",
+   "tag": "td",
+   "x": 18.469,
+   "y": 343,
+   "w": 12.781,
+   "h": 51,
+   "text": [
+    [
+     20.469,
+     358.5,
+     3.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(3)",
+   "id": "j",
+   "tag": "td",
+   "x": 33.25,
+   "y": 343,
+   "w": 7.875,
+   "h": 104,
+   "text": [
+    [
+     35.25,
+     375,
+     3.875,
+     20
+    ],
+    [
+     35.25,
+     395,
+     3.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 396,
+   "w": 38.125,
+   "h": 51,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "k",
+   "tag": "td",
+   "x": 18.469,
+   "y": 396,
+   "w": 12.781,
+   "h": 51,
+   "text": [
+    [
+     20.469,
+     411.5,
+     8.781,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(3)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 449,
+   "w": 38.125,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(3)>tbody:nth-child(1)>tr:nth-child(3)>td:nth-child(1)",
+   "id": "l",
+   "tag": "td",
+   "x": 3,
+   "y": 449,
+   "w": 38.125,
+   "h": 24,
+   "text": [
+    [
+     5,
+     451,
+     3.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(4)",
+   "id": "t4",
+   "tag": "table",
+   "x": 0,
+   "y": 486,
+   "w": 39.609,
+   "h": 300,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 3,
+   "y": 489,
+   "w": 33.609,
+   "h": 294,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 489,
+   "w": 33.609,
+   "h": 96.656,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "m",
+   "tag": "td",
+   "x": 3,
+   "y": 489,
+   "w": 18.016,
+   "h": 195.313,
+   "text": [
+    [
+     5,
+     576.656,
+     14.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "n",
+   "tag": "td",
+   "x": 23.016,
+   "y": 489,
+   "w": 13.594,
+   "h": 96.656,
+   "text": [
+    [
+     25.016,
+     527.328,
+     9.453,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 587.656,
+   "w": 33.609,
+   "h": 96.656,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "o",
+   "tag": "td",
+   "x": 23.016,
+   "y": 587.656,
+   "w": 13.594,
+   "h": 96.656,
+   "text": [
+    [
+     25.016,
+     625.984,
+     9.594,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(3)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 686.313,
+   "w": 33.609,
+   "h": 96.688,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(3)>td:nth-child(1)",
+   "id": "p",
+   "tag": "td",
+   "x": 3,
+   "y": 686.313,
+   "w": 33.609,
+   "h": 96.688,
+   "text": [
+    [
+     5,
+     724.656,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(5)",
+   "id": "t5",
+   "tag": "table",
+   "x": 0,
+   "y": 796,
+   "w": 34.25,
+   "h": 90,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(5)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 3,
+   "y": 799,
+   "w": 28.25,
+   "h": 84,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(5)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 799,
+   "w": 28.25,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(5)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "q",
+   "tag": "td",
+   "x": 3,
+   "y": 799,
+   "w": 13.797,
+   "h": 84,
+   "text": [
+    [
+     5,
+     831,
+     9.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(5)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "r",
+   "tag": "td",
+   "x": 18.797,
+   "y": 799,
+   "w": 12.453,
+   "h": 24,
+   "text": [
+    [
+     20.797,
+     801,
+     6.031,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(5)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 825,
+   "w": 28.25,
+   "h": 58,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(5)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "s",
+   "tag": "td",
+   "x": 18.797,
+   "y": 825,
+   "w": 12.453,
+   "h": 58,
+   "text": [
+    [
+     20.797,
+     844,
+     8.453,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(6)",
+   "id": "t6",
+   "tag": "table",
+   "x": 0,
+   "y": 896,
+   "w": 34.328,
+   "h": 310,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 3,
+   "y": 899,
+   "w": 28.328,
+   "h": 304,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 899,
+   "w": 28.328,
+   "h": 110,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "t",
+   "tag": "td",
+   "x": 3,
+   "y": 899,
+   "w": 9.234,
+   "h": 304,
+   "text": [
+    [
+     5,
+     1041,
+     5.234,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "u",
+   "tag": "td",
+   "x": 14.234,
+   "y": 899,
+   "w": 17.094,
+   "h": 110,
+   "text": [
+    [
+     16.234,
+     944,
+     9.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 1011,
+   "w": 28.328,
+   "h": 54,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "v",
+   "tag": "td",
+   "x": 14.234,
+   "y": 1011,
+   "w": 17.094,
+   "h": 54,
+   "text": [
+    [
+     16.234,
+     1028,
+     9,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(3)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 1067,
+   "w": 28.328,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(3)>td:nth-child(1)",
+   "id": "w",
+   "tag": "td",
+   "x": 14.234,
+   "y": 1067,
+   "w": 17.094,
+   "h": 24,
+   "text": [
+    [
+     16.234,
+     1069,
+     13.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(4)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 1093,
+   "w": 28.328,
+   "h": 110,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(6)>tbody:nth-child(1)>tr:nth-child(4)>td:nth-child(1)",
+   "id": "x",
+   "tag": "td",
+   "x": 14.234,
+   "y": 1093,
+   "w": 17.094,
+   "h": 110,
+   "text": [
+    [
+     16.234,
+     1138,
+     8.734,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "table_rowspan_heights_s",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

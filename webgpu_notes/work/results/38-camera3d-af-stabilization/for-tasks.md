@@ -2,7 +2,7 @@
 
 **Camera3D autofocus and handheld shake (task 38, 2026-10-28).** Scene-side only (`scene/3d/camera_3d.*`, no renderer
 change). Autofocus: Manual / Single (`autofocus_trigger()`) / Continuous, on a tracked Node3D or the nearest physics-ray
-hit of normalized screen points (collision mask), servo in diopters with a time constant (exact per-frame solution,
+hit of normalised screen points (collision mask), servo in diopters with a time constant (exact per-frame solution,
 frame-rate independent) and optional hunting overshoot; drives `CameraAttributesPhysical.frustum_focus_distance` or
 moves CameraAttributesPractical's near/far distances and transitions keeping the band's diopter width; signals
 `focus_acquired` (within DOF/4) / `focus_failed`; runs in the editor preview with editor-save hooks that store the

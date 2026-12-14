@@ -52,7 +52,7 @@ import { join, extname, resolve, basename, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
 import { attachAudit } from './webgpu_audit.mjs';
-import { FIREFOX_WEBGPU_PREFS } from './firefox_prefs.mjs';
+import * as launcher from '../lib/launch.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -790,84 +790,21 @@ async function runSceneSafari(scene, timeout) {
 // ─── Browser Launchers ───────────────────────────────────────────────────────
 
 async function launchChrome() {
-    const pw = await import('playwright');
-    const isCI = !!process.env.CI;
-    const useRealGpu = !!process.env.WEBGPU_REAL_GPU;
-
-    if (useRealGpu) {
-        // For dev machines/sandboxes with an actual GPU (confirm with `nvidia-smi` /
-        // `ls /dev/dri`): swiftshader's software rasterizer is a materially different,
-        // less-capable adapter than what users' real hardware reports (see
-        // webgpu_notes/TASKS.md Task 9.5 — years of "sandbox-only" false negatives/
-        // positives traced back to exactly this gap). This gets Playwright's bundled
-        // headless Chromium onto the real Vulkan-backed WebGPU adapter instead, for a
-        // genuinely representative automated run. Base flags match the user's own real
-        // desktop Chrome launch config; `--use-angle=vulkan`/`--use-vulkan=native`/
-        // `--no-sandbox` are the extra ones a *headless* automation context needs on
-        // top of that to actually get hardware acceleration.
-        const browser = await pw.chromium.launch({
-            headless: true,
-            args: [
-                '--enable-unsafe-webgpu',
-                '--enable-features=Vulkan',
-                '--use-vulkan',
-                '--use-angle=vulkan',
-                '--use-vulkan=native',
-                '--ignore-gpu-blocklist',
-                '--no-sandbox',
-            ],
-        });
-        return { browser, name: 'chrome', type: 'playwright' };
-    }
-
-    if (isCI) {
-        // In CI (headless Linux, typically no real GPU, e.g. GitHub Actions runners):
-        // use Playwright's bundled Chromium with the software (swiftshader) rasterizer.
-        const browser = await pw.chromium.launch({
-            headless: true,
-            args: [
-                '--enable-unsafe-webgpu',
-                '--enable-features=Vulkan,UseSkiaRenderer',
-                '--use-angle=swiftshader',
-                '--enable-gpu',
-                // GitHub's runners have no sound server. Without one, Web Audio never
-                // advances and audio_parity waits out its timeout; fake output streams
-                // run on their own clock.
-                '--disable-audio-output',
-            ],
-        });
-        return { browser, name: 'chrome', type: 'playwright' };
-    }
-
-    // Locally: use real system Chrome — Playwright's bundled Chromium often lacks WebGPU.
-    // Without explicit args Playwright still injects its own default launch flags
-    // (notably `--enable-unsafe-swiftshader`), which on some systems fights the real
-    // GPU driver setup and produces a blank/white window instead of a rendered page.
-    // These three flags match the user's own working desktop Chrome launcher config.
-    const executablePath = process.platform === 'darwin'
-        ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-        : process.platform === 'win32'
-            ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-            : '/usr/bin/google-chrome-stable';
-    const browser = await pw.chromium.launch({
-        headless: false,
-        executablePath,
-        args: [
-            '--use-vulkan',
-            '--enable-features=Vulkan',
-            '--ignore-gpu-blocklist',
-        ],
+    // WEBGPU_REAL_GPU=1, or a local run: system Chrome, headed (run it under xvfb-run), on the real adapter. CI:
+    // Playwright's bundled Chromium on the swiftshader rasteriser (webgpu_notes/TASKS.md Task 9.5: a software
+    // adapter is materially different from the hardware users have). lib/launch.mjs holds the flags.
+    const software = launcher.resolveChromeMode('auto') === 'software';
+    const browser = await launcher.launchChrome({
+        mode: 'auto',
+        // GitHub's runners have no sound server. Without one, Web Audio never advances and audio_parity waits out
+        // its timeout; fake output streams run on their own clock.
+        args: software ? ['--disable-audio-output'] : [],
     });
     return { browser, name: 'chrome', type: 'playwright' };
 }
 
 async function launchFirefox() {
-    const pw = await import('playwright');
-    const isCI = !!process.env.CI;
-    const browser = await pw.firefox.launch({
-        headless: isCI,
-        firefoxUserPrefs: FIREFOX_WEBGPU_PREFS,
-    });
+    const browser = await launcher.launchFirefox({ headless: !!process.env.CI });
     return { browser, name: 'firefox', type: 'playwright' };
 }
 

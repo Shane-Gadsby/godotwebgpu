@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui2_table_like_flex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.row{display:flex;border-bottom:1px solid #888}
+.row>div{padding:4px 8px}
+.row>div:nth-child(1){width:120px}
+.row>div:nth-child(2){flex:1}
+.row>div:nth-child(3){width:60px;text-align:right}
+#t{width:480px;border:1px solid #000}
+.hd{font-weight:700;background:#eee}
+</style>
+</head>
+<body>
+<div id="t"><div class="row hd" id="r0"><div>Name</div><div>Description</div><div>Cost</div></div><div class="row" id="r1"><div>Sword</div><div>Sharp blade, good against skeletons and other undead monsters</div><div>120</div></div><div class="row" id="r2"><div>Potion</div><div>Heals</div><div>15</div></div></div>
+</body>
+</html>

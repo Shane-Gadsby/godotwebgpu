@@ -1,4 +1,4 @@
-# Copilot Instructions — Godot WebGPU Backend
+# Copilot Instructions: Godot WebGPU Backend
 
 ## Project Goal
 
@@ -8,7 +8,7 @@ Add a WebGPU rendering driver to Godot 4.6, targeting browser export via Emscrip
 
 **Always save files inside this workspace.** Paths outside the workspace (e.g. `/tmp/`, `../`) require human approval for each write, which blocks automation. Use workspace-relative equivalents instead:
 
-- Use `./tmp/` instead of `/tmp/` — already in `.gitignore`, safe for scratch files
+- Use `./tmp/` instead of `/tmp/`: already in `.gitignore`, safe for scratch files
 - Use `./foo/` instead of `../foo/`, and add `./foo/` to `.gitignore` if it should not be committed
 
 This applies to commit message files, build logs, temp scripts, and any other scratch output.
@@ -19,9 +19,9 @@ All design decisions, API mappings, and tasks are documented in `webgpu_notes/`:
 
 | File | Read When |
 |------|-----------|
-| `webgpu_notes/TASKS.md` | Starting any session — gives current phase and next task |
+| `webgpu_notes/TASKS.md` | Starting any session: gives current phase and next task |
 | `webgpu_notes/TASKS.md` §4.1 | Phase 0: wiring the build system (Day 1) |
-| `webgpu_notes/TASKS.md` §4.1 | Implementing any RDD method — has exact WebGPU API calls |
+| `webgpu_notes/TASKS.md` §4.1 | Implementing any RDD method: has exact WebGPU API calls |
 | `webgpu_notes/TASKS.md` §4.1 | Background on architecture, prior art, WebGPU constraints |
 | `webgpu_notes/stubs/` | Starting point files to copy into `drivers/webgpu/` |
 
@@ -49,9 +49,9 @@ modules/glslang/          ← GLSL→SPIR-V (needs webgpu added to can_build())
 ## Key Architectural Decisions (already made)
 
 1. **Push constants:** Emulated via a 256KB ring buffer (group 3, binding 0) with 256-byte aligned slots. See `DESIGN.md` Section 5.
-2. **Subpasses:** Flattened — each Godot subpass becomes a separate `WGPURenderPassEncoder`. See `DESIGN.md` Section 6.
-3. **Barriers:** All no-ops — WebGPU tracks hazards automatically.
-4. **Buffer mapping:** Shadow CPU buffer pattern — maintain a CPU copy, flush via `wgpuQueueWriteBuffer` on unmap.
+2. **Subpasses:** Flattened: each Godot subpass becomes a separate `WGPURenderPassEncoder`. See `DESIGN.md` Section 6.
+3. **Barriers:** All no-ops: WebGPU tracks hazards automatically.
+4. **Buffer mapping:** Shadow CPU buffer pattern: maintain a CPU copy, flush via `wgpuQueueWriteBuffer` on unmap.
 5. **Device init:** JS shell stores a pre-initialized `GPUDevice` in `Module["preinitializedWebGPUDevice"]`; C++ retrieves it via `EM_ASM_PTR({ return WebGPU["importJsDevice"](Module["preinitializedWebGPUDevice"]); })`. (`emscripten_webgpu_get_device()` and `html5_webgpu.h` were removed in Emscripten 5.x.)
 6. **Shader translation:** GLSL → SPIR-V (glslang) → `spirv_preprocess::run_pipeline()` → WGSL (SPIRV-Cross's WGSL backend, `thirdparty/spirv-cross-wgsl`), precompiled at build time, baked at export time, or converted at runtime as a fallback; browsers accept only WGSL.
 
@@ -69,11 +69,11 @@ modules/glslang/          ← GLSL→SPIR-V (needs webgpu added to can_build())
 ## Phase Status
 
 Check `webgpu_notes/TASKS.md` for current phase. Current state as of March 12, 2026:
-- **Phase 0 (Day 1):** ✅ DONE — Build system wiring + driver registration committed
-- **Phase 1 (Days 2–4):** ✅ DONE — Core driver skeleton, WebGPU bootstrapping, context driver, swap chain
-- **Phase 2 (Days 5–7):** ✅ DONE — Shaders, buffers, textures, samplers, uniform sets, pipelines, 2D rendering
-- **Phase 3 (Days 8–10):** 🔄 IN PROGRESS — 3D rendering, compute shaders, timestamps
-- **Phase 4–5 (Days 11–14):** TODO — Export, HTML shell, testing
+- **Phase 0 (Day 1):** ✅ DONE: Build system wiring + driver registration committed
+- **Phase 1 (Days 2–4):** ✅ DONE: Core driver skeleton, WebGPU bootstrapping, context driver, swap chain
+- **Phase 2 (Days 5–7):** ✅ DONE: Shaders, buffers, textures, samplers, uniform sets, pipelines, 2D rendering
+- **Phase 3 (Days 8–10):** 🔄 IN PROGRESS: 3D rendering, compute shaders, timestamps
+- **Phase 4–5 (Days 11–14):** TODO: Export, HTML shell, testing
 
 ## Build Commands
 
@@ -94,10 +94,10 @@ python misc/scripts/check_style.py
 - WebGPU is provided via the emdawnwebgpu port (Dawn). `-sUSE_WEBGPU=1` was **removed** in Emscripten 5.x.
 - Build flag (both CCFLAGS and LINKFLAGS): `--use-port=emdawnwebgpu`
 - Dawn webgpu.h is at: `emsdk/upstream/emscripten/cache/ports/emdawnwebgpu/emdawnwebgpu_pkg/webgpu/include/webgpu/webgpu.h`
-- `html5_webgpu.h` and `emscripten_webgpu_get_device()` **do not exist** in Emscripten 5.x — use `EM_ASM_PTR` (see Decision #5)
+- `html5_webgpu.h` and `emscripten_webgpu_get_device()` **do not exist** in Emscripten 5.x: use `EM_ASM_PTR` (see Decision #5)
 - Surface from canvas: `WGPUEmscriptenSurfaceSourceCanvasHTMLSelector` (renamed from `WGPUSurfaceDescriptorFromCanvasHTMLSelector`), sType: `WGPUSType_EmscriptenSurfaceSourceCanvasHTMLSelector`
 - All string parameters use `WGPUStringView{const char* data, size_t length}`. Use `WGPU_STRLEN = SIZE_MAX` for null-terminated strings.
 - `WGPUBufferUsage` / `WGPUTextureUsage` (the `Flags` suffix was dropped in Dawn)
-- `WGPUTexelCopyBufferInfo = {WGPUTexelCopyBufferLayout layout; WGPUBuffer buffer;}` — copy functions take this combined struct
-- `WGPUVertexFormat_Undefined` was removed — use `(WGPUVertexFormat)0`
+- `WGPUTexelCopyBufferInfo = {WGPUTexelCopyBufferLayout layout; WGPUBuffer buffer;}`: copy functions take this combined struct
+- `WGPUVertexFormat_Undefined` was removed: use `(WGPUVertexFormat)0`
 - Source Emscripten before building: `source /Users/dwalter/Documents/projects/godot/emsdk/emsdk_env.sh`

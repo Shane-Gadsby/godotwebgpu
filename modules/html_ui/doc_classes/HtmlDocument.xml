@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlDocument" inherits="Resource" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A [code].html[/code] file loaded as text.
+	</brief_description>
+	<description>
+		An HTML document stored as a text resource. Assign it to [member HtmlView.document]; the view parses it and re-applies it whenever this resource changes, so editing or reloading the file updates open views.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="source" type="String" setter="set_source" getter="get_source" default="&quot;&quot;">
+			The HTML text. Setting it emits [signal Resource.changed].
+		</member>
+	</members>
+</class>

@@ -17,6 +17,8 @@
 # its logs; KEEP=0 deletes it after a passing run. Takes no lease itself (callers that share the GPU do).
 # webgpu_notes/work/smoke.sh forwards here: the work board's prompts and task files name that path.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -52,6 +54,14 @@ python3 "$repo/webgpu_tests/spirv_cross_eval/compare_interface.py" "$repo/webgpu
 echo "== WGSL text-scan facts: stored reference vs this tree"
 bash "$repo/webgpu_tests/wgsl_text_scan/run_tests.sh" "$work" >"$work/scan.txt" 2>&1 || fail "WGSL text-scan facts differ from the stored reference (see $work/scan.txt)"
 grep -E 'against the stored reference' "$work/scan.txt" || fail "no text-scan result (see $work/scan.txt)"
+
+echo "== Forward+ scene fragment texture budget (texture_budget.py)"
+python3 "$here/texture_budget.py" "$work/wgsl" >"$work/budget.txt" 2>&1 || fail "the scene fragment stage leaves too few textures for materials (see $work/budget.txt)"
+grep -E '^tightest' "$work/budget.txt" || fail "no texture budget result (see $work/budget.txt)"
+
+echo "== Fragment stage storage buffers (storage_buffer_budget.py)"
+python3 "$here/storage_buffer_budget.py" "$work/wgsl" >"$work/storage_budget.txt" 2>&1 || fail "a fragment stage binds more storage buffers than the budget allows (see $work/storage_budget.txt)"
+grep -E '^tightest' "$work/storage_budget.txt" || fail "no storage buffer budget result (see $work/storage_budget.txt)"
 
 echo "== Chrome validation"
 validate_status=0

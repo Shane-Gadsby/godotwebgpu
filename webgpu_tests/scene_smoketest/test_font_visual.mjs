@@ -28,6 +28,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync } from 'fs';
 import { join, extname, dirname } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import * as browsers from '../lib/launch.mjs';
 import { decodePng } from '../screenshot_comparison/png.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -152,32 +153,17 @@ function isUniform(png) {
  * materially different set of capabilities (TASKS.md Task 9.5).
  */
 async function launchBrowser(browserName) {
-  // Imported here, not at the top: self_test_font_visual.mjs imports assertBands() from
-  // this file and must run where Playwright is not installed.
-  const { default: pw } = await import('playwright');
-  const isCI = !!process.env.CI;
+  // lib/launch.mjs imports Playwright lazily, so self_test_font_visual.mjs, which imports assertBands() from
+  // this file, still runs where Playwright is not installed.
   if (browserName === 'chrome') {
-    if (process.env.WEBGPU_REAL_GPU) {
-      return pw.chromium.launch({
-        headless: false,
-        executablePath: '/usr/bin/google-chrome-stable', ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-        args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-      });
-    }
-    return pw.chromium.launch({
-      headless: true,
-      args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer',
-        '--use-angle=swiftshader', '--enable-gpu'],
-    });
+    // WEBGPU_REAL_GPU=1: system Chrome on the real adapter; otherwise the swiftshader adapter, headless.
+    return browsers.launchChrome({ mode: process.env.WEBGPU_REAL_GPU ? 'real' : 'software' });
   }
   if (browserName === 'firefox') {
-    return pw.firefox.launch({
-      // Headed whenever there is a display: headless Firefox renders the scene, but
-      // its screenshots of a WebGPU canvas come back black (so do headed ones under
-      // xvfb). A CI box without a display has no Firefox WebGPU adapter anyway.
-      headless: isCI && !process.env.DISPLAY,
-      firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webgpu.force-enabled': true },
-    });
+    // Headed whenever there is a display: headless Firefox renders the scene, but
+    // its screenshots of a WebGPU canvas come back black (so do headed ones under
+    // xvfb). A CI box without a display has no Firefox WebGPU adapter anyway.
+    return browsers.launchFirefox({ headless: !!process.env.CI && !process.env.DISPLAY });
   }
   return null;
 }

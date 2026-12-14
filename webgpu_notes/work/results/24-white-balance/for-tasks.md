@@ -14,12 +14,12 @@ illuminant the camera is set for. Illuminant on the Planckian locus with the Kry
 uses for `light_temperature`, tint along the isotherm at 0.05 Duv per unit (Unreal's `WhiteTint` scale; positive =
 magenta image, as in Lightroom), von Kries adaptation in Bradford cone space onto the same model's 6500 K / tint 0
 white. Consequences: the default is exactly the identity, and a light of temperature T under a white balance of T
-renders exactly like the default 6500 K light (checked numerically: identical normalized RGB at 3200 K and 10000 K).
+renders exactly like the default 6500 K light (checked numerically: identical normalised RGB at 3200 K and 10000 K).
 
 Plumbing: `RendererCameraAttributes` computes three cone gains on the CPU (`white_balance_compute_gains()`); the shaders
 apply linear sRGB -> LMS, the gains, LMS -> linear sRGB with constant matrices, so only 12 bytes cross. That was
 forced by the Forward+ tonemap push constant, which was 112 bytes against Vulkan's 128-byte guarantee: a full 3x3 does
-not fit, the gains do (now exactly 128, with a `static_assert`). Applied in linear scene-referred color after exposure,
+not fit, the gains do (now exactly 128, with a `static_assert`). Applied in linear scene-referred colour after exposure,
 FXAA (which resamples the source) and pre-tonemap glow, before tonemapping; the softlight glow is balanced on its own
 before its tonemap. Skipped when exactly 6500 K / 0 (Forward+: push-constant flag bit 7; Mobile: spec constant 18
 `use_white_balance`, `TONEMAP_MOBILE_ADRENO_BUG` moved to bit 19; Compatibility: a `vec4` in the Tonemap UBO checked by

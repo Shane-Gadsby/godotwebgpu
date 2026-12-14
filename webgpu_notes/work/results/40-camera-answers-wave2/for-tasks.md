@@ -11,7 +11,7 @@ From the user's answers on the hand-offs page (`average-dropped-edges`, `meterin
   compute path only) and the last level divides by the frame's pixel count; `any()` -> `all()` for the in-range test.
   The raster path (Mobile) already covered the frame and is untouched (and Mobile's tonemapper never applies auto
   exposure anyway). Measured on task 36's meter scene: the metered value now equals the Python whole-frame mean to
-  +0.0005 EV at 1080p and 720p; the old one matched the modeled upstream reduction to +0.0005 EV; the exposure moves
+  +0.0005 EV at 1080p and 720p; the old one matched the modelled upstream reduction to +0.0005 EV; the exposure moves
   -0.072 EV at 1080p and +0.323 EV at 720p (where the bottom 27% was dropped). Class docs say so.
 - **`CameraAttributes.auto_exposure_metering_log_average`** (default false; RS
   `camera_attributes_set_auto_exposure_metering_log_average()`): Average, Center-weighted and Spot take

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+	<section class="panel">
+		<h2>Inventory <small>{{ inventory.size() }} items, {{ units }} units</small></h2>
+		<ul class="inventory">
+			<!-- The arguments of on:click are expressions over the row: select(item.id), remove_at($index).
+			     {{ }} writes text and attribute values (as text, never markup); bind:class.isSelected keeps its case. -->
+			<template bind:for="item in inventory" bind:key="item.id">
+				<li class="slot" bind:class="item.rarity" bind:class.isSelected="item.id == selected"
+						title="Select {{ item.name }}" on:click="select(item.id)">
+					<span class="pos">{{ $index + 1 }}</span>
+					<!-- Two-way into a field of the row's Dictionary. -->
+					<input class="name" bind:value="item.name" aria-label="Name of item {{ $index + 1 }}">
+					<span class="count">x{{ item.count }}</span>
+					<button on:click="more(item.id)">+1</button>
+					<button class="rm" on:click="remove_at($index)">Remove</button>
+				</li>
+			</template>
+		</ul>
+		<p class="empty" bind:if="inventory.is_empty()">Nothing here.</p>
+		<div class="buttons"><button on:click="add_item">Add item</button></div>
+	</section>
+
+	<section class="panel">
+		<h2>Selected</h2>
+		<!-- Only the selected row shows; its name follows what is typed in the list, with no script involved. -->
+		<template bind:for="item in inventory" bind:key="item.id">
+			<p class="status" bind:show="item.id == selected">Editing <b>{{ item.name }}</b> (x{{ item.count }})</p>
+		</template>
+		<p class="status" bind:if="selected < 0">Nothing selected</p>
+		<!-- bind:html shows markup from the model, sanitised: tags like b, i, a, ul stay, scripts, events and styles go. -->
+		<div class="desc" bind:html="desc"></div>
+		<h2>Tags <small>edit one</small></h2>
+		<div class="tags">
+			<!-- Two-way into the Array element itself: the row variable is the whole value. -->
+			<template bind:for="tag in tags">
+				<span class="chip"><input bind:value="tag" size="8"><b>{{ tag }}</b></span>
+			</template>
+		</div>
+	</section>
+	<p class="caption" bind:if="caption != ''">{{ caption }}</p>
+</body>
+</html>

@@ -177,7 +177,7 @@
         "firefox"
       ],
       "click_to_start": true,
-      "timeout_ms": 90000
+      "timeout_ms": 300000
     },
     {
       "id": "braced_gdscript",

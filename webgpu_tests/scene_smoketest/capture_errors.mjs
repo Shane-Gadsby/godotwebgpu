@@ -36,6 +36,7 @@
 import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
 import { join, extname, resolve } from 'path';
+import * as browsers from '../lib/launch.mjs';
 
 const MIME_TYPES = {
 	'.html': 'text/html',
@@ -79,42 +80,13 @@ function startServer(dir) {
 }
 
 async function launchChrome() {
-	const pw = await import('playwright');
-	if (process.env.WEBGPU_REAL_GPU) {
-		return pw.chromium.launch({
-			headless: true,
-			args: [
-				'--enable-unsafe-webgpu',
-				'--enable-features=Vulkan',
-				'--use-vulkan',
-				'--use-angle=vulkan',
-				'--use-vulkan=native',
-				'--ignore-gpu-blocklist',
-				'--no-sandbox',
-			],
-		});
-	}
-	if (process.env.CI) {
-		return pw.chromium.launch({
-			headless: true,
-			args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer', '--use-angle=swiftshader', '--enable-gpu'],
-		});
-	}
-	// System Chrome, headed — run_scenes.mjs's default, and the adapter every
-	// recorded scene result on this machine was measured on.
-	return pw.chromium.launch({
-		headless: false,
-		channel: 'chrome',
-		args: ['--use-vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'],
-	});
+	// WEBGPU_REAL_GPU=1 or a local run: system Chrome, headed, the real adapter (every recorded scene result on this
+	// machine was measured on it); CI: bundled Chromium on swiftshader.
+	return browsers.launchChrome({ mode: 'auto' });
 }
 
 async function launchFirefox() {
-	const pw = await import('playwright');
-	return pw.firefox.launch({
-		headless: !!process.env.CI,
-		firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webgpu.force-enabled': true },
-	});
+	return browsers.launchFirefox({ headless: !!process.env.CI });
 }
 
 async function main() {

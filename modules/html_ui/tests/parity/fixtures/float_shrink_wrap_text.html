@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>float_shrink_wrap_text</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#c{width:400px}
+.f{float:left;margin:0 6px 6px 0;padding:4px;border:1px solid #000}
+#l{float:right;max-width:150px}
+</style>
+</head>
+<body>
+<div id="c"><div class="f" id="a">short</div><div class="f" id="b">A float with more text in it that wraps</div><div id="l">Right float with long text</div><p id="p" style="margin:0;clear:both">After</p></div>
+</body>
+</html>

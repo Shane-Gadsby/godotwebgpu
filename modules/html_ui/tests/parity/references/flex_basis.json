@@ -1,0 +1,335 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 190,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 500,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a1",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 100,
+   "h": 30,
+   "text": [
+    [
+     0,
+     0,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "a2",
+   "tag": "div",
+   "x": 100,
+   "y": 0,
+   "w": 200,
+   "h": 30,
+   "text": [
+    [
+     100,
+     0,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "a3",
+   "tag": "div",
+   "x": 300,
+   "y": 0,
+   "w": 60,
+   "h": 30,
+   "text": [
+    [
+     300,
+     0,
+     9.891,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 40,
+   "w": 500,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "b1",
+   "tag": "div",
+   "x": 0,
+   "y": 40,
+   "w": 100,
+   "h": 30,
+   "text": [
+    [
+     0,
+     40,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "b2",
+   "tag": "div",
+   "x": 100,
+   "y": 40,
+   "w": 150,
+   "h": 30,
+   "text": [
+    [
+     100,
+     40,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "b3",
+   "tag": "div",
+   "x": 250,
+   "y": 40,
+   "w": 9.891,
+   "h": 30,
+   "text": [
+    [
+     250,
+     40,
+     9.891,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 80,
+   "w": 500,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "c1",
+   "tag": "div",
+   "x": 0,
+   "y": 80,
+   "w": 125,
+   "h": 30,
+   "text": [
+    [
+     0,
+     80,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(2)",
+   "id": "c2",
+   "tag": "div",
+   "x": 125,
+   "y": 80,
+   "w": 375,
+   "h": 30,
+   "text": [
+    [
+     125,
+     80,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 120,
+   "w": 500,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(1)",
+   "id": "d1",
+   "tag": "div",
+   "x": 0,
+   "y": 120,
+   "w": 39.016,
+   "h": 30,
+   "text": [
+    [
+     0,
+     120,
+     39.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)>div:nth-child(2)",
+   "id": "d2",
+   "tag": "div",
+   "x": 39.016,
+   "y": 120,
+   "w": 50,
+   "h": 30,
+   "text": [
+    [
+     39.016,
+     120,
+     29.125,
+     20
+    ],
+    [
+     39.016,
+     140,
+     41.063,
+     20
+    ],
+    [
+     39.016,
+     160,
+     47.406,
+     20
+    ],
+    [
+     39.016,
+     180,
+     23.422,
+     20
+    ],
+    [
+     39.016,
+     200,
+     45.594,
+     20
+    ],
+    [
+     39.016,
+     220,
+     33.313,
+     20
+    ],
+    [
+     39.016,
+     240,
+     24.031,
+     20
+    ],
+    [
+     39.016,
+     260,
+     30.688,
+     20
+    ],
+    [
+     39.016,
+     280,
+     29.203,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 160,
+   "w": 500,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>div:nth-child(1)",
+   "id": "e1",
+   "tag": "div",
+   "x": 0,
+   "y": 160,
+   "w": 100,
+   "h": 30,
+   "text": [
+    [
+     20,
+     160,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)>div:nth-child(2)",
+   "id": "e2",
+   "tag": "div",
+   "x": 100,
+   "y": 160,
+   "w": 140,
+   "h": 30,
+   "text": [
+    [
+     120,
+     160,
+     9.766,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "flex_basis",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

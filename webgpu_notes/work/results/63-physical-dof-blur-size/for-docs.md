@@ -3,7 +3,7 @@
 ## Lens-sized depth of field (`CameraAttributesPhysical.dof_physical_blur_size`)
 
 By default a `CameraAttributesPhysical` camera blurs a fixed number of pixels: upstream Godot takes the lens's blur
-circle in millimeters, divides it by 5 and treats it as a fraction of a 64-pixel radius. The sensor size and the render
+circle in millimetres, divides it by 5 and treats it as a fraction of a 64-pixel radius. The sensor size and the render
 resolution don't enter it, so a smaller sensor shows no more blur than a full-frame one with the same lens, and the
 image gets sharper as the resolution goes up.
 
@@ -66,5 +66,5 @@ height) is clamped to it, and looks smaller than it should. Raise the setting fo
   and not mostly the sharp image. Before, with the physical camera's fixed 32-pixel reach, a 5-pixel blur kept only 4 of
   its 25 samples and looked nearly sharp. The Circle shape was already right.
 - At **Very Low** quality the Circle shape's first ring of samples sits 8 pixels out, so it cannot draw a blur smaller
-  than about 8 pixels (upstream behavior); use Low or better, or the Hexagon.
+  than about 8 pixels (upstream behaviour); use Low or better, or the Hexagon.
 - Autofocus (`Camera3D.autofocus_mode`) moves `frustum_focus_distance`, and the blur follows it.

@@ -10,6 +10,8 @@
 # every stage reaches the converter. Output: <scratch>/<name>/spv/*.spv and export.log.
 # Runs in a memory-capped scope; checks free memory first.
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 name="${1:?name}"; src="${2:?project}"; scratch="$(mkdir -p "${3:?scratch}" && cd "$3" && pwd)"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 editor="${4:-/mnt/109313D2109313D2/godot-editors/godotwebgpu/bin/godot.linuxbsd.editor.x86_64}"

@@ -1692,6 +1692,86 @@
 				Sets the values to be used for ambient light rendering. See [Environment] for more details.
 			</description>
 		</method>
+		<method name="environment_set_atmosphere">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="planet_radius" type="float" />
+			<param index="3" name="atmosphere_height" type="float" />
+			<param index="4" name="ground_altitude" type="float" />
+			<param index="5" name="ground_albedo" type="Color" />
+			<param index="6" name="intensity" type="float" />
+			<param index="7" name="sun_disc_intensity" type="float" />
+			<description>
+				Sets the planet and the overall look of the physically based atmosphere of the environment. This is what [member Environment.atmosphere_enabled], [member Environment.atmosphere_planet_radius], [member Environment.atmosphere_height], [member Environment.atmosphere_ground_altitude], [member Environment.atmosphere_ground_albedo], [member Environment.atmosphere_intensity] and [member Environment.atmosphere_sun_disc_intensity] call. Radius, height and altitude are in meters.
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_look">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="affects_sky" type="bool" />
+			<param index="2" name="aerial_color" type="Color" />
+			<param index="3" name="aerial_color_mix" type="float" />
+			<description>
+				Sets whether the atmosphere draws over the sky, and an art-directed hue for its aerial perspective haze. See [member Environment.atmosphere_affects_sky], [member Environment.atmosphere_aerial_color] and [member Environment.atmosphere_aerial_color_mix].
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_medium">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="mie_color" type="Color" />
+			<param index="2" name="ozone_absorption" type="Color" />
+			<param index="3" name="rayleigh_scale_height" type="float" />
+			<param index="4" name="mie_scale_height" type="float" />
+			<description>
+				Sets the colors of the aerosol scattering and of the ozone layer's absorption, and the scale heights (in meters) of the air and the aerosols. See [member Environment.atmosphere_mie_color], [member Environment.atmosphere_ozone_absorption], [member Environment.atmosphere_rayleigh_scale_height] and [member Environment.atmosphere_mie_scale_height].
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_night">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="moon_enabled" type="bool" />
+			<param index="2" name="moon_disc_intensity" type="float" />
+			<param index="3" name="stars_intensity" type="float" />
+			<param index="4" name="milky_way_intensity" type="float" />
+			<param index="5" name="stars_rotation" type="Basis" />
+			<description>
+				Sets the moon, the stars and the Milky Way of the atmosphere. See [member Environment.atmosphere_moon_enabled], [member Environment.atmosphere_moon_disc_intensity], [member Environment.atmosphere_stars_intensity], [member Environment.atmosphere_milky_way_intensity] and [member Environment.atmosphere_stars_rotation].
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAtmosphereQuality" />
+			<description>
+				Sets the quality of every physically based atmosphere: the resolution and step count of its look-up textures and of the aerial perspective volume. Cheap to change at run time. See [member ProjectSettings.rendering/environment/atmosphere/quality].
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_scattering">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="rayleigh_scattering" type="Color" />
+			<param index="2" name="rayleigh_density" type="float" />
+			<param index="3" name="mie_density" type="float" />
+			<param index="4" name="mie_anisotropy" type="float" />
+			<param index="5" name="ozone_density" type="float" />
+			<param index="6" name="aerial_perspective" type="float" />
+			<param index="7" name="aerial_distance_scale" type="float" />
+			<description>
+				Sets the air of the physically based atmosphere of the environment and how much haze it puts on the scene. This is what [member Environment.atmosphere_rayleigh_scattering], [member Environment.atmosphere_rayleigh_density], [member Environment.atmosphere_mie_density], [member Environment.atmosphere_mie_anisotropy], [member Environment.atmosphere_ozone_density], [member Environment.atmosphere_aerial_perspective] and [member Environment.atmosphere_aerial_distance_scale] call.
+			</description>
+		</method>
+		<method name="environment_set_atmosphere_sun">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="angular_size" type="float" />
+			<param index="2" name="limb_darkening" type="float" />
+			<param index="3" name="corona" type="float" />
+			<param index="4" name="corona_size" type="float" />
+			<param index="5" name="shafts" type="float" />
+			<description>
+				Sets the sun's disc (its size in degrees, limb darkening and corona) and the strength of light shafts in the aerial perspective haze. See [member Environment.atmosphere_sun_angular_size], [member Environment.atmosphere_sun_limb_darkening], [member Environment.atmosphere_sun_corona], [member Environment.atmosphere_sun_corona_size] and [member Environment.atmosphere_shafts].
+			</description>
+		</method>
 		<method name="environment_set_background">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -2066,6 +2146,50 @@
 				Sets the veiling glare of the environment: whether it is enabled and its [param strength]. See [member Environment.veiling_glare_enabled].
 			</description>
 		</method>
+		<method name="environment_set_volumetric_clouds">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="coverage" type="float" />
+			<param index="3" name="density" type="float" />
+			<param index="4" name="altitude" type="float" />
+			<param index="5" name="thickness" type="float" />
+			<param index="6" name="scale" type="float" />
+			<param index="7" name="cloud_type" type="float" />
+			<description>
+			</description>
+		</method>
+		<method name="environment_set_volumetric_clouds_light">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="albedo" type="Color" />
+			<param index="2" name="ambient_source" type="int" enum="RenderingServer.EnvironmentVolumetricCloudsAmbientSource" />
+			<param index="3" name="ambient_color" type="Color" />
+			<param index="4" name="ambient_energy" type="float" />
+			<param index="5" name="aerial_perspective" type="float" />
+			<param index="6" name="sun_energy" type="float" />
+			<description>
+				Sets how the clouds of [param env] are lit: their [param albedo], where the ambient light comes from ([param ambient_source], with [param ambient_color] times [param ambient_energy] when it is the colour), how much of the atmosphere's haze they take ([param aerial_perspective], [code]0.0[/code] to [code]1.0[/code]) and a multiplier on the sun's light on them ([param sun_energy]). This is the equivalent of [member Environment.volumetric_clouds_albedo], [member Environment.volumetric_clouds_ambient_source], [member Environment.volumetric_clouds_ambient_color], [member Environment.volumetric_clouds_ambient_energy], [member Environment.volumetric_clouds_aerial_perspective] and [member Environment.volumetric_clouds_sun_energy].
+			</description>
+		</method>
+		<method name="environment_set_volumetric_clouds_look">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="brightness" type="float" />
+			<param index="2" name="wind_direction" type="float" />
+			<param index="3" name="wind_speed" type="float" />
+			<param index="4" name="shadow_strength" type="float" />
+			<param index="5" name="shadow_distance" type="float" />
+			<param index="6" name="max_distance" type="float" />
+			<description>
+			</description>
+		</method>
+		<method name="environment_set_volumetric_clouds_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentVolumetricCloudsQuality" />
+			<description>
+			</description>
+		</method>
 		<method name="environment_set_volumetric_fog">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
@@ -2154,6 +2278,12 @@
 				Tries to free an object in the RenderingServer. To avoid memory leaks, this should be called after using an object as memory management does not occur automatically when using RenderingServer directly.
 			</description>
 		</method>
+		<method name="get_async_compute_statistics" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what async compute is doing, for tests and for a debug overlay. The keys are [code]supported[/code] ([method is_async_compute_supported]), [code]enabled[/code] ([method is_async_compute_enabled]), [code]last_frame_async_compute_lists[/code] (how many compute lists the renderer offered the compute queue in the last frame), [code]last_frame_command_buffers[/code] (how many command buffers that frame was split into, [code]0[/code] when it was not split), [code]frames_split[/code] and [code]frames_total[/code] (frames submitted on two queues, and frames in all, since the game started). Every value is [code]false[/code] or [code]0[/code] when async compute is not supported.
+			</description>
+		</method>
 		<method name="get_current_rendering_driver_name" qualifiers="const">
 			<return type="String" />
 			<description>
@@ -2176,10 +2306,42 @@
 				Returns the default clear color which is used when a specific clear color has not been selected. See also [method set_default_clear_color].
 			</description>
 		</method>
+		<method name="get_dlss_frame_generation_statistics" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the last second of presenting looked like while DLSS Frame Generation is running, or an empty dictionary when it is not. The keys are [code]"presented_fps"[/code] (every frame that reached the display, generated and real), [code]"real_fps"[/code] (the frames the engine rendered) and [code]"latency_ms"[/code] (the average time from the engine starting a frame to its real image being presented).
+			</description>
+		</method>
 		<method name="get_frame_setup_time_cpu" qualifiers="const">
 			<return type="float" />
 			<description>
 				Returns the time taken to setup rendering on the CPU in milliseconds. This value is shared across all viewports and does [i]not[/i] require [method viewport_set_measure_render_time] to be enabled on a viewport to be queried. See also [method viewport_get_measured_render_time_cpu].
+			</description>
+		</method>
+		<method name="get_fsr3_frame_generation_statistics" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the last second of presenting looked like while FSR 3 frame generation is running, or an empty dictionary when it is not. The keys are [code]"presented_fps"[/code] (every frame that reached the display, generated and real), [code]"real_fps"[/code] (the frames the engine rendered) and [code]"latency_ms"[/code] (the average time from the engine starting a frame to its real image being presented).
+			</description>
+		</method>
+		<method name="get_low_latency_backend" qualifiers="const">
+			<return type="int" enum="RenderingServer.LowLatencyBackend" />
+			<description>
+				Returns what does the work while the low latency mode is not [constant LOW_LATENCY_DISABLED]: [constant LOW_LATENCY_BACKEND_NVIDIA_REFLEX] on an NVIDIA GPU whose driver offers [code]VK_NV_low_latency2[/code], [constant LOW_LATENCY_BACKEND_LIMITER] (the engine's own limiter) on any other rendering device, and [constant LOW_LATENCY_BACKEND_NONE] when there is no rendering device (the Compatibility renderer, a headless run).
+			</description>
+		</method>
+		<method name="get_low_latency_mode" qualifiers="const">
+			<return type="int" enum="RenderingServer.LowLatencyMode" />
+			<description>
+				Returns the current low latency mode. See [method set_low_latency_mode].
+			</description>
+		</method>
+		<method name="get_low_latency_statistics" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the last 240 frames looked like, to show in a debug overlay or to measure what the mode gained. Keys, all in milliseconds unless noted:
+				[code]mode[/code] and [code]backend[/code] (see [enum LowLatencyMode] and [enum LowLatencyBackend]), [code]frames[/code] (how many frames the averages cover), [code]frame_interval_ms[/code], [code]frame_interval_stddev_ms[/code] and [code]frame_interval_max_ms[/code] (frame start to frame start: how even the pacing is), [code]cpu_ms[/code] (the frame's work, without waiting), [code]blocked_ms[/code] (time the CPU sat waiting for the GPU or the display), [code]delay_ms[/code] (time the mode slept before sampling input) and [code]poll_to_present_ms[/code] (the frame starting until the present call returned).
+				With [constant LOW_LATENCY_BACKEND_NVIDIA_REFLEX] the driver adds its own timestamps of the last 64 finished frames: [code]reflex_sim_ms[/code], [code]reflex_render_submit_ms[/code], [code]reflex_present_ms[/code], [code]reflex_gpu_ms[/code], [code]reflex_input_to_present_ms[/code], [code]reflex_input_to_gpu_end_ms[/code] and [code]reflex_sim_start_to_gpu_end_ms[/code] (input sampled, or the simulation starting, until the GPU finished the frame), and [code]reflex_frames[/code]. Empty values are left out; the dictionary has only [code]mode[/code] and [code]backend[/code] before the first frames have been counted.
 			</description>
 		</method>
 		<method name="get_rendering_device" qualifiers="const">
@@ -2629,10 +2791,129 @@
 				[b]Warning:[/b] This function is primarily intended for editor usage. For in-game use cases, prefer physics collision.
 			</description>
 		</method>
+		<method name="is_async_compute_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if frames are currently allowed to run independent compute passes on the compute queue ([method set_async_compute_enabled]). Always [code]false[/code] where [method is_async_compute_supported] is.
+			</description>
+		</method>
+		<method name="is_async_compute_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer has a compute queue to run independent compute passes on beside the shadow and geometry work. That needs the Vulkan driver with the Forward+ renderer, a GPU that has a queue family which can compute but not draw (NVIDIA and AMD GPUs do), timeline semaphores, no OpenXR, and the project setting [member ProjectSettings.rendering/rendering_device/async_compute/enabled] on when the game starts. Everywhere else it is [code]false[/code], and frames use one queue as ever.
+			</description>
+		</method>
+		<method name="is_atmosphere_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the physically based atmosphere ([member Environment.atmosphere_enabled]) can draw: the renderer is Forward+ (on the web the sky always works, and the aerial perspective haze in a project that uses the atmosphere; the volumetric clouds too, in a project that uses them). Use it to hide the option in a graphics menu. When it returns [code]false[/code], an environment's atmosphere does nothing and its sky and fog are used.
+			</description>
+		</method>
+		<method name="is_dlss_frame_generation_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if NVIDIA DLSS Frame Generation (2x) can run: [method is_dlss_supported] is [code]true[/code] and NVIDIA's frame generation library ([code]libnvidia-ngx-dlssg.so[/code]) was found next to the executable (or in the folder named by [code]GODOT_DLSS_PATH[/code]) and the GPU (RTX 40 series or newer) and driver offer it. Use it to hide the option in a graphics menu. When it returns [code]false[/code], [member Viewport.dlss_frame_generation] does nothing.
+			</description>
+		</method>
+		<method name="is_dlss_ray_reconstruction_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if NVIDIA DLSS Ray Reconstruction can run: [method is_dlss_supported] is [code]true[/code], the GPU supports hardware ray queries (see [method is_raytracing_supported]) and NVIDIA's Ray Reconstruction library ([code]libnvidia-ngx-dlssd.so[/code]) was found next to the executable (or in the folder named by [code]GODOT_DLSS_PATH[/code]). Use it to hide the option in a graphics menu. When it returns [code]false[/code], [member Viewport.dlss_ray_reconstruction] does nothing.
+			</description>
+		</method>
+		<method name="is_dlss_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if NVIDIA DLSS Super Resolution can run: this engine build includes it (compiled with [code]dlss=yes[/code]), the Forward+ renderer is on the Vulkan driver, NVIDIA's DLSS library was found next to the executable (or in the folder named by the [code]GODOT_DLSS_PATH[/code] environment variable), and the GPU and driver offer it. Use it to hide the DLSS option in a graphics menu. When it returns [code]false[/code], [constant VIEWPORT_SCALING_3D_MODE_DLSS] renders with FSR 2.
+			</description>
+		</method>
+		<method name="is_fsr3_frame_generation_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if FSR 3 frame generation (2x) can run: the Forward+ renderer is on the Vulkan driver, on a device with 32 bit image atomics (WebGPU has none, and the other drivers do not present generated frames yet). It needs no library beside the engine and works on any GPU vendor. Use it to hide the option in a graphics menu. When it returns [code]false[/code], [member Viewport.fsr3_frame_generation] does nothing.
+			</description>
+		</method>
+		<method name="is_fsr3_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if FSR 3 upscaling can run: the Forward+ renderer is on a device with 32 bit image atomics (the Vulkan, Direct3D 12 and Metal drivers; WebGPU has none). It needs no library beside the engine: FSR 3 is part of it. A viewport that asks for [constant VIEWPORT_SCALING_3D_MODE_FSR3] where this is [code]false[/code] renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] instead.
+			</description>
+		</method>
+		<method name="is_gpu_driven_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can cull on the GPU (see [member Viewport.gpu_driven_enabled]): the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], turning the option on does nothing.
+			</description>
+		</method>
+		<method name="is_low_latency_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method set_low_latency_mode] does something on this machine: there is a rendering device, so at least the engine's own limiter works ([method is_reflex_supported] says whether NVIDIA Reflex does the work instead). Use it to hide the option in a graphics menu. It is [code]false[/code] with the Compatibility renderer and in headless runs.
+			</description>
+		</method>
 		<method name="is_on_render_thread">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if our code is currently executing on the rendering thread.
+			</description>
+		</method>
+		<method name="is_particle_lights_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [GPUParticles3D] can make lights ([member GPUParticles3D.particle_lights_enabled]): the Forward+ renderer, on a native driver or on the web's WebGPU. Use it to hide the option from a graphics menu where it would do nothing. [code]false[/code] on Mobile and Compatibility.
+			</description>
+		</method>
+		<method name="is_pipeline_precompile_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method precompile_pipelines] does something: the renderer is Forward+ and the driver compiles pipelines on worker threads (Vulkan, Metal and Direct3D 12; not WebGPU, where a compile stalls the frame that asks for it). Use it to skip a "preparing graphics" step on other renderers. When it returns [code]false[/code], [method precompile_pipelines] does nothing.
+			</description>
+		</method>
+		<method name="is_raytracing_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when hardware ray tracing can run: the GPU supports ray queries and the renderer is Forward+ on Vulkan. See [method Viewport.is_raytracing_supported].
+			</description>
+		</method>
+		<method name="is_reflex_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if NVIDIA Reflex is available: the Vulkan driver offers [code]VK_NV_low_latency2[/code] (NVIDIA GPUs with a recent Linux or Windows driver). No NVIDIA SDK is needed, the engine calls the Vulkan extension directly. When it is [code]false[/code], [method set_low_latency_mode] uses the engine's own vendor-neutral limiter.
+			</description>
+		</method>
+		<method name="is_shadow_clipmap_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when cached shadow clipmaps can run: the Forward+ renderer, and on the web only when the exported project uses the clipmaps ([member ProjectSettings.rendering/webgpu/scene_feature_textures]; the web export sets it). See [member Viewport.shadow_clipmap_quality].
+			</description>
+		</method>
+		<method name="is_terrain_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+			</description>
+		</method>
+		<method name="is_virtual_geometry_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can draw virtual geometry: the Forward+ renderer on Vulkan, with a GPU that can read a draw count from a buffer. Use it to hide a graphics option the player cannot use. When it is [code]false[/code], meshes with virtual geometry data draw as ordinary meshes.
+			</description>
+		</method>
+		<method name="is_volumetric_clouds_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the volumetric clouds ([member Environment.volumetric_clouds_enabled]) can draw: the renderer is Forward+ with the atmosphere's aerial perspective, and on the web the project uses clouds (the export scan found them, or [code]rendering/webgpu/scene_feature_textures[/code] has Cloud Shadow and Aerial Perspective). When it returns [code]false[/code], an environment's clouds do nothing and the sky is drawn without them.
+			</description>
+		</method>
+		<method name="is_water_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the renderer in use can run the simulated ocean of a [WaterSurface3D]: the Forward+ renderer, on a native desktop driver or in a web export (WebGPU). Use it to hide the water quality option when the player cannot use it. When it is [code]false[/code] (Forward Mobile, Compatibility), a [WaterSurface3D] draws a flat, simply shaded plane. A web export also draws the plane when the browser's adapter is too small for the FFT (it needs 16 KiB of workgroup memory and 256 invocations per workgroup at the Ultra quality, which every WebGPU adapter has).
+			</description>
+		</method>
+		<method name="is_weather_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if wet surfaces can be drawn: the Forward+ renderer, with [member ProjectSettings.rendering/environment/weather/enabled] on. On the web the scene shader has the wet surface term only when the exported project uses the weather ([member ProjectSettings.rendering/webgpu/scene_feature_textures]; the web export sets it when it finds a [Weather3D] or [WeatherPreset]), and a software adapter runs Forward Mobile, where it is [code]false[/code]. When it returns [code]false[/code] (Mobile, Compatibility, a web export that does not use the weather) the [code]weather_*[/code] setters store their values and every surface stays dry. Use it to hide the option in a graphics menu.
 			</description>
 		</method>
 		<method name="light_area_set_normalize_energy">
@@ -3227,6 +3508,14 @@
 				Returns an invalid [RID] if the surface has no vertex buffer or if the rendering backend does not expose [RenderingDevice] [RID]s (such as the OpenGL backend).
 			</description>
 		</method>
+		<method name="mesh_surface_get_virtual_geometry" qualifiers="const">
+			<return type="PackedByteArray" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<description>
+				Returns the virtual geometry data of the surface, or an empty array if it has none. The bytes are an engine-internal format.
+			</description>
+		</method>
 		<method name="mesh_surface_remove">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />
@@ -3242,6 +3531,15 @@
 			<param index="2" name="material" type="RID" />
 			<description>
 				Sets a mesh's surface's material.
+			</description>
+		</method>
+		<method name="mesh_surface_set_virtual_geometry">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<param index="2" name="data" type="PackedByteArray" />
+			<description>
+				Sets the virtual geometry data of the surface (what [method mesh_surface_get_virtual_geometry] returned, or an empty array to remove it). It must have been built for exactly this surface's vertices. See [method ArrayMesh.generate_virtual_geometry].
 			</description>
 		</method>
 		<method name="mesh_surface_update_attribute_region">
@@ -3570,6 +3868,19 @@
 				[b]Note:[/b] The equivalent node is [OmniLight3D].
 			</description>
 		</method>
+		<method name="particle_lights_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.ParticleLightsQuality" />
+			<description>
+				Returns the particle lights quality set by [method particle_lights_set_quality].
+			</description>
+		</method>
+		<method name="particle_lights_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.ParticleLightsQuality" />
+			<description>
+				Sets how many lights the [GPUParticles3D] nodes with [member GPUParticles3D.particle_lights_enabled] may make in a frame, all together, and how far from the camera an emitter may be and still make them. [constant PARTICLE_LIGHTS_QUALITY_OFF] turns them off without touching the nodes. Cheap to change at run time. See [member ProjectSettings.rendering/lights_and_shadows/particle_lights/quality].
+			</description>
+		</method>
 		<method name="particles_collision_create">
 			<return type="RID" />
 			<description>
@@ -3788,6 +4099,14 @@
 				Sets the number of draw passes to use. Equivalent to [member GPUParticles3D.draw_passes].
 			</description>
 		</method>
+		<method name="particles_set_emission_interpolation">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				Sets whether a particle born part way through a step starts where the emitter was at that moment. Equivalent to [member GPUParticles3D.interpolate_emission].
+			</description>
+		</method>
 		<method name="particles_set_emission_transform">
 			<return type="void" />
 			<param index="0" name="particles" type="RID" />
@@ -3860,6 +4179,17 @@
 				Sets the lifetime of each particle in the system. Equivalent to [member GPUParticles3D.lifetime].
 			</description>
 		</method>
+		<method name="particles_set_lights">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="count" type="int" />
+			<param index="2" name="range" type="float" />
+			<param index="3" name="energy" type="float" />
+			<param index="4" name="color" type="Color" />
+			<description>
+				Sets how many lights the particles make ([param count], 0 for none), their range in metres, their energy and their colour. Equivalent to the [code]particle_lights_*[/code] properties of [GPUParticles3D].
+			</description>
+		</method>
 		<method name="particles_set_mode">
 			<return type="void" />
 			<param index="0" name="particles" type="RID" />
@@ -3899,6 +4229,14 @@
 			<param index="1" name="ratio" type="float" />
 			<description>
 				Sets the emission randomness ratio. This randomizes the emission of particles within their phase. Equivalent to [member GPUParticles3D.randomness].
+			</description>
+		</method>
+		<method name="particles_set_raytracing_enabled">
+			<return type="void" />
+			<param index="0" name="particles" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				If [param enabled] is [code]true[/code], the particles are part of the hardware ray traced scene. Equivalent to [member GPUParticles3D.raytracing_enabled].
 			</description>
 		</method>
 		<method name="particles_set_speed_scale">
@@ -3971,6 +4309,17 @@
 			<param index="0" name="quality" type="int" enum="RenderingServer.ShadowQuality" />
 			<description>
 				Sets the filter quality for omni and spot light shadows in 3D. See also [member ProjectSettings.rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality]. This parameter is global and cannot be set on a per-viewport basis.
+			</description>
+		</method>
+		<method name="precompile_pipelines">
+			<return type="void" />
+			<param index="0" name="features" type="int" enum="RenderingServer.PipelineFeature" is_bitfield="true" />
+			<description>
+				Starts compiling, on worker threads, the pipelines that every existing and future material needs once the given renderer [param features] are in use.
+				The Forward+ renderer only finds out that a feature is in use (temporal anti-aliasing, screen-space reflections, SDFGI...) when it first renders with it. At that moment every material needs pipelines it has not compiled, and the frame waits for them: the first time on a machine this takes seconds (the driver's compile), later runs find them in the pipeline cache and it takes milliseconds. Calling this early, while a loading screen shows or when the player opens the graphics menu, moves that cost out of gameplay.
+				Wait for it with [method get_rendering_info] and [constant RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING], which counts compilations still running and reaches [code]0[/code] when it is done. Pipelines already compiled are kept; calling this again with the same features does nothing. With the render thread (project setting [member ProjectSettings.rendering/driver/threads/thread_model] set to [code]Multi-Threaded[/code]) the call is queued, so check the count a frame later.
+				[b]Note:[/b] Costs shader compile time and memory for every feature you name, so name only what the game can turn on. Use [method is_pipeline_precompile_supported] to find out whether it does anything.
+				Features that only some GPUs can run ([constant PIPELINE_FEATURE_DLSS], [constant PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION], [constant PIPELINE_FEATURE_RAYTRACING]) are ignored, without a message, where the GPU lacks them, so a graphics menu can name every option it offers.
 			</description>
 		</method>
 		<method name="reflection_probe_create">
@@ -4166,6 +4515,14 @@
 				Sets the screen-space roughness limiter parameters, such as whether it should be enabled and its thresholds. Equivalent to [member ProjectSettings.rendering/anti_aliasing/screen_space_roughness_limiter/enabled], [member ProjectSettings.rendering/anti_aliasing/screen_space_roughness_limiter/amount] and [member ProjectSettings.rendering/anti_aliasing/screen_space_roughness_limiter/limit].
 			</description>
 		</method>
+		<method name="set_async_compute_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns running independent compute passes (screen space ambient occlusion and indirect lighting, ray traced effects, volumetric fog, SDFGI and [VoxelGI] updates) on the compute queue on or off, from the next frame. The queue and the way every buffer and texture is shared with it are decided when the game starts, so this can only switch off and on again what [member ProjectSettings.rendering/rendering_device/async_compute/enabled] prepared; without that setting, or where [method is_async_compute_supported] is [code]false[/code], nothing happens (and a warning says so once).
+				[b]Note:[/b] It makes the GPU time of a frame shorter only where the GPU has room to spare while it draws the shadow maps and the depth pre-pass, and most of all when the passes are expensive: on the NVIDIA RTX 4080 SUPER it recovered about 2 to 3 percent of a frame in a test scene with the heaviest settings of all four effects. The rendered image is the same either way.
+			</description>
+		</method>
 		<method name="set_boot_image" deprecated="Use [method set_boot_image_with_stretch] instead.">
 			<return type="void" />
 			<param index="0" name="image" type="Image" />
@@ -4199,6 +4556,15 @@
 			<param index="0" name="color" type="Color" />
 			<description>
 				Sets the default clear color which is used when a specific clear color has not been selected. See also [method get_default_clear_color].
+			</description>
+		</method>
+		<method name="set_low_latency_mode">
+			<return type="void" />
+			<param index="0" name="mode" type="int" enum="RenderingServer.LowLatencyMode" />
+			<description>
+				Turns low latency mode on or off. With it on, the engine keeps the CPU from running a frame or two ahead of the GPU and the display, so the input a frame was simulated with is on screen as soon after it was sampled as the machine allows. It costs no frame rate when the game is CPU bound, and a little when the GPU has less slack than a frame time varies by. It is most worth having when the game is GPU bound or its frames are queued up behind V-Sync, and with [member Viewport.dlss_frame_generation], which holds each real frame back for half a frame time.
+				On an NVIDIA GPU with [code]VK_NV_low_latency2[/code] the driver does the work (NVIDIA Reflex: it says when to start the next frame and times every stage). Elsewhere a limiter in the engine measures how long the CPU waited for the GPU and the display each frame, and sleeps that long before sampling input instead. The limiter works with any V-Sync mode and any renderer that uses a rendering device. [constant LOW_LATENCY_ON_BOOST] adds NVIDIA Reflex Boost (the GPU clocks stay up) or, in the limiter, a tighter margin and a spin for the last stretch of the sleep.
+				The default comes from [member ProjectSettings.rendering/low_latency/mode]. Check [method is_low_latency_supported] before offering it, and [method get_low_latency_statistics] to see what it did. It applies to the main window.
 			</description>
 		</method>
 		<method name="shader_create">
@@ -4377,6 +4743,76 @@
 				To place in a scene, attach this spot light to an instance using [method instance_set_base] using the returned RID.
 			</description>
 		</method>
+		<method name="streaming_get_attach_budget_ms" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how many milliseconds a [SectionStreamer] may spend per frame adding and removing nodes, when its own [member SectionStreamer.attach_budget_ms] is negative. See [method streaming_set_quality].
+			</description>
+		</method>
+		<method name="streaming_get_free_budget_ms" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the per-frame time budget, in milliseconds, for freeing GPU resources. [code]0[/code] means no limit. See [method streaming_set_free_budget_ms].
+			</description>
+		</method>
+		<method name="streaming_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.StreamingQuality" />
+			<description>
+				Returns the streaming quality last set with [method streaming_set_quality], or [constant STREAMING_QUALITY_CUSTOM] if a budget was set on its own afterwards.
+			</description>
+		</method>
+		<method name="streaming_get_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns counters for the streaming budgets since the engine started, to show in a debug overlay or to check that a setting does anything. Keys: [code]"frames"[/code] (frames presented), [code]"uploads_paced"[/code] and [code]"upload_bytes_paced"[/code] (resources created by loader threads that were held to the upload budget, and their size), [code]"loader_wait_ms"[/code] and [code]"loader_max_wait_ms"[/code] (time loader threads spent waiting for the budget: total and longest single wait), [code]"wait_timeouts"[/code] (waits given up after 30 ms so a blocked main thread cannot deadlock the loader), [code]"max_frame_upload_bytes"[/code] (the most bytes let through in one frame), [code]"frees_deferred"[/code] (times freeing GPU resources stopped at the budget and carried on later), and [code]"page_uploads"[/code] and [code]"page_upload_bytes"[/code] (page-in work that asked for an allowance, such as virtual geometry pages).
+			</description>
+		</method>
+		<method name="streaming_get_upload_budget_mb" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the per-frame upload budget in megabytes. [code]0[/code] means no limit. See [method streaming_set_upload_budget_mb].
+			</description>
+		</method>
+		<method name="streaming_is_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the streaming budgets do something on this renderer. They need the Vulkan, Direct3D 12, Metal or WebGPU driver; with the Compatibility renderer, and in a web export without thread support (which loads on the main thread), they have no effect and this returns [code]false[/code]. Use it to hide the option in a graphics menu.
+				[b]Note:[/b] It is only known once the rendering device exists, so ask after the first frame.
+			</description>
+		</method>
+		<method name="streaming_set_attach_budget_ms">
+			<return type="void" />
+			<param index="0" name="milliseconds" type="float" />
+			<description>
+				Sets how many milliseconds a [SectionStreamer] may spend per frame adding and removing nodes, for streamers that follow the engine setting. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
+		<method name="streaming_set_free_budget_ms">
+			<return type="void" />
+			<param index="0" name="milliseconds" type="float" />
+			<description>
+				Sets how many milliseconds per frame the renderer may spend freeing GPU resources (the textures and buffers of a section that has just been removed). Whatever is left over is freed on later frames. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
+		<method name="streaming_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.StreamingQuality" />
+			<description>
+				Turns the streaming budgets on, off, or to one of three presets (see [enum StreamingQuality]). They keep a world that loads in the background, with [method ResourceLoader.load_threaded_request] or a [SectionStreamer], from making a long frame when a section arrives or leaves:
+				- Resources that loader threads create (textures, mesh buffers) are held to an upload budget per frame, and each is finished on the loader thread, so the main thread never waits for a section's GPU copies.
+				- Freeing the GPU resources of a removed section is spread over frames.
+				- [SectionStreamer] attaches and removes nodes within a time budget per frame.
+				Loading a section takes a little longer in return: at the balanced preset a loader may finish 12 MB of GPU uploads a frame, and a loader that the main thread is blocking on never waits more than 30 ms for it. Streaming of texture mipmaps ([member ProjectSettings.rendering/textures/streaming/enabled]) is separate and works with or without this.
+				The default comes from [member ProjectSettings.rendering/streaming/quality]. Falls back to the stock behaviour where [method streaming_is_supported] is [code]false[/code].
+			</description>
+		</method>
+		<method name="streaming_set_upload_budget_mb">
+			<return type="void" />
+			<param index="0" name="megabytes" type="float" />
+			<description>
+				Sets how many megabytes of resource uploads made by loader threads may finish in one frame. A single resource larger than the budget still goes through, once per frame. [code]0[/code] means no limit. Switches [method streaming_get_quality] to [constant STREAMING_QUALITY_CUSTOM].
+			</description>
+		</method>
 		<method name="sub_surface_scattering_set_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.SubSurfaceScatteringQuality" />
@@ -4390,6 +4826,17 @@
 			<param index="1" name="depth_scale" type="float" />
 			<description>
 				Sets the [member ProjectSettings.rendering/environment/subsurface_scattering/subsurface_scattering_scale] and [member ProjectSettings.rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale] to use when rendering materials that have subsurface scattering enabled.
+			</description>
+		</method>
+		<method name="terrain_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.TerrainQuality" />
+			<description>
+			</description>
+		</method>
+		<method name="terrain_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.TerrainQuality" />
+			<description>
 			</description>
 		</method>
 		<method name="texture_2d_create">
@@ -4777,6 +5224,13 @@
 				Returns the 3D resolution scale [param viewport] renders at: the scale dynamic 3D resolution picked, or the value given to [method viewport_set_scaling_3d_scale] when it is off. Safe to call every frame; it does not wait for the rendering thread.
 			</description>
 		</method>
+		<method name="viewport_get_shadow_clipmap_info">
+			<return type="Dictionary" />
+			<param index="0" name="viewport" type="RID" />
+			<description>
+				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]resolution[/code], [code]page_texels[/code], [code]max_range[/code] (metres), [code]texel_sizes[/code] and [code]radii[/code] (metres, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
+			</description>
+		</method>
 		<method name="viewport_get_texture" qualifiers="const">
 			<return type="RID" />
 			<param index="0" name="viewport" type="RID" />
@@ -4798,6 +5252,13 @@
 			<param index="1" name="canvas" type="RID" />
 			<description>
 				Detaches a viewport from a canvas.
+			</description>
+		</method>
+		<method name="viewport_reset_temporal_history">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<description>
+				Makes the viewport's temporal upscaler (DLSS) drop its accumulated history on the next frame. Call it on a camera cut, a teleport or a new level, so the previous scene does not ghost into the new one. A switch to another [Camera3D] does this by itself.
 			</description>
 		</method>
 		<method name="viewport_set_active">
@@ -4896,12 +5357,52 @@
 				If [code]true[/code], the viewport's 3D elements are not rendered.
 			</description>
 		</method>
+		<method name="viewport_set_dlss_frame_generation">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="mode" type="int" enum="RenderingServer.ViewportDLSSFrameGeneration" />
+			<description>
+				Turns DLSS Frame Generation on or off for a viewport that is shown on a window. See [member Viewport.dlss_frame_generation].
+			</description>
+		</method>
+		<method name="viewport_set_dlss_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="quality" type="int" enum="RenderingServer.ViewportDLSSQuality" />
+			<description>
+				Sets the quality level used when the viewport's scaling mode is [constant VIEWPORT_SCALING_3D_MODE_DLSS].
+			</description>
+		</method>
+		<method name="viewport_set_dlss_ray_reconstruction">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				Turns DLSS Ray Reconstruction on or off for the viewport. See [member Viewport.dlss_ray_reconstruction].
+			</description>
+		</method>
 		<method name="viewport_set_environment_mode">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
 			<param index="1" name="mode" type="int" enum="RenderingServer.ViewportEnvironmentMode" />
 			<description>
 				Sets the viewport's environment mode which allows enabling or disabling rendering of 3D environment over 2D canvas. When disabled, 2D will not be affected by the environment. When enabled, 2D will be affected by the environment if the environment background mode is [constant ENV_BG_CANVAS]. The default behavior is to inherit the setting from the viewport's parent. If the topmost parent is also set to [constant VIEWPORT_ENVIRONMENT_INHERIT], then the behavior will be the same as if it was set to [constant VIEWPORT_ENVIRONMENT_ENABLED].
+			</description>
+		</method>
+		<method name="viewport_set_fsr3_frame_generation">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="mode" type="int" enum="RenderingServer.ViewportFSR3FrameGeneration" />
+			<description>
+				Turns FSR 3 frame generation on or off for a viewport that is shown on a window. See [member Viewport.fsr3_frame_generation].
+			</description>
+		</method>
+		<method name="viewport_set_fsr3_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="quality" type="int" enum="RenderingServer.ViewportFSR3Quality" />
+			<description>
+				Sets the quality level used when the viewport's scaling mode is [constant VIEWPORT_SCALING_3D_MODE_FSR3].
 			</description>
 		</method>
 		<method name="viewport_set_fsr_sharpness">
@@ -4918,6 +5419,24 @@
 			<param index="1" name="transform" type="Transform2D" />
 			<description>
 				Sets the viewport's global transformation matrix.
+			</description>
+		</method>
+		<method name="viewport_set_gpu_driven">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="quality" type="int" enum="RenderingServer.ViewportGPUDrivenQuality" />
+			<description>
+				Equivalent to setting [member Viewport.gpu_driven_enabled] and [member Viewport.gpu_driven_quality].
+			</description>
+		</method>
+		<method name="viewport_set_keep_back_buffer_alpha">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				If [code]true[/code], the copy of this viewport's render target that a canvas item asks for with [method canvas_item_set_copy_to_backbuffer] (and that a shader reads as [code]hint_screen_texture[/code]) keeps its alpha as drawn. By default the copy has its alpha set to one, which is right for an opaque viewport but turns what a transparent viewport has not drawn on yet into opaque black. Turn this on for a viewport that is drawn offscreen and composited afterwards, when a shader needs to know where the viewport is empty (a blend mode, for example).
+				The setting is off by default, so nothing changes for a viewport that does not use it. It has an effect with the Forward+, Mobile and WebGPU renderers; the Compatibility renderer's copy already keeps alpha.
 			</description>
 		</method>
 		<method name="viewport_set_measure_render_time">
@@ -4983,6 +5502,15 @@
 			<description>
 				Sets the [param size] of the shadow atlas's images (used for omni and spot lights) on the viewport specified by the [param viewport] RID. The value is rounded up to the nearest power of 2. If [param use_16_bits] is [code]true[/code], use 16 bits for the omni/spot shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 				[b]Note:[/b] If this is set to [code]0[/code], no positional shadows will be visible at all. This can improve performance significantly on low-end systems by reducing both the CPU and GPU load (as fewer draw calls are needed to draw the scene without shadows).
+			</description>
+		</method>
+		<method name="viewport_set_raytracing_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="feature" type="int" enum="RenderingServer.ViewportRaytracingFeature" />
+			<param index="2" name="quality" type="int" enum="RenderingServer.ViewportRaytracingQuality" />
+			<description>
+				Sets the quality of the ray tracing [param feature] for [param viewport]. See [method Viewport.set_raytracing_quality].
 			</description>
 		</method>
 		<method name="viewport_set_render_direct_to_screen">
@@ -5073,6 +5601,14 @@
 			<param index="2" name="scale" type="int" enum="RenderingServer.ViewportSDFScale" />
 			<description>
 				Sets the viewport's 2D signed distance field [member ProjectSettings.rendering/2d/sdf/oversize] and [member ProjectSettings.rendering/2d/sdf/scale]. This is used when sampling the signed distance field in [CanvasItem] shaders as well as [GPUParticles2D] collision. This is [i]not[/i] used by SDFGI in 3D rendering.
+			</description>
+		</method>
+		<method name="viewport_set_shadow_clipmap_quality">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="quality" type="int" enum="RenderingServer.ViewportShadowClipmapQuality" />
+			<description>
+				Equivalent to setting [member Viewport.shadow_clipmap_quality].
 			</description>
 		</method>
 		<method name="viewport_set_size">
@@ -5168,6 +5704,16 @@
 				If [code]true[/code], the viewport uses augmented or virtual reality technologies. See [XRInterface].
 			</description>
 		</method>
+		<method name="viewport_set_virtual_geometry">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<param index="2" name="error_threshold" type="float" />
+			<param index="3" name="shadow_error_threshold" type="float" default="2.0" />
+			<description>
+				Equivalent to setting [member Viewport.virtual_geometry_enabled], [member Viewport.virtual_geometry_error_threshold] and [member Viewport.virtual_geometry_shadow_error_threshold].
+			</description>
+		</method>
 		<method name="viewport_set_vrs_mode">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />
@@ -5191,6 +5737,55 @@
 			<description>
 				Sets the update mode for Variable Rate Shading (VRS) for the viewport. VRS requires the input texture to be converted to the format usable by the VRS method supported by the hardware. The update mode defines how often this happens. If the GPU does not support VRS, or VRS is not enabled, this property is ignored.
 				If set to [constant RenderingServer.VIEWPORT_VRS_UPDATE_ONCE], the input texture is copied once and the mode is changed to [constant RenderingServer.VIEWPORT_VRS_UPDATE_DISABLED].
+			</description>
+		</method>
+		<method name="virtual_geometry_get_streaming_budget" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the video memory, in megabytes, that the streamed pages of virtual geometry meshes may use. See [method virtual_geometry_set_streaming_budget].
+			</description>
+		</method>
+		<method name="virtual_geometry_get_streaming_info" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				Returns what the streaming of virtual geometry holds right now, for a settings screen or a debug overlay. The keys:
+				- [code]enabled[/code]: [code]true[/code] if the pages stream (see [member ProjectSettings.rendering/virtual_geometry/streaming/enabled]).
+				- [code]vertices[/code]: [code]true[/code] if the vertices stream with them (see [member ProjectSettings.rendering/virtual_geometry/streaming/vertices]).
+				- [code]resident_pages[/code], [code]total_pages[/code]: the pages in video memory, of all the pages of the meshes drawn so far.
+				- [code]pool_bytes[/code], [code]pool_bytes_used[/code]: the video memory the pools hold, and the part of it that holds pages.
+				- [code]vertex_pool_bytes[/code]: the part of [code]pool_bytes[/code] in pools that hold vertices.
+				- [code]pool_slots[/code], [code]pool_slots_used[/code], [code]pools[/code]: the same in slots (a page each; a page takes the words and vertices it needs from the pool, so a slot has no size of its own), and how many pools there are (one per vertex format of the meshes whose vertices stream, and one for the rest).
+				- [code]vertex_capacity[/code], [code]vertices_used[/code], [code]word_capacity[/code], [code]words_used[/code]: the room the pools have for vertices and for the pages' words (in vertices and in 32-bit words), and how much of it holds resident pages.
+				- [code]vertex_largest_free[/code], [code]vertex_free_runs[/code], [code]compactions[/code]: the longest free run of vertices and how many free runs there are (the pool is fragmented when the first is much less than the free room), and how many times a pool packed its pages together to make room for one.
+				- [code]budget_bytes[/code], [code]upload_bytes_per_frame[/code]: the budget and the upload rate in force.
+				- [code]loads[/code], [code]evictions[/code]: the pages loaded and dropped since the start.
+				- [code]disk_reads[/code], [code]disk_bytes[/code], [code]disk_failures[/code]: the pages read from page files (see [member ProjectSettings.rendering/virtual_geometry/page_files]) since the start, the bytes of their records, and the reads that failed. [code]cache_bytes[/code] is the system memory those reads (and the copies of vertices of meshes that have no page file) are staged through.
+				- [code]surfaces_without_buffers[/code], [code]surface_buffer_bytes_saved[/code]: the mesh surfaces whose own vertex and index buffers have not been made because only virtual geometry draws them, and the video memory that saves.
+				Returns an empty dictionary when virtual geometry is not supported (see [method is_virtual_geometry_supported]).
+			</description>
+		</method>
+		<method name="virtual_geometry_get_streaming_upload_rate" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the most megabytes of pages that the streaming of virtual geometry uploads in one frame. See [method virtual_geometry_set_streaming_upload_rate].
+			</description>
+		</method>
+		<method name="virtual_geometry_set_streaming_budget">
+			<return type="void" />
+			<param index="0" name="megabytes" type="float" />
+			<description>
+				Sets how much video memory, in megabytes, the streamed pages of virtual geometry meshes (and, where they stream, their vertices) may use, in place of [member ProjectSettings.rendering/virtual_geometry/streaming/budget_mb]. Use it for a graphics quality setting, or to give memory back to something else for a while. A larger budget lets more detail stay resident. A smaller one takes effect at the start of the next frame: the pages no view is using go first, the finest first, and the rest are moved together into less memory. The coarsest pages of each mesh and the pages in use stay, so the pools can stay above a budget too small for them; detail then stays coarse until pages free up, but a mesh never shows a hole. Does nothing when virtual geometry is not supported.
+				[codeblock]
+				# A graphics menu: 128 MB on low settings, 512 MB on high.
+				RenderingServer.virtual_geometry_set_streaming_budget(128.0 if low_quality else 512.0)
+				[/codeblock]
+			</description>
+		</method>
+		<method name="virtual_geometry_set_streaming_upload_rate">
+			<return type="void" />
+			<param index="0" name="megabytes_per_frame" type="float" />
+			<description>
+				Sets the most megabytes of pages (and their vertices) that the streaming of virtual geometry uploads in one frame, in place of [member ProjectSettings.rendering/virtual_geometry/streaming/upload_mb_per_frame]. A higher rate brings detail in sooner after a camera cut or at speed; a lower one keeps the cost of a frame flatter. At least one page loads each frame, and the engine's shared allowance (see [method streaming_set_quality]) still applies. [code]0[/code] means no limit of its own.
 			</description>
 		</method>
 		<method name="visibility_notifier_create">
@@ -5352,6 +5947,107 @@
 			<param index="1" name="enable" type="bool" />
 			<description>
 				Sets the [member VoxelGIData.use_two_bounces] value to use on the specified [param voxel_gi]'s [RID].
+			</description>
+		</method>
+		<method name="water_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.WaterQuality" />
+			<description>
+				Returns the quality of the simulated ocean last set with [method water_set_quality].
+			</description>
+		</method>
+		<method name="water_is_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the simulated ocean of every [WaterSurface3D] is switched on. See [method water_set_enabled].
+			</description>
+		</method>
+		<method name="water_set_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Switches the simulated ocean of every [WaterSurface3D] on or off. Off, they draw a flat plane and spend nothing on the waves; their height queries still work. The default comes from [member ProjectSettings.rendering/water/enabled].
+			</description>
+		</method>
+		<method name="water_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.WaterQuality" />
+			<description>
+				Sets the quality of every simulated ocean: the size and number of the wave cascades and the density of the surface mesh and of the reflection search (see [enum WaterQuality]). Changing it rebuilds the ocean, which takes a few frames in which the flat plane is shown, so set it from a menu and not every frame. The default comes from [member ProjectSettings.rendering/water/quality]. It does nothing where [method is_water_supported] is [code]false[/code].
+			</description>
+		</method>
+		<method name="weather_get_dry_layers" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the render layers whose instances stay dry. See [method weather_set_dry_layers].
+			</description>
+		</method>
+		<method name="weather_get_parameter" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="parameter" type="int" enum="RenderingServer.WeatherParameter" />
+			<description>
+				Returns a parameter of the weather. See [method weather_set_parameter].
+			</description>
+		</method>
+		<method name="weather_get_puddle_mask" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the texture set by [method weather_set_puddle_mask].
+			</description>
+		</method>
+		<method name="weather_get_puddle_mask_rect" qualifiers="const">
+			<return type="Rect2" />
+			<description>
+				Returns the rectangle set by [method weather_set_puddle_mask].
+			</description>
+		</method>
+		<method name="weather_get_quality" qualifiers="const">
+			<return type="int" enum="RenderingServer.WeatherQuality" />
+			<description>
+				Returns the quality of the wet surfaces.
+			</description>
+		</method>
+		<method name="weather_is_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if wet surfaces are turned on and allowed by [member ProjectSettings.rendering/environment/weather/enabled].
+			</description>
+		</method>
+		<method name="weather_set_dry_layers">
+			<return type="void" />
+			<param index="0" name="layers" type="int" />
+			<description>
+				Instances on any of the render layers in [param layers] (the bits of [member VisualInstance3D.layers]) are not made wet. A material can opt out by itself with [code]render_mode no_wetness;[/code].
+			</description>
+		</method>
+		<method name="weather_set_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns wet surfaces on or off for every viewport. Off costs nothing and changes no pixel: the scene shader's term is skipped by a uniform branch. It is also off while [constant WEATHER_PARAM_WETNESS] and [constant WEATHER_PARAM_PUDDLES] are both [code]0[/code]. [Weather3D] does this for you.
+				[b]Note:[/b] Only the Forward+ renderer draws wet surfaces; see [method is_weather_supported].
+			</description>
+		</method>
+		<method name="weather_set_parameter">
+			<return type="void" />
+			<param index="0" name="parameter" type="int" enum="RenderingServer.WeatherParameter" />
+			<param index="1" name="value" type="float" />
+			<description>
+				Sets a number of the wet surfaces term. Every lit material is made wet by the scene shader after its own code runs, with no per-material edits: [constant WEATHER_PARAM_WETNESS] darkens and smooths it, and flat ground gets standing water with [constant WEATHER_PARAM_PUDDLES]. The surface the reflections see (screen-space or ray traced) is the wet one, so the puddles reflect.
+			</description>
+		</method>
+		<method name="weather_set_puddle_mask">
+			<return type="void" />
+			<param index="0" name="texture" type="RID" />
+			<param index="1" name="world_rect" type="Rect2" />
+			<description>
+				Sets an authored mask for the puddles: the red channel of [param texture], laid over the ground in [param world_rect] (X and Z, in meters), says where water collects. Only read at [constant WEATHER_QUALITY_HIGH]; outside the rectangle the puddles come from noise. Pass an empty [RID] to remove it.
+			</description>
+		</method>
+		<method name="weather_set_quality">
+			<return type="void" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.WeatherQuality" />
+			<description>
+				Sets what the wet surfaces spend. The starting value is [member ProjectSettings.rendering/environment/weather/quality].
 			</description>
 		</method>
 	</methods>
@@ -6078,8 +6774,142 @@
 			Use nearest-neighbor filtering for the viewport's 3D buffer. This looks crisper than [constant VIEWPORT_SCALING_3D_MODE_BILINEAR] and has no additional rendering cost. The amount of scaling can be set using [member Viewport.scaling_3d_scale]. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] disables scaling.
 			[b]Note:[/b] When using the [b]Nearest[/b] scaling mode, to avoid uneven pixel scaling, it's highly recommended to use a value equal to an integer divisor with a dividend of [code]1[/code]. For example, it's best to use a scale of [code]0.5[/code] (1/2), [code]0.3333[/code] (1/3), [code]0.25[/code] (1/4), [code]0.2[/code] (1/5), and so on.
 		</constant>
-		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="6" enum="ViewportScaling3DMode">
+		<constant name="VIEWPORT_SCALING_3D_MODE_DLSS" value="6" enum="ViewportScaling3DMode">
+			Use NVIDIA DLSS Super Resolution for the viewport's 3D buffer. The render resolution comes from [member Viewport.dlss_quality], not from [member Viewport.scaling_3d_scale] (unless dynamic 3D resolution is on, which then picks it). DLSS is a temporal upscaler like FSR 2: it needs the camera's jitter and motion vectors, so it replaces TAA and is incompatible with 3D MSAA.
+			[b]Note:[/b] Needs the Forward+ renderer on the Vulkan driver, an NVIDIA RTX GPU, a driver that offers it, and an engine built with [code]dlss=yes[/code] (the NVIDIA SDK is not part of the engine's source or its releases). Check [method RenderingServer.is_dlss_supported] before offering it. Where it is not supported, the viewport renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] instead.
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_FSR3" value="7" enum="ViewportScaling3DMode">
+			Use AMD FidelityFX Super Resolution 3 (the FSR 3.1 upscaler) for the viewport's 3D buffer. The render resolution comes from the quality set with [method viewport_set_fsr3_quality], not from [method viewport_set_scaling_3d_scale] (unless dynamic 3D resolution is on, which then picks it). It needs the camera's jitter and motion vectors, so it replaces TAA and is incompatible with 3D MSAA.
+			[b]Note:[/b] Check [method is_fsr3_supported] before offering it. Where it is not supported, the viewport renders with [constant VIEWPORT_SCALING_3D_MODE_FSR2] instead.
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="8" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
+		</constant>
+		<constant name="LOW_LATENCY_DISABLED" value="0" enum="LowLatencyMode">
+			Off. The frame loop is stock: the CPU may run ahead of the GPU by the V-Sync queue.
+		</constant>
+		<constant name="LOW_LATENCY_ON" value="1" enum="LowLatencyMode">
+			The CPU is held back until its frame is needed, using NVIDIA Reflex where available and the engine's limiter otherwise.
+		</constant>
+		<constant name="LOW_LATENCY_ON_BOOST" value="2" enum="LowLatencyMode">
+			As [constant LOW_LATENCY_ON], and also NVIDIA Reflex Boost (the GPU does not clock down between frames) or, in the limiter, a tighter margin and a spin for the last stretch of the sleep. Costs power.
+		</constant>
+		<constant name="LOW_LATENCY_BACKEND_NONE" value="0" enum="LowLatencyBackend">
+			Nothing runs: there is no rendering device.
+		</constant>
+		<constant name="LOW_LATENCY_BACKEND_LIMITER" value="1" enum="LowLatencyBackend">
+			The engine's own vendor-neutral limiter.
+		</constant>
+		<constant name="LOW_LATENCY_BACKEND_NVIDIA_REFLEX" value="2" enum="LowLatencyBackend">
+			NVIDIA Reflex, through [code]VK_NV_low_latency2[/code].
+		</constant>
+		<constant name="WEATHER_QUALITY_LOW" value="0" enum="WeatherQuality">
+			Damp surfaces only: darker and smoother. No noise is evaluated, so it is the cheapest.
+		</constant>
+		<constant name="WEATHER_QUALITY_MEDIUM" value="1" enum="WeatherQuality">
+			Adds puddles on flat ground, from three octaves of noise.
+		</constant>
+		<constant name="WEATHER_QUALITY_HIGH" value="2" enum="WeatherQuality">
+			Adds ripples in the puddles under rain, a fourth octave of noise and the authored mask of [method weather_set_puddle_mask].
+		</constant>
+		<constant name="WEATHER_PARAM_WETNESS" value="0" enum="WeatherParameter">
+			How wet every surface is, from [code]0[/code] to [code]1[/code].
+		</constant>
+		<constant name="WEATHER_PARAM_PUDDLES" value="1" enum="WeatherParameter">
+			How much of the flat ground holds standing water, from [code]0[/code] to [code]1[/code].
+		</constant>
+		<constant name="WEATHER_PARAM_RAIN" value="2" enum="WeatherParameter">
+			How many ripples the puddles show, from [code]0[/code] to [code]1[/code].
+		</constant>
+		<constant name="WEATHER_PARAM_DARKENING" value="3" enum="WeatherParameter">
+			How strongly wet surfaces darken, from [code]0[/code] to [code]2[/code]. [code]1[/code] by default.
+		</constant>
+		<constant name="WEATHER_PARAM_PUDDLE_SIZE" value="4" enum="WeatherParameter">
+			The size of the puddle pattern in meters, [code]3[/code] by default.
+		</constant>
+		<constant name="WEATHER_PARAM_MAX" value="5" enum="WeatherParameter">
+			Represents the size of the [enum WeatherParameter] enum.
+		</constant>
+		<constant name="WATER_QUALITY_LOW" value="0" enum="WaterQuality">
+			Two wave cascades of 128 by 128 texels, a coarse surface mesh and a short reflection search. The cheapest.
+		</constant>
+		<constant name="WATER_QUALITY_MEDIUM" value="1" enum="WaterQuality">
+			Three cascades of 256 by 256 texels.
+		</constant>
+		<constant name="WATER_QUALITY_HIGH" value="2" enum="WaterQuality">
+			Four cascades of 256 by 256 texels, so the fine ripples have their own detail.
+		</constant>
+		<constant name="WATER_QUALITY_ULTRA" value="3" enum="WaterQuality">
+			Four cascades of 512 by 512 texels, the densest surface mesh and the longest reflection search.
+		</constant>
+		<constant name="STREAMING_QUALITY_OFF" value="0" enum="StreamingQuality">
+			No budgets: loader threads upload as fast as they can, resources are freed all at once, and a [SectionStreamer] attaches up to 2 ms of nodes a frame. The stock behaviour.
+		</constant>
+		<constant name="STREAMING_QUALITY_RELAXED" value="1" enum="StreamingQuality">
+			32 MB of uploads and 2 ms of freeing a frame. Smooths the worst hitches and loads sections fastest.
+		</constant>
+		<constant name="STREAMING_QUALITY_BALANCED" value="2" enum="StreamingQuality">
+			12 MB of uploads and 1 ms of freeing and of attaching nodes a frame.
+		</constant>
+		<constant name="STREAMING_QUALITY_STRICT" value="3" enum="StreamingQuality">
+			4 MB of uploads and 0.5 ms of freeing and of attaching nodes a frame. For a game running at 120 Hz or more; sections take the longest to arrive.
+		</constant>
+		<constant name="STREAMING_QUALITY_CUSTOM" value="4" enum="StreamingQuality">
+			The budgets were set one by one, with [method streaming_set_upload_budget_mb], [method streaming_set_free_budget_ms] or [method streaming_set_attach_budget_ms].
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_DLAA" value="0" enum="ViewportDLSSQuality">
+			DLAA: DLSS at the native resolution, as an anti-aliasing pass (render scale 1.0).
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_QUALITY" value="1" enum="ViewportDLSSQuality">
+			Quality: renders at about 67% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_BALANCED" value="2" enum="ViewportDLSSQuality">
+			Balanced: renders at about 58% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_PERFORMANCE" value="3" enum="ViewportDLSSQuality">
+			Performance: renders at 50% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_ULTRA_PERFORMANCE" value="4" enum="ViewportDLSSQuality">
+			Ultra Performance: renders at one third of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_DLSS_QUALITY_MAX" value="5" enum="ViewportDLSSQuality">
+			Represents the size of the [enum ViewportDLSSQuality] enum.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_NATIVE_AA" value="0" enum="ViewportFSR3Quality">
+			Native AA: FSR 3 at the native resolution, as an anti-aliasing pass (render scale 1.0).
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_QUALITY" value="1" enum="ViewportFSR3Quality">
+			Quality: renders at about 67% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_BALANCED" value="2" enum="ViewportFSR3Quality">
+			Balanced: renders at about 59% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_PERFORMANCE" value="3" enum="ViewportFSR3Quality">
+			Performance: renders at 50% of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_ULTRA_PERFORMANCE" value="4" enum="ViewportFSR3Quality">
+			Ultra Performance: renders at one third of the display size in each direction.
+		</constant>
+		<constant name="VIEWPORT_FSR3_QUALITY_MAX" value="5" enum="ViewportFSR3Quality">
+			Represents the size of the [enum ViewportFSR3Quality] enum.
+		</constant>
+		<constant name="VIEWPORT_DLSS_FRAME_GENERATION_DISABLED" value="0" enum="ViewportDLSSFrameGeneration">
+			Frame generation is off.
+		</constant>
+		<constant name="VIEWPORT_DLSS_FRAME_GENERATION_2X" value="1" enum="ViewportDLSSFrameGeneration">
+			One generated frame between every two rendered ones.
+		</constant>
+		<constant name="VIEWPORT_DLSS_FRAME_GENERATION_MAX" value="2" enum="ViewportDLSSFrameGeneration">
+			Represents the size of the [enum ViewportDLSSFrameGeneration] enum.
+		</constant>
+		<constant name="VIEWPORT_FSR3_FRAME_GENERATION_DISABLED" value="0" enum="ViewportFSR3FrameGeneration">
+			Frame generation is off.
+		</constant>
+		<constant name="VIEWPORT_FSR3_FRAME_GENERATION_2X" value="1" enum="ViewportFSR3FrameGeneration">
+			One generated frame between every two rendered ones.
+		</constant>
+		<constant name="VIEWPORT_FSR3_FRAME_GENERATION_MAX" value="2" enum="ViewportFSR3FrameGeneration">
+			Represents the size of the [enum ViewportFSR3FrameGeneration] enum.
 		</constant>
 		<constant name="VIEWPORT_SCALING_3D_DYNAMIC_STATE_OFF" value="0" enum="ViewportScaling3DDynamicState">
 			Dynamic 3D resolution is off.
@@ -6222,6 +7052,69 @@
 		<constant name="VIEWPORT_SCREEN_SPACE_AA_MAX" value="3" enum="ViewportScreenSpaceAA">
 			Represents the size of the [enum ViewportScreenSpaceAA] enum.
 		</constant>
+		<constant name="VIEWPORT_RAYTRACING_SHADOWS" value="0" enum="ViewportRaytracingFeature">
+			Ray traced shadows.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_AMBIENT_OCCLUSION" value="1" enum="ViewportRaytracingFeature">
+			Ray traced ambient occlusion.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_REFLECTIONS" value="2" enum="ViewportRaytracingFeature">
+			Ray traced reflections.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_GLOBAL_ILLUMINATION" value="3" enum="ViewportRaytracingFeature">
+			Ray traced global illumination.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_FEATURE_MAX" value="4" enum="ViewportRaytracingFeature">
+			Represents the size of the [enum ViewportRaytracingFeature] enum.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_OFF" value="0" enum="ViewportRaytracingQuality">
+			The feature is off.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_LOW" value="1" enum="ViewportRaytracingQuality">
+			Lowest ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_MEDIUM" value="2" enum="ViewportRaytracingQuality">
+			Medium ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_HIGH" value="3" enum="ViewportRaytracingQuality">
+			High ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_ULTRA" value="4" enum="ViewportRaytracingQuality">
+			Highest ray count.
+		</constant>
+		<constant name="VIEWPORT_RAYTRACING_QUALITY_MAX" value="5" enum="ViewportRaytracingQuality">
+			Represents the size of the [enum ViewportRaytracingQuality] enum.
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_OFF" value="0" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_OFF].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_LOW" value="1" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_LOW].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_MEDIUM" value="2" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_MEDIUM].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_HIGH" value="3" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_HIGH].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_ULTRA" value="4" enum="ViewportShadowClipmapQuality">
+			Equivalent to [constant Viewport.SHADOW_CLIPMAP_QUALITY_ULTRA].
+		</constant>
+		<constant name="VIEWPORT_SHADOW_CLIPMAP_QUALITY_MAX" value="5" enum="ViewportShadowClipmapQuality">
+			Represents the size of the [enum ViewportShadowClipmapQuality] enum.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_FRUSTUM" value="0" enum="ViewportGPUDrivenQuality">
+			Cull against the view frustum only.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_OCCLUSION" value="1" enum="ViewportGPUDrivenQuality">
+			Also cull what is hidden behind other geometry, in two phases around the depth pre-pass so that nothing appears late.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_MAX_CULLING" value="2" enum="ViewportGPUDrivenQuality">
+			Also cull instances that would cover less than about three quarters of a pixel.
+		</constant>
+		<constant name="VIEWPORT_GPU_DRIVEN_QUALITY_MAX" value="3" enum="ViewportGPUDrivenQuality">
+			Represents the size of the [enum ViewportGPUDrivenQuality] enum.
+		</constant>
 		<constant name="VIEWPORT_OCCLUSION_BUILD_QUALITY_LOW" value="0" enum="ViewportOcclusionCullingBuildQuality">
 			Low occlusion culling BVH build quality (as defined by Embree). Results in the lowest CPU usage, but least effective culling.
 		</constant>
@@ -6361,6 +7254,15 @@
 		<constant name="VIEWPORT_DEBUG_DRAW_INTERNAL_BUFFER" value="26" enum="ViewportDebugDraw">
 			Internal buffer is drawn instead of regular scene so you can see the per-pixel output that will be used by post-processing effects.
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS" value="29" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per cluster, so you can see how the surface is cut up and which clusters were chosen.
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES" value="31" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per page of its streamed geometry. Equivalent to [constant Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES].
+		</constant>
+		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS" value="30" enum="ViewportDebugDraw">
+			Draws every virtual geometry mesh with a colour per level of detail, from blue (the full detail level) to red (the coarsest).
 		</constant>
 		<constant name="VIEWPORT_VRS_DISABLED" value="0" enum="ViewportVRSMode">
 			Variable rate shading is disabled.
@@ -6573,6 +7475,57 @@
 		</constant>
 		<constant name="ENV_LIGHT_SHAFTS_QUALITY_HIGH" value="2" enum="EnvironmentLightShaftsQuality">
 			64 samples per light shaft.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_OFF" value="0" enum="ParticleLightsQuality">
+			Particles make no lights.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_LOW" value="1" enum="ParticleLightsQuality">
+			At most 16 lights a frame, from emitters up to 60 m from the camera.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_MEDIUM" value="2" enum="ParticleLightsQuality">
+			At most 48 lights a frame, from emitters up to 150 m from the camera.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_HIGH" value="3" enum="ParticleLightsQuality">
+			At most 96 lights a frame, from emitters up to 300 m from the camera. The default.
+		</constant>
+		<constant name="PARTICLE_LIGHTS_QUALITY_ULTRA" value="4" enum="ParticleLightsQuality">
+			At most 192 lights a frame, from emitters up to 600 m from the camera.
+		</constant>
+		<constant name="TERRAIN_QUALITY_LOW" value="0" enum="TerrainQuality">
+		</constant>
+		<constant name="TERRAIN_QUALITY_MEDIUM" value="1" enum="TerrainQuality">
+		</constant>
+		<constant name="TERRAIN_QUALITY_HIGH" value="2" enum="TerrainQuality">
+		</constant>
+		<constant name="TERRAIN_QUALITY_ULTRA" value="3" enum="TerrainQuality">
+		</constant>
+		<constant name="ENV_ATMOSPHERE_QUALITY_LOW" value="0" enum="EnvironmentAtmosphereQuality">
+			Sky-view texture of 128 x 72 with 12 steps, aerial perspective volume of 32 x 32 x 16 with 1 step per slice.
+		</constant>
+		<constant name="ENV_ATMOSPHERE_QUALITY_MEDIUM" value="1" enum="EnvironmentAtmosphereQuality">
+			Sky-view texture of 192 x 108 with 20 steps, aerial perspective volume of 48 x 48 x 32 with 2 steps per slice.
+		</constant>
+		<constant name="ENV_ATMOSPHERE_QUALITY_HIGH" value="2" enum="EnvironmentAtmosphereQuality">
+			Sky-view texture of 256 x 144 with 32 steps, aerial perspective volume of 64 x 64 x 48 with 2 steps per slice.
+		</constant>
+		<constant name="ENV_ATMOSPHERE_QUALITY_ULTRA" value="3" enum="EnvironmentAtmosphereQuality">
+			Sky-view texture of 384 x 216 with 48 steps, aerial perspective volume of 96 x 96 x 64 with 3 steps per slice.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_AMBIENT_ATMOSPHERE" value="0" enum="EnvironmentVolumetricCloudsAmbientSource">
+			The clouds' ambient light comes from the atmosphere's sky.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR" value="1" enum="EnvironmentVolumetricCloudsAmbientSource">
+			The clouds' ambient light is a flat colour.
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF" value="0" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW" value="1" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM" value="2" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH" value="3" enum="EnvironmentVolumetricCloudsQuality">
+		</constant>
+		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA" value="4" enum="EnvironmentVolumetricCloudsQuality">
 		</constant>
 		<constant name="ENV_SDFGI_Y_SCALE_50_PERCENT" value="0" enum="EnvironmentSDFGIYScale">
 			Use 50% scale for SDFGI on the Y (vertical) axis. SDFGI cells will be twice as short as they are wide. This allows providing increased GI detail and reduced light leaking with thin floors and ceilings. This is usually the best choice for scenes that don't feature much verticality.
@@ -7057,6 +8010,9 @@
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION" value="10" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered to optimize the current scene. These compilations are done in the background and should not cause any stutters whatsoever.
 		</constant>
+		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING" value="11" enum="RenderingInfo">
+			Number of pipeline compilations queued on worker threads that have not finished. [method precompile_pipelines] and loading a scene start them; a frame that needs one of them before it is done waits for it.
+		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
 		</constant>
@@ -7074,6 +8030,42 @@
 		</constant>
 		<constant name="PIPELINE_SOURCE_MAX" value="5" enum="PipelineSource">
 			Represents the size of the [enum PipelineSource] enum.
+		</constant>
+		<constant name="PIPELINE_FEATURE_MOTION_VECTORS" value="1" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for rendering motion vectors: temporal anti-aliasing ([member Viewport.use_taa]), FSR 2, DLSS, and motion blur.
+		</constant>
+		<constant name="PIPELINE_FEATURE_NORMAL_ROUGHNESS" value="2" enum="PipelineFeature" is_bitfield="true">
+			Pipelines that write the normal and roughness buffer: screen-space reflections, SSAO, SSIL, and the other effects that read it.
+		</constant>
+		<constant name="PIPELINE_FEATURE_SEPARATE_SPECULAR" value="4" enum="PipelineFeature" is_bitfield="true">
+			Pipelines that split diffuse and specular light: subsurface scattering.
+		</constant>
+		<constant name="PIPELINE_FEATURE_LIGHTMAPS" value="8" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for baked lightmaps ([LightmapGI]).
+		</constant>
+		<constant name="PIPELINE_FEATURE_VOXELGI" value="16" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for [VoxelGI].
+		</constant>
+		<constant name="PIPELINE_FEATURE_SDFGI" value="32" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for the signed distance field global illumination ([member Environment.sdfgi_enabled]).
+		</constant>
+		<constant name="PIPELINE_FEATURE_REFLECTION_PROBES" value="64" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for rendering into [ReflectionProbe]s.
+		</constant>
+		<constant name="PIPELINE_FEATURE_FSR2" value="128" enum="PipelineFeature" is_bitfield="true">
+			The FSR 2 upscaler's compute passes ([constant VIEWPORT_SCALING_3D_MODE_FSR2]). Unlike the material pipelines these are created during the [method precompile_pipelines] call itself, on the calling thread, so call it from a loading screen.
+		</constant>
+		<constant name="PIPELINE_FEATURE_MOTION_BLUR" value="256" enum="PipelineFeature" is_bitfield="true">
+			The camera motion blur's compute passes ([member CameraAttributes.motion_blur_enabled]). Created during the [method precompile_pipelines] call itself, like [constant PIPELINE_FEATURE_FSR2].
+		</constant>
+		<constant name="PIPELINE_FEATURE_DLSS" value="512" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for NVIDIA DLSS Super Resolution ([constant VIEWPORT_SCALING_3D_MODE_DLSS]) and Frame Generation ([member Viewport.dlss_frame_generation]): the motion vector variants of every material, as [constant PIPELINE_FEATURE_MOTION_VECTORS], but only where [method is_dlss_supported] is [code]true[/code]. On any other GPU the flag is ignored, so a game can name it unconditionally. NVIDIA's own part (the DLSS feature, about 40 ms) is made the first frame that uses it and cannot be made ahead: it depends on the size of the viewport that uses it.
+		</constant>
+		<constant name="PIPELINE_FEATURE_DLSS_RAY_RECONSTRUCTION" value="1024" enum="PipelineFeature" is_bitfield="true">
+			Pipelines for NVIDIA DLSS Ray Reconstruction ([member Viewport.dlss_ray_reconstruction]): the depth pass variants that write its albedo guides, the normal and roughness and motion vector variants it builds on, and the ray tracing passes (see [constant PIPELINE_FEATURE_RAYTRACING]). Ignored where [method is_dlss_ray_reconstruction_supported] is [code]false[/code]. The variants are compiled on worker threads; the ray tracing passes are created during the [method precompile_pipelines] call itself.
+		</constant>
+		<constant name="PIPELINE_FEATURE_RAYTRACING" value="2048" enum="PipelineFeature" is_bitfield="true">
+			The hardware ray tracing passes ([method Viewport.set_raytracing_quality]): ray traced shadows, ambient occlusion, reflections and global illumination, and the denoiser they share. One flag covers all four, because the passes are made together: switching on the first one costs about 0.3 s (0.6 s when the shaders were never compiled on the machine) and the others cost nothing more. Created during the [method precompile_pipelines] call itself, on the calling thread, so call it from a loading screen. Ignored where [method is_raytracing_supported] is [code]false[/code].
 		</constant>
 		<constant name="SPLASH_STRETCH_MODE_DISABLED" value="0" enum="SplashStretchMode">
 			No stretching is applied.

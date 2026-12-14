@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>property_invalid_initial_ignored</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+@property --bad{syntax:"<length>";inherits:true;initial-value:2em}
+@property --bad2{syntax:"<length>";inherits:true;initial-value:red}
+@property --bad3{syntax:"<length>";inherits:true}
+@property --bad4{syntax:"<length>";initial-value:7px}
+#a{--bad:3em;--bad2:4em;--bad3:5em;--bad4:6em;font-size:20px}
+#b{font-size:10px;height:10px;background:#ccc;width:var(--bad,11px)}
+#c{font-size:10px;height:10px;background:#999;width:var(--bad2,12px)}
+#d{font-size:10px;height:10px;background:#666;width:var(--bad3,13px)}
+#e{font-size:10px;height:10px;background:#444;width:var(--bad4,14px)}
+</style>
+</head>
+<body>
+<div id="a"><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div></div>
+</body>
+</html>

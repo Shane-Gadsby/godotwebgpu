@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_bidi_isolation</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:ParityHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Parity,ParityHe;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+p{margin:0 0 10px;width:500px}
+.pad{padding:0 6px;background:#eee}
+</style>
+</head>
+<body>
+<p id="p1">Name: <span dir="rtl" id="s1">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; 123</span> end</p>
+<p id="p2">Name: <bdi id="s2">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5;</bdi> - 5 items</p>
+<p id="p3" dir="rtl">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; <span dir="ltr" id="s3">abc def</span> &#x5D7;&#x5D8;</p>
+<p id="p4" dir="rtl">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; <bdi id="s4">abc def</bdi> &#x5D7;&#x5D8;</p>
+<p id="p5">abc <bdo dir="rtl" id="s5">def ghi</bdo> jkl</p>
+<p id="p6" dir="rtl">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5; <span dir="ltr" class="pad" id="s6">abc <span dir="rtl" id="s6b">&#x5D0;&#x5D1;&#x5D2; &#x5D3;&#x5D4;&#x5D5;</span> def</span> 1</p>
+<p id="p7">1 <span dir="rtl" id="s7">a <span dir="ltr" id="s7b">b c</span> d</span> 2</p>
+</body>
+</html>

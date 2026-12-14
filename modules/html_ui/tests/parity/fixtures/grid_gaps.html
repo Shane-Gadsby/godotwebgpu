@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_gaps</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;width:400px;margin-bottom:10px}
+.g>div{height:20px}
+#a{grid-template-columns:repeat(3,1fr);gap:10px}
+#b{grid-template-columns:repeat(3,1fr);gap:5px 20px}
+#c{grid-template-columns:repeat(2,100px);row-gap:15px;column-gap:0}
+#d{grid-template-columns:repeat(3,100px);gap:2%}
+#e{grid-template-columns:1fr 1fr;gap:10px;padding:10px;border:2px solid #000}
+#f{grid-template-columns:100px 100px;gap:30px;justify-content:center}
+</style>
+</head>
+<body>
+<div class="g" id="a"><div id="a1">1</div><div id="a2">2</div><div id="a3">3</div><div id="a4">4</div><div id="a5">5</div><div id="a6">6</div></div><div class="g" id="b"><div id="b1">1</div><div id="b2">2</div><div id="b3">3</div><div id="b4">4</div><div id="b5">5</div><div id="b6">6</div></div><div class="g" id="c"><div id="c1">1</div><div id="c2">2</div><div id="c3">3</div><div id="c4">4</div></div><div class="g" id="d"><div id="d1">1</div><div id="d2">2</div><div id="d3">3</div><div id="d4">4</div></div><div class="g" id="e"><div id="e1">1</div><div id="e2">2</div><div id="e3">3</div><div id="e4">4</div></div><div class="g" id="f"><div id="f1">1</div><div id="f2">2</div></div>
+</body>
+</html>

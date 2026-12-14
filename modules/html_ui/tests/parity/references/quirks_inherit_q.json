@@ -1,0 +1,181 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "outer",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 182,
+   "text": [
+    [
+     337.609,
+     3,
+     130.781,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(1)",
+   "id": "t1",
+   "tag": "table",
+   "x": 0,
+   "y": 30,
+   "w": 93.969,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 3,
+   "y": 33,
+   "w": 87.969,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 3,
+   "y": 33,
+   "w": 87.969,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "c1",
+   "tag": "td",
+   "x": 3,
+   "y": 33,
+   "w": 87.969,
+   "h": 24,
+   "text": [
+    [
+     5,
+     35,
+     83.969,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>form:nth-child(2)",
+   "id": "f1",
+   "tag": "form",
+   "x": 0,
+   "y": 60,
+   "w": 800,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>form:nth-child(2)>input:nth-child(1)",
+   "id": "in1",
+   "tag": "input",
+   "x": 345.5,
+   "y": 60,
+   "w": 115,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "after",
+   "tag": "div",
+   "x": 0,
+   "y": 116,
+   "w": 800,
+   "h": 30,
+   "text": [
+    [
+     347.906,
+     119,
+     110.188,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(4)",
+   "id": "t2",
+   "tag": "table",
+   "x": 0,
+   "y": 146,
+   "w": 98.5,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(4)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 2,
+   "y": 148,
+   "w": 94.5,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 2,
+   "y": 148,
+   "w": 94.5,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>table:nth-child(4)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "c2",
+   "tag": "td",
+   "x": 2,
+   "y": 148,
+   "w": 94.5,
+   "h": 32,
+   "text": [
+    [
+     3,
+     152,
+     92.5,
+     24
+    ]
+   ]
+  }
+ ],
+ "fixture": "quirks_inherit_q",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

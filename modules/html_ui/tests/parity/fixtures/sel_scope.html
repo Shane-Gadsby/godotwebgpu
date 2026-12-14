@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_scope</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.box{padding:4px;margin:3px 0;border:1px solid #000;width:300px}
+p{margin:2px 0;height:16px;line-height:16px}
+@scope (.card) { p { width: 100px } :scope { padding-left: 20px } & > .inner { height: 40px } }
+@scope (.card) to (.stop) { span { width: 70px; display:block; height:14px } }
+@scope (.a) { p { width: 150px } }
+@scope (.b) { p { width: 170px } }
+p.z { width: 99px }
+@scope (.n1) { p { height: 30px } }
+p { height: 24px }
+@scope (.card) { p.high { width: 120px } }
+.w p { width: 130px }
+</style>
+</head>
+<body>
+<div class="box card" id="c1"><p id="p1">one</p><div class="inner" id="in1">in</div><div class="stop" id="st"><span id="s1">no</span><p id="p2">two</p></div><span id="s2">yes</span></div>
+<p id="out">out</p>
+<div class="a"><div class="b"><p id="x1">x1</p></div></div>
+<div class="b"><div class="a"><p id="x2">x2</p></div></div>
+<div class="n1"><p id="n1">n1</p></div>
+<div class="card"><div class="w"><p id="w1" class="high">w1</p></div></div>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_absolute_insets</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#o{position:relative;width:400px;height:200px;margin:20px;padding:10px;border:5px solid #000}
+#o>div{position:absolute}
+#a{top:10px;left:20px;width:50px;height:30px}
+#b{bottom:10px;right:20px;width:50px;height:30px}
+#c{top:0;left:0;right:0;bottom:0}
+#d{top:50px;left:100px;right:100px;height:20px}
+#e{top:100px;bottom:10px;left:300px;width:40px}
+#f{left:150px;top:80px}
+#g{top:20px;right:10px;width:30%;height:10%}
+</style>
+</head>
+<body>
+<div id="o"><div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div><div id="g">g</div></div>
+</body>
+</html>

@@ -57,7 +57,7 @@ per channel in linear Rec.709. Model and derivation: `RendererEnvironmentStorage
 - `custom-tonemap-gamut` (choice). Where the Custom curve is applied. **Default: per channel in linear Rec.709**, like
   Filmic, ACES (fitted) and Reinhard here; simple, and the readback matches the 1D curve exactly. Alternative: as
   Unreal does, in ACEScg (AP1) primaries with its fixed pre/post desaturation (0.96/0.93), which shifts saturated
-  highlights' hue less but means the curve no longer equals what a gray card shows per channel, and would not match
+  highlights' hue less but means the curve no longer equals what a grey card shows per channel, and would not match
   values copied from Unreal unless the desaturation came too.
 - `custom-tonemap-hdr` (choice). HDR output (HDR 2D / `Window.hdr_output_requested`): **Default: clip at 1.0** (an SDR
   curve, like Filmic and ACES). Alternative: let the shoulder use the output's max value as its asymptote (like AgX),

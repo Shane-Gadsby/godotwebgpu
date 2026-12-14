@@ -79,6 +79,27 @@ class ThemeDB : public Object {
 	Ref<Theme> default_theme;
 	Ref<Theme> project_theme;
 
+	HashMap<String, Variant> style_variables;
+	HashMap<String, String> style_variable_texts;
+	void _announce_style_variable(const String &p_name);
+
+	// Theme variants: one name for the whole project (`dark`, `high-contrast`, `colour-blind`), the root font scale, and whether the
+	// operating system's dark mode picks the variant while none is set.
+	String theme_variant;
+	bool follow_os_color_scheme = false;
+	bool os_dark = false;
+	bool os_callback_set = false;
+	bool os_poll_armed = false;
+	uint64_t os_poll_last_usec = 0;
+	void _arm_os_poll();
+	void _poll_os_color_scheme();
+	float root_font_scale = 1.0f;
+	String effective_variant;
+	void _refresh_effective_variant();
+	void _announce_theme_state(const StringName &p_signal, const Variant &p_value);
+	void _update_os_follow();
+	void _on_os_theme_callback();
+
 	// Universal default values, final fallback for every theme.
 
 	float fallback_base_scale = 1.0;
@@ -162,6 +183,75 @@ public:
 
 	void get_native_type_dependencies(const StringName &p_base_type, Vector<StringName> &r_result);
 
+	// Style variables: the custom properties (`--accent`) of the style sheets of the themes, readable and settable at runtime. A
+	// project-wide value is read by every theme that has a style sheet (over the sheet's own), a theme's own by that theme
+	// (Theme::set_stylesheet_variable_override); the value nearest to a node, in the themes it is styled by, is the one it sees.
+	struct StyleVariable {
+		Variant value;
+		String text; // As CSS text with its units.
+		Ref<Theme> theme; // The theme it was found in, null for a project-wide value no theme holds.
+	};
+	// The themes that style an object, nearest first: its own and its ancestors' (Control or Window), then the project theme. Null
+	// gives the project theme alone.
+	static Vector<Ref<Theme>> get_themes_in_scope(const Object *p_object);
+	bool find_style_variable(const Object *p_from, const String &p_name, StyleVariable &r_variable) const;
+	// The values set at runtime that apply to an object: the project-wide ones, then those of the themes it is styled by, the
+	// nearest last, as CSS text.
+	void get_style_variable_overrides_in_scope(const Object *p_from, HashMap<String, String> &r_texts) const;
+	const HashMap<String, Variant> &get_style_variable_map() const { return style_variables; }
+	String get_style_variable_text(const String &p_name) const;
+
+	void set_style_variable(const String &p_name, const Variant &p_value);
+	void clear_style_variable(const String &p_name);
+	bool has_style_variable(const String &p_name, const Node *p_from = nullptr) const;
+	Variant get_style_variable(const String &p_name, const Node *p_from = nullptr) const;
+	PackedStringArray get_style_variable_names(const Node *p_from = nullptr) const;
+
+	// Theme variants. A variant is a name; the style sheets of the themes (Theme.stylesheet) and of every HtmlView answer to it:
+	// `[data-theme="name"]` on the root element (the data-theme attribute of every HtmlView's root element is the variant too), and
+	// the words `dark` and `light` set prefers-color-scheme, `high-contrast` (or `more-contrast`) and `low-contrast` (or
+	// `less-contrast`) set prefers-contrast. A name of several words ("dark high-contrast") does all of them at once; the empty name
+	// is no variant. Setting one re-resolves every theme with a sheet, then tells the Controls and the pages.
+	struct ThemeVariantInfo {
+		String name;
+		int color_scheme = -1; // -1 not said, 0 light, 1 dark
+		int contrast = -1; // -1 not said, 0 none, 1 more, 2 less
+	};
+	static ThemeVariantInfo parse_theme_variant(const String &p_name);
+	void set_theme_variant(const String &p_variant);
+	String get_theme_variant() const { return theme_variant; }
+	// What is in force: the variant that was set, else the operating system's colour scheme when it is followed, else nothing.
+	String get_effective_theme_variant() const { return effective_variant; }
+	// A variant in force that names no colour scheme is light: the Controls and the pages then agree whatever the system is in.
+	ThemeVariantInfo get_effective_theme_variant_info() const;
+	// The variants the style sheets of the themes have rules for, and (through page_variants_collector, which the module that reads
+	// pages fills in) those of the pages on screen.
+	PackedStringArray get_theme_variants() const;
+	static inline void (*page_variants_collector)(HashSet<String> &r_variants) = nullptr;
+	// While the operating system's colour scheme is followed it is also read by the clock once a frame: not every display server calls back when it
+	// changes (the web one does not), and a poll costs one call a second. Seconds between two reads.
+	static inline double os_poll_interval = 1.0;
+	// Whether the operating system is in dark mode; a test sets another reader for it (the display server is asked when it is none).
+	static inline bool (*os_dark_mode_reader)() = nullptr;
+	// The system's colour scheme changed (what the display server's callback calls, deferred): the variant follows when it is followed.
+	void os_color_scheme_changed();
+	void set_follow_os_color_scheme(bool p_follow);
+	bool is_following_os_color_scheme() const { return follow_os_color_scheme; }
+	void set_root_font_scale(float p_scale);
+	float get_root_font_scale() const { return root_font_scale; }
+
+	// The module that reads style sheets (html_ui) fills these in; without it a link stays inert metadata.
+	struct StyleLinkHooks {
+		bool (*set_link)(Object *p_object, const String &p_property, const String &p_expression) = nullptr;
+		String (*get_link)(const Object *p_object, const String &p_property) = nullptr;
+		Dictionary (*get_links)(const Object *p_object) = nullptr;
+	};
+	static StyleLinkHooks style_link_hooks;
+	bool link_property(Object *p_object, const String &p_property, const String &p_variable);
+	void unlink_property(Object *p_object, const String &p_property);
+	String get_property_link(const Object *p_object, const String &p_property) const;
+	Dictionary get_property_links(const Object *p_object) const;
+
 	// Global theme contexts.
 
 	ThemeContext *create_theme_context(Node *p_node, Vector<Ref<Theme>> &p_themes);
@@ -179,6 +269,11 @@ public:
 
 	void get_class_list(HashSet<StringName> &r_list) const;
 	void get_class_items(const StringName &p_class_name, List<ThemeItemBind> *r_list, bool p_include_inherited = false, Theme::DataType p_filter_type = Theme::DATA_TYPE_MAX);
+
+#ifdef TOOLS_ENABLED
+	// Debug icons re-scaling.
+	void regenerate_debug_icons(float p_scale);
+#endif
 
 	// Memory management, reference, and initialization.
 

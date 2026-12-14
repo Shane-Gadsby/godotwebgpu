@@ -13,9 +13,9 @@ luma, Rec. 709 Y'). `monitoring_zebras_level` (default 95) marks highlights abou
 `monitoring_zebras_second_enabled` adds a second zebra, stripes running the other way, over a window of ±5 IRE around
 `monitoring_zebras_second_level` (default 70), the classic skin-exposure check.
 
-Each zebra has its own stripe color: `monitoring_zebras_color` (default black) and `monitoring_zebras_second_color`
-(default white). They are display colors (what you pick is what the monitor shows), like the focus peaking color.
-Where both zebras mark the same pixel, the first zebra's color wins. Pick colors that stand out from your scene: black
+Each zebra has its own stripe colour: `monitoring_zebras_color` (default black) and `monitoring_zebras_second_color`
+(default white). They are display colours (what you pick is what the monitor shows), like the focus peaking colour.
+Where both zebras mark the same pixel, the first zebra's colour wins. Pick colours that stand out from your scene: black
 stripes vanish in a dark-toned look, white ones in a bright one.
 
 ```gdscript
@@ -25,7 +25,7 @@ $Camera3D.monitoring_zebras_second_enabled = true
 $Camera3D.monitoring_zebras_second_color = Color(0, 0.5, 1) # skin window in blue
 ```
 
-The colors work in Forward+, Mobile, Compatibility and WebGPU alike.
+The colours work in Forward+, Mobile, Compatibility and WebGPU alike.
 
 ---
 
@@ -87,4 +87,4 @@ $Camera3D.shake_breathing_amplitude = 0.3   # Out of breath: the preset becomes 
 ```
 
 Measured (task 39): each preset's recorded shake over 120 s matches its table values, RMS within 5% (breathing within
-12%) and band centers within 10% on every axis.
+12%) and band centres within 10% on every axis.

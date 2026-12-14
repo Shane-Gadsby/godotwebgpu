@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_sideways_modes</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.c{position:absolute;top:10px;height:200px;width:100px;background:#eee}
+#a{left:10px;writing-mode:sideways-lr}
+#b{left:130px;writing-mode:sideways-rl}
+#c{left:250px;writing-mode:vertical-lr;text-orientation:sideways}
+#d{left:370px;writing-mode:vertical-rl;direction:rtl}
+#e{left:490px;writing-mode:sideways-lr;direction:rtl}
+</style>
+</head>
+<body>
+<div class="c" id="a">sideways lr 日本 text</div><div class="c" id="b">sideways rl 日本 text</div><div class="c" id="c">vertical lr sideways text</div><div class="c" id="d">rtl 日本語 text 縦</div><div class="c" id="e">rtl sideways text</div>
+</body>
+</html>

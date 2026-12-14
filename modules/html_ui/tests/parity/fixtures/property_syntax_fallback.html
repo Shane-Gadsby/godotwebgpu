@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>property_syntax_fallback</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+@property --w{syntax:"<length>";inherits:false;initial-value:40px}
+@property --lp{syntax:"<length-percentage>";inherits:false;initial-value:10%}
+@property --num{syntax:"<number>";inherits:false;initial-value:0.5}
+@property --alt{syntax:"auto | <length>";inherits:false;initial-value:auto}
+body{width:400px}
+.r{height:10px;background:#ccc;margin-bottom:2px}
+#a{--w:red;width:var(--w)}
+#b{--w:calc(10px + 20px);width:var(--w)}
+#c{--lp:calc(25% + 10px);width:var(--lp)}
+#d{width:var(--lp)}
+#e{--lp:oops;width:var(--lp)}
+#f{--num:0.25;width:calc(var(--num) * 400px)}
+#g{--num:abc;width:calc(var(--num) * 400px)}
+#h{--alt:auto;width:var(--alt)}
+#i{--alt:90px;width:var(--alt)}
+#j{--alt:big;width:var(--alt)}
+</style>
+</head>
+<body>
+<div class="r" id="a"></div><div class="r" id="b"></div><div class="r" id="c"></div><div class="r" id="d"></div><div class="r" id="e"></div>
+<div class="r" id="f"></div><div class="r" id="g"></div><div class="r" id="h"></div><div class="r" id="i"></div><div class="r" id="j"></div>
+</body>
+</html>

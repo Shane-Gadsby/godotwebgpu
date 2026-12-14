@@ -682,7 +682,8 @@ const engine = new Engine(GODOT_CONFIG);
 		webgl: GODOT_RENDERING_DRIVER !== 'webgpu',
 	});
 
-	if (GODOT_RENDERING_DRIVER === 'webgpu' && (typeof navigator === 'undefined' || !navigator.gpu)) {
+	// An export with a WebGL 2 fallback starts without WebGPU: the engine says which it runs (Engine.getRenderingDriver()).
+	if (GODOT_RENDERING_DRIVER === 'webgpu' && !GODOT_CONFIG['webglFallback'] && (typeof navigator === 'undefined' || !navigator.gpu)) {
 		missing.push('WebGPU (try Chrome, Edge, or Firefox)');
 	}
 
@@ -821,7 +822,8 @@ const engine = new Engine(GODOT_CONFIG);
 				'onStartupProgress': onStartupProgress,
 				'onWebGPUDeviceLost': showDeviceLostOverlay,
 			}).then(() => {
-				if (GODOT_RENDERING_DRIVER !== 'webgpu') {
+				// The renderer the engine settled on: with a WebGL 2 fallback it is not always the configured one.
+				if (engine.getRenderingDriver() !== 'webgpu') {
 					setStatusMode('hidden');
 					return;
 				}

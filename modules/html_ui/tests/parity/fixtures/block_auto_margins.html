@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>block_auto_margins</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{height:20px;margin-bottom:6px}
+#a{width:200px;margin-left:auto;margin-right:auto}
+#b{width:200px;margin-left:auto}
+#c{width:200px;margin-right:auto}
+#d{width:200px;margin:0 auto 6px 30px}
+#e{width:200px;margin-left:50px;margin-right:50px}
+#f{width:300px;margin-left:auto;margin-right:50px}
+#g{width:900px;margin:0 auto}
+#h{margin:0 auto}
+#i{width:200px;padding:0 20px;border:3px solid #000;margin:0 auto}
+</style>
+</head>
+<body>
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div><div id="e">e</div><div id="f">f</div><div id="g">g</div><div id="h">h</div><div id="i">i</div>
+</body>
+</html>

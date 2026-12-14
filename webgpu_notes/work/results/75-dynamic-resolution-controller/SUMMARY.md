@@ -112,7 +112,7 @@ Busy-wait 24 ms per frame, light GPU:
   there, so the root project setting would not reach it. Click Start; Chrome; canvas 1656x968 (the export keeps its
   window size, trap 98).
 - **Target 60:** source GPU time, `STABLE` at **1.0**, 0 changes in 60 s; frame 6.1 ms, GPU 1.5 ms. camera-sim is
-  no longer CPU-bound at 60 fps: it has been optimized since task 68's 12-30 ms.
+  no longer CPU-bound at 60 fps: it has been optimised since task 68's 12-30 ms.
 - **Target 240** (to make it miss): `CPU_LIMITED` at **1.0**, 0 changes.
 - 2 console errors, both camera-sim's own `Skin bind 'Root'` (trap 99).
 

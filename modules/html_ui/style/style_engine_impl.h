@@ -1,0 +1,739 @@
+/**************************************************************************/
+/*  style_engine_impl.h                                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "css_counter_style.h"
+#include "css_values.h"
+
+// Private state of StyleEngine (style_engine.cpp, style_animation.cpp). Not a contract header.
+
+namespace HtmlUI {
+
+// One declaration after shorthand expansion and validation.
+struct ExpandedDecl {
+	uint16_t prop = CSS_PROP_INVALID; // A longhand, a shorthand (only when has_var: expanded at computed-value time), or CSS_PROP_CUSTOM.
+	bool important = false;
+	bool has_var = false;
+	bool revert_layer = false; // the value is `revert-layer`: the computed value depends on rules lower in the cascade than the winner
+	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
+	StringName custom; // CSS_PROP_CUSTOM: the property name.
+	CssTokenList value;
+	int decl_index = -1; // Index in the source rule's (or style attribute's) declaration list.
+	uint32_t seq = 0; // Source order, global across sheets.
+	const String *base_path = nullptr; // For url() resolution.
+};
+
+struct DeclSet {
+	const CssStyleSheetData *sheet = nullptr; // nullptr for inline style
+	int rule_index = -1;
+	CascadeOrigin origin = ORIGIN_AUTHOR;
+	LocalVector<ExpandedDecl> decls;
+	// The @container conditions the rule sits in, outermost first (indices into Impl::container_conditions). Every one must
+	// match the element's own nearest matching query container.
+	LocalVector<int> container_conds;
+	// @layer: the layer node the rule sits in (Impl::layer_nodes; 0 = unlayered); @scope: the enclosing scopes, outermost first
+	// (Impl::scopes); @starting-style: the rule only applies to the style an element is first shown with.
+	int layer = 0;
+	LocalVector<int> scope_conds;
+	bool starting = false;
+};
+
+// One @layer: its place in the tree of layers, whose flattened order is the cascade order of layers (CSS Cascade 5, 6.4.2).
+struct LayerNode {
+	StringName name;
+	int parent = -1;
+	LocalVector<int> children;
+};
+
+// One @scope: the rules inside apply to elements that are descendants of a scoping root matching `start` (the document element
+// when there is no prelude) and not inside a scoping limit matching `end` below it.
+struct ScopeInfo {
+	const SelectorList *start = nullptr;
+	const SelectorList *end = nullptr;
+};
+
+// An @container rule: its prelude, the container name it asks for and the axes its size features read.
+struct ContainerCondition {
+	const CssRule *rule = nullptr;
+	StringName name; // Empty: any query container.
+	uint8_t axes = 0; // ContainerAxis bits.
+};
+
+// What the style engine knows of an element that is a query container: its type, names and, once layout has run, its size.
+struct ContainerInfo {
+	uint8_t axes = 0; // ContainerAxis bits the container contains.
+	Vector<StringName> names;
+	bool has_size = false;
+	float width = 0.0f; // Content box, px.
+	float height = 0.0f;
+	float font_size = 16.0f;
+	// Anchored containers: where layout placed the box against its anchor (set_anchored_state()).
+	bool has_anchor_state = false;
+	bool fallback_used = false;
+	PositionTryOption fallback;
+	uint8_t side = 0; // AnchorSide
+	uint8_t corner = 0; // AnchorCorner
+	uint8_t writing = 0; // AnchorWriting bits
+};
+
+struct IndexedSelector {
+	const Selector *selector = nullptr;
+	int set = -1;
+	uint32_t specificity = 0;
+	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
+	uint32_t hashes[4] = {};
+	uint8_t hash_count = 0;
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control and for base-select, whose look is its own), :-godot-vertical (16: only where the parent style has a vertical writing mode), :-godot-vertical-lr (32: vertical-lr), :-godot-dark (64: the parent style has a dark colour scheme): the rule applies only for those appearances (see collect_matches()).
+};
+
+// Counting Bloom filter over the tags, ids and classes of the current element's ancestors.
+struct AncestorFilter {
+	uint8_t counters[1024] = {};
+	static _FORCE_INLINE_ uint32_t h1(uint32_t h) { return h & 1023; }
+	static _FORCE_INLINE_ uint32_t h2(uint32_t h) { return (h >> 10) & 1023; }
+	void add(uint32_t p_hash) {
+		if (counters[h1(p_hash)] < 255) {
+			counters[h1(p_hash)]++;
+		}
+		if (counters[h2(p_hash)] < 255) {
+			counters[h2(p_hash)]++;
+		}
+	}
+	void remove(uint32_t p_hash) {
+		if (counters[h1(p_hash)] > 0 && counters[h1(p_hash)] < 255) {
+			counters[h1(p_hash)]--;
+		}
+		if (counters[h2(p_hash)] > 0 && counters[h2(p_hash)] < 255) {
+			counters[h2(p_hash)]--;
+		}
+	}
+	bool may_contain(uint32_t p_hash) const {
+		return counters[h1(p_hash)] > 0 && counters[h2(p_hash)] > 0;
+	}
+};
+
+struct Winner {
+	uint64_t rank = 0;
+	const ExpandedDecl *decl = nullptr;
+	const DeclSet *set = nullptr;
+};
+
+struct CascadeResult {
+	Winner winners[CSS_PROP_LONGHAND_COUNT];
+	Winner ua_winners[CSS_PROP_LONGHAND_COUNT]; // Best user-agent declaration per longhand, for `revert`.
+	LocalVector<uint16_t> touched;
+	HashMap<StringName, Winner> custom;
+	Vector<const DeclSet *> sets; // Every set that matched (for the editor).
+	bool styled_control = false; // An author border or background took the native look of a themed control away (collect_matches()).
+	bool revert_layer_seen = false; // a `revert-layer` declaration matched: no style sharing, the winners do not say what it rolls back to
+	bool starting = false; // collected with the @starting-style rules (what `revert-layer` re-collects with)
+	void clear() {
+		styled_control = false;
+		for (uint16_t p : touched) {
+			winners[p] = Winner();
+			ua_winners[p] = Winner();
+		}
+		touched.clear();
+		custom.clear();
+		sets.clear();
+		revert_layer_seen = false;
+	}
+};
+
+// A valid @property registration (CSS Properties and Values API Level 1). `initial` is already a computed value.
+struct RegisteredProperty {
+	bool inherits = true;
+	bool has_initial = false;
+	CssTokenList initial;
+	CssSyntax syntax;
+};
+
+// The local time of one animation (Web Animations "current time"), in seconds: it advances with the timeline times the playback rate,
+// or holds while paused. Every kind of animation (transition, CSS animation, script animation) keeps one, so script can pause,
+// seek and rescale them all the same way.
+struct AnimClock {
+	double local = 0.0; // The local time at `anchor`.
+	double anchor = 0.0; // The timeline time `local` was taken at.
+	double rate = 1.0;
+	bool paused = false;
+	double elapsed(double p_now) const { return paused ? local : local + (p_now - anchor) * rate; }
+	void seek(double p_now, double p_local) {
+		local = p_local;
+		anchor = p_now;
+	}
+	void pause(double p_now) {
+		if (!paused) {
+			local = elapsed(p_now);
+			anchor = p_now;
+			paused = true;
+		}
+	}
+	void resume(double p_now) {
+		if (paused) {
+			anchor = p_now;
+			paused = false;
+		}
+	}
+	void set_rate(double p_now, double p_rate) {
+		local = elapsed(p_now);
+		anchor = p_now;
+		rate = p_rate;
+	}
+};
+
+// Running transitions and animations of one element (style_animation.cpp).
+struct RunningTransition {
+	uint32_t uid = 0; // The handle script holds (StyleEngine::get_animations()).
+	AnimClock clock;
+	CssProp prop = CSS_PROP_INVALID; // CSS_PROP_CUSTOM for a custom property: `custom` names it, custom_from/custom_to are its values.
+	StringName custom;
+	CssTokenList custom_from;
+	CssTokenList custom_to;
+	bool custom_has_from = false;
+	bool custom_has_to = false;
+	ComputedStyle from;
+	ComputedStyle to;
+	float duration = 0.0f;
+	float delay = 0.0f;
+	EasingFunction easing;
+	float reversing_factor = 1.0f;
+	bool finished = false;
+};
+
+struct KeyframeStyle {
+	float offset = 0.0f;
+	ComputedStyle style;
+	EasingFunction easing; // Timing function of the interval that starts at this keyframe.
+	bool has_easing = false;
+	int8_t composite = -1; // Script animations: -1 the effect's, 0 replace, 1 add, 2 accumulate.
+	LocalVector<uint16_t> props; // Longhands the keyframe declares.
+	HashMap<StringName, CssTokenList> customs; // Custom properties the keyframe declares (computed when registered).
+};
+
+struct RunningAnimation {
+	uint32_t uid = 0;
+	StringName name;
+	AnimationDef def;
+	AnimClock clock;
+	bool css_paused = false; // animation-play-state as of the last style change: script that pauses it stays paused until the property changes.
+	bool cancelled = false; // Animation.cancel(): the animation stays out of effect until animation-name changes.
+	bool ended = false; // animationend sent (or not needed).
+	bool finish_sent = false; // The `finish` event of the Animation object (script) went out.
+	Vector<KeyframeStyle> keyframes; // Sorted by offset, with implicit 0 and 1 keyframes.
+	LocalVector<uint16_t> props; // Union of animated longhands.
+	Vector<StringName> custom_props; // Union of animated custom properties.
+};
+
+// The timing of one effect, in seconds (Web Animations 1 section 3).
+struct EffectTiming {
+	double delay = 0.0;
+	double end_delay = 0.0;
+	double iteration_start = 0.0;
+	double iterations = 1.0; // INFINITY for infinite
+	double duration = 0.0; // 0 for `auto`
+	uint8_t direction = 0; // normal, reverse, alternate, alternate-reverse
+	uint8_t fill = 0; // none, forwards, backwards, both
+	EasingFunction easing; // linear for a keyframe effect unless the script says otherwise
+	double active_duration() const;
+	double end_time() const;
+};
+
+// What an effect shows at one local time (Web Animations 1 section 3.8).
+struct EffectResult {
+	enum Phase : uint8_t {
+		BEFORE,
+		ACTIVE,
+		AFTER,
+		IDLE // no local time
+	};
+	Phase phase = IDLE;
+	bool has_progress = false; // The effect is in effect (active, or filling).
+	double active_time = 0.0;
+	double overall_progress = 0.0;
+	double current_iteration = 0.0;
+	double directed_progress = 0.0;
+	double progress = 0.0; // directed progress after the effect's own easing
+};
+EffectResult css_effect_compute(const EffectTiming &p_timing, bool p_has_local, double p_local, bool p_backwards);
+// Web Animations compositing: what add and accumulate make of an effect value on top of the underlying one, for one longhand (the value
+// replaces it when the property does not add). r_out holds the underlying style on entry.
+bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const ComputedStyle &p_value, bool p_accumulate, ComputedStyle &r_out);
+
+// A keyframe as script gave it, parsed once.
+struct ScriptKeyframe {
+	double offset = 0.0; // computed
+	bool offset_given = false;
+	bool offset_user = false; // script gave it (getKeyframes() reports null for the others)
+	EasingFunction easing; // linear unless given
+	String easing_text;
+	int8_t composite = -1; // auto, replace, add, accumulate
+	Vector<CssDeclaration> decls;
+};
+
+// An animation made from script (element.animate()): a keyframe effect on one element plus its playback state.
+struct ScriptAnimation {
+	uint32_t uid = 0;
+	uint64_t order = 0; // creation order: the composite order among the script animations
+	String id;
+	AnimClock clock;
+	bool idle = true; // no current time: never played, or cancelled
+	bool pending = false; // a play is waiting for the next frame to give it a start time
+	bool pending_pause = false; // a pause is waiting for the next frame (the animation is held already; Animation.pending says so)
+	bool finish_sent = false;
+	bool persisted = false;
+	bool removed = false; // replaced by later animations (Animation.replaceState)
+	bool keyframes_dirty = true;
+	uint16_t handles = 0; // script objects that refer to it
+	int8_t composite = 0; // the effect's: replace, add, accumulate
+	EffectTiming timing;
+	Vector<ScriptKeyframe> source;
+	RunningAnimation ra; // keyframe styles, rebuilt on every style change of the element
+};
+
+struct ElementAnim {
+	Vector<ScriptAnimation> scripts;
+	bool had_scripts = false; // a script animation lived here: the entry goes when the last one does
+	bool has_base = false; // `base` was set by a style change (a script animation can make the entry first)
+	ComputedStyle base; // The cascade result, without animation values.
+	// Custom properties: transitions and animations feed their values into the cascade of the element (a var() reading one
+	// sees it, and so do the descendants that inherit it), so the element restyles whenever they change.
+	HashMap<StringName, CssTokenList> base_custom; // The cascaded values of the properties that can animate, as of the last style change.
+	HashMap<StringName, CssTokenList> custom_values; // What the animations give now.
+	HashMap<StringName, CssTokenList> custom_applied; // What the element's style was last computed with.
+	bool custom_restyle = false; // The next style change is only the animated custom properties moving: no transition starts from it.
+	Vector<RunningTransition> transitions;
+	Vector<RunningAnimation> animations;
+};
+
+struct StyleEngine::Impl {
+	bool ua_enabled = true;
+	Vector<StyleSheetEntry> sheets;
+	MediaEnvironment env;
+	String base_path;
+	bool force_full = true;
+
+	// The user-agent sheet and the quirks sheet (the rules of Blink's quirks.css that are style, registered after the UA sheet in quirks
+	// mode) are parsed once for the process and shared by every engine (style_engine.cpp: shared_ua_sheet()).
+	bool quirks_mode = false;
+	// In quirks mode ids and classes match without regard to case: the rule index, the ancestor filter and the sharing fingerprint
+	// key them lower-cased (quirk_name()), and the invalidation sets are widened to every class or id selector.
+	mutable HashMap<StringName, StringName> quirk_names;
+	StringName quirk_name(const StringName &p_name) const {
+		if (!quirks_mode) {
+			return p_name;
+		}
+		const StringName *known = quirk_names.getptr(p_name);
+		if (known) {
+			return *known;
+		}
+		const StringName lower = StringName(String(p_name).to_lower());
+		quirk_names.insert(p_name, lower);
+		return lower;
+	}
+	uint64_t link_colors_signature = 0; // of the body's link and alink colours: -webkit-link reads them
+
+	// Rule index: the rules of one origin group, bucketed by what their subject names. A view has one of its own (the author's rules)
+	// and, when the user-agent sheet is on, reads a second one that every view of the process shares (UaIndex).
+	struct RuleIndex {
+		LocalVector<DeclSet> sets;
+		LocalVector<IndexedSelector> selectors;
+		// The rules with no declaration (an emptied rule, one with every declaration commented out): nothing to cascade, so they are
+		// not in the buckets below, but the styles inspector lists them (get_matched_rules()). Their sets hold no declarations.
+		LocalVector<DeclSet> empty_sets;
+		LocalVector<IndexedSelector> empty_selectors;
+		HashMap<StringName, LocalVector<int>> by_id;
+		HashMap<StringName, LocalVector<int>> by_class;
+		HashMap<StringName, LocalVector<int>> by_tag;
+		LocalVector<int> universal;
+		LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
+		void clear() {
+			sets.clear();
+			selectors.clear();
+			empty_sets.clear();
+			empty_selectors.clear();
+			by_id.clear();
+			by_class.clear();
+			by_tag.clear();
+			universal.clear();
+			for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
+				pseudo_selectors[i].clear();
+			}
+		}
+	};
+	bool index_valid = false;
+	RuleIndex rules; // this view's own: the author sheets (and the user-agent sheets when they are not shared)
+	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
+	TimelineProvider *timeline_provider = nullptr;
+	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
+	// Something this engine styled (or indexed) was computed from the size of the viewport or from env(): a vw or vh unit, a media query on the
+	// width, the height, the aspect ratio or the orientation (css_viewport_read_count()). Once true it stays true; while false, a resize restyles nothing.
+	bool viewport_dependent = false;
+	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
+	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
+	bool has_ancestor_deps = false;
+	bool has_structural_from_end = false; // A structural pseudo-class that counts from the end (:nth-last-child, :last-of-type, :only-of-type): a child added or taken at the end restyles every sibling.
+	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
+	// @layer, @scope, @starting-style (see DeclSet).
+	LocalVector<LayerNode> layer_nodes; // 0: the root, i.e. unlayered.
+	LocalVector<uint8_t> layer_rank; // Per node: 255 unlayered, 1..254 layers in cascade order (later wins), 0 left for presentational hints.
+	int current_layer = 0;
+	int anonymous_layers = 0;
+	LocalVector<ScopeInfo> scopes;
+	LocalVector<int> scope_stack;
+	int starting_depth = 0;
+	bool has_starting_rules = false;
+	int layer_find_or_add(int p_parent, const StringName &p_name);
+	int layer_path(int p_parent, const String &p_dotted);
+	void compute_layer_ranks();
+	bool scoped_match(const Dom &p_dom, NodeId p_node, const Selector &p_selector, const DeclSet &p_set, uint32_t &r_distance) const;
+	HashSet<uint64_t> styled_once; // (generation << 32 | id) of the elements that were styled before: only the first style starts from @starting-style.
+	bool has_attr_function = false; // attr() in a declaration of an element (not pseudo-element) rule: its computed style reads the element's attributes.
+	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
+
+	// Container queries. Rules inside @container carry their conditions (DeclSet::container_conds); a condition is evaluated
+	// against the size layout reported for the element's nearest ancestor query container (set_container_size()), so style
+	// depends on layout, and a size change restyles the container's subtree only when it could change the result.
+	LocalVector<ContainerCondition> container_conditions;
+	LocalVector<int> container_stack; // While rebuild_index() walks nested @container rules.
+	bool view_transition_navigation = false; // @view-transition { navigation: auto }
+	Vector<String> view_transition_types; // @view-transition { types: ... }
+	bool has_container_rules = false;
+	bool has_container_pseudo_rules = false; // A pseudo-element rule inside @container: it queries its own originating element.
+	bool has_cq_units = false; // Some declaration uses cqw, cqh, cqi, cqb, cqmin or cqmax.
+	bool custom_cq = false; // ... in a custom property, which var() may carry anywhere.
+	HashMap<NodeId, ContainerInfo> containers;
+	// The first size of a container restyles what the first pass styled without it: that is a correction before anything was
+	// shown, not a style change, so the next update() starts no transitions.
+	bool initial_container_restyle = false;
+	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	bool suppress_transitions = false;
+	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
+	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
+	bool container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const;
+	bool mark_container_restyle(Dom &p_dom, NodeId p_node, bool p_first);
+	bool note_container(NodeId p_node, const ComputedStyle &p_style); // True when the element's container-ness changed.
+	void resolve_cq_context(StyleContext &r_ctx, const Dom *p_dom, NodeId p_node, bool p_inclusive) const;
+	bool cascade_uses_cq(const CascadeResult &p_cascade) const;
+
+	// Selector invalidation (rebuild_index builds it): for each class/id/attribute/state that appears in a selector other
+	// than in the subject's own compound, whether a change of it can alter the match of a descendant and/or of a following
+	// sibling. A change nobody lists restyles only the element itself.
+	enum : uint8_t {
+		INV_DESCENDANTS = 1,
+		INV_SIBLINGS = 2,
+	};
+	HashMap<StringName, uint8_t> inv_class;
+	HashMap<StringName, uint8_t> inv_id;
+	uint8_t inv_class_union = 0; // every flag of inv_class (and of inv_id), for a document that matches names without regard to case
+	uint8_t inv_id_union = 0;
+	HashMap<StringName, uint8_t> inv_attr;
+	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
+	uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
+	// A state pseudo-class (:hover, :focus...) on a compound that is not a selector's subject (`.slot:hover .tooltip`),
+	// indexed by what it can reach, like Blink's invalidation sets: a state change on E only restyles the descendants
+	// and following siblings that the selector's subject can be (its id, class or tag), and only when E matches the
+	// compound the state sits on. A state inside :is()/:not() arguments keeps using inv_state_descendants/siblings.
+	struct StateInvalidationSet {
+		uint32_t bits = 0; // The ElementState bits of the compound's state pseudo-classes.
+		uint8_t flags = 0; // INV_DESCENDANTS / INV_SIBLINGS.
+		bool compound_empty = true; // Nothing but state pseudo-classes: every element matches.
+		SimpleSelectorType key_type = SEL_UNIVERSAL; // The subject's id, class or tag; SEL_UNIVERSAL: none, the whole subtree.
+		StringName key_name;
+		Selector compound; // The compound without its state pseudo-classes, as a selector of its own.
+	};
+	LocalVector<StateInvalidationSet> state_sets;
+	void register_invalidation(const Selector &p_selector);
+	// :has(): a change inside an element (a class, id, attribute or state change, an insertion or a removal) can change what an
+	// ancestor, or an earlier sibling of it or of an ancestor, matches. Each :has() in a selector is an entry: its relative
+	// selectors with the features each compound reads, what the anchor's result change restyles besides the anchor, and the key
+	// (id, class or tag) the anchor's own compound requires. A change at E is taken for each compound that reads what changed and
+	// walked backwards through the combinators to the elements that can be the anchor (as Blink's invalidation sets), so a class
+	// on a card's child restyles that card and not the cards before it.
+	struct HasCompound {
+		HashSet<StringName> classes, ids, attrs;
+		uint32_t state_bits = 0;
+		bool any_class = false; // [class] or similar: any class change.
+		bool any_id = false;
+		bool any_attr = false; // A pseudo-class derived from attributes (:checked, :disabled, :placeholder-shown ...).
+		bool wide = false; // Reads other elements than its own (:is(.a .b), :nth-child(of S)): a change anywhere near can matter.
+		uint8_t combinator = 0; // Combinator to the element before it (the anchor, for the first compound).
+	};
+	struct HasRelative {
+		LocalVector<HasCompound> compounds;
+	};
+	struct HasEntry {
+		uint8_t flags = 0; // INV_DESCENDANTS / INV_SIBLINGS: what a changed result restyles of the anchor's surroundings.
+		bool wide = false;
+		bool sibling_args = false;
+		SimpleSelectorType key_type = SEL_UNIVERSAL; // The anchor compound's id, class or tag; SEL_UNIVERSAL: any element.
+		StringName key_name;
+		LocalVector<HasRelative> relatives;
+	};
+	LocalVector<HasEntry> has_entries;
+	bool has_has_selectors = false;
+	void register_has_selector(const Selector &p_selector, uint8_t p_outer_flags);
+	void apply_has_invalidation(Dom &p_dom, const StyleInvalidation &p_entry);
+	void mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry);
+	void register_invalidation_simple(const SimpleSelector &p_simple, uint8_t p_flags, bool p_state_indexed = false);
+	void register_invalidation_all(const Selector &p_selector, uint8_t p_flags);
+	uint8_t invalidation_flags(const StyleInvalidation &p_entry) const;
+	void apply_invalidations(Dom &p_dom);
+	bool inherited_differs(const ComputedStyle &p_old, const ComputedStyle &p_new, bool *r_only_custom = nullptr);
+	ComputedStyle probe_a, probe_b;
+	ComputedStyle expand_scratch, expand_scratch_part; // what expand_declaration() checks a value against
+	uint32_t next_seq = 1;
+	HashMap<StringName, const CssRule *> keyframes;
+	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
+	CounterStyles counter_styles; // The author's @counter-style rules (the predefined styles sit behind them).
+	Vector<const CssRule *> font_faces;
+	HashMap<StringName, RegisteredProperty> registered;
+	HashMap<StringName, RegisteredProperty> script_registered; // Registered from script (CSS.registerProperty): they outlast a stylesheet change and win over @property.
+	HashMap<StringName, CssTokenList> inject_base; // compute_style(): the cascaded values animated custom properties replaced.
+
+	// Inline style cache.
+	struct InlineEntry {
+		String source;
+		DeclSet set;
+		Vector<CssDeclaration> declarations;
+	};
+	HashMap<NodeId, InlineEntry> inline_cache;
+	// Presentational hints, interned by their declaration text so elements with the same attributes share one set (and
+	// so a style-sharing hit). Emptied with the rule index: winners point into it.
+	HashMap<String, DeclSet> hint_cache;
+
+	// Per computed style slot: font-size keyword (0..7, 8 none), for the monospace rule.
+	Vector<uint8_t> font_keyword;
+
+	// Style sharing (perf): elements whose cascade picked the same declarations and whose parents have the same computed
+	// style get the same computed style, so it is computed once. A style's class id names what it was computed from (the
+	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (inline
+	// style, animation, the root) get an id of their own. Per computed style slot, parallel to the slot array.
+	struct SharedStyle {
+		ComputedStyle style;
+		uint8_t keyword = 3;
+		uint32_t class_id = 0;
+		bool uses_customs = false;
+	};
+	HashMap<uint64_t, SharedStyle> shared_styles;
+	Vector<uint32_t> style_class;
+	Vector<uint8_t> style_uses_customs; // The cascade had var() or custom property declarations: custom property changes above recompute it.
+	uint32_t next_style_class = 1;
+	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
+	bool has_any_pseudo_rules() const {
+		for (int i = 0; i < PSEUDO_ELEMENT_SCROLLBAR; i++) { // the scrollbar parts are styled on demand, not by the update
+			if (has_pseudo_rules[i]) {
+				return true;
+			}
+		}
+		return false;
+	}
+	float root_font_size = 16.0f;
+
+	// ---- Sibling and cousin style sharing (the fingerprint) ----
+	// What a selector can read of an element, as far as the matcher goes: its tag, its id and classes when a selector names
+	// them, the state bits selectors test, the results of the attribute selectors and the structural or content pseudo-classes
+	// the stylesheets use (the "leaves" below), and, through combinators, the same of its ancestors. Two elements whose
+	// chain of ancestors and themselves read the same on all of those are matched identically by every selector, except for
+	// the sibling combinators (+ ~), which read previous siblings: a cascade that walked one is never taken as the donor of
+	// a share (css_selector_sibling_combinator_steps()). So such an element takes the style of an earlier one of the same
+	// fingerprint and the same parent style without matching a selector at all. The fingerprints of the chain are interned
+	// (exact comparison, no hash trust) as FpNode ids.
+	static constexpr int FP_MAX_LEAVES = 256;
+	static constexpr int FP_WORDS = FP_MAX_LEAVES / 64;
+	struct FpLeaf {
+		const SimpleSelector *simple = nullptr;
+		StringName tag; // The compound the leaf sits in demands this tag, id and these classes: elsewhere its result cannot matter.
+		StringName id;
+		LocalVector<StringName> classes;
+	};
+	struct FpNode {
+		uint32_t parent = 0;
+		uint32_t next_same_hash = 0; // 0 = end of chain (node 0 is the document).
+		StringName tag;
+		StringName id;
+		LocalVector<StringName> classes; // Only those a selector names, sorted.
+		uint32_t state = 0;
+		bool is_root = false;
+		uint32_t hints = 0; // The presentational hints the element's attributes (and a table's or body's above it) ask for: an id of their text, 0 for none.
+		uint64_t sig[FP_WORDS] = {};
+	};
+	bool sharing_enabled = true;
+	bool fp_ok = true; // false: more leaves than fit; element sharing is off, the cascade-signature sharing still works.
+	HashSet<StringName> fp_classes;
+	HashSet<StringName> fp_ids;
+	uint32_t fp_state_mask = 0;
+	LocalVector<FpLeaf> fp_leaves;
+	HashMap<String, int> fp_leaf_index; // Deduplicates leaves while indexing.
+	HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
+	LocalVector<int> fp_leaves_any; // Not attribute selectors.
+	HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute; // Attribute selectors by attribute name: absent, they are all false.
+	FpNode fp_tmp;
+	LocalVector<FpNode> fp_nodes; // Index 0: the document.
+	HashMap<uint64_t, uint32_t> fp_head;
+	HashMap<String, uint32_t> fp_hint_ids;
+	struct ElementShare {
+		uint64_t share_key = 0; // Into shared_styles.
+		float root_font_size = 0.0f;
+		uint8_t parent_kw = 0;
+		bool sibling_dependent = false;
+	};
+	// The options of a customizable select inherit from its ::picker(select), a part that is no ancestor of theirs in the DOM: the style of
+	// that part, made once for the options that follow, is the parent style they are cascaded under (style_engine.cpp, update()).
+	NodeId picker_parent_select = INVALID_NODE;
+	uint32_t picker_parent_class = 0;
+	bool picker_parent_used = false; // the picker is base-select: the options inherit from it
+	ComputedStyle picker_parent_style;
+	int picker_parent_kw = 3;
+	HashMap<uint64_t, ElementShare> element_shares; // (fingerprint id << 32 | parent style class) -> the donor's share_key.
+	StyleEngine::SharingStats sharing_stats;
+	void fp_collect_selector(const Selector &p_selector);
+	void fp_add_quirk_link_leaf();
+	void fp_add_leaf(const SimpleSelector &p_simple, const CompoundSelector &p_compound);
+	void fp_reset();
+	void fp_reset_tables();
+	uint32_t fp_node_for(const Dom &p_dom, NodeId p_node, uint32_t p_parent_fp);
+
+	// Animation.
+	HashMap<NodeId, ElementAnim> anims;
+	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
+	bool warned_animations = false;
+	Vector<StyleEvent> events;
+	Vector<StyleEvent> anim_events; // finish, cancel and remove of Animation objects (uid set)
+	double now = 0.0;
+
+	// Scratch.
+	CascadeResult cascade;
+	CascadeResult rollback_cascade; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
+	int revert_cap_prop = -1; // while it is collected: the property, and the layer key from which declarations are left out
+	uint32_t revert_cap_key = 0;
+	CascadeResult starting_cascade; // The cascade with @starting-style rules, for the style an element is first shown with.
+	AncestorFilter filter;
+
+	// ---- index (style_engine.cpp) ----
+	// The user-agent sheet (and in quirks mode the quirks sheet) indexed once for the process, per quirks flag: its rules expanded,
+	// bucketed and fingerprinted, and what registering them leaves in the tables below (flags, invalidation sets, sharing leaves).
+	// Immutable once built, so every view reads it without a lock and none pays for it again (style_engine.cpp, build_ua_index()).
+	// The sheet holds no @layer, @scope, @container, @keyframes, @media, @property or other at-rule that needs the view (only one
+	// @starting-style), so nothing in it depends on the view's environment; build_ua_index() refuses to share a sheet that ever does.
+	struct UaIndex {
+		RuleIndex rules;
+		bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
+		bool has_ancestor_deps = false;
+		bool has_structural_from_end = false;
+		bool has_structural_nonsubject = false;
+		bool has_inherit_keyword = false;
+		bool has_attr_function = false;
+		bool has_starting_rules = false;
+		bool has_cq_units = false;
+		bool custom_cq = false;
+		uint32_t next_seq = 0;
+		// Style sharing leaves and the keys they are looked up by (their numbers stay: the author's leaves are added after them).
+		bool fp_ok = true;
+		HashSet<StringName> fp_classes;
+		HashSet<StringName> fp_ids;
+		uint32_t fp_state_mask = 0;
+		LocalVector<FpLeaf> fp_leaves;
+		HashMap<String, int> fp_leaf_index;
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_tag;
+		LocalVector<int> fp_leaves_any;
+		HashMap<StringName, LocalVector<int>> fp_leaves_by_attribute;
+		// Selector invalidation.
+		HashMap<StringName, uint8_t> inv_class;
+		HashMap<StringName, uint8_t> inv_id;
+		HashMap<StringName, uint8_t> inv_attr;
+		uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
+		uint8_t inv_class_union = 0, inv_id_union = 0;
+		uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
+		LocalVector<StateInvalidationSet> state_sets;
+		LocalVector<HasEntry> has_entries;
+		bool has_has_selectors = false;
+	};
+	// The shared index of this view (null: the user-agent sheet is off, or it is registered into `index` like an author sheet).
+	const UaIndex *ua_index = nullptr;
+	// Tests: false registers the user-agent sheet into this view's own index, as every view did before the index was shared.
+	bool share_ua_index = true;
+	// Set while build_ua_index() registers the user-agent sheet: its declarations resolve url() against nothing the view owns.
+	bool building_ua_index = false;
+	static const UaIndex *shared_ua_index(bool p_quirks);
+	static UaIndex *build_ua_index(bool p_quirks);
+	void adopt_ua_index(const UaIndex &p_index);
+
+	void ensure_index();
+	void rebuild_index();
+	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
+	bool import_conditions_match(const CssRule &p_import) const;
+	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
+	enum RegistrationError {
+		REG_OK,
+		REG_BAD_SYNTAX, // The syntax is not a valid custom property syntax.
+		REG_NO_INITIAL, // A typed syntax needs an initial value.
+		REG_BAD_INITIAL, // The initial value does not parse for the syntax.
+		REG_NOT_INDEPENDENT, // The initial value depends on its context (em, var(), ...).
+	};
+	// Checks a registration (an @property rule's descriptors, or the arguments of registerProperty) and builds it.
+	RegistrationError make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out);
+	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
+	// p_validated: the caller has run css_declaration_is_valid() on it, so a longhand is not applied to a scratch style again.
+	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated = false);
+	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);
+	const DeclSet *get_inline_set(const Dom &p_dom, NodeId p_node);
+
+	// ---- cascade (style_engine.cpp) ----
+	// p_starting: also the rules of @starting-style (the style an element is first shown with, see anim_style_changed()).
+	void collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent = nullptr, bool p_starting = false);
+	void consider(CascadeResult &r_out, const ExpandedDecl &p_decl, const DeclSet *p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance = UINT32_MAX);
+	uint64_t rank_of(const ExpandedDecl &p_decl, const DeclSet &p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) const;
+	void compute_style(const Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, PseudoElement p_pseudo, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
+	void apply_plain_declarations(const Vector<CssDeclaration> &p_decls, const String *p_base, ComputedStyle &r_style, const ComputedStyle *p_parent, const Dom *p_dom, NodeId p_node);
+	StyleContext make_context(ComputedStyle &p_style, const ComputedStyle *p_parent, const Dom *p_dom, NodeId p_node) const;
+
+	// ---- animation (style_animation.cpp) ----
+	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
+	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	void anim_build_keyframe(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
+	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite);
+	// Script animations (style_script_animation.cpp).
+	void script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	void script_rebuild_keyframes(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim);
+	void script_tick(ElementAnim &r_anim); // gives the animations waiting for a start time one
+	bool script_running(const ElementAnim &p_anim) const;
+	void script_cleanup(NodeId p_node, ElementAnim &r_anim);
+	uint32_t next_uid = 1;
+	uint64_t next_script_order = 1;
+	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out);
+	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
+	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.
+	void anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node = INVALID_NODE);
+	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
+	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim);
+};
+
+} // namespace HtmlUI

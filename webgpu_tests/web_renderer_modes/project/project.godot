@@ -1,0 +1,19 @@
+; The fixture of webgpu_tests/web_renderer_modes: a small Forward+ scene with a VRAM-compressed texture. The project's own
+; renderer is Forward+ for the web too, so only the export preset's renderer decides what the exported page runs.
+config_version=5
+
+[application]
+
+config/name="web_renderer_modes"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+textures/vram_compression/import_s3tc_bptc=true
+textures/vram_compression/import_etc2_astc=true

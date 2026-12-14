@@ -22,8 +22,8 @@ build: SDFGI, VoxelGI, volumetric fog, SSR, SSAO, SSIL, TAA, FSR 2, GPU particle
 the Forward+ test matrix renders within a fixed tolerance of native Vulkan.
 
 The fork also carries engine and editor additions that are not about the web. These include Box3D as the default 3D
-physics engine, braced GDScript (`.gdb`), editor default folders, multi-item drag and drop onto lists, and a MetaHuman
-importer.
+physics engine, braced GDScript (`.gdb`), editor default folders, multi-item drag and drop onto lists, a MetaHuman
+importer and an HTML and CSS UI system.
 
 It started as [dwalter/godotwebgpu](https://github.com/dwalter/godotwebgpu), which brought the WebGPU driver up on Godot
 4.6.2 with the Mobile renderer. This fork moved it to Godot 4.8 and Forward+, brought the web up to parity with native,
@@ -93,7 +93,21 @@ Technical documentation: [Architecture and design](webgpu_site/ARCHITECTURE_AND_
 | Safari, macOS and iOS | Untested. No Mac is available to this project. |
 | Firefox, Android | Not supported. |
 
-A browser without WebGPU cannot run these exports. The web templates are built without the WebGL renderer.
+A browser without WebGPU cannot run a WebGPU export. The Web preset's **Renderer** option (`variant/renderer`) decides what
+an export does about that:
+
+| Renderer | The export runs | Templates it needs |
+| --- | --- | --- |
+| **WebGPU** (the default) | The project's own renderer, Forward+ or Mobile, on WebGPU. A browser without WebGPU shows an error. | `web*` |
+| **WebGL 2 (Compatibility)** | The Compatibility renderer on WebGL 2, whatever the project's web renderer says. No shader baking, no shader packs; VRAM compression as in stock Godot. | `web_webgl*` |
+| **WebGPU with WebGL 2 fallback** | Both builds in one export with one main `.pck`. The page asks for a WebGPU adapter and runs WebGPU on a hardware one; with no WebGPU, no adapter, a software ("fallback") adapter or a device that cannot be created, it runs the WebGL 2 build with Compatibility, and prints one console line saying which renderer and why. | both |
+
+The WebGL 2 templates are separate builds of the engine (`webgpu=no opengl3=yes`), so a WebGPU export carries no GLES3 code
+and a WebGL 2 export no WebGPU driver. In a fallback export the WebGPU shader packs are downloaded only on the WebGPU path,
+and the texture pack (BC or ETC2/ASTC) is chosen from the formats of whichever renderer runs. Compatibility lacks Forward+
+features such as VoxelGI, SDFGI, screen-space reflections and ambient occlusion, volumetric fog, TAA and compute shaders in
+scripts; the export warns about the ones the project uses. `?godot_renderer=webgl` or `?godot_renderer=webgpu` in the
+page's address forces one renderer of a fallback export.
 
 ## Compatibility: native, WebGL and WebGPU
 
@@ -143,7 +157,7 @@ column is the Compatibility renderer, from Godot's
 | LightmapGI | ✔ | ◐ (rendering only) | ✔ (rendering; bake in the editor) |
 | **Environment** | | | |
 | Ambient and sky light, procedural sky | ✔ | ✔ | ✔ |
-| Tonemapping, exposure, adjustments, color correction LUT | ✔ | ✔ | ✔ |
+| Tonemapping, exposure, adjustments, colour correction LUT | ✔ | ✔ | ✔ |
 | Depth fog, height fog, aerial perspective | ✔ | ✔ | ✔ |
 | Volumetric fog, FogVolume nodes and fog shaders | ✔ | ✘ | ✔ |
 | Glow, glow map | ✔ | ✔ | ✔ |
@@ -178,7 +192,7 @@ column is the Compatibility renderer, from Godot's
 
 The matrix leaves out only what WebGPU itself lacks: multiview (XR), variable rate shading, and MSAA 2x and 8x. It
 also covers this fork's camera white balance, and a single NaN pixel fed through depth of field, glow, SSR and auto
-exposure: in this fork each of those effects counts a non-finite color as black, natively and on the web, where stock
+exposure: in this fork each of those effects counts a non-finite colour as black, natively and on the web, where stock
 Godot spreads one bad pixel into a black bokeh shape, a glow blob or a blank frame.
 
 ## Performance
@@ -212,12 +226,12 @@ Threaded exports move rendering off the main thread, which then does 82% less wo
 On a mid-range phone (Razr 60, Mali-G615), a full Forward+ scene with DOF and soft shadows runs at about 20 fps at
 1080p. Rendering at a lower internal resolution, with the project's own Android settings, brings it to 55 fps.
 
-Full numbers and methods: [Performance and optimization](webgpu_site/PERFORMANCE_AND_OPTIMIZATION.md).
+Full numbers and methods: [Performance and optimisation](webgpu_site/PERFORMANCE_AND_OPTIMIZATION.md).
 
 ## Web audio
 
 Web exports play sounds through Web Audio by default (**Sample** playback): the engine renders each sound once and the
-browser plays it. Sample playback bypasses Godot's mixer, so the fork reimplements the mixer's behavior in the web
+browser plays it. Sample playback bypasses Godot's mixer, so the fork reimplements the mixer's behaviour in the web
 driver. Tests compare it sample by sample with ports of the native code, and end to end with a native run.
 
 | Feature | Native | Web, Stream playback | Web, Sample playback (default) |
@@ -254,9 +268,10 @@ These work in every export, not only on the web. Full documentation is on the
   They ship as a separate `<name>.shaders.pck`. Shader groups the project never uses are left out of the first download.
 - **Texture packs per GPU family:** with BC and ETC2/ASTC both exported, each family gets its own pack and the browser
   downloads only the one its GPU samples.
-- **Threaded renderer on the web:** threaded exports render on their own thread with an `OffscreenCanvas`
-  (`variant/separate_render_thread`).
+- **Threaded renderer on the web:** threaded exports can render on their own thread with an `OffscreenCanvas`
+  (`variant/separate_render_thread`, off by default: opt in per preset).
 - **Web export options:**
+  - `variant/renderer` picks WebGPU, WebGL 2 (Compatibility) or WebGPU with a WebGL 2 fallback (see Browser support).
   - `html/orientation` locks portrait or landscape.
   - `html/fullscreen_on_first_tap` switches phones to fullscreen on the first tap.
   - `rendering/occlusion_culling` turns occlusion culling off for an export. Unlike stock Godot, the web templates
@@ -270,14 +285,19 @@ These work in every export, not only on the web. Full documentation is on the
   inside the baker, so the editor's own viewport keeps rendering normally (FSR 2 included) while it exports.
 - **Update check against this fork's releases:** the project manager's "Update available" link checks Godot WebGPU's
   GitHub releases instead of godotengine.org, and opens the release page.
-- **Camera white balance:** `CameraAttributes` has a color temperature in Kelvin and a green-magenta tint, with a real
+- **Camera white balance:** `CameraAttributes` has a colour temperature in Kelvin and a green-magenta tint, with a real
   camera's meaning (3200 K makes a tungsten-lit scene neutral), in Forward+, Mobile and Compatibility, web included.
-- **Camera grain:** `CameraAttributes` can add color film, black-and-white film or digital sensor noise, modeled from
+- **Camera grain:** `CameraAttributes` can add colour film, black-and-white film or digital sensor noise, modelled from
   the camera's ISO (Kodak's published film granularity; photon shot and read noise of a full-frame sensor) and scaled
   by Selwyn's law so it looks the same at every resolution, with intensity and size controls, in every renderer.
 - **Camera LUTs:** `CameraAttributes` applies a look-up table before the Environment's grading, either a display
   ("look") LUT or a camera log LUT, with the scene encoded as ARRI LogC3, Sony S-Log3, Panasonic V-Log, Canon Log 3,
   RED Log3G10 or ACEScct so manufacturer log-to-Rec.709 LUTs work as on set. `.cube` files import directly.
+- **HTML and CSS UI**: an `HtmlView` node draws game UI written in HTML and CSS (flex, grid, floats, tables, transitions,
+  forms, gamepad focus) with the engine's own style, layout and paint code, no browser inside. Layout matches Chrome to
+  within 0.5 px on all 288 test pages; it runs natively and in web exports, and the editor has a **UI** screen with a
+  live preview and a Styles panel that writes back to your files. See the
+  **[HTML and CSS UI wiki page](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI)**.
 - **MetaHuman importer** (experimental): importing `head.dna` brings in the whole character. The face rig is evaluated
   by OpenRigLogic, and clothing and hair grooms come with it.
 
@@ -345,12 +365,15 @@ scons platform=linuxbsd target=editor -j$(nproc)
 source ~/emsdk/emsdk_env.sh
 scons platform=web target=template_release webgpu=yes opengl3=no threads=no -j$(nproc)
 
+# WebGL 2 web export template, for the "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers (installed as web_webgl*):
+scons platform=web target=template_release webgpu=no opengl3=yes threads=no -j$(nproc)
+
 # wgsl_convert_cli, the shader converter the editor runs at export time (keep it next to the editor binary):
 ./drivers/webgpu/wgsl_cli/build.sh
 ```
 
-`./build-linux.sh` builds everything in one go: the editor, the Linux templates, all eight web template variants and
-the editor plugins. It applies the Emscripten patches GDExtension builds need. macOS and Windows have `build-macos.sh`
+`./build-linux.sh` builds everything in one go: the editor, the Linux templates, all eight WebGPU web template variants,
+the eight WebGL 2 ones (`--skip-webgl` leaves them out) and the editor plugins. It applies the Emscripten patches GDExtension builds need. macOS and Windows have `build-macos.sh`
 and `build-windows.ps1`.
 
 The general build instructions are in
@@ -376,6 +399,7 @@ The web-specific test tiers live in [`webgpu_tests/`](webgpu_tests/README.md):
 | [Wiki home](https://github.com/Shane-Gadsby/godotwebgpu/wiki) | Start here |
 | [Braced GDScript](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Braced-GDScript) | Syntax, formatting, conversion, editor plugins |
 | [Box3D physics](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Box3D-Physics) | Settings, supported features, differences from Jolt |
+| [HTML and CSS UI](https://github.com/Shane-Gadsby/godotwebgpu/wiki/HTML-CSS-UI) | Game UI in HTML and CSS: scripting, CSS support, editor, performance |
 | [Engine additions](https://github.com/Shane-Gadsby/godotwebgpu/wiki/Engine-Additions) | Editor default folders, drag and drop, web export options, shader baking |
 | [WebGPU technical docs](webgpu_site/ARCHITECTURE_AND_DESIGN.md) | How the driver works |
 | [Godot documentation](https://docs.godotengine.org) | Everything else, which is unchanged from Godot |

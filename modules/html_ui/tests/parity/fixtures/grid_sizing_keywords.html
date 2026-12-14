@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>grid_sizing_keywords</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;width:500px;margin-bottom:10px}
+#a{grid-template-columns:min-content max-content 1fr}
+#b{grid-template-columns:fit-content(80px) fit-content(200px) 1fr}
+#c{grid-template-columns:auto auto;justify-content:start}
+#d{grid-template-columns:max-content max-content;column-gap:10px;justify-content:start}
+</style>
+</head>
+<body>
+<div class="g" id="a"><div id="a1">The quick brown fox jumps over the lazy dog</div><div id="a2">The quick brown fox jumps over the lazy dog</div><div id="a3">x</div></div><div class="g" id="b"><div id="b1">The quick brown fox jumps over the lazy dog</div><div id="b2">The quick brown fox jumps over the lazy dog</div><div id="b3">x</div></div><div class="g" id="c"><div id="c1">The quick brown fox jumps over the lazy dog</div><div id="c2">second</div></div><div class="g" id="d"><div id="d1">The quick brown fox jumps over the lazy dog</div><div id="d2">second</div></div>
+</body>
+</html>

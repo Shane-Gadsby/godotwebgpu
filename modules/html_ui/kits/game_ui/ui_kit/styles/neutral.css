@@ -1,0 +1,59 @@
+/*
+ * Neutral: graphite and silver, no hue to argue with the game behind it. Flat panels, thin rules, small radii, no shadow, no glow.
+ * The accent is a light grey, so the focused or primary control is the brightest thing on the screen and nothing else. The same custom
+ * properties as clean.css, scifi.css and fantasy.css, with other values, and nothing else.
+ */
+
+:root {
+	--ui-bg: #121212;
+	--ui-scrim: rgba(12, 12, 12, 0.82);
+	--ui-surface: #1c1c1d;
+	--ui-surface-raised: #262627;
+	--ui-surface-hover: #313133;
+	--ui-surface-sunken: #141415;
+	--ui-text: #ececed;
+	--ui-text-muted: #98989c;
+	--ui-text-on-accent: #121212;
+	--ui-accent: #d6d6d9;
+	--ui-accent-hover: #f2f2f3;
+	--ui-danger: #d9686c;
+	--ui-success: #7fbf94;
+	--ui-warning: #cfae6b;
+	--ui-border: #38383a;
+	--ui-border-strong: #58585b;
+	--ui-focus: #f2f2f3;
+	--ui-health: #c8c8cb;
+	--ui-stamina: #a3a3a7;
+	--ui-mana: #7d7d82;
+	--ui-rarity-common: #98989c;
+	--ui-rarity-rare: #d6d6d9;
+	--ui-rarity-epic: #ffffff;
+
+	--ui-radius: 6px;
+	--ui-radius-large: 8px;
+	--ui-border-width: 1px;
+	--ui-border-style: solid;
+	--ui-panel-border-width: 1px;
+	--ui-btn-clip: none;
+	--ui-panel-clip: none;
+	--ui-shadow: none;
+	--ui-focus-ring: 0 0 0 2px rgba(242, 242, 243, 0.5);
+	--ui-panel-background: var(--ui-surface);
+	--ui-button-background: var(--ui-surface-raised);
+	--ui-title-ornament: "";
+
+	--ui-font: "Inter", "Noto Sans", sans-serif;
+	--ui-font-display: "Inter", "Noto Sans", sans-serif;
+	--ui-font-size: 18px;
+	--ui-title-size: 2.4rem;
+	--ui-title-transform: none;
+	--ui-title-spacing: -0.01em;
+	--ui-label-transform: none;
+	--ui-label-spacing: 0;
+	--ui-weight-bold: 700;
+
+	--ui-gap: 0.7rem;
+	--ui-pad: 1rem;
+	--ui-touch-min: 2.75rem;
+	--ui-speed: 0.14s;
+}

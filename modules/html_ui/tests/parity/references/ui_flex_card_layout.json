@@ -1,0 +1,160 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 168,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 168,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "card",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 322,
+   "h": 168,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "head",
+   "tag": "div",
+   "x": 1,
+   "y": 1,
+   "w": 320,
+   "h": 36,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(1)",
+   "id": "title",
+   "tag": "div",
+   "x": 13,
+   "y": 9,
+   "w": 74.797,
+   "h": 20,
+   "text": [
+    [
+     13,
+     9,
+     74.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>div:nth-child(2)",
+   "id": "close",
+   "tag": "div",
+   "x": 300.266,
+   "y": 9,
+   "w": 8.734,
+   "h": 20,
+   "text": [
+    [
+     300.266,
+     9,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "body",
+   "tag": "div",
+   "x": 1,
+   "y": 37,
+   "w": 320,
+   "h": 84,
+   "text": [
+    [
+     13,
+     49,
+     268.406,
+     20
+    ],
+    [
+     13,
+     69,
+     279.531,
+     20
+    ],
+    [
+     13,
+     89,
+     155.953,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "foot",
+   "tag": "div",
+   "x": 1,
+   "y": 121,
+   "w": 320,
+   "h": 46,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>div:nth-child(1)",
+   "id": "cancel",
+   "tag": "div",
+   "x": 104.078,
+   "y": 129,
+   "w": 74.469,
+   "h": 30,
+   "text": [
+    [
+     115.078,
+     134,
+     52.469,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>div:nth-child(2)",
+   "id": "ok",
+   "tag": "div",
+   "x": 186.547,
+   "y": 129,
+   "w": 122.453,
+   "h": 30,
+   "text": [
+    [
+     197.547,
+     134,
+     100.453,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_flex_card_layout",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

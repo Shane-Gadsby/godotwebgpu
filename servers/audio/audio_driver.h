@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/vector3.h"
 #include "core/templates/vector.h"
 #include "core/variant/variant.h"
 #include "servers/audio/audio_server_enums.h"
@@ -39,6 +40,8 @@ class AudioDriverDummy;
 class AudioSample;
 class AudioStream;
 class AudioSamplePlayback;
+class AudioHRTFSet;
+class AudioReverbImpulse;
 
 class AudioDriver {
 	static AudioDriver *singleton;
@@ -132,7 +135,7 @@ public:
 	}
 	virtual void register_sample(const Ref<AudioSample> &p_sample) {}
 	virtual void unregister_sample(const Ref<AudioSample> &p_sample) {}
-	virtual void start_sample_playback(const Ref<AudioSamplePlayback> &p_playback);
+	virtual void start_sample_playback(const Ref<AudioSamplePlayback> &p_playback, bool p_paused = false);
 	virtual void stop_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {}
 	virtual void set_sample_playback_pause(const Ref<AudioSamplePlayback> &p_playback, bool p_paused) {}
 	virtual bool is_sample_playback_active(const Ref<AudioSamplePlayback> &p_playback) { return false; }
@@ -140,6 +143,28 @@ public:
 	virtual void update_sample_playback_pitch_scale(const Ref<AudioSamplePlayback> &p_playback, float p_pitch_scale = 0.0f) {}
 	virtual void set_sample_playback_bus_volumes_linear(const Ref<AudioSamplePlayback> &p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes) {}
 	virtual void set_sample_playback_highshelf_params(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_attenuation_cutoff_hz) {}
+
+	// HRTF panning of Sample playbacks, for drivers that do not mix them in AudioServer (the web's). p_set is what
+	// AudioServer uses for Stream playbacks, at the driver's mix rate, so that both sound the same.
+	virtual bool is_hrtf_supported() const { return true; }
+	virtual void set_sample_hrtf_set(const Ref<AudioHRTFSet> &p_set) {}
+	virtual void set_sample_hrtf_quality(AuSE::HRTFQuality p_quality) {}
+	virtual void set_sample_playback_hrtf(const Ref<AudioSamplePlayback> &p_playback, bool p_enabled, const Vector3 &p_direction) {}
+
+	// Dynamic occlusion of Sample playbacks (the web's): the gain and low-pass cutoff the tracer measured, applied as
+	// AudioOcclusionFilter does. A cutoff of 0 takes the playback out of occlusion.
+	virtual bool is_occlusion_supported() const { return true; }
+	virtual void set_sample_playback_occlusion(const Ref<AudioSamplePlayback> &p_playback, float p_gain, float p_cutoff_hz) {}
+
+	// Path-traced reverb of Sample playbacks (the web's): a send per playback into the convolver of its zone, which the driver
+	// gives that zone's impulse response (the same AudioServer's convolvers run for Stream playback), mixed into the reverb
+	// bus (Master by default). Zone 0 is the listener's room; the others are rooms the tracer found sounds in.
+	virtual bool is_reverb_supported() const { return true; }
+	virtual void set_sample_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone) {}
+	virtual void set_sample_reverb_level(float p_level) {}
+	// The bus the convolver's output goes to (an index, 0 for Master), given again whenever the buses change.
+	virtual void set_sample_reverb_bus(int p_bus) {}
+	virtual void set_sample_playback_reverb_send(const Ref<AudioSamplePlayback> &p_playback, float p_send, int p_zone, float p_listener_send) {}
 
 	virtual void set_sample_bus_count(int p_count) {}
 	virtual void remove_sample_bus(int p_bus) {}

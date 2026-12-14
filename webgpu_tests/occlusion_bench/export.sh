@@ -3,6 +3,8 @@
 # GODOT_EDITOR_BIN overrides the editor (default: this tree's bin/). BAKE=1 exports under xvfb-run so the shader
 # baker runs (--headless skips it, TASKS.md 2.29).
 set -euo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 EDITOR="${GODOT_EDITOR_BIN:-$REPO/bin/godot.linuxbsd.editor.x86_64}"

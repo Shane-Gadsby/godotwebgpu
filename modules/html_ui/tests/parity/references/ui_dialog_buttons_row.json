@@ -1,0 +1,154 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 180,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 10,
+   "w": 800,
+   "h": 160,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "dlg",
+   "tag": "div",
+   "x": 10,
+   "y": 10,
+   "w": 368,
+   "h": 160,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "msg",
+   "tag": "div",
+   "x": 24,
+   "y": 24,
+   "w": 340,
+   "h": 40,
+   "text": [
+    [
+     24,
+     24,
+     292.453,
+     20
+    ],
+    [
+     24,
+     44,
+     135.328,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "btns",
+   "tag": "div",
+   "x": 24,
+   "y": 76,
+   "w": 340,
+   "h": 34,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(1)",
+   "id": "b1",
+   "tag": "div",
+   "x": 193.922,
+   "y": 76,
+   "w": 60.813,
+   "h": 34,
+   "text": [
+    [
+     208.922,
+     83,
+     30.813,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>div:nth-child(2)",
+   "id": "b2",
+   "tag": "div",
+   "x": 262.734,
+   "y": 76,
+   "w": 101.266,
+   "h": 34,
+   "text": [
+    [
+     277.734,
+     83,
+     71.266,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "btns2",
+   "tag": "div",
+   "x": 24,
+   "y": 122,
+   "w": 340,
+   "h": 34,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>div:nth-child(1)",
+   "id": "b3",
+   "tag": "div",
+   "x": 24,
+   "y": 122,
+   "w": 166,
+   "h": 34,
+   "text": [
+    [
+     91.484,
+     129,
+     31.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)>div:nth-child(2)",
+   "id": "b4",
+   "tag": "div",
+   "x": 198,
+   "y": 122,
+   "w": 166,
+   "h": 34,
+   "text": [
+    [
+     238.844,
+     129,
+     84.313,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui_dialog_buttons_row",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

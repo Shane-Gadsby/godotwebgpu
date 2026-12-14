@@ -1,0 +1,16 @@
+; Input prompt fixtures: run.sh renders res://fixtures/*.html in a real window and compares them with golden/.
+
+config_version=5
+
+[application]
+
+config/name="html_ui input prompts"
+
+[display]
+
+window/size/viewport_width=960
+window/size/viewport_height=540
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

@@ -1,0 +1,18 @@
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","us_per_ray":0.0595}
+{"engine":"Box3D Physics","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","us_per_ray":1.7905}
+{"engine":"Box3D Physics","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","us_per_ray":1.159}
+{"engine":"Box3D Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","us_per_ray":0.0595}
+{"engine":"Box3D Physics","hits":142186,"method":"dict","platform":"web","rays":200000,"set":"occlusion","us_per_ray":1.611}
+{"engine":"Box3D Physics","hits":142186,"method":"into","platform":"web","rays":200000,"set":"occlusion","us_per_ray":1.158}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","us_per_ray":0.06}
+{"engine":"GodotPhysics3D","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","us_per_ray":4.803}
+{"engine":"GodotPhysics3D","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","us_per_ray":4.123}
+{"engine":"GodotPhysics3D","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","us_per_ray":0.06}
+{"engine":"GodotPhysics3D","hits":137067,"method":"dict","platform":"web","rays":200000,"set":"occlusion","us_per_ray":5.1485}
+{"engine":"GodotPhysics3D","hits":137067,"method":"into","platform":"web","rays":200000,"set":"occlusion","us_per_ray":4.6595}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"reverb","us_per_ray":0.06}
+{"engine":"Jolt Physics","hits":200000,"method":"dict","platform":"web","rays":200000,"set":"reverb","us_per_ray":1.4085}
+{"engine":"Jolt Physics","hits":200000,"method":"into","platform":"web","rays":200000,"set":"reverb","us_per_ray":0.788}
+{"engine":"Jolt Physics","hits":0,"method":"loop","platform":"web","rays":200000,"set":"occlusion","us_per_ray":0.0595}
+{"engine":"Jolt Physics","hits":137067,"method":"dict","platform":"web","rays":200000,"set":"occlusion","us_per_ray":1.236}
+{"engine":"Jolt Physics","hits":137067,"method":"into","platform":"web","rays":200000,"set":"occlusion","us_per_ray":0.771}

@@ -66,6 +66,9 @@ public:
 
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) = 0;
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) = 0;
+	virtual bool is_pipeline_precompile_supported() const { return false; }
+	virtual void precompile_pipelines(BitField<RSE::PipelineFeature> p_features) {}
+	virtual uint32_t get_pipeline_compilations_pending() const { return 0; }
 
 	/* SDFGI UPDATE */
 
@@ -126,6 +129,7 @@ public:
 
 	RSE::EnvironmentBG environment_get_background(RID p_env) const;
 	RID environment_get_sky(RID p_env) const;
+	void environment_set_atmosphere_fallback_sky(RID p_sky);
 	float environment_get_sky_custom_fov(RID p_env) const;
 	Basis environment_get_sky_orientation(RID p_env) const;
 	Color environment_get_bg_color(RID p_env) const;
@@ -213,6 +217,26 @@ public:
 	void environment_set_light_shafts(RID p_env, bool p_enable, float p_intensity, float p_threshold, float p_decay, const Color &p_tint);
 	void environment_set_light_shafts_quality(RSE::EnvironmentLightShaftsQuality p_quality);
 	RendererEnvironmentStorage::LightShafts environment_get_light_shafts(RID p_env) const;
+
+	void environment_set_atmosphere(RID p_env, bool p_enable, float p_planet_radius, float p_atmosphere_height, float p_ground_altitude, const Color &p_ground_albedo, float p_intensity, float p_sun_disc_intensity);
+	void environment_set_atmosphere_scattering(RID p_env, const Color &p_rayleigh_scattering, float p_rayleigh_density, float p_mie_density, float p_mie_anisotropy, float p_ozone_density, float p_aerial_perspective, float p_aerial_distance_scale);
+	void environment_set_atmosphere_look(RID p_env, bool p_affects_sky, const Color &p_aerial_color, float p_aerial_color_mix);
+	void environment_set_atmosphere_sun(RID p_env, float p_angular_size, float p_limb_darkening, float p_corona, float p_corona_size, float p_shafts);
+	void environment_set_atmosphere_night(RID p_env, bool p_moon_enabled, float p_moon_disc_intensity, float p_stars_intensity, float p_milky_way_intensity, const Basis &p_stars_rotation);
+	void environment_set_atmosphere_medium(RID p_env, const Color &p_mie_color, const Color &p_ozone_absorption, float p_rayleigh_scale_height, float p_mie_scale_height);
+
+	void environment_set_volumetric_clouds(RID p_env, bool p_enable, float p_coverage, float p_density, float p_altitude, float p_thickness, float p_scale, float p_cloud_type);
+	void environment_set_volumetric_clouds_look(RID p_env, float p_brightness, float p_wind_direction, float p_wind_speed, float p_shadow_strength, float p_shadow_distance, float p_max_distance);
+	void environment_set_volumetric_clouds_light(RID p_env, const Color &p_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource p_ambient_source, const Color &p_ambient_color, float p_ambient_energy, float p_aerial_perspective, float p_sun_energy);
+	void environment_set_volumetric_clouds_quality(RSE::EnvironmentVolumetricCloudsQuality p_quality);
+	RSE::EnvironmentVolumetricCloudsQuality environment_get_volumetric_clouds_quality() const;
+	RendererEnvironmentStorage::VolumetricClouds environment_get_volumetric_clouds(RID p_env) const;
+	virtual bool volumetric_clouds_is_supported() const { return false; }
+	void environment_set_atmosphere_quality(RSE::EnvironmentAtmosphereQuality p_quality);
+	RSE::EnvironmentAtmosphereQuality environment_get_atmosphere_quality() const;
+	RendererEnvironmentStorage::Atmosphere environment_get_atmosphere(RID p_env) const;
+	virtual bool atmosphere_is_supported() const { return false; }
+	virtual bool particle_lights_is_supported() const { return false; }
 
 	virtual void environment_glow_set_use_bicubic_upscale(bool p_enable) = 0;
 
@@ -316,6 +340,15 @@ public:
 		RID light;
 		int pass = 0;
 		PagedArray<RenderGeometryInstance *> instances;
+
+		// A shadow clipmap pass (clipmap_level >= 0, TASKS.md 2.89): one rectangle of one level, seen from the light.
+		// `pass` is unused and `light` is the light the clipmap shadows.
+		int clipmap_level = -1;
+		int clipmap_layer = 0; // Layer of the depth array it draws into (the dynamic layer of a level is another one).
+		Rect2i clipmap_rect; // In texels of the level's map.
+		Projection clipmap_projection;
+		Transform3D clipmap_transform;
+		float clipmap_zfar = 0.0;
 	};
 
 	struct RenderSDFGIData {
@@ -414,9 +447,36 @@ public:
 	virtual void render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) = 0;
 	virtual void render_particle_collider_heightfield(RID p_collider, const Transform3D &p_transform, const PagedArray<RenderGeometryInstance *> &p_instances) = 0;
 
+	/* HARDWARE RAY TRACING (Vulkan ray queries, Forward+ only; every other renderer ignores it) */
+
+	struct RaytracingInstance {
+		RenderGeometryInstance *geometry_instance = nullptr;
+		bool casts_shadows = true;
+		bool shadows_only = false; // Invisible to everything but shadow rays.
+	};
+
+	virtual bool raytracing_is_supported() const { return false; }
+	// Asked by the scene cull before it gathers the scenario's geometry: does p_viewport use any ray tracing feature this frame?
+	virtual bool raytracing_wants_scene(RID p_viewport) { return false; }
+	// Hands over the scenario's meshes, and its visible omni and spot light instances wherever they are (off screen hits are
+	// lit by them), for the render_scene() call that follows. Consumed by that one call.
+	virtual void raytracing_set_scene(RID p_scenario, RID p_viewport, const RaytracingInstance *p_instances, uint32_t p_count, const RID *p_lights, uint32_t p_light_count) {}
+
+	/* SHADOW CLIPMAPS (Forward+ on Vulkan only, see ShadowClipmap) */
+
+	virtual bool shadow_clipmap_is_supported() const { return false; }
+	// Makes sure the render buffers hold the depth array for this size; returns a number that changes whenever it was
+	// made again (the cache in it is then gone), or 0 when unsupported.
+	virtual uint64_t shadow_clipmap_prepare(const Ref<RenderSceneBuffers> &p_render_buffers, uint32_t p_resolution, uint32_t p_levels) { return 0; }
+	// Hands over the frame's data for the render_scene() call that follows (the passes come in its render shadows).
+	// Consumed by that one call.
+	virtual void shadow_clipmap_set_frame(const Ref<RenderSceneBuffers> &p_render_buffers, const void *p_gpu_data, RID p_light, float p_max_distance) {}
+
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
+	virtual void set_virtual_geometry_settings(bool p_enabled, float p_error_threshold, float p_shadow_error_threshold) {}
+	virtual void set_gpu_driven_settings(bool p_enabled, int p_quality) {}
 
 	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
 	virtual void gi_set_use_half_resolution(bool p_enable) = 0;

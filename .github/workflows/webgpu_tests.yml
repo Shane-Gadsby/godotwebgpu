@@ -288,6 +288,16 @@ jobs:
           cache-name: web-webgpu-test
         continue-on-error: true
 
+      # The WebGL 2 export template (webgpu=no opengl3=yes, a ".webgl" suffix on its names), which the Web preset's
+      # "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers export with (webgpu_notes/TASKS.md 4.133). Built beside the
+      # WebGPU one so the export step below can export all three modes.
+      - name: Build WebGL 2 export template
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} threads=no dlink_enabled=yes webgpu=no opengl3=yes
+          platform: web
+          target: template_release
+
       - name: Upload wgsl_convert_cli
         uses: actions/upload-artifact@v5
         with:
@@ -377,16 +387,16 @@ jobs:
           mkdir -p webgpu_tests/test_project/export
 
           # Install WebGPU template (editor looks for web_nothreads_release.zip under
-          # its own version string, e.g. 4.7.2.stable or 4.8.dev: the patch number
-          # only when it is not 0, as Godot spells it -- read from version.py so this
-          # doesn't silently break again on the next version bump).
+          # its own version string, e.g. 4.8.stable.webgpu: the patch number only when
+          # it is not 0, as Godot spells it -- from version_fork.py so this doesn't
+          # silently break again on the next version bump).
           #
           # Into a data directory of this run's own: a self-hosted runner's
           # ~/.local/share/godot holds its owner's installed templates, which this
           # would otherwise overwrite -- or, under the wrong version name, silently
           # export with instead of the template built above.
           export XDG_DATA_HOME="$RUNNER_TEMP/godot-data"
-          GODOT_VERSION_DIR=$(python3 -c "import version as v; print('.'.join(str(x) for x in [v.major, v.minor] + ([v.patch] if v.patch else []) + [v.status]))")
+          GODOT_VERSION_DIR=$(python3 version_fork.py)
           TEMPLATE_DIR="$XDG_DATA_HOME/godot/export_templates/$GODOT_VERSION_DIR"
           mkdir -p "$TEMPLATE_DIR"
           # Export config validation checks for both debug and release templates
@@ -419,6 +429,37 @@ jobs:
             echo "::error::Export wrote index.html but the editor exited $GODOT_EXIT — see the backtrace above."
             exit 1
           fi
+
+      # The same project in the other two renderers of the Web preset: WebGL 2 alone, and WebGPU with a WebGL 2 fallback
+      # (both engines in one export). Headless exports need no GPU; what they must produce is the files and the page's
+      # config (the browser side is webgpu_tests/web_renderer_modes, which needs a real GPU).
+      - name: Export test project (WebGL 2 and fallback renderers)
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/godot-data"
+          TEMPLATE_DIR="$XDG_DATA_HOME/godot/export_templates/$(python3 version_fork.py)"
+          cp bin/godot.web.template_release.wasm32.nothreads.dlink.webgl.zip "$TEMPLATE_DIR/web_webgl_nothreads_release.zip"
+          cp bin/godot.web.template_release.wasm32.nothreads.dlink.webgl.zip "$TEMPLATE_DIR/web_webgl_nothreads_debug.zip"
+
+          for preset in WebGL Fallback; do
+            mkdir -p "webgpu_tests/test_project/export_$preset"
+            timeout 120 bin/godot.linuxbsd.editor.x86_64 --headless --path webgpu_tests/test_project \
+              --export-release "$preset" "export_$preset/index.html" 2>&1 || true
+            if [ ! -f "webgpu_tests/test_project/export_$preset/index.html" ]; then
+              echo "::error::The $preset export produced no index.html -- see the editor output above."
+              exit 1
+            fi
+          done
+          # WebGL 2 alone: Compatibility on its one engine, no WebGPU shader packs. Fallback: both engines, one pck.
+          grep -q '"renderingDriver":"opengl3"' webgpu_tests/test_project/export_WebGL/index.html
+          if ls webgpu_tests/test_project/export_WebGL/ | grep -q 'shaders'; then
+            echo '::error::The WebGL 2 export wrote a WebGPU shader pack.'
+            exit 1
+          fi
+          grep -q '"renderingDriver":"webgpu"' webgpu_tests/test_project/export_Fallback/index.html
+          grep -q '"webglFallback"' webgpu_tests/test_project/export_Fallback/index.html
+          test -f webgpu_tests/test_project/export_Fallback/index.webgl.wasm
+          test -f webgpu_tests/test_project/export_Fallback/index.webgl.js
+          test -f webgpu_tests/test_project/export_Fallback/index.wasm
 
       - name: Archive SPIR-V dump
         run: |

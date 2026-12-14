@@ -1,0 +1,37 @@
+{
+	"cases": [
+		{
+			"name": "text_named",
+			"file": "text_named.json",
+			"size": [
+				200,
+				80
+			],
+			"frames": [
+				0
+			]
+		},
+		{
+			"name": "text_embedded",
+			"file": "text_embedded.json",
+			"size": [
+				200,
+				80
+			],
+			"frames": [
+				0
+			]
+		},
+		{
+			"name": "font_file",
+			"file": "font_file.lottie",
+			"size": [
+				200,
+				80
+			],
+			"frames": [
+				0
+			]
+		}
+	]
+}

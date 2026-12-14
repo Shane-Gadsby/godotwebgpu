@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>button_text_centred</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:15px}
+body{margin:0;background:#1e222b}
+button{position:absolute;font:inherit;color:#e6e9ef;background:#2a303c;border:1px solid #3a4252;border-radius:8px;padding:6px 14px}
+button.up{padding:5px 14px 7px}
+button.down{padding:7px 14px 5px}
+button.tall{padding:14px 14px 18px;font-size:22px}
+button.accent{background:#4f8cff;color:#fff;border-color:#6fa0ff}
+#a{left:16px;top:16px}
+#b{left:112px;top:16px}
+#c{left:16px;top:76px}
+#d{left:112px;top:76px}
+#e{left:16px;top:136px}
+#f{left:112px;top:136px}
+#g{left:240px;top:16px}
+#h{left:240px;top:136px}
+</style>
+</head>
+<body>
+<button id="a">Button</button>
+<button id="b" class="accent">Accent</button>
+<button id="c" class="up">Button</button>
+<button id="d" class="up accent">Accent</button>
+<button id="e" class="down">Button</button>
+<button id="f" class="down accent">Accent</button>
+<button id="g" class="tall">Tall</button>
+<button id="h" class="tall up">Tall up</button>
+</body>
+</html>

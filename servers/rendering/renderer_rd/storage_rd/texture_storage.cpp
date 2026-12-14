@@ -5022,6 +5022,12 @@ void TextureStorage::render_target_set_transparent(RID p_render_target, bool p_i
 	_update_render_target(rt);
 }
 
+void TextureStorage::render_target_set_keep_back_buffer_alpha(RID p_render_target, bool p_keep) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	rt->keep_back_buffer_alpha = p_keep;
+}
+
 bool TextureStorage::render_target_get_transparent(RID p_render_target) const {
 	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
 	ERR_FAIL_NULL_V(rt, false);
@@ -5608,12 +5614,12 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 	// TODO figure out stereo support here
 
 	if (RendererSceneRenderRD::get_singleton()->_render_buffers_can_be_storage()) {
-		copy_effects->copy_to_rect(rt->color, rt->backbuffer_mipmap0, region, false, false, false, !rt->use_hdr, true);
+		copy_effects->copy_to_rect(rt->color, rt->backbuffer_mipmap0, region, false, false, false, !rt->use_hdr, !rt->keep_back_buffer_alpha);
 	} else {
 		Rect2 src_rect = Rect2(region);
 		src_rect.position /= Size2(rt->size);
 		src_rect.size /= Size2(rt->size);
-		copy_effects->copy_to_fb_rect(rt->color, rt->backbuffer_fb, region, false, false, false, false, RID(), false, true, false, false, src_rect);
+		copy_effects->copy_to_fb_rect(rt->color, rt->backbuffer_fb, region, false, false, false, false, RID(), false, !rt->keep_back_buffer_alpha, false, false, src_rect);
 	}
 
 	if (!p_gen_mipmaps) {
@@ -5626,10 +5632,14 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 	Size2i texture_size = rt->size;
 
 	for (int i = 0; i < rt->backbuffer_mipmaps.size(); i++) {
+		// Round outwards: the texels of this level that cover any pixel of the region (rounding the size down left the last row and column
+		// of an odd region as whatever an earlier use of the back buffer left there, which a blur read at the edge of the region).
+		const Point2i region_end = Point2i((region.position.x + region.size.x + 1) >> 1, (region.position.y + region.size.y + 1) >> 1);
 		region.position.x >>= 1;
 		region.position.y >>= 1;
-		region.size = Size2i(region.size.x >> 1, region.size.y >> 1).maxi(1);
+		region.size = Size2i(region_end.x - region.position.x, region_end.y - region.position.y).maxi(1);
 		texture_size = Size2i(texture_size.x >> 1, texture_size.y >> 1).maxi(1);
+		region = region.intersection(Rect2i(Point2i(), texture_size));
 
 		RID mipmap = rt->backbuffer_mipmaps[i];
 		if (RendererSceneRenderRD::get_singleton()->_render_buffers_can_be_storage()) {
@@ -5697,10 +5707,14 @@ void TextureStorage::render_target_gen_back_buffer_mipmaps(RID p_render_target, 
 	Size2i texture_size = rt->size;
 
 	for (int i = 0; i < rt->backbuffer_mipmaps.size(); i++) {
+		// Round outwards: the texels of this level that cover any pixel of the region (rounding the size down left the last row and column
+		// of an odd region as whatever an earlier use of the back buffer left there, which a blur read at the edge of the region).
+		const Point2i region_end = Point2i((region.position.x + region.size.x + 1) >> 1, (region.position.y + region.size.y + 1) >> 1);
 		region.position.x >>= 1;
 		region.position.y >>= 1;
-		region.size = Size2i(region.size.x >> 1, region.size.y >> 1).maxi(1);
+		region.size = Size2i(region_end.x - region.position.x, region_end.y - region.position.y).maxi(1);
 		texture_size = Size2i(texture_size.x >> 1, texture_size.y >> 1).maxi(1);
+		region = region.intersection(Rect2i(Point2i(), texture_size));
 
 		RID mipmap = rt->backbuffer_mipmaps[i];
 

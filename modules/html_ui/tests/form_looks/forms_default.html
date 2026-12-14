@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Every form control, default look</title>
+<style>
+@font-face{font-family:Inter;src:url(../parity/fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Inter;src:url(../parity/fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Inter;font-size:14px;background:#fff}
+body{margin:16px}
+h4{margin:0 0 6px;font-size:12px;color:#666;font-weight:400}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:14px}
+input,select,button,textarea{font:inherit}
+</style>
+</head>
+<body>
+<h4>checkbox, radio, range, progress, meter</h4>
+<div class="row"><label><input type="checkbox"> Off</label><label><input type="checkbox" checked> On</label><label><input type="checkbox" disabled checked> Disabled</label>
+<label><input type="radio" name="r"> Off</label><label><input type="radio" name="r" checked> On</label>
+<input type="range" value="35"><input type="range" value="80" disabled>
+<progress value="40" max="100"></progress><progress></progress><meter value="0.8"></meter><meter value="0.3" low="0.5" high="0.9" optimum="0.95"></meter></div>
+<h4>select, list boxes, text fields</h4>
+<div class="row"><select id="sel"><option>Apple</option><option selected>Banana split</option><option>Cherry</option></select><select disabled><option>Disabled</option></select>
+<select multiple style="width:90px"><option>One</option><option selected>Two</option><option>Three</option><option>Four</option></select>
+<select size="3"><option>A</option><option selected>B</option><option>C</option><option>D</option></select>
+<button>Button</button><input type="text" value="Text" style="width:90px"><input type="text" placeholder="Placeholder" style="width:100px"><textarea rows="2" cols="14">Textarea</textarea></div>
+<h4>date, time, datetime-local, month, week, color, file</h4>
+<div class="row"><input id="date" type="date" value="2024-05-17"><input type="time" value="14:30"><input type="datetime-local" value="2024-05-17T09:05"><input type="month" value="2024-05"><input type="week" value="2024-W20"><input id="color" type="color" value="#3366ff"><input type="file"></div>
+</body>
+</html>

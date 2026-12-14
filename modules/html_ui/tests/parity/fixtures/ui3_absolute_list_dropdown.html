@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui3_absolute_list_dropdown</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#sel{position:relative;width:200px;height:30px;border:1px solid #000;line-height:28px;padding:0 8px;box-sizing:border-box}
+#dd{position:absolute;top:100%;left:-1px;right:-1px;border:1px solid #000;background:#fff}
+#dd div{padding:4px 8px}
+#after{margin-top:100px}
+</style>
+</head>
+<body>
+<div id="sel">Selected<div id="dd"><div id="o1">Option one</div><div id="o2">Option two</div></div></div><div id="after">After</div>
+</body>
+</html>

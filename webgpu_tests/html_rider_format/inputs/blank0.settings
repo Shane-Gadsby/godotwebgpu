@@ -1,0 +1,2 @@
+# No blank line is kept.
+html.HTML_KEEP_BLANK_LINES=0

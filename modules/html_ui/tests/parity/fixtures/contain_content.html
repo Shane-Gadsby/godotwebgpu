@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>contain_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+/* Each host is a static 100x60 box at a known place; its absolute and fixed children sit at its bottom right when the host is their containing block,
+   at the page's otherwise. Floats, margins and baselines show the independent formatting context. */
+.h{width:100px;height:60px;margin:0 0 10px 20px;contain:content}
+.h>.a{position:absolute;right:0;bottom:0;width:20px;height:10px}
+.h>.x{position:fixed;left:0;top:0;width:15px;height:15px}
+.fl{contain:content;margin-bottom:10px;width:200px;background:#eee}
+.fl>.f{float:left;width:30px;height:50px}
+.mc{contain:content;margin-top:0;background:#ddd;width:200px}
+.mc>p{margin-top:25px;margin-bottom:0;height:10px}
+.out{float:left;width:60px;height:40px;margin:0 10px 10px 0}
+.bf{contain:content;width:150px;height:30px;background:#cfc}
+.bl{display:inline-block;contain:content;width:90px;background:#eee;margin:0 6px}
+.bl>.g{display:block;height:12px}
+.pl{display:inline-block;width:40px;height:50px;background:#ccc;vertical-align:baseline}
+.ib{position:relative;width:120px;height:40px;margin:0 0 10px 20px}
+.ib>span{contain:content}
+.ib>span>.a{position:absolute;left:3px;top:3px;width:10px;height:10px}
+.tw{width:300px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<div class="h" id="host"><div class="a" id="host_a"></div><div class="x" id="host_x"></div></div>
+<div class="fl" id="fl"><div class="f" id="fl_f"></div></div>
+<div id="mcw"><div class="mc" id="mc"><p id="mc_p"></p></div><div id="mc_after" style="height:5px;background:#faa"></div></div>
+<div class="out" id="out"></div><div class="bf" id="bf">formatting context beside a float</div>
+<div style="clear:both"></div>
+<div id="bls"><span class="pl" id="pl1"></span><span class="bl" id="bl1"><span class="g">line one</span><span class="g">line two</span></span><span class="pl" id="pl2"></span></div>
+<div class="ib" id="ib"><span id="ib_s">inline<div class="a" id="ib_a"></div></span></div>
+<div class="tw" id="tw"><div style="display:table;width:100%"><div style="display:table-row"><div style="display:table-cell;contain:content;position:static" id="cell">cell<div class="a" id="cell_a" style="position:absolute;right:0;top:0;width:8px;height:8px"></div></div></div></div></div>
+</body>
+</html>

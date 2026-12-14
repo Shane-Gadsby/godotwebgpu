@@ -116,8 +116,8 @@ String bake_wgsl_via_subprocess(const uint8_t *p_spv_ptr, int p_spv_size, bool *
 // directory named for the SHA-256 of the wgsl_convert_cli binary -- so a
 // rebuilt converter invalidates everything, and nothing else does. The WGSL for a
 // stage is a pure function of those two inputs, which is what makes caching
-// across engine commits sound where the engine's own shader cache (keyed on
-// GODOT_VERSION_HASH) is not. Only successful conversions are stored: a cached
+// across engine commits sound; the engine's own shader cache is keyed more
+// broadly, on GODOT_SHADER_TOOLCHAIN_ID. Only successful conversions are stored: a cached
 // failure would turn a one-off crash into a permanently unbaked shader with no
 // visible symptom. Entries older than 30 days are pruned at finish().
 // WEBGPU_BAKE_CACHE=0 disables it, WEBGPU_BAKE_CACHE_DIR relocates it, and

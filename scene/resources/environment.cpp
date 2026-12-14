@@ -35,6 +35,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/resources/atmosphere_preset.h"
 #include "scene/resources/gradient_texture.h"
 #include "scene/resources/sky.h"
 #include "servers/rendering/rendering_server.h"
@@ -964,6 +965,516 @@ Color Environment::get_light_shafts_tint() const {
 
 void Environment::_update_light_shafts() {
 	RS::get_singleton()->environment_set_light_shafts(environment, light_shafts_enabled, light_shafts_intensity, light_shafts_threshold, light_shafts_decay, light_shafts_tint);
+}
+
+void Environment::set_atmosphere_enabled(bool p_enabled) {
+	atmosphere_enabled = p_enabled;
+	_update_atmosphere();
+}
+
+bool Environment::is_atmosphere_enabled() const {
+	return atmosphere_enabled;
+}
+
+void Environment::set_atmosphere_intensity(float p_intensity) {
+	atmosphere_intensity = p_intensity;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_intensity() const {
+	return atmosphere_intensity;
+}
+
+void Environment::set_atmosphere_sun_disc_intensity(float p_sun_disc_intensity) {
+	atmosphere_sun_disc_intensity = p_sun_disc_intensity;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_sun_disc_intensity() const {
+	return atmosphere_sun_disc_intensity;
+}
+
+void Environment::set_atmosphere_planet_radius(float p_planet_radius) {
+	atmosphere_planet_radius = p_planet_radius;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_planet_radius() const {
+	return atmosphere_planet_radius;
+}
+
+void Environment::set_atmosphere_height(float p_height) {
+	atmosphere_height = p_height;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_height() const {
+	return atmosphere_height;
+}
+
+void Environment::set_atmosphere_ground_altitude(float p_ground_altitude) {
+	atmosphere_ground_altitude = p_ground_altitude;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_ground_altitude() const {
+	return atmosphere_ground_altitude;
+}
+
+void Environment::set_atmosphere_ground_albedo(const Color &p_ground_albedo) {
+	atmosphere_ground_albedo = p_ground_albedo;
+	_update_atmosphere();
+}
+
+Color Environment::get_atmosphere_ground_albedo() const {
+	return atmosphere_ground_albedo;
+}
+
+void Environment::set_atmosphere_rayleigh_scattering(const Color &p_rayleigh_scattering) {
+	atmosphere_rayleigh_scattering = p_rayleigh_scattering;
+	_update_atmosphere();
+}
+
+Color Environment::get_atmosphere_rayleigh_scattering() const {
+	return atmosphere_rayleigh_scattering;
+}
+
+void Environment::set_atmosphere_rayleigh_density(float p_rayleigh_density) {
+	atmosphere_rayleigh_density = p_rayleigh_density;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_rayleigh_density() const {
+	return atmosphere_rayleigh_density;
+}
+
+void Environment::set_atmosphere_mie_density(float p_mie_density) {
+	atmosphere_mie_density = p_mie_density;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_mie_density() const {
+	return atmosphere_mie_density;
+}
+
+void Environment::set_atmosphere_mie_anisotropy(float p_mie_anisotropy) {
+	atmosphere_mie_anisotropy = p_mie_anisotropy;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_mie_anisotropy() const {
+	return atmosphere_mie_anisotropy;
+}
+
+void Environment::set_atmosphere_ozone_density(float p_ozone_density) {
+	atmosphere_ozone_density = p_ozone_density;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_ozone_density() const {
+	return atmosphere_ozone_density;
+}
+
+void Environment::set_atmosphere_aerial_perspective(float p_aerial_perspective) {
+	atmosphere_aerial_perspective = p_aerial_perspective;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_aerial_perspective() const {
+	return atmosphere_aerial_perspective;
+}
+
+void Environment::set_atmosphere_aerial_distance_scale(float p_aerial_distance_scale) {
+	atmosphere_aerial_distance_scale = p_aerial_distance_scale;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_aerial_distance_scale() const {
+	return atmosphere_aerial_distance_scale;
+}
+
+void Environment::set_atmosphere_affects_sky(bool p_affects_sky) {
+	atmosphere_affects_sky = p_affects_sky;
+	_update_atmosphere();
+}
+
+bool Environment::is_atmosphere_affecting_sky() const {
+	return atmosphere_affects_sky;
+}
+
+void Environment::set_atmosphere_aerial_color(const Color &p_aerial_color) {
+	atmosphere_aerial_color = p_aerial_color;
+	_update_atmosphere();
+}
+
+Color Environment::get_atmosphere_aerial_color() const {
+	return atmosphere_aerial_color;
+}
+
+void Environment::set_atmosphere_aerial_color_mix(float p_aerial_color_mix) {
+	atmosphere_aerial_color_mix = p_aerial_color_mix;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_aerial_color_mix() const {
+	return atmosphere_aerial_color_mix;
+}
+
+void Environment::set_atmosphere_sun_angular_size(float p_value) {
+	atmosphere_sun_angular_size = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_sun_angular_size() const {
+	return atmosphere_sun_angular_size;
+}
+
+void Environment::set_atmosphere_sun_limb_darkening(float p_value) {
+	atmosphere_sun_limb_darkening = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_sun_limb_darkening() const {
+	return atmosphere_sun_limb_darkening;
+}
+
+void Environment::set_atmosphere_sun_corona(float p_value) {
+	atmosphere_sun_corona = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_sun_corona() const {
+	return atmosphere_sun_corona;
+}
+
+void Environment::set_atmosphere_sun_corona_size(float p_value) {
+	atmosphere_sun_corona_size = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_sun_corona_size() const {
+	return atmosphere_sun_corona_size;
+}
+
+void Environment::set_atmosphere_shafts(float p_value) {
+	atmosphere_shafts = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_shafts() const {
+	return atmosphere_shafts;
+}
+
+void Environment::set_atmosphere_moon_enabled(bool p_value) {
+	atmosphere_moon_enabled = p_value;
+	_update_atmosphere();
+}
+
+bool Environment::is_atmosphere_moon_enabled() const {
+	return atmosphere_moon_enabled;
+}
+
+void Environment::set_atmosphere_moon_disc_intensity(float p_value) {
+	atmosphere_moon_disc_intensity = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_moon_disc_intensity() const {
+	return atmosphere_moon_disc_intensity;
+}
+
+void Environment::set_atmosphere_stars_intensity(float p_value) {
+	atmosphere_stars_intensity = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_stars_intensity() const {
+	return atmosphere_stars_intensity;
+}
+
+void Environment::set_atmosphere_milky_way_intensity(float p_value) {
+	atmosphere_milky_way_intensity = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_milky_way_intensity() const {
+	return atmosphere_milky_way_intensity;
+}
+
+void Environment::set_atmosphere_stars_rotation(const Vector3 &p_value) {
+	atmosphere_stars_rotation = p_value;
+	_update_atmosphere();
+}
+
+Vector3 Environment::get_atmosphere_stars_rotation() const {
+	return atmosphere_stars_rotation;
+}
+
+void Environment::set_atmosphere_mie_color(const Color &p_value) {
+	atmosphere_mie_color = p_value;
+	_update_atmosphere();
+}
+
+Color Environment::get_atmosphere_mie_color() const {
+	return atmosphere_mie_color;
+}
+
+void Environment::set_atmosphere_ozone_absorption(const Color &p_value) {
+	atmosphere_ozone_absorption = p_value;
+	_update_atmosphere();
+}
+
+Color Environment::get_atmosphere_ozone_absorption() const {
+	return atmosphere_ozone_absorption;
+}
+
+void Environment::set_atmosphere_rayleigh_scale_height(float p_value) {
+	atmosphere_rayleigh_scale_height = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_rayleigh_scale_height() const {
+	return atmosphere_rayleigh_scale_height;
+}
+
+void Environment::set_atmosphere_mie_scale_height(float p_value) {
+	atmosphere_mie_scale_height = p_value;
+	_update_atmosphere();
+}
+
+float Environment::get_atmosphere_mie_scale_height() const {
+	return atmosphere_mie_scale_height;
+}
+
+void Environment::set_atmosphere_preset(const Ref<AtmospherePreset> &p_preset) {
+	if (atmosphere_preset == p_preset) {
+		return;
+	}
+	if (atmosphere_preset.is_valid()) {
+		atmosphere_preset->disconnect_changed(callable_mp(this, &Environment::_update_atmosphere));
+	}
+	atmosphere_preset = p_preset;
+	if (atmosphere_preset.is_valid()) {
+		atmosphere_preset->connect_changed(callable_mp(this, &Environment::_update_atmosphere));
+	}
+	_update_atmosphere();
+}
+
+Ref<AtmospherePreset> Environment::get_atmosphere_preset() const {
+	return atmosphere_preset;
+}
+
+void Environment::_update_atmosphere() {
+	// The medium: the preset resource's when there is one, the Environment's own properties otherwise.
+	float planet_radius = atmosphere_planet_radius;
+	float height = atmosphere_height;
+	Color ground_albedo = atmosphere_ground_albedo;
+	Color rayleigh_scattering = atmosphere_rayleigh_scattering;
+	float rayleigh_density = atmosphere_rayleigh_density;
+	float rayleigh_scale_height = atmosphere_rayleigh_scale_height;
+	Color mie_color = atmosphere_mie_color;
+	float mie_density = atmosphere_mie_density;
+	float mie_anisotropy = atmosphere_mie_anisotropy;
+	float mie_scale_height = atmosphere_mie_scale_height;
+	float ozone_density = atmosphere_ozone_density;
+	Color ozone_absorption = atmosphere_ozone_absorption;
+	if (atmosphere_preset.is_valid()) {
+		planet_radius = atmosphere_preset->get_planet_radius();
+		height = atmosphere_preset->get_atmosphere_height();
+		ground_albedo = atmosphere_preset->get_ground_albedo();
+		rayleigh_scattering = atmosphere_preset->get_rayleigh_scattering();
+		rayleigh_density = atmosphere_preset->get_rayleigh_density();
+		rayleigh_scale_height = atmosphere_preset->get_rayleigh_scale_height();
+		mie_color = atmosphere_preset->get_mie_color();
+		mie_density = atmosphere_preset->get_mie_density();
+		mie_anisotropy = atmosphere_preset->get_mie_anisotropy();
+		mie_scale_height = atmosphere_preset->get_mie_scale_height();
+		ozone_density = atmosphere_preset->get_ozone_density();
+		ozone_absorption = atmosphere_preset->get_ozone_absorption();
+	}
+	RS::get_singleton()->environment_set_atmosphere(environment, atmosphere_enabled, planet_radius, height, atmosphere_ground_altitude, ground_albedo, atmosphere_intensity, atmosphere_sun_disc_intensity);
+	RS::get_singleton()->environment_set_atmosphere_scattering(environment, rayleigh_scattering, rayleigh_density, mie_density, mie_anisotropy, ozone_density, atmosphere_aerial_perspective, atmosphere_aerial_distance_scale);
+	RS::get_singleton()->environment_set_atmosphere_look(environment, atmosphere_affects_sky, atmosphere_aerial_color, atmosphere_aerial_color_mix);
+	RS::get_singleton()->environment_set_atmosphere_sun(environment, atmosphere_sun_angular_size, atmosphere_sun_limb_darkening, atmosphere_sun_corona, atmosphere_sun_corona_size, atmosphere_shafts);
+	RS::get_singleton()->environment_set_atmosphere_night(environment, atmosphere_moon_enabled, atmosphere_moon_disc_intensity, atmosphere_stars_intensity, atmosphere_milky_way_intensity, Basis::from_euler(atmosphere_stars_rotation));
+	RS::get_singleton()->environment_set_atmosphere_medium(environment, mie_color, ozone_absorption, rayleigh_scale_height, mie_scale_height);
+}
+
+void Environment::set_volumetric_clouds_enabled(bool p_enabled) {
+	volumetric_clouds_enabled = p_enabled;
+	_update_volumetric_clouds();
+}
+
+bool Environment::is_volumetric_clouds_enabled() const {
+	return volumetric_clouds_enabled;
+}
+
+void Environment::set_volumetric_clouds_coverage(float p_coverage) {
+	volumetric_clouds_coverage = p_coverage;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_coverage() const {
+	return volumetric_clouds_coverage;
+}
+
+void Environment::set_volumetric_clouds_density(float p_density) {
+	volumetric_clouds_density = p_density;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_density() const {
+	return volumetric_clouds_density;
+}
+
+void Environment::set_volumetric_clouds_altitude(float p_altitude) {
+	volumetric_clouds_altitude = p_altitude;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_altitude() const {
+	return volumetric_clouds_altitude;
+}
+
+void Environment::set_volumetric_clouds_thickness(float p_thickness) {
+	volumetric_clouds_thickness = p_thickness;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_thickness() const {
+	return volumetric_clouds_thickness;
+}
+
+void Environment::set_volumetric_clouds_scale(float p_scale) {
+	volumetric_clouds_scale = p_scale;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_scale() const {
+	return volumetric_clouds_scale;
+}
+
+void Environment::set_volumetric_clouds_type(float p_type) {
+	volumetric_clouds_type = p_type;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_type() const {
+	return volumetric_clouds_type;
+}
+
+void Environment::set_volumetric_clouds_brightness(float p_brightness) {
+	volumetric_clouds_brightness = p_brightness;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_brightness() const {
+	return volumetric_clouds_brightness;
+}
+
+void Environment::set_volumetric_clouds_wind_direction(float p_wind_direction) {
+	volumetric_clouds_wind_direction = p_wind_direction;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_wind_direction() const {
+	return volumetric_clouds_wind_direction;
+}
+
+void Environment::set_volumetric_clouds_wind_speed(float p_wind_speed) {
+	volumetric_clouds_wind_speed = p_wind_speed;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_wind_speed() const {
+	return volumetric_clouds_wind_speed;
+}
+
+void Environment::set_volumetric_clouds_shadow_strength(float p_shadow_strength) {
+	volumetric_clouds_shadow_strength = p_shadow_strength;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_shadow_strength() const {
+	return volumetric_clouds_shadow_strength;
+}
+
+void Environment::set_volumetric_clouds_shadow_distance(float p_shadow_distance) {
+	volumetric_clouds_shadow_distance = p_shadow_distance;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_shadow_distance() const {
+	return volumetric_clouds_shadow_distance;
+}
+
+void Environment::set_volumetric_clouds_max_distance(float p_max_distance) {
+	volumetric_clouds_max_distance = p_max_distance;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_max_distance() const {
+	return volumetric_clouds_max_distance;
+}
+
+void Environment::set_volumetric_clouds_albedo(const Color &p_albedo) {
+	volumetric_clouds_albedo = p_albedo;
+	_update_volumetric_clouds();
+}
+
+Color Environment::get_volumetric_clouds_albedo() const {
+	return volumetric_clouds_albedo;
+}
+
+void Environment::set_volumetric_clouds_ambient_source(CloudsAmbientSource p_source) {
+	volumetric_clouds_ambient_source = p_source;
+	_update_volumetric_clouds();
+}
+
+Environment::CloudsAmbientSource Environment::get_volumetric_clouds_ambient_source() const {
+	return volumetric_clouds_ambient_source;
+}
+
+void Environment::set_volumetric_clouds_ambient_color(const Color &p_color) {
+	volumetric_clouds_ambient_color = p_color;
+	_update_volumetric_clouds();
+}
+
+Color Environment::get_volumetric_clouds_ambient_color() const {
+	return volumetric_clouds_ambient_color;
+}
+
+void Environment::set_volumetric_clouds_ambient_energy(float p_energy) {
+	volumetric_clouds_ambient_energy = p_energy;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_ambient_energy() const {
+	return volumetric_clouds_ambient_energy;
+}
+
+void Environment::set_volumetric_clouds_aerial_perspective(float p_aerial_perspective) {
+	volumetric_clouds_aerial_perspective = p_aerial_perspective;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_aerial_perspective() const {
+	return volumetric_clouds_aerial_perspective;
+}
+
+void Environment::set_volumetric_clouds_sun_energy(float p_sun_energy) {
+	volumetric_clouds_sun_energy = p_sun_energy;
+	_update_volumetric_clouds();
+}
+
+float Environment::get_volumetric_clouds_sun_energy() const {
+	return volumetric_clouds_sun_energy;
+}
+
+void Environment::_update_volumetric_clouds() {
+	RS::get_singleton()->environment_set_volumetric_clouds(environment, volumetric_clouds_enabled, volumetric_clouds_coverage, volumetric_clouds_density, volumetric_clouds_altitude, volumetric_clouds_thickness, volumetric_clouds_scale, volumetric_clouds_type);
+	RS::get_singleton()->environment_set_volumetric_clouds_look(environment, volumetric_clouds_brightness, volumetric_clouds_wind_direction, volumetric_clouds_wind_speed, volumetric_clouds_shadow_strength, volumetric_clouds_shadow_distance, volumetric_clouds_max_distance);
+	RS::get_singleton()->environment_set_volumetric_clouds_light(environment, volumetric_clouds_albedo, RSE::EnvironmentVolumetricCloudsAmbientSource(volumetric_clouds_ambient_source), volumetric_clouds_ambient_color, volumetric_clouds_ambient_energy, volumetric_clouds_aerial_perspective, volumetric_clouds_sun_energy);
 }
 
 void Environment::_update_glow() {
@@ -2129,6 +2640,109 @@ void Environment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_light_shafts_tint", "tint"), &Environment::set_light_shafts_tint);
 	ClassDB::bind_method(D_METHOD("get_light_shafts_tint"), &Environment::get_light_shafts_tint);
 
+	ClassDB::bind_method(D_METHOD("set_atmosphere_enabled", "enabled"), &Environment::set_atmosphere_enabled);
+	ClassDB::bind_method(D_METHOD("is_atmosphere_enabled"), &Environment::is_atmosphere_enabled);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_enabled", "enabled"), &Environment::set_volumetric_clouds_enabled);
+	ClassDB::bind_method(D_METHOD("is_volumetric_clouds_enabled"), &Environment::is_volumetric_clouds_enabled);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_coverage", "coverage"), &Environment::set_volumetric_clouds_coverage);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_coverage"), &Environment::get_volumetric_clouds_coverage);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_density", "density"), &Environment::set_volumetric_clouds_density);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_density"), &Environment::get_volumetric_clouds_density);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_altitude", "altitude"), &Environment::set_volumetric_clouds_altitude);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_altitude"), &Environment::get_volumetric_clouds_altitude);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_thickness", "thickness"), &Environment::set_volumetric_clouds_thickness);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_thickness"), &Environment::get_volumetric_clouds_thickness);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_scale", "scale"), &Environment::set_volumetric_clouds_scale);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_scale"), &Environment::get_volumetric_clouds_scale);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_type", "type"), &Environment::set_volumetric_clouds_type);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_type"), &Environment::get_volumetric_clouds_type);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_brightness", "brightness"), &Environment::set_volumetric_clouds_brightness);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_brightness"), &Environment::get_volumetric_clouds_brightness);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_wind_direction", "wind_direction"), &Environment::set_volumetric_clouds_wind_direction);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_wind_direction"), &Environment::get_volumetric_clouds_wind_direction);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_wind_speed", "wind_speed"), &Environment::set_volumetric_clouds_wind_speed);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_wind_speed"), &Environment::get_volumetric_clouds_wind_speed);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_shadow_strength", "shadow_strength"), &Environment::set_volumetric_clouds_shadow_strength);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_shadow_strength"), &Environment::get_volumetric_clouds_shadow_strength);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_shadow_distance", "shadow_distance"), &Environment::set_volumetric_clouds_shadow_distance);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_shadow_distance"), &Environment::get_volumetric_clouds_shadow_distance);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_albedo", "albedo"), &Environment::set_volumetric_clouds_albedo);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_albedo"), &Environment::get_volumetric_clouds_albedo);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_ambient_source", "source"), &Environment::set_volumetric_clouds_ambient_source);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_ambient_source"), &Environment::get_volumetric_clouds_ambient_source);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_ambient_color", "color"), &Environment::set_volumetric_clouds_ambient_color);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_ambient_color"), &Environment::get_volumetric_clouds_ambient_color);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_ambient_energy", "energy"), &Environment::set_volumetric_clouds_ambient_energy);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_ambient_energy"), &Environment::get_volumetric_clouds_ambient_energy);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_aerial_perspective", "aerial_perspective"), &Environment::set_volumetric_clouds_aerial_perspective);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_aerial_perspective"), &Environment::get_volumetric_clouds_aerial_perspective);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_sun_energy", "sun_energy"), &Environment::set_volumetric_clouds_sun_energy);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_sun_energy"), &Environment::get_volumetric_clouds_sun_energy);
+	ClassDB::bind_method(D_METHOD("set_volumetric_clouds_max_distance", "max_distance"), &Environment::set_volumetric_clouds_max_distance);
+	ClassDB::bind_method(D_METHOD("get_volumetric_clouds_max_distance"), &Environment::get_volumetric_clouds_max_distance);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_intensity", "intensity"), &Environment::set_atmosphere_intensity);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_intensity"), &Environment::get_atmosphere_intensity);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_disc_intensity", "sun_disc_intensity"), &Environment::set_atmosphere_sun_disc_intensity);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_disc_intensity"), &Environment::get_atmosphere_sun_disc_intensity);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_planet_radius", "planet_radius"), &Environment::set_atmosphere_planet_radius);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_planet_radius"), &Environment::get_atmosphere_planet_radius);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_height", "height"), &Environment::set_atmosphere_height);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_height"), &Environment::get_atmosphere_height);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ground_altitude", "ground_altitude"), &Environment::set_atmosphere_ground_altitude);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ground_altitude"), &Environment::get_atmosphere_ground_altitude);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ground_albedo", "ground_albedo"), &Environment::set_atmosphere_ground_albedo);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ground_albedo"), &Environment::get_atmosphere_ground_albedo);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_rayleigh_scattering", "rayleigh_scattering"), &Environment::set_atmosphere_rayleigh_scattering);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_rayleigh_scattering"), &Environment::get_atmosphere_rayleigh_scattering);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_rayleigh_density", "rayleigh_density"), &Environment::set_atmosphere_rayleigh_density);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_rayleigh_density"), &Environment::get_atmosphere_rayleigh_density);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_density", "mie_density"), &Environment::set_atmosphere_mie_density);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_density"), &Environment::get_atmosphere_mie_density);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_anisotropy", "mie_anisotropy"), &Environment::set_atmosphere_mie_anisotropy);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_anisotropy"), &Environment::get_atmosphere_mie_anisotropy);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ozone_density", "ozone_density"), &Environment::set_atmosphere_ozone_density);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ozone_density"), &Environment::get_atmosphere_ozone_density);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_perspective", "aerial_perspective"), &Environment::set_atmosphere_aerial_perspective);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_perspective"), &Environment::get_atmosphere_aerial_perspective);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_distance_scale", "aerial_distance_scale"), &Environment::set_atmosphere_aerial_distance_scale);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_distance_scale"), &Environment::get_atmosphere_aerial_distance_scale);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_affects_sky", "enabled"), &Environment::set_atmosphere_affects_sky);
+	ClassDB::bind_method(D_METHOD("is_atmosphere_affecting_sky"), &Environment::is_atmosphere_affecting_sky);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_color", "color"), &Environment::set_atmosphere_aerial_color);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_color"), &Environment::get_atmosphere_aerial_color);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_aerial_color_mix", "amount"), &Environment::set_atmosphere_aerial_color_mix);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_aerial_color_mix"), &Environment::get_atmosphere_aerial_color_mix);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_preset", "preset"), &Environment::set_atmosphere_preset);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_preset"), &Environment::get_atmosphere_preset);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_angular_size", "value"), &Environment::set_atmosphere_sun_angular_size);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_angular_size"), &Environment::get_atmosphere_sun_angular_size);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_limb_darkening", "value"), &Environment::set_atmosphere_sun_limb_darkening);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_limb_darkening"), &Environment::get_atmosphere_sun_limb_darkening);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_corona", "value"), &Environment::set_atmosphere_sun_corona);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_corona"), &Environment::get_atmosphere_sun_corona);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_sun_corona_size", "value"), &Environment::set_atmosphere_sun_corona_size);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_sun_corona_size"), &Environment::get_atmosphere_sun_corona_size);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_shafts", "value"), &Environment::set_atmosphere_shafts);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_shafts"), &Environment::get_atmosphere_shafts);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_moon_enabled", "value"), &Environment::set_atmosphere_moon_enabled);
+	ClassDB::bind_method(D_METHOD("is_atmosphere_moon_enabled"), &Environment::is_atmosphere_moon_enabled);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_moon_disc_intensity", "value"), &Environment::set_atmosphere_moon_disc_intensity);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_moon_disc_intensity"), &Environment::get_atmosphere_moon_disc_intensity);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_stars_intensity", "value"), &Environment::set_atmosphere_stars_intensity);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_stars_intensity"), &Environment::get_atmosphere_stars_intensity);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_milky_way_intensity", "value"), &Environment::set_atmosphere_milky_way_intensity);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_milky_way_intensity"), &Environment::get_atmosphere_milky_way_intensity);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_stars_rotation", "value"), &Environment::set_atmosphere_stars_rotation);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_stars_rotation"), &Environment::get_atmosphere_stars_rotation);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_color", "value"), &Environment::set_atmosphere_mie_color);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_color"), &Environment::get_atmosphere_mie_color);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_ozone_absorption", "value"), &Environment::set_atmosphere_ozone_absorption);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_ozone_absorption"), &Environment::get_atmosphere_ozone_absorption);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_rayleigh_scale_height", "value"), &Environment::set_atmosphere_rayleigh_scale_height);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_rayleigh_scale_height"), &Environment::get_atmosphere_rayleigh_scale_height);
+	ClassDB::bind_method(D_METHOD("set_atmosphere_mie_scale_height", "value"), &Environment::set_atmosphere_mie_scale_height);
+	ClassDB::bind_method(D_METHOD("get_atmosphere_mie_scale_height"), &Environment::get_atmosphere_mie_scale_height);
+
 	ADD_GROUP("Lens Flare", "lens_flare_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "lens_flare_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_lens_flare_enabled", "is_lens_flare_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_flare_intensity", PROPERTY_HINT_RANGE, "0,100,0.01,exp,or_greater"), "set_lens_flare_intensity", "get_lens_flare_intensity");
@@ -2152,6 +2766,61 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "light_shafts_threshold", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_light_shafts_threshold", "get_light_shafts_threshold");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "light_shafts_decay", PROPERTY_HINT_RANGE, "0.01,16,0.01,exp,or_greater"), "set_light_shafts_decay", "get_light_shafts_decay");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "light_shafts_tint", PROPERTY_HINT_COLOR_NO_ALPHA), "set_light_shafts_tint", "get_light_shafts_tint");
+
+	ADD_GROUP("Atmosphere", "atmosphere_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "atmosphere_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_atmosphere_enabled", "is_atmosphere_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_intensity", "get_atmosphere_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_disc_intensity", PROPERTY_HINT_RANGE, "0,10000,0.1,or_greater"), "set_atmosphere_sun_disc_intensity", "get_atmosphere_sun_disc_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_planet_radius", PROPERTY_HINT_RANGE, "1000,100000000,1,or_greater,suffix:m"), "set_atmosphere_planet_radius", "get_atmosphere_planet_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_height", PROPERTY_HINT_RANGE, "1000,10000000,1,or_greater,suffix:m"), "set_atmosphere_height", "get_atmosphere_height");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_ground_altitude", PROPERTY_HINT_RANGE, "0,100000,1,or_greater,suffix:m"), "set_atmosphere_ground_altitude", "get_atmosphere_ground_altitude");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_ground_albedo", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_ground_albedo", "get_atmosphere_ground_albedo");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_rayleigh_scattering", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_rayleigh_scattering", "get_atmosphere_rayleigh_scattering");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_rayleigh_density", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_rayleigh_density", "get_atmosphere_rayleigh_density");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_mie_density", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_mie_density", "get_atmosphere_mie_density");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_mie_anisotropy", PROPERTY_HINT_RANGE, "-0.99,0.99,0.01"), "set_atmosphere_mie_anisotropy", "get_atmosphere_mie_anisotropy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_ozone_density", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_ozone_density", "get_atmosphere_ozone_density");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_perspective", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_aerial_perspective", "get_atmosphere_aerial_perspective");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_distance_scale", PROPERTY_HINT_RANGE, "0,64,0.01,or_greater"), "set_atmosphere_aerial_distance_scale", "get_atmosphere_aerial_distance_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "atmosphere_affects_sky"), "set_atmosphere_affects_sky", "is_atmosphere_affecting_sky");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_aerial_color", PROPERTY_HINT_COLOR_NO_ALPHA), "set_atmosphere_aerial_color", "get_atmosphere_aerial_color");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "atmosphere_preset", PROPERTY_HINT_RESOURCE_TYPE, "AtmospherePreset"), "set_atmosphere_preset", "get_atmosphere_preset");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_aerial_color_mix", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_aerial_color_mix", "get_atmosphere_aerial_color_mix");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_angular_size", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater,suffix:°"), "set_atmosphere_sun_angular_size", "get_atmosphere_sun_angular_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_limb_darkening", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_atmosphere_sun_limb_darkening", "get_atmosphere_sun_limb_darkening");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_corona", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_sun_corona", "get_atmosphere_sun_corona");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_sun_corona_size", PROPERTY_HINT_RANGE, "1,64,0.1,or_greater"), "set_atmosphere_sun_corona_size", "get_atmosphere_sun_corona_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_shafts", PROPERTY_HINT_RANGE, "0,4,0.01,or_greater"), "set_atmosphere_shafts", "get_atmosphere_shafts");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "atmosphere_moon_enabled", PROPERTY_HINT_NONE, ""), "set_atmosphere_moon_enabled", "is_atmosphere_moon_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_moon_disc_intensity", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_atmosphere_moon_disc_intensity", "get_atmosphere_moon_disc_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_stars_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_stars_intensity", "get_atmosphere_stars_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_milky_way_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_atmosphere_milky_way_intensity", "get_atmosphere_milky_way_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "atmosphere_stars_rotation", PROPERTY_HINT_RANGE, "-360,360,0.1,or_less,or_greater,radians_as_degrees"), "set_atmosphere_stars_rotation", "get_atmosphere_stars_rotation");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_mie_color", PROPERTY_HINT_COLOR_NO_ALPHA, ""), "set_atmosphere_mie_color", "get_atmosphere_mie_color");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "atmosphere_ozone_absorption", PROPERTY_HINT_COLOR_NO_ALPHA, ""), "set_atmosphere_ozone_absorption", "get_atmosphere_ozone_absorption");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_rayleigh_scale_height", PROPERTY_HINT_RANGE, "100,1000000,1,or_greater,suffix:m"), "set_atmosphere_rayleigh_scale_height", "get_atmosphere_rayleigh_scale_height");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "atmosphere_mie_scale_height", PROPERTY_HINT_RANGE, "100,1000000,1,or_greater,suffix:m"), "set_atmosphere_mie_scale_height", "get_atmosphere_mie_scale_height");
+
+	ADD_GROUP("Volumetric Clouds", "volumetric_clouds_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "volumetric_clouds_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_volumetric_clouds_enabled", "is_volumetric_clouds_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_coverage", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_volumetric_clouds_coverage", "get_volumetric_clouds_coverage");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_density", PROPERTY_HINT_RANGE, "0,8,0.01,or_greater"), "set_volumetric_clouds_density", "get_volumetric_clouds_density");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_altitude", PROPERTY_HINT_RANGE, "0,20000,1,or_greater,suffix:m"), "set_volumetric_clouds_altitude", "get_volumetric_clouds_altitude");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_thickness", PROPERTY_HINT_RANGE, "100,20000,1,or_greater,suffix:m"), "set_volumetric_clouds_thickness", "get_volumetric_clouds_thickness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_scale", PROPERTY_HINT_RANGE, "0.05,20,0.01,or_greater"), "set_volumetric_clouds_scale", "get_volumetric_clouds_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_type", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_volumetric_clouds_type", "get_volumetric_clouds_type");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_brightness", PROPERTY_HINT_RANGE, "0,8,0.01,or_greater"), "set_volumetric_clouds_brightness", "get_volumetric_clouds_brightness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_wind_direction", PROPERTY_HINT_RANGE, "0,360,0.1,degrees"), "set_volumetric_clouds_wind_direction", "get_volumetric_clouds_wind_direction");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_wind_speed", PROPERTY_HINT_RANGE, "0,500,0.1,or_greater,suffix:m/s"), "set_volumetric_clouds_wind_speed", "get_volumetric_clouds_wind_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_shadow_strength", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_volumetric_clouds_shadow_strength", "get_volumetric_clouds_shadow_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_shadow_distance", PROPERTY_HINT_RANGE, "1000,100000,1,or_greater,suffix:m"), "set_volumetric_clouds_shadow_distance", "get_volumetric_clouds_shadow_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_max_distance", PROPERTY_HINT_RANGE, "5000,500000,1,or_greater,suffix:m"), "set_volumetric_clouds_max_distance", "get_volumetric_clouds_max_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "volumetric_clouds_albedo"), "set_volumetric_clouds_albedo", "get_volumetric_clouds_albedo");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_sun_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_volumetric_clouds_sun_energy", "get_volumetric_clouds_sun_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "volumetric_clouds_ambient_source", PROPERTY_HINT_ENUM, "Atmosphere,Color"), "set_volumetric_clouds_ambient_source", "get_volumetric_clouds_ambient_source");
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "volumetric_clouds_ambient_color"), "set_volumetric_clouds_ambient_color", "get_volumetric_clouds_ambient_color");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_ambient_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_volumetric_clouds_ambient_energy", "get_volumetric_clouds_ambient_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_clouds_aerial_perspective", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_volumetric_clouds_aerial_perspective", "get_volumetric_clouds_aerial_perspective");
 
 	ADD_GROUP("Fog", "fog_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "fog_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_fog_enabled", "is_fog_enabled");
@@ -2360,6 +3029,9 @@ void Environment::_bind_methods() {
 
 	BIND_ENUM_CONSTANT(FOG_MODE_EXPONENTIAL);
 	BIND_ENUM_CONSTANT(FOG_MODE_DEPTH);
+
+	BIND_ENUM_CONSTANT(CLOUDS_AMBIENT_SOURCE_ATMOSPHERE);
+	BIND_ENUM_CONSTANT(CLOUDS_AMBIENT_SOURCE_COLOR);
 
 	BIND_ENUM_CONSTANT(SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(SDFGI_Y_SCALE_75_PERCENT);

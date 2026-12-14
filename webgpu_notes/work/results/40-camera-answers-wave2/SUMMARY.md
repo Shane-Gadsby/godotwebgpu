@@ -44,7 +44,7 @@ Native: xvfb, RTX 4080 SUPER, Vulkan. Base editor = 959dd30fb9 built in this wor
   +0.0005 EV is the RGBA16F quantum of the gain readout (as in task 36). The new value is the same at both
   resolutions (1.028 / 1.021; the frames differ slightly), the old one was not (0.978 / 1.278).
 - **Log-average vs a Python reference** (weights from the definitions, delta 1e-4), both resolutions: Average
-  0.065316 vs 0.065293, center 0.110681 vs 0.110643, spot 0.173308 vs 0.173249, off-center spot 5.860337 vs 5.858422:
+  0.065316 vs 0.065293, centre 0.110681 vs 0.110643, spot 0.173308 vs 0.173249, off-center spot 5.860337 vs 5.858422:
   **+0.0005 EV in all 8**. Log vs arithmetic: -3.98 / -2.08 / -0.018 / -0.013 EV. Highlight 99th with the option:
   identical to without (4.342041 both).
 - **Halation radius 1 vs the model** (HDR captures; least-squares fit of f (G_sigma * S - S), S the halation-off
@@ -58,7 +58,7 @@ Native: xvfb, RTX 4080 SUPER, Vulkan. Base editor = 959dd30fb9 built in this wor
   differs from 1.0 (max 165).
 - **WebGPU** (system Chrome headed, required Vulkan flags; adapter nvidia/lovelace, not fallback,
   maxSampledTexturesPerShaderStage 48; engine log "WebGPU 1.0 - Forward+"), 1280x720 vs native 8-bit: meter ref, avg,
-  log avg, log center, log off-center spot **max diff 0**; default AE scene max 1; starburst default/20 max 19 (task
+  log avg, log centre, log off-center spot **max diff 0**; default AE scene max 1; starburst default/20 max 19 (task
   35's known Chrome filtering difference); halation, 8-bit tail sigma web / native: 6.97 / 6.82 (radius 1), 4.75 /
   5.65 (HQ radius 1), 3.86 / 3.62 (HQ 0.5), 12.10 / 13.63 (HQ 4): the 10-15% spread task 35 saw from Chrome's
   filtering; the halation-off frame already differs at the sphere's edge (20 px, max 185, as task 35 noted).
@@ -67,7 +67,7 @@ Native: xvfb, RTX 4080 SUPER, Vulkan. Base editor = 959dd30fb9 built in this wor
 - **Cost** (viewport GPU time, 1920x1080, task 36's AWB room, 400 frames; the GPU was shared with other workers'
   builds and a browser, so medians swung 0.2-3 ms: the **minimum** of each run is reported, two runs each, base / new):
   no effects 0.164-0.168 / 0.169; Average AE 0.210-0.211 / 0.201-0.209 (unchanged: the fix costs nothing); log-average
-  Average 0.208-0.210, log center-weighted 0.212; halation 0.245-0.260 / 0.243-0.260, **halation high quality
+  Average 0.208-0.210, log centre-weighted 0.212; halation 0.245-0.260 / 0.243-0.260, **halation high quality
   0.417-0.449 (+0.18 ms)**.
 - **dev_mode=yes** editor build (warnings as errors): clean.
 - **Smoke** (final code):

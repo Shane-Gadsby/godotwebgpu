@@ -14,6 +14,8 @@
 # Needs a Vulkan device under Xvfb (the NVIDIA driver provides one). EDITOR_BIN overrides the editor, TEMPLATE the
 # web template zip (any web template works: nothing loads the export). KEEP=1 keeps the scratch dir.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EDITOR="${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}"
 TEMPLATE="${TEMPLATE:-$ROOT/bin/godot.web.template_release.wasm32.nothreads.zip}"

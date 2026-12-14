@@ -1,0 +1,158 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 92,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 92,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 432,
+   "h": 47,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a1",
+   "tag": "div",
+   "x": 6,
+   "y": 7,
+   "w": 32,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "a2",
+   "tag": "div",
+   "x": 48,
+   "y": 6,
+   "w": 330.125,
+   "h": 34,
+   "text": [
+    [
+     48,
+     6,
+     80,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>span:nth-child(1)",
+   "id": "a3",
+   "tag": "span",
+   "x": 48,
+   "y": 26,
+   "w": 330.125,
+   "h": 14,
+   "text": [
+    [
+     48,
+     25,
+     322.469,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "a4",
+   "tag": "div",
+   "x": 388.125,
+   "y": 13,
+   "w": 37.875,
+   "h": 20,
+   "text": [
+    [
+     388.125,
+     13,
+     37.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 47,
+   "w": 432,
+   "h": 45,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "b1",
+   "tag": "div",
+   "x": 6,
+   "y": 53,
+   "w": 32,
+   "h": 32,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "b2",
+   "tag": "div",
+   "x": 48,
+   "y": 59,
+   "w": 347.938,
+   "h": 20,
+   "text": [
+    [
+     48,
+     59,
+     109.422,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(3)",
+   "id": "b4",
+   "tag": "div",
+   "x": 405.938,
+   "y": 59,
+   "w": 20.063,
+   "h": 20,
+   "text": [
+    [
+     405.938,
+     59,
+     20.063,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui2_shop_item_row",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

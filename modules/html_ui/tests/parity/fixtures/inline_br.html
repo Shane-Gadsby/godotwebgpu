@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_br</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#a{width:300px}
+#b{width:300px;line-height:30px}
+</style>
+</head>
+<body>
+<div id="a">line one<br>line two<br><br>line four</div><div id="b">x<br>y <span id="s">span<br>across</span> z</div>
+</body>
+</html>

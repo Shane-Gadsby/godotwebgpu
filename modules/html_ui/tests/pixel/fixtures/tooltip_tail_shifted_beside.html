@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>tooltip_tail_shifted_beside</title><style>
+html{overflow:hidden;background:#eef0f6}
+body{margin:0}
+#b{position:absolute;box-sizing:border-box;background:#9fb2ff;border:2px solid #5468d4;border-radius:6px;anchor-name:--b}
+.tip{--tail:12px;--radius:8px;--fill:#1d2230;--line:#7480ad;position:absolute;box-sizing:border-box;inset:auto;margin:12px;
+	position-anchor:--b;position-area:top;position-try-fallbacks:flip-block,right,left;container-type:anchored;
+	border:1px solid var(--line);border-radius:var(--radius);background:var(--fill);filter:drop-shadow(0 4px 6px rgba(0,0,0,.4))}
+.tip::after{content:"";position:absolute;box-sizing:border-box;width:var(--tail);height:var(--tail);background:var(--fill);
+	border:1px solid var(--line);border-color:transparent var(--line) var(--line) transparent;
+	left:clamp(calc(var(--radius) + var(--tail)),anchor(center, 50%),calc(100% - var(--radius) - var(--tail)));top:calc(100% + 0.5px);
+	transform:translate(-50%,-50%) rotate(45deg)}
+@container anchored(fallback: flip-block){.tip::after{top:-0.5px;border-color:var(--line) transparent transparent var(--line)}}
+@container anchored(-godot-side: bottom){.tip::after{top:-0.5px;border-color:var(--line) transparent transparent var(--line)}}
+@container anchored(fallback: right){.tip::after{left:-0.5px;top:clamp(calc(var(--radius) + var(--tail)),anchor(center, 50%),calc(100% - var(--radius) - var(--tail)));border-color:transparent transparent var(--line) var(--line)}}
+@container anchored(-godot-side: right){.tip::after{left:-0.5px;top:clamp(calc(var(--radius) + var(--tail)),anchor(center, 50%),calc(100% - var(--radius) - var(--tail)));border-color:transparent transparent var(--line) var(--line)}}
+@container anchored(fallback: left){.tip::after{left:calc(100% + 0.5px);top:clamp(calc(var(--radius) + var(--tail)),anchor(center, 50%),calc(100% - var(--radius) - var(--tail)));border-color:var(--line) var(--line) transparent transparent}}
+@container anchored(-godot-side: left){.tip::after{left:calc(100% + 0.5px);top:clamp(calc(var(--radius) + var(--tail)),anchor(center, 50%),calc(100% - var(--radius) - var(--tail)));border-color:var(--line) var(--line) transparent transparent}}
+#b{left:20px;top:150px;width:60px;height:140px}
+.tip{width:120px;height:220px}
+</style></head>
+<body><div id="b"></div><div class="tip"></div></body></html>

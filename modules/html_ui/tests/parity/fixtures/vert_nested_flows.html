@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_nested_flows</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:8px}
+#v{writing-mode:vertical-rl;background:#eee;height:260px;padding:6px}
+#h{writing-mode:horizontal-tb;background:#cde;width:120px;padding:4px;margin:3px}
+#v2{writing-mode:vertical-lr;background:#fdc;height:90px;padding:2px}
+</style>
+</head>
+<body>
+<div id="v"><div id="h">horizontal inside vertical, which wraps over a few lines <div id="v2">縦の中の縦 縦書き</div></div>垂直のテキスト</div>
+</body>
+</html>

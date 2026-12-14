@@ -249,6 +249,14 @@
 /modules/upnp/**/*.py                         @godotengine/network @godotengine/buildsystem
 /modules/upnp/**/SCsub                        @godotengine/network @godotengine/buildsystem
 /modules/upnp/doc_classes/                    @godotengine/network @godotengine/documentation
+/modules/water/                               @godotengine/rendering
+/modules/water/**/*.py                        @godotengine/rendering @godotengine/buildsystem
+/modules/water/**/SCsub                       @godotengine/rendering @godotengine/buildsystem
+/modules/water/doc_classes/                   @godotengine/rendering @godotengine/documentation
+/modules/weather/                             @godotengine/rendering
+/modules/weather/**/*.py                      @godotengine/rendering @godotengine/buildsystem
+/modules/weather/**/SCsub                     @godotengine/rendering @godotengine/buildsystem
+/modules/weather/doc_classes/                 @godotengine/rendering @godotengine/documentation
 /modules/webrtc/                              @godotengine/network
 /modules/webrtc/**/*.py                       @godotengine/network @godotengine/buildsystem
 /modules/webrtc/**/SCsub                      @godotengine/network @godotengine/buildsystem
@@ -322,6 +330,18 @@
 /modules/mono/editor/**/SCsub                 @godotengine/dotnet @godotengine/editor @godotengine/buildsystem
 
 ## Text
+/modules/html_ui/                             @godotengine/gui-nodes
+/modules/html_ui/tests/                       @godotengine/gui-nodes @godotengine/tests
+/modules/html_ui/kits/*/tests/                @godotengine/gui-nodes @godotengine/tests
+/modules/html_ui/examples/*/tests/            @godotengine/gui-nodes @godotengine/tests
+/modules/html_ui/**/*.py                      @godotengine/gui-nodes @godotengine/buildsystem
+/modules/html_ui/**/*.sh                      @godotengine/gui-nodes @godotengine/tests @godotengine/buildsystem
+/modules/html_ui/tests/**/*.py               @godotengine/gui-nodes @godotengine/tests @godotengine/buildsystem
+/modules/html_ui/**/SCsub                     @godotengine/gui-nodes @godotengine/buildsystem
+/modules/html_ui/*.SCsub                      @godotengine/gui-nodes @godotengine/buildsystem
+/modules/html_ui/doc_classes/                 @godotengine/gui-nodes @godotengine/documentation
+/modules/html_ui/editor/                      @godotengine/gui-nodes @godotengine/editor
+/modules/html_ui/editor/*.py                  @godotengine/gui-nodes @godotengine/editor @godotengine/buildsystem
 /modules/freetype/                            @godotengine/buildsystem
 /modules/msdfgen/                             @godotengine/buildsystem
 /modules/text_server_adv/                     @godotengine/gui-nodes
@@ -372,6 +392,11 @@
 /modules/gridmap/doc_classes/                 @godotengine/3d-nodes @godotengine/documentation
 /modules/gridmap/editor/                      @godotengine/3d-nodes @godotengine/editor
 /modules/gridmap/tests/                       @godotengine/3d-nodes @godotengine/tests
+/modules/terrain/                              @godotengine/3d-nodes
+/modules/terrain/**/*.py                      @godotengine/3d-nodes @godotengine/buildsystem
+/modules/terrain/**/SCsub                     @godotengine/3d-nodes @godotengine/buildsystem
+/modules/terrain/doc_classes/                 @godotengine/3d-nodes @godotengine/documentation
+/modules/terrain/tests/                       @godotengine/3d-nodes @godotengine/tests
 /modules/navigation_2d/                       @godotengine/navigation
 /modules/navigation_2d/**/*.py                @godotengine/navigation @godotengine/buildsystem
 /modules/navigation_2d/**/SCsub               @godotengine/navigation @godotengine/buildsystem

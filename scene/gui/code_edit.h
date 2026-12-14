@@ -140,6 +140,10 @@ private:
 	bool _fold_line(int p_line);
 	bool _unfold_line(int p_line);
 
+	// HTML UI: fold regions given by the owner (a language service) replace the indentation rule: start line -> last hidden line.
+	bool use_custom_fold_regions = false;
+	HashMap<int, int> custom_fold_regions;
+
 	/* Delimiters */
 	enum DelimiterType {
 		TYPE_STRING,
@@ -254,6 +258,9 @@ private:
 	float code_completion_pan_offset = 0.0f;
 
 	HashSet<char32_t> code_completion_prefixes;
+	// HTML UI: the owner decides where the typed word starts, and what confirming an option does.
+	Callable code_completion_word_hook; // (line: int, column: int) -> Vector2i(start column, unused), or null for the default rule.
+	Callable code_completion_confirm_hook; // (replace: bool, index: int) -> bool, true when the owner applied the option itself.
 	List<CodeCompletionOption> code_completion_option_submitted;
 	List<CodeCompletionOption> code_completion_option_sources;
 	String code_completion_base;
@@ -470,6 +477,10 @@ public:
 	bool is_line_folding_enabled() const;
 
 	bool can_fold_line(int p_line) const;
+	// HTML UI: Not bound. A line folds when a region starts on it (the widest one wins), through the region's last line.
+	void set_custom_fold_regions(const Vector<Point2i> &p_regions);
+	void clear_custom_fold_regions();
+	bool has_custom_fold_regions() const { return use_custom_fold_regions; }
 
 	void fold_line(int p_line);
 	void unfold_line(int p_line);
@@ -544,6 +555,8 @@ public:
 
 	void confirm_code_completion(bool p_replace = false);
 	void cancel_code_completion();
+	// HTML UI: Not bound. The hooks above.
+	void set_code_completion_hooks(const Callable &p_word_hook, const Callable &p_confirm_hook);
 
 	Rect2i get_code_completion_rect() const { return code_completion_rect; }
 

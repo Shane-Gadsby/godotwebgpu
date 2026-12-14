@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_td_nowrap_s</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body >
+<table id="t1" border="1" style="width:200px"><tr><td id="c1" nowrap>Some words that do not wrap at all</td><td id="c2">x y z</td></tr></table>
+<table id="t2" border="1"><tr><td id="c3" nowrap width="50">Longer text in a narrow cell</td><td id="c4" width="60">Longer text in a narrow cell too</td></tr></table>
+<table id="t3" border="1" style="width:300px"><tr><td id="c5" nowrap width="30%">Longer text in a narrow cell</td><td id="c6">Other cell text goes here and wraps</td></tr></table>
+<table id="t4" border="1" style="width:100px"><tr><th id="c7" nowrap>Heading cell nowrap text</th><td id="c8" style="white-space:normal" nowrap>Normal override text here</td></tr></table>
+
+</body>
+</html>

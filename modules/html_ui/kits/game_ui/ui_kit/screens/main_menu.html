@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Main menu</title>
+</head>
+<body>
+	<main class="ui-screen ui-screen--solid ui-main" aria-labelledby="game-title">
+		<header>
+			<p id="eyebrow" class="ui-eyebrow">A UI kit demo</p>
+			<h1 id="game-title" class="ui-title ui-title--hero">Lantern Run</h1>
+			<p id="tagline" class="ui-subtitle">Carry the last light across the Hollow.</p>
+		</header>
+
+		<nav class="ui-menu" aria-label="Main menu">
+			<button id="continue" class="primary" autofocus>Continue</button>
+			<button id="new-game">New game</button>
+			<button id="settings">Settings</button>
+			<button id="quit" class="danger">Quit</button>
+		</nav>
+
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_up"></godot-input><godot-input action="ui_down"></godot-input> Move</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Select</span>
+			<span id="version" class="ui-version"></span>
+		</footer>
+	</main>
+
+	<dialog id="confirm" aria-labelledby="confirm-title">
+		<h2 id="confirm-title">Quit the game?</h2>
+		<p>Unsaved progress is lost.</p>
+		<div class="buttons">
+			<button id="confirm-no" autofocus>Stay</button>
+			<button id="confirm-yes" class="danger">Quit</button>
+		</div>
+	</dialog>
+</body>
+</html>

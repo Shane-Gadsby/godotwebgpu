@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>select_base_default</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Latin;font-size:15px;line-height:20px}
+body{margin:0;width:800px;height:600px;background:#ffffff;color:#000000;overflow:hidden}
+h2{position:absolute;margin:0;font-size:12px;font-weight:400;color:#555}
+select,::picker(select){appearance:base-select}
+select{font-family:Latin;font-size:15px;position:absolute}
+.dark{position:absolute;left:400px;top:0;width:400px;height:600px;background:#1f2430;color:#e8e8e8;color-scheme:dark}
+.dark select{position:absolute}
+</style>
+</head>
+<body>
+<h2 style="left:20px;top:150px">closed, default customizable select (the first one is open with the pointer over Cherry)</h2>
+<select id="s1" style="left:20px;top:20px"><option id="a1">Apple</option><option selected>Banana</option><option id="c1">Cherry</option></select>
+<select id="s2" style="left:20px;top:180px"><option>Apple</option><option selected>Banana</option></select>
+<select id="s3" style="left:150px;top:180px;width:160px"><option>Wide select with a long label</option></select>
+<select id="s4" style="left:20px;top:230px" disabled><option>Disabled</option></select>
+<select id="s5" style="left:150px;top:230px;font-size:20px"><option>Larger</option></select>
+<select id="s6" style="left:20px;top:280px"><optgroup label="Fruit"><option>Apple</option><option>Pear</option></optgroup><option>Plain</option></select>
+<div class="dark">
+<h2 style="left:20px;top:150px">color-scheme: dark</h2>
+<select id="d1" style="left:20px;top:20px"><option id="da">Apple</option><option selected>Banana</option><option id="dc">Cherry</option></select>
+<select id="d2" style="left:20px;top:180px"><option>Apple</option><option selected>Banana</option></select>
+</div>
+</body>
+</html>

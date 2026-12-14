@@ -1,0 +1,1491 @@
+/**************************************************************************/
+/*  font_resolver.cpp                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "../style/css_values.h"
+#include "font_line_gap.h"
+#include "layout_internal.h"
+#include "layout_tree.h"
+#include "paragraph_cache.h"
+
+#include "core/config/project_settings.h"
+#include "core/io/resource_loader.h"
+#include "core/os/os.h"
+#include "scene/resources/font.h"
+#include "scene/theme/theme_db.h"
+#include "servers/text/text_server.h"
+
+#ifdef TOOLS_ENABLED
+#include "editor/themes/builtin_fonts.gen.h"
+#endif
+
+#ifdef HTML_UI_EMOJI_FONT_ENABLED
+#include "emoji_font_data.gen.h" // the html_ui_emoji_font build option (layout/emoji_font_gen.py)
+#endif
+
+namespace HtmlUI {
+
+// FontResolver: maps a ComputedStyle's font-family / font-weight / font-style to a Godot Font.
+// - Registered @font-face fonts (register_font_face) win over system fonts of the same family name, matched per
+//   CSS Fonts 4 section 5.2 (font-style first, then font-weight).
+// - Generic families (sans-serif, serif, monospace, system-ui, ...) and installed family names become SystemFonts.
+// - The result is always a FontVariation that lists the remaining families and the theme's default font as fallbacks,
+//   with the weight applied as a "wght" variation when the matched face is a variable font.
+// Hinting is off and sub-pixel positioning on (that is what Chrome does on Linux), so advances are fractional.
+
+namespace {
+
+struct FaceEntry {
+	int weight = 400;
+	FontStyle style = FONT_STYLE_NORMAL;
+	Ref<Font> font;
+	Vector<Vector2i> ranges; // unicode-range; empty is every character
+	bool covers(char32_t p_char) const {
+		if (ranges.is_empty()) {
+			return true;
+		}
+		for (const Vector2i &r : ranges) {
+			if ((int64_t)p_char >= r.x && (int64_t)p_char <= r.y) {
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
+struct State {
+	HashMap<String, Vector<FaceEntry>> faces; // lower-case family -> faces
+	HashSet<String> ranged_families; // the families with a unicode-range face
+	HashMap<String, int> blocked_families; // font-display: families in their block period (lower case -> views waiting)
+	HashMap<String, Ref<Font>> cache;
+	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
+	HashMap<String, bool> system_family_exists;
+	int system_fonts_mode = -1; // -1: read html_ui/text/system_fonts when first needed, 0 off, 1 on
+	HashMap<uint64_t, Ref<Font>> private_copies; // a font (by instance id) -> its copy without the system fallback, see without_system_fallback()
+	// MSDF: the bitmap font object (by instance id) -> its twin with MSDF glyphs, made once however many styles use the face.
+	HashMap<uint64_t, Ref<Font>> twins;
+	// A font the engine shares with Controls (the theme's default, a project fallback font) by instance id -> its copy with the colour
+	// bitmap strikes sized as Chrome does, see emoji_sized().
+	HashMap<uint64_t, Ref<Font>> emoji_copies;
+	// The bitmap fonts' RIDs, as a shaped glyph names them, -> the RID of the same glyphs in the MSDF font chain of the style that
+	// resolved them. The chain is kept in `owner` so the RID stays valid.
+	struct TwinRid {
+		RID rid;
+		Ref<Font> owner;
+	};
+	HashMap<uint64_t, TwinRid> twin_rids;
+};
+
+// Never destroyed: Ref<Font> members must not be released after the engine's own teardown. clear_font_faces(true) empties it.
+State &state() {
+	static State *s = memnew(State);
+	return *s;
+}
+
+bool is_generic_family(const String &p_lower) {
+	return p_lower == "serif" || p_lower == "sans-serif" || p_lower == "monospace" || p_lower == "cursive" || p_lower == "fantasy" || p_lower == "system-ui" || p_lower == "ui-sans-serif" || p_lower == "ui-serif" || p_lower == "ui-monospace" || p_lower == "ui-rounded" || p_lower == "emoji" || p_lower == "math" || p_lower == "fangsong";
+}
+
+String generic_to_system_name(const String &p_lower) {
+	if (p_lower == "serif" || p_lower == "ui-serif") {
+		return "serif";
+	}
+	if (p_lower == "monospace" || p_lower == "ui-monospace") {
+		return "monospace";
+	}
+	if (p_lower == "cursive") {
+		return "cursive";
+	}
+	if (p_lower == "fantasy") {
+		return "fantasy";
+	}
+	return "sans-serif";
+}
+
+bool is_variable_with_weight(const Ref<Font> &p_font, Vector3 *r_range = nullptr) {
+	Ref<FontFile> ff = p_font;
+	if (ff.is_null()) {
+		return false;
+	}
+	Dictionary axes = ff->get_supported_variation_list();
+	int64_t tag = OT_TAG('w', 'g', 'h', 't');
+	if (axes.has(tag)) {
+		if (r_range) {
+			*r_range = axes[tag];
+		}
+		return true;
+	}
+	return false;
+}
+
+// CSS Fonts 4 section 5.2 steps 3-4: pick the face of a family for the wanted weight and style.
+int match_face(const Vector<FaceEntry> &p_faces, int p_weight, FontStyle p_style) {
+	if (p_faces.is_empty()) {
+		return -1;
+	}
+	// Style: wanted style, then the closest alternatives.
+	FontStyle order[3];
+	if (p_style == FONT_STYLE_ITALIC) {
+		order[0] = FONT_STYLE_ITALIC;
+		order[1] = FONT_STYLE_OBLIQUE;
+		order[2] = FONT_STYLE_NORMAL;
+	} else if (p_style == FONT_STYLE_OBLIQUE) {
+		order[0] = FONT_STYLE_OBLIQUE;
+		order[1] = FONT_STYLE_ITALIC;
+		order[2] = FONT_STYLE_NORMAL;
+	} else {
+		order[0] = FONT_STYLE_NORMAL;
+		order[1] = FONT_STYLE_OBLIQUE;
+		order[2] = FONT_STYLE_ITALIC;
+	}
+	LocalVector<int> candidates;
+	for (int o = 0; o < 3 && candidates.is_empty(); o++) {
+		for (int i = 0; i < p_faces.size(); i++) {
+			if (p_faces[i].style == order[o]) {
+				candidates.push_back(i);
+			}
+		}
+	}
+	if (candidates.is_empty()) {
+		return 0;
+	}
+	// A variable face covers every weight.
+	for (int c : candidates) {
+		if (is_variable_with_weight(p_faces[c].font)) {
+			return c;
+		}
+	}
+	// Weight.
+	int best = -1;
+	auto weight_of = [&](int p_c) { return p_faces[p_c].weight; };
+	// Exact.
+	for (int c : candidates) {
+		if (weight_of(c) == p_weight) {
+			return c;
+		}
+	}
+	auto pick_below = [&](int p_limit) { // Closest weight <= p_limit, searching downwards.
+		int found = -1;
+		for (int c : candidates) {
+			if (weight_of(c) <= p_limit && (found < 0 || weight_of(c) > weight_of(found))) {
+				found = c;
+			}
+		}
+		return found;
+	};
+	auto pick_above = [&](int p_limit) { // Closest weight >= p_limit, searching upwards.
+		int found = -1;
+		for (int c : candidates) {
+			if (weight_of(c) >= p_limit && (found < 0 || weight_of(c) < weight_of(found))) {
+				found = c;
+			}
+		}
+		return found;
+	};
+	if (p_weight >= 400 && p_weight <= 500) {
+		// Weights between the wanted one and 500 ascending, then below wanted descending, then above 500 ascending.
+		int c = -1;
+		for (int cand : candidates) {
+			int w = weight_of(cand);
+			if (w >= p_weight && w <= 500 && (c < 0 || w < weight_of(c))) {
+				c = cand;
+			}
+		}
+		if (c < 0) {
+			c = pick_below(p_weight);
+		}
+		if (c < 0) {
+			c = pick_above(500);
+		}
+		best = c;
+	} else if (p_weight < 400) {
+		best = pick_below(p_weight);
+		if (best < 0) {
+			best = pick_above(p_weight);
+		}
+	} else {
+		best = pick_above(p_weight);
+		if (best < 0) {
+			best = pick_below(p_weight);
+		}
+	}
+	return best < 0 ? candidates[0] : best;
+}
+
+// font-variation-settings: the "tag" value pairs as a dictionary of tags (int) to values.
+Dictionary parse_variation_settings(const String &p_settings) {
+	Dictionary coords;
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (!ts || p_settings.is_empty()) {
+		return coords;
+	}
+	const Vector<String> parts = p_settings.split(",", false);
+	for (const String &part : parts) {
+		const String t = part.strip_edges();
+		const int q1 = t.find_char('"');
+		if (q1 < 0 || q1 + 5 > t.length()) {
+			continue;
+		}
+		coords[ts->name_to_tag(t.substr(q1 + 1, 4))] = t.substr(q1 + 6).strip_edges().to_float();
+	}
+	return coords;
+}
+
+Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic, float p_stretch = 100.0f) {
+	Ref<SystemFont> sf;
+	sf.instantiate();
+	PackedStringArray names;
+	names.push_back(p_name);
+	sf->set_font_names(names);
+	sf->set_font_weight(p_weight);
+	sf->set_font_stretch((int)Math::round(p_stretch));
+	sf->set_font_italic(p_italic);
+	sf->set_hinting(TextServer::HINTING_NONE);
+	sf->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
+	sf->set_antialiasing(TextServer::FONT_ANTIALIASING_GRAY);
+	sf->set_bitmap_scale_by_ppem(true); // Chrome's emoji size, see emoji_sized()
+	return sf;
+}
+
+// A face that is a registered font, adjusted to the wanted weight and style.
+Ref<Font> adapt_face(const FaceEntry &p_face, int p_weight, FontStyle p_style, float p_stretch, const Dictionary &p_variation) {
+	Ref<FontVariation> fv;
+	fv.instantiate();
+	fv->set_base_font(p_face.font);
+	Vector3 range;
+	Dictionary coords;
+	const Ref<FontFile> ff = p_face.font;
+	const Dictionary axes = ff.is_valid() ? ff->get_supported_variation_list() : Dictionary();
+	if (is_variable_with_weight(p_face.font, &range)) {
+		coords[(int64_t)OT_TAG('w', 'g', 'h', 't')] = CLAMP((float)p_weight, range.x, range.y);
+	} else if (p_weight >= 600 && p_face.weight < 600) {
+		fv->set_variation_embolden(0.4f); // Synthetic bold.
+	}
+	// font-stretch on a variable font with a width axis.
+	const int64_t wdth = OT_TAG('w', 'd', 't', 'h');
+	if (p_stretch != 100.0f && axes.has(wdth)) {
+		const Vector3 r = axes[wdth];
+		coords[wdth] = CLAMP(p_stretch, r.x, r.y);
+	}
+	// font-variation-settings override both, each axis kept inside the range the font declares.
+	for (const Variant &k : p_variation.keys()) {
+		float v = p_variation[k];
+		if (axes.has(k)) {
+			const Vector3 r = axes[k];
+			v = CLAMP(v, r.x, r.y);
+		}
+		coords[k] = v;
+	}
+	if (!coords.is_empty()) {
+		fv->set_variation_opentype(coords);
+	}
+	if (p_style != FONT_STYLE_NORMAL && p_face.style == FONT_STYLE_NORMAL) {
+		fv->set_variation_transform(Transform2D(1.0f, 0.0f, 0.2f, 1.0f, 0.0f, 0.0f)); // Synthetic oblique.
+	}
+	return fv;
+}
+
+} // namespace
+
+void FontResolver::register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges) {
+	ERR_FAIL_COND(p_font.is_null());
+	State &s = state();
+	FaceEntry e;
+	e.weight = p_weight;
+	e.style = p_style;
+	e.font = p_font;
+	e.ranges = p_ranges;
+	if (!p_ranges.is_empty()) {
+		s.ranged_families.insert(p_family.strip_edges().to_lower());
+	}
+	Ref<FontFile> ff = p_font;
+	if (ff.is_valid()) {
+		ff->set_hinting(TextServer::HINTING_NONE);
+		ff->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
+		ff->set_bitmap_scale_by_ppem(true); // the page's own face, so like the hinting above it is set in place: see emoji_sized()
+	}
+	s.faces[p_family.strip_edges().to_lower()].push_back(e);
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+void FontResolver::block_family(const String &p_family, bool p_blocked) {
+	State &s = state();
+	const String key = p_family.strip_edges().to_lower();
+	int &count = s.blocked_families[key];
+	count = MAX(0, count + (p_blocked ? 1 : -1));
+	if (count == 0) {
+		s.blocked_families.erase(key);
+	}
+}
+
+bool FontResolver::is_first_family_blocked(const ComputedStyle &p_style) {
+	State &s = state();
+	return !s.blocked_families.is_empty() && !p_style.font_family.is_empty() && s.blocked_families.has(String(p_style.font_family[0]).strip_edges().to_lower());
+}
+
+void FontResolver::clear_font_faces(bool p_release_twins) {
+	State &s = state();
+	// With no face registered there is nothing the resolved chains, the font metrics and the system font lookups could have been made
+	// from: every view's first update comes here, and starting those over for each (the fontconfig lookups and measuring a glyph of each
+	// font) was most of the first layout of a page that loads no @font-face. register_font_face() clears them when a face is added.
+	// A table that has grown large is started over all the same.
+	const bool had_faces = !s.faces.is_empty() || !s.ranged_families.is_empty();
+	const bool keep_resolved = !had_faces && !p_release_twins && s.cache.size() <= 1024 && s.system_family_exists.size() <= 1024;
+	s.faces.clear();
+	s.ranged_families.clear();
+	if (!keep_resolved) {
+		s.cache.clear();
+		s.fast_cache.clear();
+	}
+	if (p_release_twins) {
+		s.twins.clear();
+	} else {
+		// A twin owns the glyph pages (textures) that canvas items already drawn from it name by RID, and the views that drew them do not
+		// redraw until something about their text changes. Every view that registers its @font-face rules clears the faces first, so
+		// freeing the twins here would leave the title of the screen below pointing at freed textures (drawn as a solid block of the
+		// text colour for the frames until it is painted again). A twin therefore lives as long as the face it copies; the face is kept
+		// alive by the views that loaded it (HtmlFontDisplay::loaded), so a face nobody has any more takes its twin with it.
+		LocalVector<uint64_t> gone;
+		for (const KeyValue<uint64_t, Ref<Font>> &kv : s.twins) {
+			if (!ObjectDB::get_instance(ObjectID(kv.key))) {
+				gone.push_back(kv.key);
+			}
+		}
+		for (const uint64_t &id : gone) {
+			s.twins.erase(id);
+		}
+	}
+	// The private copy of an engine font does not depend on any face the page loaded: it stays for the next view (making it again is
+	// the single largest cost of a new view's first layout: the emoji font is opened and its tables decoded, about 25 ms). Only the
+	// copies of fonts that no longer exist go, so the table does not grow.
+	if (p_release_twins) {
+		s.emoji_copies.clear();
+	} else {
+		LocalVector<uint64_t> gone;
+		for (const KeyValue<uint64_t, Ref<Font>> &kv : s.emoji_copies) {
+			if (!ObjectDB::get_instance(ObjectID(kv.key))) {
+				gone.push_back(kv.key);
+			}
+		}
+		for (const uint64_t &id : gone) {
+			s.emoji_copies.erase(id);
+		}
+	}
+	if (!keep_resolved) {
+		s.twin_rids.clear();
+		s.system_family_exists.clear();
+		clear_font_metrics_cache();
+	}
+}
+
+// Colour bitmap emoji (CBDT, sbix) at Chrome's size. Godot scales a strike by its bitmap's width (136 px for Noto Color Emoji, so the
+// emoji is 1 em wide and about 0.79 of Chrome's height) where Chrome scales it by the strike's ppem (109: 1.25 em wide). The text
+// server's per-font `bitmap_scale_by_ppem` does the latter, and its system fallback font takes the setting of the font it falls back
+// from. A font the engine shares with Controls must not change for them, so it is flagged as a private copy (made once, and the
+// copy is the font HtmlView lays out and paints with); fonts html_ui makes or is given as a page's own (make_system_font(),
+// register_font_face()) are flagged in place. Fonts that are neither a FontFile nor a SystemFont come back as they are.
+static Ref<Font> emoji_sized(const Ref<Font> &p_font) {
+	State &s = state();
+	if (p_font.is_null()) {
+		return p_font;
+	}
+	if (const Ref<Font> *known = s.emoji_copies.getptr(p_font->get_instance_id())) {
+		return *known;
+	}
+	Ref<Font> copy;
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		if (ff->get_bitmap_scale_by_ppem()) {
+			return p_font;
+		}
+		Ref<FontFile> c = ff->duplicate();
+		if (c.is_valid()) {
+			c->set_bitmap_scale_by_ppem(true);
+			copy = c;
+		}
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		if (sf->get_bitmap_scale_by_ppem()) {
+			return p_font;
+		}
+		Ref<SystemFont> c = sf->duplicate();
+		if (c.is_valid()) {
+			c->set_bitmap_scale_by_ppem(true);
+			copy = c;
+		}
+	}
+	if (copy.is_null()) {
+		copy = p_font;
+	}
+	s.emoji_copies[p_font->get_instance_id()] = copy;
+	return copy;
+}
+
+// The same face with MSDF glyphs: a copy of the FontFile (or SystemFont) with the multichannel signed distance field on, made
+// once per face. The copy shares the font data (a PackedByteArray is copy-on-write) but is a font of its own to the text
+// server, so the bitmap font that layout measures with is left alone. Other kinds of font have no twin and come back as they are.
+static Ref<Font> msdf_twin(const Ref<Font> &p_font) {
+	State &s = state();
+	if (p_font.is_null()) {
+		return p_font;
+	}
+	if (const Ref<Font> *known = s.twins.getptr(p_font->get_instance_id())) {
+		return *known;
+	}
+	Ref<Font> twin;
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		Ref<FontFile> copy = ff->duplicate();
+		if (copy.is_valid()) {
+			copy->set_multichannel_signed_distance_field(true);
+			copy->set_msdf_pixel_range(FontResolver::MSDF_PIXEL_RANGE);
+			copy->set_msdf_size(FontResolver::MSDF_SOURCE_SIZE);
+			twin = copy;
+		}
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		Ref<SystemFont> copy = sf->duplicate();
+		if (copy.is_valid()) {
+			copy->set_multichannel_signed_distance_field(true);
+			copy->set_msdf_pixel_range(FontResolver::MSDF_PIXEL_RANGE);
+			copy->set_msdf_size(FontResolver::MSDF_SOURCE_SIZE);
+			twin = copy;
+		}
+	}
+	if (twin.is_null()) {
+		return p_font; // No twin: not stored, or the map would keep the face alive for ever.
+	}
+	s.twins[p_font->get_instance_id()] = twin;
+	return twin;
+}
+
+// ---- Fallback fonts by script and language (localisation) ----
+//
+// After the page's own families and the theme's default font, a glyph the chain lacks is looked for in the fallback fonts: the
+// ones for the text's language first (lang="ja" puts the Japanese face before the Chinese one, so Han characters take the
+// Japanese forms), then the project's general list. Both come from the project settings `html_ui/text/fallback_fonts` (an
+// array of font paths) and `html_ui/text/fallback_fonts_by_language` (language -> array of font paths), or from
+// FontResolver::set_fallback_fonts(). In an editor build the engine's own Noto faces for Arabic, Hebrew, Thai, the Indic
+// scripts and the CJK faces come last, so a page previews in every script; an export has only what the project lists (the
+// platform's fonts as well, where it has any: a SystemFont falls back to the system's, which a web export has none of).
+namespace {
+
+struct FallbackFonts {
+	Vector<Ref<Font>> general;
+	Ref<Font> builtin_emoji; // the face built in with html_ui_emoji_font (made once, on first use)
+	Ref<Font> emoji; // html_ui/text/emoji_font or set_emoji_font(): the colour emoji face, tried after every other fallback
+	HashMap<String, Vector<Ref<Font>>> by_language; // lower-case language tag, `-` separated, as `ja` or `zh-hans`
+	bool settings_read = false;
+	bool builtin_made = false;
+	Vector<Ref<Font>> builtin_general;
+	Vector<Ref<Font>> builtin_ja;
+};
+
+FallbackFonts &fallback_state() {
+	static FallbackFonts *f = memnew(FallbackFonts);
+	return *f;
+}
+
+String normalise_language(const String &p_lang) {
+	return p_lang.strip_edges().to_lower().replace("_", "-");
+}
+
+#if defined(TOOLS_ENABLED) || defined(HTML_UI_EMOJI_FONT_ENABLED)
+Ref<Font> builtin_face(const uint8_t *p_data, int p_size);
+#endif
+
+// The emoji face the html_ui_emoji_font build option carries: null in a build without it.
+Ref<Font> builtin_emoji_face(FallbackFonts &p_f) {
+#ifdef HTML_UI_EMOJI_FONT_ENABLED
+	if (p_f.builtin_emoji.is_null()) {
+		p_f.builtin_emoji = builtin_face(_html_ui_emoji_font, _html_ui_emoji_font_size);
+	}
+#endif
+	return p_f.builtin_emoji;
+}
+
+void read_fallback_settings(FallbackFonts &p_f) {
+	if (p_f.settings_read) {
+		return;
+	}
+	p_f.settings_read = true;
+	if (!ProjectSettings::get_singleton()) {
+		return;
+	}
+	auto load_list = [](const Variant &p_paths, Vector<Ref<Font>> &r_out) {
+		const PackedStringArray paths = p_paths;
+		for (const String &path : paths) {
+			Ref<Font> f = ResourceLoader::load(path);
+			if (f.is_valid()) {
+				r_out.push_back(f);
+			} else {
+				WARN_PRINT(vformat("HtmlView: the fallback font \"%s\" could not be loaded.", path));
+			}
+		}
+	};
+	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts")) {
+		load_list(GLOBAL_GET("html_ui/text/fallback_fonts"), p_f.general);
+	}
+	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/emoji_font")) {
+		const String path = GLOBAL_GET("html_ui/text/emoji_font");
+		if (!path.is_empty()) {
+			Ref<Font> f = ResourceLoader::load(path);
+			if (f.is_valid()) {
+				p_f.emoji = f;
+			} else {
+				WARN_PRINT(vformat("HtmlView: the emoji font \"%s\" could not be loaded.", path));
+			}
+		}
+	}
+	if (p_f.emoji.is_null()) {
+		p_f.emoji = builtin_emoji_face(p_f); // the face built in with html_ui_emoji_font, when the project names none
+	}
+	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts_by_language")) {
+		const Dictionary d = GLOBAL_GET("html_ui/text/fallback_fonts_by_language");
+		for (const Variant &k : d.get_key_list()) {
+			load_list(d[k], p_f.by_language[normalise_language(k)]);
+		}
+	}
+}
+
+#if defined(TOOLS_ENABLED) || defined(HTML_UI_EMOJI_FONT_ENABLED)
+Ref<Font> builtin_face(const uint8_t *p_data, int p_size) {
+	Ref<FontFile> f;
+	f.instantiate();
+	f->set_data_ptr(p_data, p_size);
+	f->set_hinting(TextServer::HINTING_NONE);
+	f->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
+	f->set_allow_system_fallback(false);
+	return f;
+}
+#endif
+
+void make_builtin_fallbacks(FallbackFonts &p_f) {
+	if (p_f.builtin_made) {
+		return;
+	}
+	p_f.builtin_made = true;
+#ifdef TOOLS_ENABLED
+	Ref<Font> cjk = builtin_face(_font_DroidSansFallback, _font_DroidSansFallback_size);
+	Ref<Font> ja = builtin_face(_font_DroidSansJapanese, _font_DroidSansJapanese_size);
+	p_f.builtin_general.push_back(builtin_face(_font_Vazirmatn_Regular, _font_Vazirmatn_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansHebrew_Regular, _font_NotoSansHebrew_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansThai_Regular, _font_NotoSansThai_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansDevanagari_Regular, _font_NotoSansDevanagari_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansBengali_Regular, _font_NotoSansBengali_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansGeorgian_Regular, _font_NotoSansGeorgian_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansMalayalamUI_Regular, _font_NotoSansMalayalamUI_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansOriya_Regular, _font_NotoSansOriya_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansSinhala_Regular, _font_NotoSansSinhala_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansTamilUI_Regular, _font_NotoSansTamilUI_Regular_size));
+	p_f.builtin_general.push_back(builtin_face(_font_NotoSansTeluguUI_Regular, _font_NotoSansTeluguUI_Regular_size));
+	p_f.builtin_general.push_back(cjk);
+	p_f.builtin_ja.push_back(ja);
+	p_f.builtin_ja.push_back(cjk);
+#endif
+}
+
+// The tags to look a language up under, most specific first: `zh-TW` is `zh-tw`, `zh-hant`, `zh`.
+void language_candidates(const String &p_lang, Vector<String> &r_out) {
+	const String l = normalise_language(p_lang);
+	if (l.is_empty()) {
+		return;
+	}
+	r_out.push_back(l);
+	const Vector<String> parts = l.split("-");
+	if (parts[0] == "zh") {
+		static const char *traditional[] = { "hant", "tw", "hk", "mo" };
+		static const char *simplified[] = { "hans", "cn", "sg" };
+		for (int i = 1; i < parts.size(); i++) {
+			for (const char *t : traditional) {
+				if (parts[i] == t) {
+					r_out.push_back("zh-hant");
+				}
+			}
+			for (const char *t : simplified) {
+				if (parts[i] == t) {
+					r_out.push_back("zh-hans");
+				}
+			}
+		}
+	}
+	if (parts.size() > 1) {
+		r_out.push_back(parts[0]);
+	}
+}
+
+// The fallback faces for text in p_lang, in order, without repeats.
+void collect_fallbacks(const StringName &p_lang, LocalVector<Ref<Font>> &r_out) {
+	FallbackFonts &f = fallback_state();
+	read_fallback_settings(f);
+	make_builtin_fallbacks(f);
+	auto add = [&](const Vector<Ref<Font>> &p_list) {
+		for (const Ref<Font> &font : p_list) {
+			bool have = false;
+			for (const Ref<Font> &x : r_out) {
+				have = have || x == font;
+			}
+			if (!have) {
+				r_out.push_back(font);
+			}
+		}
+	};
+	Vector<String> candidates;
+	language_candidates(String(p_lang), candidates);
+	for (const String &c : candidates) {
+		if (const Vector<Ref<Font>> *list = f.by_language.getptr(c)) {
+			add(*list);
+		}
+	}
+	add(f.general);
+	if (!candidates.is_empty() && candidates[candidates.size() - 1] == "ja") {
+		add(f.builtin_ja);
+	}
+	add(f.builtin_general);
+	if (f.emoji.is_valid()) {
+		Vector<Ref<Font>> one;
+		one.push_back(f.emoji);
+		add(one);
+	}
+}
+
+} // namespace
+
+void FontResolver::set_fallback_fonts(const Vector<Ref<Font>> &p_fonts, const String &p_language) {
+	FallbackFonts &f = fallback_state();
+	read_fallback_settings(f);
+	Vector<Ref<Font>> list;
+	for (const Ref<Font> &font : p_fonts) {
+		if (font.is_valid()) {
+			list.push_back(font);
+		}
+	}
+	if (normalise_language(p_language).is_empty()) {
+		f.general = list;
+	} else {
+		f.by_language[normalise_language(p_language)] = list;
+	}
+	State &s = state();
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+void FontResolver::clear_fallback_fonts() {
+	FallbackFonts &f = fallback_state();
+	f.settings_read = true;
+	f.general.clear();
+	f.by_language.clear();
+	f.emoji = builtin_emoji_face(f); // (nothing in a build without html_ui_emoji_font)
+	State &s = state();
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+void FontResolver::release_all() {
+	clear_font_faces(true);
+	State &s = state();
+	s.private_copies.clear();
+	s.blocked_families.clear();
+	FallbackFonts &f = fallback_state();
+	f.general.clear();
+	f.by_language.clear();
+	f.emoji = Ref<Font>();
+	f.builtin_emoji = Ref<Font>();
+	f.builtin_general.clear();
+	f.builtin_ja.clear();
+	// Read again (and the built-in faces made again) if the module is initialised again in this process.
+	f.settings_read = false;
+	f.builtin_made = false;
+}
+
+bool FontResolver::has_builtin_emoji_font() {
+#ifdef HTML_UI_EMOJI_FONT_ENABLED
+	return true;
+#else
+	return false;
+#endif
+}
+
+void FontResolver::set_emoji_font(const Ref<Font> &p_font) {
+	FallbackFonts &f = fallback_state();
+	read_fallback_settings(f);
+	f.emoji = p_font;
+	State &s = state();
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+void FontResolver::set_system_fonts_enabled(bool p_enabled) {
+	State &s = state();
+	s.system_fonts_mode = p_enabled ? 1 : 0;
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+bool FontResolver::is_system_fonts_enabled() {
+	State &s = state();
+	if (s.system_fonts_mode < 0) {
+		s.system_fonts_mode = 1;
+		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/text/system_fonts")) {
+			s.system_fonts_mode = GLOBAL_GET("html_ui/text/system_fonts") ? 1 : 0;
+		}
+	}
+	return s.system_fonts_mode == 1 && OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
+}
+
+namespace {
+
+// The font with the TextServer's system fallback off: with the platform's fonts not in use, no glyph may come from them,
+// so a page looks the same on every platform and in a web export. A FontFile the page or the project gave (an @font-face
+// face, a fallback font) is switched off itself; p_copy is for one the engine shares with Controls (the theme's default),
+// which gets a private copy instead.
+Ref<Font> without_system_fallback(const Ref<Font> &p_font, bool p_copy) {
+	if (p_font.is_null()) {
+		return p_font;
+	}
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		if (!ff->is_allow_system_fallback()) {
+			return p_font;
+		}
+		if (!p_copy) {
+			ff->set_allow_system_fallback(false);
+			return p_font;
+		}
+		State &s = state();
+		if (const Ref<Font> *known = s.private_copies.getptr(ff->get_instance_id())) {
+			return *known;
+		}
+		Ref<FontFile> copy = ff->duplicate();
+		copy->set_allow_system_fallback(false);
+		s.private_copies[ff->get_instance_id()] = copy;
+		return copy;
+	}
+	if (Ref<FontVariation> fv = p_font; fv.is_valid()) {
+		without_system_fallback(fv->get_base_font(), p_copy);
+	}
+	return p_font;
+}
+
+} // namespace
+
+// A system font with the variation settings the CSS asks for (a SystemFont has no axes of its own to set).
+static Ref<Font> vary_system_font(const Ref<Font> &p_font, const Dictionary &p_variation) {
+	if (p_variation.is_empty()) {
+		return p_font;
+	}
+	Ref<FontVariation> fv;
+	fv.instantiate();
+	fv->set_base_font(p_font);
+	fv->set_variation_opentype(p_variation);
+	return fv;
+}
+
+// p_probe: -1 for the chain every face of a composite face is in; a code point for the chain that draws it (faces whose
+// unicode-range lacks it are left out).
+namespace {
+void note_font_chain(const Ref<Font> &p_font); // remembers the face behind each of its RIDs (font_em_split())
+}
+
+static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_t p_probe = -1) {
+	State &s = state();
+	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
+	if (p_style.font_stretch != 100.0f) {
+		fast_key = (fast_key ^ (uint64_t)(uint32_t)(p_style.font_stretch * 16.0f)) * 0x9E3779B97F4A7C15ull;
+	}
+	if (!p_style.font_variation_settings.is_empty()) {
+		fast_key = (fast_key ^ (uint64_t)p_style.font_variation_settings.hash()) * 0x9E3779B97F4A7C15ull;
+	}
+	if (p_msdf) {
+		fast_key ^= 0x6D5DF00DCAFEBABEull;
+	}
+	// A probe only matters to the faces with a unicode-range; its cover mask (below) stands in for the code point.
+	String probe_sig;
+	if (p_probe >= 0 && !s.ranged_families.is_empty()) {
+		for (int i = 0; i < p_style.font_family.size(); i++) {
+			const String lower = p_style.font_family[i].strip_edges().to_lower();
+			const Vector<FaceEntry> *faces = s.ranged_families.has(lower) ? s.faces.getptr(lower) : nullptr;
+			if (!faces) {
+				continue;
+			}
+			probe_sig += ":";
+			for (int f = 0; f < faces->size(); f++) {
+				probe_sig += (*faces)[f].covers((char32_t)p_probe) ? "1" : "0";
+			}
+		}
+		if (!probe_sig.is_empty()) {
+			fast_key = (fast_key ^ (uint64_t)probe_sig.hash()) * 0x9E3779B97F4A7C15ull;
+		}
+	} else {
+		p_probe = -1;
+	}
+	for (int i = 0; i < p_style.font_family.size(); i++) {
+		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
+	}
+	if (p_style.lang != StringName()) {
+		fast_key = ((fast_key ^ (uint64_t)normalise_language(p_style.lang).hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 31); // the language picks the fallback faces
+	}
+	if (const Ref<Font> *fast = s.fast_cache.getptr(fast_key)) {
+		return *fast;
+	}
+	String key;
+	for (int i = 0; i < p_style.font_family.size(); i++) {
+		key += p_style.font_family[i].to_lower() + ",";
+	}
+	key += "|" + itos(p_style.font_weight) + "|" + itos(p_style.font_style) + "|" + rtos(p_style.font_stretch) + "|" + p_style.font_variation_settings + "|" + normalise_language(p_style.lang);
+	if (p_msdf) {
+		key += "|msdf";
+	}
+	key += "|" + probe_sig;
+	const Ref<Font> *cached = s.cache.getptr(key);
+	if (cached) {
+		s.fast_cache[fast_key] = *cached;
+		return *cached;
+	}
+
+	bool italic = p_style.font_style != FONT_STYLE_NORMAL;
+	const Dictionary variation = parse_variation_settings(p_style.font_variation_settings);
+	LocalVector<Ref<Font>> chain;
+	const bool platform_fonts = OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
+	const bool system_fonts = FontResolver::is_system_fonts_enabled();
+	for (int i = 0; i < p_style.font_family.size(); i++) {
+		String fam = p_style.font_family[i].strip_edges();
+		String lower = fam.to_lower();
+		if (lower.is_empty()) {
+			continue;
+		}
+		const Vector<FaceEntry> *faces = s.faces.getptr(lower);
+		if (faces) {
+			int idx = match_face(*faces, p_style.font_weight, p_style.font_style);
+			if (idx >= 0) {
+				// The faces that share this one's weight and style are its unicode-range subsets: the last declared first.
+				LocalVector<int> members;
+				if (s.ranged_families.has(lower)) {
+					for (int f = faces->size() - 1; f >= 0; f--) {
+						if ((*faces)[f].weight == (*faces)[idx].weight && (*faces)[f].style == (*faces)[idx].style && (p_probe < 0 || (*faces)[f].covers((char32_t)p_probe))) {
+							members.push_back(f);
+						}
+					}
+				} else {
+					members.push_back(idx);
+				}
+				for (int m : members) {
+					FaceEntry face = (*faces)[m];
+					if (p_msdf) {
+						face.font = msdf_twin(face.font);
+					}
+					chain.push_back(adapt_face(face, p_style.font_weight, p_style.font_style, p_style.font_stretch, variation));
+				}
+				continue;
+			}
+		}
+		if (!system_fonts) {
+			continue;
+		}
+		if (is_generic_family(lower)) {
+			Ref<Font> sys = make_system_font(generic_to_system_name(lower), p_style.font_weight, italic, p_style.font_stretch);
+			chain.push_back(vary_system_font(p_msdf ? msdf_twin(sys) : sys, variation));
+			continue;
+		}
+		const bool *exists = s.system_family_exists.getptr(lower);
+		bool found;
+		if (exists) {
+			found = *exists;
+		} else {
+			found = !OS::get_singleton()->get_system_font_path(fam, 400, 100, false).is_empty();
+			s.system_family_exists[lower] = found;
+		}
+		if (found) {
+			Ref<Font> sys = make_system_font(fam, p_style.font_weight, italic, p_style.font_stretch);
+			chain.push_back(vary_system_font(p_msdf ? msdf_twin(sys) : sys, variation));
+		}
+	}
+
+	Ref<Font> theme_default = ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_fallback_font() : Ref<Font>();
+	if (platform_fonts && !system_fonts) {
+		theme_default = without_system_fallback(theme_default, true);
+	}
+	theme_default = emoji_sized(theme_default);
+	if (p_msdf) {
+		theme_default = msdf_twin(theme_default);
+	}
+	Ref<Font> result;
+	if (platform_fonts && !system_fonts) {
+		for (uint32_t i = 0; i < chain.size(); i++) {
+			chain[i] = without_system_fallback(chain[i], false);
+		}
+	}
+	if (chain.is_empty()) {
+		if (system_fonts) {
+			Ref<Font> sys = make_system_font("sans-serif", p_style.font_weight, italic, p_style.font_stretch);
+			chain.push_back(vary_system_font(p_msdf ? msdf_twin(sys) : sys, variation));
+		} else if (theme_default.is_valid()) {
+			chain.push_back(theme_default);
+		}
+	}
+	if (chain.is_empty()) {
+		return Ref<Font>();
+	}
+	Ref<FontVariation> wrapper;
+	wrapper.instantiate();
+	wrapper->set_base_font(chain[0]);
+	TypedArray<Font> fallbacks;
+	for (uint32_t i = 1; i < chain.size(); i++) {
+		fallbacks.push_back(chain[i]);
+	}
+	if (theme_default.is_valid()) {
+		fallbacks.push_back(theme_default);
+	}
+	{
+		LocalVector<Ref<Font>> script_fonts;
+		collect_fallbacks(p_style.lang, script_fonts);
+		for (const Ref<Font> &sf : script_fonts) {
+			if (platform_fonts && !system_fonts) {
+				without_system_fallback(sf, false);
+			}
+			// A colour face has no MSDF twin: its bitmaps are what is drawn, in either mode.
+			const Ref<Font> sized = emoji_sized(sf);
+			fallbacks.push_back(p_msdf && sf != fallback_state().emoji ? msdf_twin(sized) : sized);
+		}
+	}
+	wrapper->set_fallbacks(fallbacks);
+	result = wrapper;
+	s.cache[key] = result;
+	note_font_chain(result);
+	s.fast_cache[fast_key] = result;
+	return result;
+}
+
+Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
+	return resolve_chain(p_style, false);
+}
+
+// Pairs the RIDs of a bitmap chain with those of its MSDF chain. Both are built the same way, so their RID lists line up;
+// registered each time, a cheap lookup, because the same bitmap chain can be rebuilt (a cache clear) under the same style.
+static void pair_twin_rids(const Ref<Font> &p_bitmap, const Ref<Font> &p_msdf) {
+	State &s = state();
+	TypedArray<RID> a = p_bitmap->get_rids();
+	TypedArray<RID> b = p_msdf->get_rids();
+	if (a.size() != b.size()) {
+		return;
+	}
+	for (int i = 0; i < a.size(); i++) {
+		const RID from = a[i];
+		const RID to = b[i];
+		if (from == to) {
+			continue;
+		}
+		State::TwinRid *known = s.twin_rids.getptr(from.get_id());
+		if (!known || known->rid != to) {
+			State::TwinRid t;
+			t.rid = to;
+			t.owner = p_msdf;
+			s.twin_rids[from.get_id()] = t;
+		}
+	}
+}
+
+Ref<Font> FontResolver::resolve_msdf(const ComputedStyle &p_style) {
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (!ts || !ts->has_feature(TextServer::FEATURE_FONT_MSDF)) {
+		return Ref<Font>();
+	}
+	Ref<Font> bitmap = resolve_chain(p_style, false);
+	Ref<Font> msdf = resolve_chain(p_style, true);
+	if (bitmap.is_null() || msdf.is_null()) {
+		return Ref<Font>();
+	}
+	pair_twin_rids(bitmap, msdf);
+	return msdf;
+}
+
+Ref<Font> FontResolver::resolve_for_char(const ComputedStyle &p_style, char32_t p_char) {
+	Ref<Font> bitmap = resolve_chain(p_style, false, (int64_t)p_char);
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (bitmap.is_valid() && ts && ts->has_feature(TextServer::FEATURE_FONT_MSDF)) {
+		// Painting looks the twin of whatever chain shaped a glyph up: make this chain's now.
+		Ref<Font> msdf = resolve_chain(p_style, true, (int64_t)p_char);
+		if (msdf.is_valid()) {
+			pair_twin_rids(bitmap, msdf);
+		}
+	}
+	return bitmap;
+}
+
+uint64_t FontResolver::unicode_range_key(const ComputedStyle &p_style) {
+	State &s = state();
+	if (s.ranged_families.is_empty()) {
+		return 0;
+	}
+	uint64_t key = 0;
+	for (int i = 0; i < p_style.font_family.size(); i++) {
+		const String lower = p_style.font_family[i].strip_edges().to_lower();
+		if (!s.ranged_families.has(lower)) {
+			continue;
+		}
+		key = mix64(key, lower.hash64());
+		if (const Vector<FaceEntry> *faces = s.faces.getptr(lower)) {
+			for (const FaceEntry &f : *faces) {
+				key = mix64(key, (uint64_t)f.weight | ((uint64_t)f.style << 16));
+				key = mix64(key, paragraph_font_key(f.font));
+				for (const Vector2i &r : f.ranges) {
+					key = mix64(key, ((uint64_t)(uint32_t)r.x << 32) | (uint32_t)r.y);
+				}
+			}
+		}
+	}
+	return key;
+}
+
+bool FontResolver::split_by_unicode_range(const ComputedStyle &p_style, const String &p_text, Vector<UnicodeRun> &r_runs) {
+	State &s = state();
+	if (s.ranged_families.is_empty()) {
+		return false;
+	}
+	bool any = false;
+	for (int i = 0; i < p_style.font_family.size() && !any; i++) {
+		any = s.ranged_families.has(p_style.font_family[i].strip_edges().to_lower());
+	}
+	if (!any) {
+		return false;
+	}
+	// The cover mask of a character over every ranged family of the style: equal masks draw from the same chain.
+	auto mask_of = [&](char32_t p_char) {
+		uint64_t mask = 1469598103934665603ull;
+		for (int i = 0; i < p_style.font_family.size(); i++) {
+			const String lower = p_style.font_family[i].strip_edges().to_lower();
+			if (!s.ranged_families.has(lower)) {
+				continue;
+			}
+			if (const Vector<FaceEntry> *faces = s.faces.getptr(lower)) {
+				for (int f = 0; f < faces->size(); f++) {
+					mask = (mask ^ ((*faces)[f].covers(p_char) ? 1u : 2u)) * 1099511628211ull;
+				}
+			}
+		}
+		return mask;
+	};
+	int start = 0;
+	uint64_t current = 0;
+	for (int i = 0; i < p_text.length(); i++) {
+		const uint64_t m = mask_of(p_text[i]);
+		if (i == 0) {
+			current = m;
+		} else if (m != current) {
+			UnicodeRun run;
+			run.start = start;
+			run.end = i;
+			run.font = resolve_for_char(p_style, p_text[start]);
+			r_runs.push_back(run);
+			start = i;
+			current = m;
+		}
+	}
+	if (p_text.length() > start) {
+		UnicodeRun run;
+		run.start = start;
+		run.end = p_text.length();
+		run.font = resolve_for_char(p_style, p_text[start]);
+		r_runs.push_back(run);
+	}
+	return true;
+}
+
+bool FontResolver::parse_unicode_range(const String &p_text, Vector<Vector2i> &r_ranges) {
+	const Vector<String> parts = p_text.split(",", false);
+	if (parts.is_empty()) {
+		return false;
+	}
+	for (const String &raw : parts) {
+		String t = raw.strip_edges().to_upper();
+		if (!t.begins_with("U+")) {
+			return false;
+		}
+		t = t.substr(2);
+		if (t.is_empty() || t.length() > 13) {
+			return false;
+		}
+		int64_t lo = 0, hi = 0;
+		const int dash = t.find_char('-');
+		auto hexval = [](const String &p_h, int64_t &r_v) {
+			if (p_h.is_empty() || p_h.length() > 6) {
+				return false;
+			}
+			r_v = 0;
+			for (int i = 0; i < p_h.length(); i++) {
+				const char32_t c = p_h[i];
+				const int d = c >= '0' && c <= '9' ? c - '0' : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1);
+				if (d < 0) {
+					return false;
+				}
+				r_v = r_v * 16 + d;
+			}
+			return true;
+		};
+		if (dash >= 0) {
+			if (!hexval(t.substr(0, dash), lo) || !hexval(t.substr(dash + 1), hi)) {
+				return false;
+			}
+		} else if (t.contains_char('?')) {
+			if (!hexval(t.replace("?", "0"), lo) || !hexval(t.replace("?", "F"), hi)) {
+				return false;
+			}
+		} else {
+			if (!hexval(t, lo)) {
+				return false;
+			}
+			hi = lo;
+		}
+		if (lo > hi || hi > 0x10FFFF) {
+			continue; // CSS: an invalid range is ignored, the rest of the list still counts
+		}
+		r_ranges.push_back(Vector2i((int)lo, (int)hi));
+	}
+	return !r_ranges.is_empty();
+}
+
+RID FontResolver::msdf_twin_rid(RID p_font_rid) {
+	const State::TwinRid *t = state().twin_rids.getptr(p_font_rid.get_id());
+	return t ? t->rid : RID();
+}
+
+Ref<Font> FontResolver::get_msdf_twin(const Ref<Font> &p_font) {
+	return msdf_twin(p_font);
+}
+
+int FontResolver::get_msdf_twin_count() {
+	return state().twins.size();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Font metrics: what Chrome (Skia on Linux) reads from a font. Ascent and descent come from hhea (or typo metrics with
+// USE_TYPO_METRICS) at the fractional font size and are rounded to whole pixels; x-height, cap height and the advance of "0"
+// stay fractional.
+
+namespace {
+
+HashMap<uint64_t, FontMetricsPx> &metrics_cache() {
+	static HashMap<uint64_t, FontMetricsPx> *c = memnew((HashMap<uint64_t, FontMetricsPx>));
+	return *c;
+}
+
+// The font file's hhea ascender, descender and line gap in em, cached per file: reading them means parsing the font's tables.
+struct VerticalEm {
+	bool valid = false;
+	float ascent = 0.0f;
+	float descent = 0.0f; // positive below the baseline
+	float line_gap = 0.0f;
+};
+
+HashMap<ObjectID, VerticalEm> &line_gap_cache() {
+	static HashMap<ObjectID, VerticalEm> *c = memnew((HashMap<ObjectID, VerticalEm>));
+	return *c;
+}
+
+// The face a style's primary font draws from: through a FontVariation or a SystemFont to its FontFile.
+Ref<FontFile> primary_font_file(const Ref<Font> &p_font) {
+	Ref<Font> f = p_font;
+	for (int depth = 0; depth < 8 && f.is_valid(); depth++) {
+		if (Ref<FontFile> ff = f; ff.is_valid()) {
+			return ff;
+		}
+		if (Ref<FontVariation> fv = f; fv.is_valid()) {
+			f = fv->get_base_font();
+		} else if (Ref<SystemFont> sf = f; sf.is_valid()) {
+			f = sf->get_base_font();
+		} else {
+			break;
+		}
+	}
+	return Ref<FontFile>();
+}
+
+VerticalEm font_vertical_em(const Ref<Font> &p_font, int p_face_index) {
+	const Ref<FontFile> ff = primary_font_file(p_font);
+	if (ff.is_null()) {
+		return VerticalEm();
+	}
+	if (const VerticalEm *known = line_gap_cache().getptr(ff->get_instance_id())) {
+		return *known;
+	}
+	VerticalEm out;
+	FontVerticalMetrics vm;
+	if (read_font_vertical_metrics(ff->get_data(), p_face_index, vm)) {
+		out.valid = true;
+		out.ascent = (float)vm.ascender / (float)vm.units_per_em;
+		out.descent = (float)-vm.descender / (float)vm.units_per_em;
+		out.line_gap = (float)vm.line_gap / (float)vm.units_per_em;
+	}
+	line_gap_cache()[ff->get_instance_id()] = out;
+	return out;
+}
+
+// The face behind every text server font RID of a font chain, and the chains already read. A glyph run names the face it was shaped
+// with, and the chain it came from may not be the one the style resolves to now (shaped text is shared between views), so the faces are
+// remembered by RID as chains are seen. An id is validated against the object database when read: the text server hands a freed RID out again,
+// and the chain that took it registers it anew.
+HashMap<uint64_t, ObjectID> &rid_file_map() {
+	static HashMap<uint64_t, ObjectID> *c = memnew((HashMap<uint64_t, ObjectID>));
+	return *c;
+}
+
+HashSet<ObjectID> &seen_chains() {
+	static HashSet<ObjectID> *c = memnew((HashSet<ObjectID>));
+	return *c;
+}
+
+void register_font_chain(const Ref<Font> &p_font, int p_depth) {
+	if (p_font.is_null() || p_depth > 8) {
+		return;
+	}
+	const RID rid = p_font->_get_rid();
+	const Ref<FontFile> ff = primary_font_file(p_font);
+	if (rid.is_valid() && ff.is_valid()) {
+		rid_file_map()[rid.get_id()] = ff->get_instance_id();
+	}
+	TypedArray<Font> fallbacks = p_font->get_fallbacks();
+	for (int i = 0; i < fallbacks.size(); i++) {
+		register_font_chain(fallbacks[i], p_depth + 1);
+	}
+	Ref<Font> base;
+	if (Ref<FontVariation> fv = p_font; fv.is_valid()) {
+		base = fv->get_base_font();
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		base = sf->get_base_font();
+	}
+	register_font_chain(base, p_depth + 1);
+}
+
+HashMap<ObjectID, float> &em_split_cache();
+
+// Drops what belongs to freed fonts. Views come and go with their own font chains, so without this the three maps grow for as long as the
+// process runs (a font's RIDs are freed with it, and the text server hands them out again to the chain that registers them next).
+void prune_freed_font_ids() {
+	LocalVector<uint64_t> dead_rids;
+	for (const KeyValue<uint64_t, ObjectID> &kv : rid_file_map()) {
+		if (!ObjectDB::get_instance(kv.value)) {
+			dead_rids.push_back(kv.key);
+		}
+	}
+	for (uint64_t rid : dead_rids) {
+		rid_file_map().erase(rid);
+	}
+	LocalVector<ObjectID> dead;
+	for (const ObjectID &id : seen_chains()) {
+		if (!ObjectDB::get_instance(id)) {
+			dead.push_back(id);
+		}
+	}
+	for (const ObjectID &id : dead) {
+		seen_chains().erase(id);
+	}
+	dead.clear();
+	for (const KeyValue<ObjectID, float> &kv : em_split_cache()) {
+		if (!ObjectDB::get_instance(kv.key)) {
+			dead.push_back(kv.key);
+		}
+	}
+	for (const ObjectID &id : dead) {
+		em_split_cache().erase(id);
+	}
+}
+
+void note_font_chain(const Ref<Font> &p_font) {
+	// Amortised: prune each time the chains seen have doubled since the last pruning.
+	static uint32_t prune_at = 256;
+	if (seen_chains().size() >= prune_at) {
+		prune_freed_font_ids();
+		prune_at = MAX(256u, seen_chains().size() * 2);
+	}
+	if (p_font.is_valid() && !seen_chains().has(p_font->get_instance_id())) {
+		seen_chains().insert(p_font->get_instance_id());
+		register_font_chain(p_font, 0);
+	}
+}
+
+Ref<FontFile> font_file_for_rid(const Ref<Font> &p_font, RID p_rid) {
+	note_font_chain(p_font);
+	if (const ObjectID *id = rid_file_map().getptr(p_rid.get_id())) {
+		return Ref<FontFile>(Object::cast_to<FontFile>(ObjectDB::get_instance(*id)));
+	}
+	return Ref<FontFile>();
+}
+
+HashMap<ObjectID, float> &em_split_cache() {
+	static HashMap<ObjectID, float> *c = memnew((HashMap<ObjectID, float>));
+	return *c;
+}
+
+// Highest y of a glyph's outline (px above the baseline at p_size), 0 when the font has no outline for it.
+float glyph_top(const Ref<Font> &p_font, char32_t p_char, int p_size) {
+	TypedArray<RID> rids = p_font->get_rids();
+	if (rids.is_empty()) {
+		return 0.0f;
+	}
+	TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+	RID rid = rids[0];
+	int64_t gi = ts->font_get_glyph_index(rid, p_size, p_char, 0);
+	if (gi == 0) {
+		return 0.0f;
+	}
+	Dictionary c = ts->font_get_glyph_contours(rid, p_size, gi);
+	PackedVector3Array pts = c.has("points") ? PackedVector3Array(c["points"]) : PackedVector3Array();
+	float top = 0.0f;
+	for (int i = 0; i < pts.size(); i++) {
+		top = MAX(top, -pts[i].y);
+	}
+	return top;
+}
+
+} // namespace
+
+void clear_font_metrics_cache() {
+	clear_font_control_metrics_cache();
+	metrics_cache().clear();
+	line_gap_cache().clear();
+	// The faces by RID stay for live fonts: shaped text kept across the clear still names them.
+	prune_freed_font_ids();
+}
+
+bool font_em_split(const Ref<Font> &p_font, RID p_font_rid, float &r_ascent_fraction) {
+	// (cached per font file, not per RID: the text server hands a freed RID out again)
+	const Ref<FontFile> ff = font_file_for_rid(p_font, p_font_rid);
+	if (ff.is_null()) {
+		return false;
+	}
+	if (const float *known = em_split_cache().getptr(ff->get_instance_id())) {
+		r_ascent_fraction = *known;
+		return *known > 0.0f;
+	}
+	float fraction = 0.0f;
+	FontVerticalMetrics vm;
+	if (read_font_vertical_metrics(ff->get_data(), 0, vm)) {
+		// Blink: the OS/2 typographic metrics when they hold an ascender, scaled so that they sum to the em; the hhea ones otherwise.
+		int asc = vm.typo_ascender, desc = -vm.typo_descender;
+		if (!(asc > 0 && desc >= 0)) {
+			asc = vm.ascender;
+			desc = -vm.descender;
+		}
+		if (asc >= 0 && asc + desc > 0) {
+			fraction = (float)asc / (float)(asc + desc);
+		}
+	}
+	em_split_cache()[ff->get_instance_id()] = fraction;
+	r_ascent_fraction = fraction;
+	return fraction > 0.0f;
+}
+
+FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
+	FontMetricsPx m;
+	const float fs = p_style.font_size;
+	m.size = MAX(1, (int)Math::round(fs));
+	m.font = FontResolver::resolve(p_style);
+	if (m.font.is_null()) {
+		m.ascent = Math::round(fs * 0.9f);
+		m.ascent_exact = fs * 0.9f;
+		m.descent = Math::round(fs * 0.2f);
+		m.x_height = fs * 0.5f;
+		m.cap_height = fs * 0.7f;
+		m.zero_advance = fs * 0.5f;
+		return m;
+	}
+	uint64_t key = (uint64_t)(uintptr_t)m.font.ptr() * 1000003ull + (uint64_t)(int64_t)Math::round(fs * 64.0f);
+	const FontMetricsPx *cached = metrics_cache().getptr(key);
+	if (cached) {
+		return *cached;
+	}
+	const int S = 1000; // Unhinted metrics are linear in the size: measure big, scale to the fractional size.
+	const float k = fs / (float)S;
+	// The primary face only: Font::get_ascent() takes the maximum over the fallback faces too, which Chrome does not
+	// (a fallback only lengthens a line when one of its glyphs is used).
+	float a = 0.0f, d = 0.0f;
+	TypedArray<RID> rids = m.font->get_rids();
+	if (!rids.is_empty()) {
+		TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+		a = ts->font_get_ascent(rids[0], S) * k;
+		d = ts->font_get_descent(rids[0], S) * k;
+	} else {
+		a = m.font->get_ascent(S) * k;
+		d = (m.font->get_height(S) - m.font->get_ascent(S)) * k;
+	}
+	// The text server's ascent and descent are whole units at the 1000 px measuring size, which puts a descent of 3.4976 px at 3.509 and
+	// rounds it up (Inter at 14.5 px: Chrome's line is 17 px, not 18). The font's own hhea numbers give the exact values, as Skia reads
+	// them, when they agree with the text server's to a unit (they do not for a font the server reads other numbers from).
+	const VerticalEm vertical = !rids.is_empty() ? font_vertical_em(m.font, (int)TextServerManager::get_singleton()->get_primary_interface()->font_get_face_index(rids[0])) : VerticalEm();
+	if (vertical.valid && vertical.ascent + vertical.descent > 0.0f && Math::abs(vertical.ascent * S - a / k) < 1.0f && Math::abs(vertical.descent * S - d / k) < 1.0f) {
+		a = vertical.ascent * fs;
+		d = vertical.descent * fs;
+	}
+	float ra = Math::round(a);
+	float rd = Math::round(d);
+	// Chrome (Linux, headless) does not borrow a pixel from the ascent when the descent rounds down: that needs sub-pixel
+	// text positioning in the font render style, which the parity references show it is not using.
+	m.ascent = ra;
+	m.ascent_exact = a;
+	m.descent = rd;
+	// Skia's leading is the font's line gap at this size; Blink rounds it too, and `line-height: normal` is the three rounded sums.
+	m.line_gap = vertical.valid ? Math::round(vertical.line_gap * fs) : 0.0f;
+	m.x_height = glyph_top(m.font, 'x', S) * k;
+	m.cap_height = glyph_top(m.font, 'H', S) * k;
+	m.zero_advance = m.font->get_char_size('0', S).x * k * (fs > 0.0f ? Math::floor(fs * 64.0f) / 64.0f / fs : 1.0f); // Skia sizes in 26.6 fixed point: 13.333 px is 13.328 px, so `34ch` of a 0.6 em font is 271.9, not 272.04
+	if (m.x_height <= 0.0f) {
+		m.x_height = fs * 0.5f;
+	}
+	metrics_cache()[key] = m;
+	return m;
+}
+
+namespace {
+
+bool style_font_metrics_provider(const ComputedStyle &p_style, FontMetrics &r_metrics) {
+	FontMetricsPx m = measure_font_metrics(p_style);
+	if (m.font.is_null()) {
+		return false;
+	}
+	r_metrics.ascent = m.ascent;
+	r_metrics.descent = m.descent;
+	r_metrics.line_gap = m.line_gap; // Chrome's normal line height is the rounded ascent + descent + lineGap.
+	r_metrics.x_height = m.x_height;
+	r_metrics.cap_height = m.cap_height;
+	r_metrics.zero_advance = m.zero_advance;
+	r_metrics.ideograph_advance = p_style.font_size;
+	return true;
+}
+
+// Registered when the module's layout code is loaded: the provider is a plain function pointer, so this needs no
+// ordering with the style engine's statics.
+struct ProviderInstaller {
+	ProviderInstaller() { css_set_font_metrics_provider(style_font_metrics_provider); }
+};
+ProviderInstaller provider_installer;
+
+} // namespace
+
+} // namespace HtmlUI

@@ -1,0 +1,183 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 43.188,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 43.188,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "p",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 43.188,
+   "text": [
+    [
+     0,
+     15,
+     36.828,
+     20
+    ],
+    [
+     56.828,
+     15,
+     4.5,
+     20
+    ],
+    [
+     81.328,
+     15,
+     4.5,
+     20
+    ],
+    [
+     105.828,
+     15,
+     4.5,
+     20
+    ],
+    [
+     130.328,
+     15,
+     13.234,
+     20
+    ],
+    [
+     164.344,
+     15,
+     13.5,
+     20
+    ],
+    [
+     198.625,
+     15,
+     4.5,
+     20
+    ],
+    [
+     248.422,
+     15,
+     33.078,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)",
+   "id": "a",
+   "tag": "span",
+   "x": 36.828,
+   "y": 11,
+   "w": 20,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)",
+   "id": "b",
+   "tag": "span",
+   "x": 61.328,
+   "y": 16.625,
+   "w": 20,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(3)",
+   "id": "c",
+   "tag": "span",
+   "x": 85.828,
+   "y": 0,
+   "w": 20,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(4)",
+   "id": "d",
+   "tag": "span",
+   "x": 110.328,
+   "y": 23.188,
+   "w": 20,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(5)",
+   "id": "e",
+   "tag": "span",
+   "x": 143.563,
+   "y": 12.672,
+   "w": 20.781,
+   "h": 15,
+   "text": [
+    [
+     143.563,
+     12.672,
+     20.781,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(6)",
+   "id": "f",
+   "tag": "span",
+   "x": 177.844,
+   "y": 23.188,
+   "w": 20.781,
+   "h": 15,
+   "text": [
+    [
+     177.844,
+     23.188,
+     20.781,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(7)",
+   "id": "g",
+   "tag": "span",
+   "x": 203.125,
+   "y": 2,
+   "w": 45.297,
+   "h": 36,
+   "text": [
+    [
+     203.125,
+     2,
+     45.297,
+     36
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui2_inline_vertical_align",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

@@ -426,6 +426,7 @@ private:
 		Image::Format image_format = Image::FORMAT_L8;
 
 		bool is_transparent = false;
+		bool keep_back_buffer_alpha = false; // render_target_copy_to_back_buffer() copies alpha as it is instead of setting it to one.
 		bool use_hdr = false;
 		bool use_debanding = false;
 
@@ -874,6 +875,7 @@ public:
 	virtual void render_target_set_size(RID p_render_target, int p_width, int p_height, uint32_t p_view_count) override;
 	virtual Size2i render_target_get_size(RID p_render_target) const override;
 	virtual void render_target_set_transparent(RID p_render_target, bool p_is_transparent) override;
+	virtual void render_target_set_keep_back_buffer_alpha(RID p_render_target, bool p_keep) override;
 	virtual bool render_target_get_transparent(RID p_render_target) const override;
 	// True when the passes that finish this render target must write alpha 1 themselves:
 	// it is opaque, and its texture cannot show alpha 1 through a view swizzle (WebGPU).

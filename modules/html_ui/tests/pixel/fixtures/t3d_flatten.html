@@ -1,0 +1,25 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#eef2f6}
+.w{position:absolute;top:10px;width:120px;height:130px;perspective:500px}
+.w.n{top:155px}
+.s{position:absolute;inset:0;transform-style:preserve-3d;transform:rotateY(-35deg)}
+.s div{position:absolute;width:70px;height:70px;border:3px solid rgba(0,0,0,.5);box-sizing:border-box}
+.s .r{left:10px;top:20px;background:#e5483d;transform:translateZ(60px)}
+.s .b{left:40px;top:45px;background:#2f6fd0;transform:translateZ(-60px)}
+.a{left:10px}.o{left:140px}.h{left:270px}
+.o .s{opacity:.99}
+.h .s{overflow:hidden}
+/* nested: a projected panel inside a projected panel, and a 2D rotation under a perspective parent */
+.p1{position:absolute;left:20px;top:30px;width:100px;height:90px;background:#d8e6f5;transform:rotateY(30deg);border:3px solid #35609a;box-sizing:border-box}
+.p2{position:absolute;left:20px;top:15px;width:50px;height:50px;background:linear-gradient(135deg,#f2a33a,#d6453d);transform:rotateX(40deg)}
+.c{left:140px}
+.d{left:270px}
+.q{position:absolute;left:30px;top:30px;width:70px;height:60px;background:#35c0b0;transform:rotate(20deg) translateZ(0)}
+</style></head><body>
+<div class="w a"><div class=s><div class=r></div><div class=b></div></div></div>
+<div class="w o"><div class=s><div class=r></div><div class=b></div></div></div>
+<div class="w h"><div class=s><div class=r></div><div class=b></div></div></div>
+<div class="w n a"><div class=p1><div class=p2></div></div></div>
+<div class="w n c"><div class=p1 style="transform:rotateX(-25deg) rotateY(25deg)"><div class=p2></div></div></div>
+<div class="w n d"><div class=q></div></div>
+</body></html>

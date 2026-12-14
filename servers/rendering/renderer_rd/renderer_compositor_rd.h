@@ -116,6 +116,9 @@ protected:
 
 	BlitPipelines _get_blit_pipelines_for_format(RenderingDevice::FramebufferFormatID format);
 	float _compute_reference_multiplier(RD::ColorSpace p_color_space, const float p_reference_luminance, const float p_linear_luminance_scale);
+	// Draws the blits the way they go to `p_screen`, into `p_draw_list`; `p_replacement` stands in for the texture of
+	// `p_replaced_render_target` (a generated frame in place of the real one).
+	void _blit_render_targets(RD::DrawListID p_draw_list, const BlitPipelines &p_pipelines, DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount, RID p_replaced_render_target, RID p_replacement);
 
 public:
 	virtual RendererUtilities *get_utilities() override { return utilities; }

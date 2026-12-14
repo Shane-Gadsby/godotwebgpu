@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_abspos_static</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.o{position:absolute;top:10px;width:260px;height:200px;background:#eee}
+#o1{left:10px}
+#o2{left:290px;writing-mode:vertical-rl}
+#o3{left:570px;writing-mode:vertical-lr}
+#o4{left:10px;top:230px}
+#o5{left:290px;top:230px;writing-mode:vertical-rl}
+.a{position:absolute;background:#fcc;width:40px;height:30px}
+.hz{writing-mode:horizontal-tb}
+.vr{writing-mode:vertical-rl}
+.n{padding:20px;position:relative;height:120px;background:#cdf}
+</style>
+</head>
+<body>
+<div class="o" id="o1"><div class="n vr" id="n1">縦<span class="a" id="s1">x</span>書き</div></div>
+<div class="o" id="o2"><div class="n hz" id="n2">abc<span class="a" id="s2">x</span>def</div></div>
+<div class="o" id="o3"><div class="n vr" id="n3">縦<div class="a" id="s3">x</div>書き</div><div class="a hz" id="s4" style="left:auto;top:auto">y</div></div>
+<div class="o" id="o4"><div class="n hz" id="n4">abc<div class="a" id="s5">x</div>def</div></div>
+<div class="o" id="o5"><div class="n hz" id="n5">abc<div class="a" id="s6">x</div>def</div></div>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_absolute_shrink_to_fit</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#o{position:relative;width:400px;height:200px}
+#o>div{position:absolute}
+#a{top:0;left:0}
+#b{top:30px;left:0;padding:4px;border:1px solid #000}
+#c{top:70px;left:0;max-width:100px}
+#d{top:130px;left:300px}
+#e{top:160px;right:0}
+#f{top:100px;left:100px;right:100px}
+</style>
+</head>
+<body>
+<div id="o"><div id="a">The quick brown fox jumps over the lazy dog</div><div id="b">short</div><div id="c">The quick brown fox jumps over the lazy dog</div><div id="d">The quick brown fox jumps over the lazy dog</div><div id="e">right edge text</div><div id="f">Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump</div></div>
+</body>
+</html>

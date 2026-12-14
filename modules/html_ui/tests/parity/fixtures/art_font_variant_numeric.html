@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>art_font_variant_numeric</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+p{margin:0 0 8px 0;font-size:24px;line-height:30px}
+.t{font-variant-numeric:tabular-nums}
+.p{font-variant-numeric:proportional-nums}
+.z{font-variant-numeric:slashed-zero}
+.c{font-variant-caps:all-small-caps}
+.l{font-variant-ligatures:none}
+
+</style>
+</head>
+<body>
+<p id="a">1111 0000 1.00</p>
+<p id="b" class="t">1111 0000 1.00</p>
+<p id="c" class="p">1111 0000 1.00</p>
+<p id="d" class="t">8888 1111</p>
+<p id="e" class="z">0 O 10 100</p>
+<p id="f">fi fl ffi -> =></p>
+<p id="g" class="l">fi fl ffi -> =></p>
+<p id="h" style="font-feature-settings:'tnum' 1">1111 0000</p>
+<p id="i" class="t" style="font-weight:700">1111 0000 1.00</p>
+</body>
+</html>

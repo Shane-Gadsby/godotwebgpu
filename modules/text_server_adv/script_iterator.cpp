@@ -36,6 +36,9 @@ inline constexpr UChar32 ZERO_WIDTH_JOINER = 0x200d;
 inline constexpr UChar32 VARIATION_SELECTOR_15 = 0xfe0e;
 inline constexpr UChar32 VARIATION_SELECTOR_16 = 0xfe0f;
 inline constexpr UChar32 COMBINING_ENCLOSING_KEYCAP = 0x20e3;
+// The tag characters that spell a flag's subdivision (the England flag is a black flag, then tags g b e n g and a cancel tag).
+inline constexpr UChar32 EMOJI_TAG_FIRST = 0xe0020;
+inline constexpr UChar32 EMOJI_TAG_LAST = 0xe007f;
 
 inline bool ScriptIterator::same_script(int32_t p_script_one, int32_t p_script_two) {
 	return p_script_one <= USCRIPT_INHERITED || p_script_two <= USCRIPT_INHERITED || p_script_one == p_script_two;
@@ -101,6 +104,7 @@ ScriptIterator::ScriptIterator(const String &p_string, int p_start, int p_length
 						emoji_size += EMOJI_STACK_DEPTH;
 						if (emoji_stack == starter_emoji_stack) {
 							emoji_stack = static_cast<EmojiSubrunEntry *>(memalloc(emoji_size * sizeof(EmojiSubrunEntry)));
+							memcpy(emoji_stack, &starter_emoji_stack[0], EMOJI_STACK_DEPTH * sizeof(EmojiSubrunEntry));
 						} else {
 							emoji_stack = static_cast<EmojiSubrunEntry *>(memrealloc(emoji_stack, emoji_size * sizeof(EmojiSubrunEntry)));
 						}
@@ -108,7 +112,7 @@ ScriptIterator::ScriptIterator(const String &p_string, int p_start, int p_length
 					emoji_stack[emoji_sp].start = script_end;
 					emoji_stack[emoji_sp].end = script_end;
 				}
-			} else if (emoji_run && ch != ZERO_WIDTH_JOINER && ch != VARIATION_SELECTOR_16 && ch != COMBINING_ENCLOSING_KEYCAP && !(u_hasBinaryProperty(ch, UCHAR_EXTENDED_PICTOGRAPHIC) && n != VARIATION_SELECTOR_15)) {
+			} else if (emoji_run && ch != ZERO_WIDTH_JOINER && ch != VARIATION_SELECTOR_16 && ch != COMBINING_ENCLOSING_KEYCAP && !(ch >= EMOJI_TAG_FIRST && ch <= EMOJI_TAG_LAST) && !(u_hasBinaryProperty(ch, UCHAR_EXTENDED_PICTOGRAPHIC) && n != VARIATION_SELECTOR_15)) {
 				emoji_run = false;
 				emoji_stack[emoji_sp].end = script_end;
 			}
@@ -130,6 +134,7 @@ ScriptIterator::ScriptIterator(const String &p_string, int p_start, int p_length
 						paren_size += PAREN_STACK_DEPTH;
 						if (paren_stack == starter_paren_stack) {
 							paren_stack = static_cast<ParenStackEntry *>(memalloc(paren_size * sizeof(ParenStackEntry)));
+							memcpy(paren_stack, &starter_paren_stack[0], PAREN_STACK_DEPTH * sizeof(ParenStackEntry));
 						} else {
 							paren_stack = static_cast<ParenStackEntry *>(memrealloc(paren_stack, paren_size * sizeof(ParenStackEntry)));
 						}

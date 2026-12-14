@@ -1,0 +1,118 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 188,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 188,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 360,
+   "h": 188,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 106.781,
+   "h": 32,
+   "text": [
+    [
+     10,
+     6,
+     86.781,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 70,
+   "y": 38,
+   "w": 290,
+   "h": 52,
+   "text": [
+    [
+     80,
+     44,
+     228.266,
+     20
+    ],
+    [
+     80,
+     64,
+     233.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 96,
+   "w": 290,
+   "h": 92,
+   "text": [
+    [
+     10,
+     102,
+     209.953,
+     20
+    ],
+    [
+     10,
+     122,
+     259.172,
+     20
+    ],
+    [
+     10,
+     142,
+     220.516,
+     20
+    ],
+    [
+     10,
+     162,
+     228.688,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "ui2_chat_bubbles",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

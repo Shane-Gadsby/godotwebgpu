@@ -1,0 +1,1 @@
+--setting html_inline_elements=span,b,i --setting html_insert_new_line_before=li,section --setting html_remove_new_line_before=br,hr --setting html_keep_whitespaces_inside=pre,code --setting html_dont_break_if_inline_content=h1,h2,li --setting html_render_safe=false

@@ -415,6 +415,105 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 	return function;
 }
 
+void GDScriptByteCodeGenerator::start_expr_cond_buffer(BranchType p_type) {
+	expr_cond_buffer_restore_point[p_type].push_back(expr_cond_jumps[p_type].size());
+}
+
+void GDScriptByteCodeGenerator::flush_expr_cond_buffer(BranchType p_type) {
+	int target = expr_cond_buffer_restore_point[p_type].back()->get();
+
+	while (expr_cond_jumps[p_type].size() > target) {
+		patch_jump(expr_cond_jumps[p_type].back()->get());
+		expr_cond_jumps[p_type].pop_back();
+	}
+	expr_cond_buffer_restore_point[p_type].pop_back();
+}
+
+void GDScriptByteCodeGenerator::write_expr_cond_jump_if(BranchType p_type, const Address &p_condition, bool p_inverted) {
+	if ((p_type == BranchType::TAKEN) != p_inverted) {
+		append_opcode(GDScriptFunction::OPCODE_JUMP_IF);
+	} else {
+		// p_type == BranchType::NOT_TAKEN
+		append_opcode(GDScriptFunction::OPCODE_JUMP_IF_NOT);
+	}
+	append(p_condition);
+	expr_cond_jumps[p_type].push_back(opcodes.size());
+	append(0);
+}
+
+static _FORCE_INLINE_ bool _is_cond_compare_type(const GDScriptCodeGenerator::Address &p_address, Variant::Type p_type) {
+	return p_address.type.kind == GDScriptDataType::BUILTIN && p_address.type.builtin_type == p_type;
+}
+
+bool GDScriptByteCodeGenerator::can_write_expr_cond_jump_if_compare(Variant::Operator p_operator, const Address &p_left, const Address &p_right) const {
+	switch (p_operator) {
+		case Variant::OP_EQUAL:
+		case Variant::OP_NOT_EQUAL:
+		case Variant::OP_LESS:
+		case Variant::OP_LESS_EQUAL:
+		case Variant::OP_GREATER:
+		case Variant::OP_GREATER_EQUAL:
+			break;
+		default:
+			return false;
+	}
+	return (_is_cond_compare_type(p_left, Variant::INT) && _is_cond_compare_type(p_right, Variant::INT)) ||
+			(_is_cond_compare_type(p_left, Variant::FLOAT) && _is_cond_compare_type(p_right, Variant::FLOAT));
+}
+
+void GDScriptByteCodeGenerator::write_expr_cond_jump_if_compare(BranchType p_type, Variant::Operator p_operator, const Address &p_left, const Address &p_right, bool p_inverted) {
+	ERR_FAIL_COND(!can_write_expr_cond_jump_if_compare(p_operator, p_left, p_right));
+	const bool is_int = _is_cond_compare_type(p_left, Variant::INT);
+	// The instruction jumps when the comparison has the value stored with it. TAKEN jumps when the condition is true,
+	// NOT_TAKEN when it is false; an inverted condition is true when the comparison is false.
+	const bool jump_on = (p_type == BranchType::TAKEN) != p_inverted;
+
+	int opcode = 0;
+	switch (p_operator) {
+		case Variant::OP_EQUAL:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_EQ : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_EQ;
+			break;
+		case Variant::OP_NOT_EQUAL:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_NE : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_NE;
+			break;
+		case Variant::OP_LESS:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_LT : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_LT;
+			break;
+		case Variant::OP_LESS_EQUAL:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_LE : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_LE;
+			break;
+		case Variant::OP_GREATER:
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_GT : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_GT;
+			break;
+		default: // OP_GREATER_EQUAL
+			opcode = is_int ? GDScriptFunction::OPCODE_JUMP_IF_INT_GE : GDScriptFunction::OPCODE_JUMP_IF_FLOAT_GE;
+			break;
+	}
+	append_opcode((GDScriptFunction::Opcode)opcode);
+	append(p_left);
+	append(p_right);
+	append(jump_on ? 1 : 0);
+	expr_cond_jumps[p_type].push_back(opcodes.size());
+	append(0);
+}
+
+void GDScriptByteCodeGenerator::write_expr_cond_jump(BranchType p_type) {
+	append_opcode(GDScriptFunction::OPCODE_JUMP);
+	expr_cond_jumps[p_type].push_back(opcodes.size());
+	append(0);
+}
+
+void GDScriptByteCodeGenerator::write_expr_cond_jump_end() {
+	append_opcode(GDScriptFunction::OPCODE_JUMP);
+	expr_cond_end_jumps.push_back(opcodes.size());
+	append(0);
+}
+
+void GDScriptByteCodeGenerator::write_expr_cond_end() {
+	patch_jump(expr_cond_end_jumps.back()->get());
+	expr_cond_end_jumps.pop_back();
+}
+
 #ifdef DEBUG_ENABLED
 void GDScriptByteCodeGenerator::set_signature(const String &p_signature) {
 	function->profile.signature = p_signature;
@@ -757,13 +856,6 @@ void GDScriptByteCodeGenerator::write_start_ternary(const Address &p_target) {
 	ternary_result.push_back(p_target);
 }
 
-void GDScriptByteCodeGenerator::write_ternary_condition(const Address &p_condition) {
-	append_opcode(GDScriptFunction::OPCODE_JUMP_IF_NOT);
-	append(p_condition);
-	ternary_jump_fail_pos.push_back(opcodes.size());
-	append(0); // Jump target, will be patched.
-}
-
 void GDScriptByteCodeGenerator::write_ternary_true_expr(const Address &p_expr) {
 	append_opcode(GDScriptFunction::OPCODE_ASSIGN);
 	append(ternary_result.back()->get());
@@ -772,9 +864,7 @@ void GDScriptByteCodeGenerator::write_ternary_true_expr(const Address &p_expr) {
 	append_opcode(GDScriptFunction::OPCODE_JUMP);
 	ternary_jump_skip_pos.push_back(opcodes.size());
 	append(0);
-	// Fail must jump here.
-	patch_jump(ternary_jump_fail_pos.back()->get());
-	ternary_jump_fail_pos.pop_back();
+	// The jumps for a failed condition are patched by the caller (`flush_expr_cond_buffer()`) to land here.
 }
 
 void GDScriptByteCodeGenerator::write_ternary_false_expr(const Address &p_expr) {
@@ -1792,14 +1882,14 @@ void GDScriptByteCodeGenerator::write_endfor(bool p_is_range) {
 void GDScriptByteCodeGenerator::start_while_condition() {
 	current_breaks_to_patch.push_back(List<int>());
 	continue_addrs.push_back(opcodes.size());
+	// TAKEN jumps to the loop body, NOT_TAKEN to the end of the loop.
+	start_expr_cond_buffer(BranchType::TAKEN);
+	start_expr_cond_buffer(BranchType::NOT_TAKEN);
 }
 
-void GDScriptByteCodeGenerator::write_while(const Address &p_condition) {
-	// Condition check.
-	append_opcode(GDScriptFunction::OPCODE_JUMP_IF_NOT);
-	append(p_condition);
-	while_jmp_addrs.push_back(opcodes.size());
-	append(0); // End of loop address, will be patched.
+void GDScriptByteCodeGenerator::write_while() {
+	// The loop body starts here, after the jumps out of the condition.
+	flush_expr_cond_buffer(BranchType::TAKEN);
 }
 
 void GDScriptByteCodeGenerator::write_endwhile() {
@@ -1808,9 +1898,8 @@ void GDScriptByteCodeGenerator::write_endwhile() {
 	append(continue_addrs.back()->get());
 	continue_addrs.pop_back();
 
-	// Patch end jump.
-	patch_jump(while_jmp_addrs.back()->get());
-	while_jmp_addrs.pop_back();
+	// Patch the jumps out of the condition.
+	flush_expr_cond_buffer(BranchType::NOT_TAKEN);
 
 	// Patch break statements.
 	for (const int &E : current_breaks_to_patch.back()->get()) {

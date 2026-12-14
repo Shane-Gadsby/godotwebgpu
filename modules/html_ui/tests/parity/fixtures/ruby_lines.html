@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ruby_lines</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:22px;line-height:1.7;overflow:hidden}
+body{margin:0}
+div{position:absolute;width:130px;margin:0}
+#a{left:10px;top:10px}
+#b{left:170px;top:10px;padding:28px 0}
+#c{left:330px;top:10px;padding-top:2px}
+#d{left:490px;top:10px}
+#e{left:10px;top:260px;writing-mode:vertical-rl;height:130px;width:140px;padding-right:20px}
+</style>
+</head>
+<body>
+<div id="a">魔王の<ruby>城<rt>しろ</rt></ruby>は</div>
+<div id="b">魔王の<ruby>城<rt>しろ</rt></ruby>は</div>
+<div id="c">魔王の<ruby>城<rt>しろ</rt></ruby>は</div>
+<div id="d">魔王の城は朝<br>魔王の<ruby>城<rt>しろ</rt></ruby>は朝<ruby>日<rt>ひ</rt></ruby></div>
+<div id="e">魔王の<ruby>城<rt>しろ</rt></ruby>は朝<br>魔王の<ruby>城<rt>しろ</rt></ruby>は</div>
+</body>
+</html>

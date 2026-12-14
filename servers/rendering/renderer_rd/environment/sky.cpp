@@ -33,6 +33,7 @@
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
+#include "servers/rendering/renderer_rd/environment/atmosphere.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
@@ -74,7 +75,9 @@ void SkyRD::SkyShaderData::set_code(const String &p_code) {
 	uses_quarter_res = false;
 	uses_position = false;
 	uses_light = false;
+	uses_debanding = false;
 
+	actions.render_mode_flags["use_debanding"] = &uses_debanding;
 	actions.render_mode_flags["use_half_res_pass"] = &uses_half_res;
 	actions.render_mode_flags["use_quarter_res_pass"] = &uses_quarter_res;
 
@@ -217,7 +220,7 @@ static _FORCE_INLINE_ void store_transform_3x3(const Basis &p_basis, float *p_ar
 	p_array[11] = 0;
 }
 
-void SkyRD::_render_sky(RD::DrawListID p_list, float p_time, RID p_fb, PipelineCacheRD *p_pipeline, RID p_uniform_set, RID p_texture_set, const Projection &p_projection, const Basis &p_orientation, const Vector3 &p_position, float p_luminance_multiplier, float p_brightness_multiplier, float p_border_size) {
+void SkyRD::_render_sky(RD::DrawListID p_list, float p_time, RID p_fb, PipelineCacheRD *p_pipeline, RID p_uniform_set, RID p_texture_set, const Projection &p_projection, const Basis &p_orientation, const Vector3 &p_position, float p_luminance_multiplier, float p_brightness_multiplier, float p_border_size, float p_debanding_strength) {
 	SkyPushConstant sky_push_constant;
 
 	memset(&sky_push_constant, 0, sizeof(SkyPushConstant));
@@ -236,6 +239,7 @@ void SkyRD::_render_sky(RD::DrawListID p_list, float p_time, RID p_fb, PipelineC
 	sky_push_constant.border_size[1] = 1.0f - p_border_size * 2.0;
 	sky_push_constant.luminance_multiplier = p_luminance_multiplier;
 	sky_push_constant.brightness_multiplier = p_brightness_multiplier;
+	sky_push_constant.debanding_strength = p_debanding_strength;
 	store_transform_3x3(p_orientation, sky_push_constant.orientation);
 
 	RenderingDevice::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_fb);
@@ -246,7 +250,7 @@ void SkyRD::_render_sky(RD::DrawListID p_list, float p_time, RID p_fb, PipelineC
 
 	// Update uniform sets.
 	{
-		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, sky_scene_state.uniform_set, SKY_SET_UNIFORMS);
+		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, sky_scene_state.active_uniform_set.is_valid() ? sky_scene_state.active_uniform_set : sky_scene_state.uniform_set, SKY_SET_UNIFORMS);
 		if (p_uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(p_uniform_set)) { // Material may not have a uniform set.
 			RD::get_singleton()->draw_list_bind_uniform_set(draw_list, p_uniform_set, SKY_SET_MATERIAL);
 		}
@@ -719,6 +723,15 @@ SkyRD::SkyRD() {
 	sky_use_octmap_array = GLOBAL_GET("rendering/reflections/sky_reflections/texture_array_reflections");
 }
 
+SkyRD *SkyRD::singleton_for_refresh = nullptr;
+
+void SkyRD::_refresh_general_defines() {
+	if (singleton_for_refresh == nullptr) {
+		return;
+	}
+	singleton_for_refresh->sky_shader.shader.set_general_defines(singleton_for_refresh->base_general_defines + Atmosphere::sky_shader_define());
+}
+
 void SkyRD::init() {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
@@ -734,6 +747,8 @@ void SkyRD::init() {
 
 		String defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(sky_scene_state.max_directional_lights) + "\n";
 		defines += "\n#define SAMPLERS_BINDING_FIRST_INDEX " + itos(SAMPLERS_BINDING_FIRST_INDEX) + "\n";
+		base_general_defines = defines;
+		defines += Atmosphere::sky_shader_define();
 
 		// Initialize sky
 		Vector<String> sky_modes;
@@ -749,6 +764,8 @@ void SkyRD::init() {
 		sky_modes.push_back("\n#define USE_QUARTER_RES_PASS\n#define USE_MULTIVIEW\n"); // Quarter res multiview
 
 		sky_shader.shader.initialize(sky_modes, defines);
+		singleton_for_refresh = this;
+		ShaderRD::add_general_defines_refresh_callback(&SkyRD::_refresh_general_defines);
 
 		if (!RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			sky_shader.shader.set_variant_enabled(SKY_VERSION_BACKGROUND_MULTIVIEW, false);
@@ -873,6 +890,18 @@ void sky() {
 
 		material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
 
+		if (Atmosphere::sky_supported()) {
+			RD::Uniform u;
+			u.binding = ATMOSPHERE_BINDING;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
+			uniforms.push_back(u);
+			u.binding = ATMOSPHERE_TRANSMITTANCE_BINDING;
+			uniforms.push_back(u);
+			u.binding = ATMOSPHERE_MOON_BINDING;
+			uniforms.push_back(u);
+		}
+
 		sky_scene_state.uniform_set = RD::get_singleton()->uniform_set_create(uniforms, sky_shader.default_shader_rd, SKY_SET_UNIFORMS);
 	}
 
@@ -953,6 +982,9 @@ void SkyRD::set_texture_format(RD::DataFormat p_texture_format) {
 }
 
 SkyRD::~SkyRD() {
+	if (singleton_for_refresh == this) {
+		singleton_for_refresh = nullptr;
+	}
 	// cleanup anything created in init...
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
@@ -1002,6 +1034,17 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 
 	material_data->set_as_used();
 
+	// The physically based atmosphere, when the Environment has one and the frame prepared it.
+	Ref<Atmosphere::RenderBuffersAtmosphere> atmosphere_data;
+	if (Atmosphere::sky_supported() && p_render_data->render_buffers->has_custom_data(RB_SCOPE_ATMOSPHERE)) {
+		atmosphere_data = p_render_data->render_buffers->get_custom_data(RB_SCOPE_ATMOSPHERE);
+		// affects_sky off: a custom sky shader's output (background and radiance) is left as it drew it.
+		if (atmosphere_data.is_valid() && (!atmosphere_data->active || !atmosphere_data->affects_sky)) {
+			atmosphere_data = Ref<Atmosphere::RenderBuffersAtmosphere>();
+		}
+	}
+	const bool atmosphere_active = atmosphere_data.is_valid();
+
 	Sky *sky = get_sky(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_render_data->environment));
 	if (sky) {
 		// Save our screen size; our buffers will already have been cleared.
@@ -1015,7 +1058,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 
 			if ((shader_data->uses_time || shader_data->uses_position) && sky->radiance_size == Sky::REAL_TIME_SIZE) {
 				sky_mode = RSE::SKY_MODE_REALTIME;
-			} else if (shader_data->uses_light || sun_scatter_enabled || shader_data->ubo_size > 0) {
+			} else if (shader_data->uses_light || sun_scatter_enabled || atmosphere_active || shader_data->ubo_size > 0) {
 				sky_mode = RSE::SKY_MODE_INCREMENTAL;
 			} else {
 				sky_mode = RSE::SKY_MODE_QUALITY;
@@ -1085,6 +1128,13 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 			RenderingServerDefault::redraw_request();
 		}
 
+		if (atmosphere_active != sky->prev_atmosphere_active || (atmosphere_active && atmosphere_data->sky_revision != sky->prev_atmosphere_revision)) {
+			sky->prev_atmosphere_active = atmosphere_active;
+			sky->prev_atmosphere_revision = atmosphere_active ? atmosphere_data->sky_revision : 0;
+			sky->reflection.dirty = true;
+			RenderingServerDefault::redraw_request();
+		}
+
 		if (material_data != sky->prev_material_data) {
 			sky->prev_material_data = material_data;
 			sky->reflection.dirty = true;
@@ -1103,7 +1153,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 
 	bool sun_scatter_enabled = RendererSceneRenderRD::get_singleton()->environment_get_fog_enabled(p_render_data->environment) && RendererSceneRenderRD::get_singleton()->environment_get_fog_sun_scatter(p_render_data->environment) > 0.001;
 	sky_scene_state.ubo.directional_light_count = 0;
-	if (shader_data->uses_light || sun_scatter_enabled) {
+	if (shader_data->uses_light || sun_scatter_enabled || atmosphere_active) {
 		const PagedArray<RID> &lights = *p_render_data->lights;
 		// Run through the list of lights in the scene and pick out the Directional Lights.
 		// This can't be done in RenderSceneRenderRD::_setup lights because that needs to be called
@@ -1275,6 +1325,88 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	sky_scene_state.ubo.fog_sky_affect = RendererSceneRenderRD::get_singleton()->environment_get_fog_sky_affect(p_render_data->environment);
 	sky_scene_state.ubo.volumetric_fog_sky_affect = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_sky_affect(p_render_data->environment);
 	sky_scene_state.ubo.fog_use_legacy_blending = RendererSceneRenderRD::get_singleton()->fog_use_legacy_blending_get();
+
+	sky_scene_state.ubo.atmosphere_enabled = false;
+	sky_scene_state.active_uniform_set = sky_scene_state.uniform_set;
+	if (atmosphere_active) {
+		sky_scene_state.ubo.atmosphere_enabled = true;
+		sky_scene_state.ubo.atmosphere_bottom_radius = atmosphere_data->bottom_radius;
+		sky_scene_state.ubo.atmosphere_camera_radius = atmosphere_data->camera_radius;
+		sky_scene_state.ubo.atmosphere_intensity = atmosphere_data->intensity;
+		sky_scene_state.ubo.atmosphere_sun_radius = atmosphere_data->sun_angular_radius;
+		for (int i = 0; i < 3; i++) {
+			sky_scene_state.ubo.atmosphere_sun_direction[i] = atmosphere_data->sun_direction[i];
+			sky_scene_state.ubo.atmosphere_illumination[i] = atmosphere_data->sun_illumination[i];
+			sky_scene_state.ubo.atmosphere_disc_radiance[i] = atmosphere_data->sun_disc_radiance[i];
+			sky_scene_state.ubo.atmosphere_moon_direction[i] = atmosphere_data->moon_direction[i];
+			sky_scene_state.ubo.atmosphere_moon_illumination[i] = atmosphere_data->moon_illumination[i];
+		}
+		sky_scene_state.ubo.atmosphere_sun_look[0] = atmosphere_data->sun_limb_darkening;
+		sky_scene_state.ubo.atmosphere_sun_look[1] = atmosphere_data->sun_corona;
+		sky_scene_state.ubo.atmosphere_sun_look[2] = atmosphere_data->sun_corona_size;
+		sky_scene_state.ubo.atmosphere_sun_look[3] = atmosphere_data->top_radius;
+		sky_scene_state.ubo.atmosphere_moon_radius = atmosphere_data->moon_angular_radius;
+		sky_scene_state.ubo.atmosphere_moon_enabled = atmosphere_data->moon_active ? 1.0f : 0.0f;
+		sky_scene_state.ubo.atmosphere_night[0] = atmosphere_data->stars_intensity;
+		sky_scene_state.ubo.atmosphere_night[1] = atmosphere_data->milky_way_intensity;
+		sky_scene_state.ubo.atmosphere_night[2] = atmosphere_data->moon_disc_intensity;
+		sky_scene_state.ubo.atmosphere_night[3] = 0.0f;
+		for (int row = 0; row < 3; row++) {
+			for (int col = 0; col < 3; col++) {
+				sky_scene_state.ubo.atmosphere_star_rotation[row * 4 + col] = atmosphere_data->stars_basis[row][col];
+			}
+			sky_scene_state.ubo.atmosphere_star_rotation[row * 4 + 3] = 0.0f;
+		}
+
+		// The same bindings as the static set, with this view's sky-view LUT in place of the dummy.
+		thread_local LocalVector<RD::Uniform> uniforms;
+		uniforms.clear();
+		{
+			RD::Uniform u;
+			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+			u.binding = 1;
+			u.append_id(RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer());
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.binding = 2;
+			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
+			u.append_id(sky_scene_state.uniform_buffer);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.binding = 3;
+			u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
+			u.append_id(sky_scene_state.directional_light_buffer);
+			uniforms.push_back(u);
+		}
+		RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
+		{
+			RD::Uniform u;
+			u.binding = ATMOSPHERE_BINDING;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.append_id(atmosphere_data->sky_view);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.binding = ATMOSPHERE_TRANSMITTANCE_BINDING;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			u.append_id(atmosphere_data->transmittance);
+			uniforms.push_back(u);
+		}
+		{
+			RD::Uniform u;
+			u.binding = ATMOSPHERE_MOON_BINDING;
+			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+			// Without a moon the sun's own texture stands in: the shader does not read it then.
+			u.append_id(atmosphere_data->moon_active ? atmosphere_data->sky_view_moon : atmosphere_data->sky_view);
+			uniforms.push_back(u);
+		}
+		sky_scene_state.active_uniform_set = UniformSetCacheRD::get_singleton()->get_cache_vec(sky_shader.default_shader_rd, SKY_SET_UNIFORMS, uniforms);
+	}
 
 	RD::get_singleton()->buffer_update(sky_scene_state.uniform_buffer, 0, sizeof(SkySceneState::UBO), &sky_scene_state.ubo);
 }
@@ -1464,7 +1596,7 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 	RD::get_singleton()->draw_command_end_label(); // Setup Sky resolution buffers
 }
 
-void SkyRD::draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, RID p_fb, double p_time, float p_luminance_multiplier, float p_brightness_multiplier) {
+void SkyRD::draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, RID p_fb, double p_time, float p_luminance_multiplier, float p_brightness_multiplier, float p_debanding_strength) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 	ERR_FAIL_COND(p_env.is_null());
 
@@ -1502,7 +1634,15 @@ void SkyRD::draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_ren
 		texture_uniform_set = sky_scene_state.get_fog_only_texture_uniform_set(default_shader_rd, is_multiview);
 	}
 
-	_render_sky(p_draw_list, p_time, p_fb, pipeline, material_data->uniform_set, texture_uniform_set, projection, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, border_size);
+	_render_sky(p_draw_list, p_time, p_fb, pipeline, material_data->uniform_set, texture_uniform_set, projection, sky_transform, sky_scene_state.cam_transform.origin, p_luminance_multiplier, p_brightness_multiplier, border_size, p_debanding_strength);
+}
+
+bool SkyRD::sky_uses_debanding(RID p_env) {
+	if (p_env.is_null() || RendererSceneRenderRD::get_singleton()->environment_get_background(p_env) != RSE::ENV_BG_SKY) {
+		return false;
+	}
+	SkyMaterialData *material_data = _get_sky_material_data(p_env);
+	return material_data && material_data->shader_data && material_data->shader_data->uses_debanding;
 }
 
 void SkyRD::invalidate_sky(Sky *p_sky) {

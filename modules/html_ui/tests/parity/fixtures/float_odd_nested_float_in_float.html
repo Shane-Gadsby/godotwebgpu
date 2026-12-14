@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>float_odd_nested_float_in_float</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#o{float:left;width:200px;border:1px solid #000;padding:4px}
+#i{float:right;width:50px;height:40px}
+#n{clear:both}
+</style>
+</head>
+<body>
+<div id="o"><div id="i"></div>outer float with text and an inner float to the right of it all</div><div id="n">next</div>
+</body>
+</html>

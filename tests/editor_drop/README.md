@@ -7,7 +7,7 @@ list appends what was dropped in one undoable action:
 
 | Where | What a drop adds |
 |---|---|
-| `Array` / `Array[T]` / `PackedStringArray` (`EditorPropertyArray`) | an element per item: resources for resource arrays, nodes for node arrays, relative NodePaths for NodePath arrays, paths for String arrays (a `uid://` for `@export_file`, honoring its filters), resources or NodePaths for untyped arrays |
+| `Array` / `Array[T]` / `PackedStringArray` (`EditorPropertyArray`) | an element per item: resources for resource arrays, nodes for node arrays, relative NodePaths for NodePath arrays, paths for String arrays (a `uid://` for `@export_file`, honouring its filters), resources or NodePaths for untyped arrays |
 | `Dictionary` / `Dictionary[K, V]` (`EditorPropertyDictionary`) | an entry per item: the item as value keyed by its name (`"kick"`, then `"kick 2"`) or the next integer; or, when the values hold plain data (`Dictionary[AudioStream, float]`), the item as key with a default value |
 | property arrays (`EditorInspectorArray`: AudioStreamRandomizer/Playlist/Synchronized/Interactive streams, MultiplayerSpawner scenes, ItemList/OptionButton/TabBar items, ...) | an element per item, in the element property that takes it (a stream, a scene path, an icon), with a `name`/`text` property set to the item's name; drop on the header, the list or "Add Element" |
 | Project Settings > Autoload | an autoload per script or scene, named like the file dialog names it |

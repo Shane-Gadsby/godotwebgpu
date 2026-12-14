@@ -46,8 +46,10 @@
 #include "scene/resources/material.h"
 #include "scene/resources/particle_process_material.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_container.h"
+#include "servers/rendering/shader_toolchain.h"
 
 // Ensure that AlphaCut is the same between the two classes so we can share the code to detect transparency.
 static_assert(ENUM_MEMBERS_EQUAL(SpriteBase3D::ALPHA_CUT_DISABLED, Label3D::ALPHA_CUT_DISABLED));
@@ -132,8 +134,8 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 	StringBuilder to_hash;
 	to_hash.append("[GodotVersionNumber]");
 	to_hash.append(GODOT_VERSION_NUMBER);
-	to_hash.append("[GodotVersionHash]");
-	to_hash.append(GODOT_VERSION_HASH);
+	to_hash.append("[ShaderToolchain]");
+	to_hash.append(GODOT_SHADER_TOOLCHAIN_ID);
 	to_hash.append("[Renderer]");
 	to_hash.append(shader_cache_renderer_name);
 	customization_configuration_hash = to_hash.as_string().hash64();
@@ -174,6 +176,10 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 			active_platform->get_target_feature_overrides(target_feature_overrides);
 		}
 		if (!target_feature_overrides.is_empty()) {
+			// Which native-only scene features the exported project compiles into its scene shader (TASKS.md 4.122).
+			const int64_t scene_feature_textures = active_platform->get_target_scene_feature_textures(get_export_preset());
+			RendererRD::SceneFeatureTextures::set_bake_mask(scene_feature_textures);
+			customization_configuration_hash = hash_murmur3_one_64(uint64_t(scene_feature_textures), customization_configuration_hash);
 			RD::get_singleton()->shader_bake_feature_override_set(target_feature_overrides);
 			// Subsystems whose defines were computed from the editor's answers at
 			// startup recompute them now against the target's.
@@ -288,6 +294,7 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 	// _begin_customize_resources().
 	if (RD::get_singleton()->shader_bake_feature_override_is_active()) {
 		RD::get_singleton()->shader_bake_feature_override_clear();
+		RendererRD::SceneFeatureTextures::set_bake_mask(-1);
 		ShaderRD::refresh_all_general_defines();
 	}
 
@@ -606,6 +613,9 @@ static const ShaderBakerAdvancedMarker shader_baker_advanced_markers[] = {
 	{ "use_taa", "TAA (use_taa)" },
 	{ "FSR2", "FSR 2 upscaling" },
 	{ "METALFX_TEMPORAL", "MetalFX temporal upscaling" },
+	// DLSS and FSR 3 fall back to FSR 2 where they are unsupported (the web among them).
+	{ "SCALING_3D_MODE_DLSS", "DLSS upscaling (falls back to FSR 2)" },
+	{ "SCALING_3D_MODE_FSR3", "FSR 3 upscaling (falls back to FSR 2)" },
 	{ "needs_motion_vectors", "a CompositorEffect needing motion vectors" },
 	{ "needs_separate_specular", "a CompositorEffect needing separate specular" },
 	{ "DEBUG_DRAW_MOTION_VECTORS", "the motion vector debug draw" },
@@ -712,11 +722,12 @@ static String _shader_baker_scan_dir_for_advanced(const String &p_dir) {
 			}
 		}
 		// scaling_3d_mode is set to a spatial scaler as often as to a temporal one.
-		// Text resources say which (2 is FSR 2, 4 MetalFX temporal; see
-		// RSE::ViewportScaling3DMode); anything else that sets it keeps the group.
+		// Text resources say which (2 is FSR 2, 4 MetalFX temporal, 6 DLSS, 7 FSR 3;
+		// see RSE::ViewportScaling3DMode and RSE::scaling_3d_mode_type()); anything
+		// else that sets it keeps the group.
 		if (_shader_baker_bytes_contain(bytes, "scaling_3d_mode")) {
 			const bool text_resource = ext == "tscn" || ext == "tres";
-			if (!text_resource || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 2") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 4")) {
+			if (!text_resource || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 2") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 4") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 6") || _shader_baker_bytes_contain(bytes, "scaling_3d_mode = 7")) {
 				return vformat("a temporal 3D scaling mode (scaling_3d_mode), in %s", path);
 			}
 		}
@@ -754,6 +765,30 @@ void ShaderBakerExportPlugin::_compute_unmet_group_requirements(const Ref<Editor
 	if (!rd->has_feature(RD::SUPPORTS_ATTACHMENT_VRS)) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VRS;
 	}
+	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT;
+	}
+	if (!rd->has_feature(RD::SUPPORTS_RAY_QUERY)) {
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_RAY_QUERY;
+	}
+	// The atmosphere's aerial perspective passes (Atmosphere::device_supported(), the scene shader's half) are baked
+	// for a target whose scene shader has room for the volume: always on a native driver, and for a web target only
+	// when the project uses the atmosphere. SceneFeatureTextures::allows() answers from the bake mask set above, the
+	// one the scene shader's defines were refreshed with, so a project without the atmosphere bakes no aerial pass and
+	// keeps its scene shader as it was. The sky passes (the LUTs the sky shader reads, Atmosphere::sky_supported())
+	// carry no requirement, so a web target bakes them like a native one.
+	if (!RendererRD::SceneFeatureTextures::allows(RendererRD::SceneFeatureTextures::AERIAL_PERSPECTIVE)) {
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL;
+	}
+	// The volumetric clouds (Clouds::device_supported()): the atmosphere's scene half and the clouds' own bit in the same
+	// mask, so a web target bakes the cloud passes and the scene shader's binding 41 only for a project that uses clouds.
+	if (!RendererRD::SceneFeatureTextures::allows(RendererRD::SceneFeatureTextures::AERIAL_PERSPECTIVE) || !RendererRD::SceneFeatureTextures::allows(RendererRD::SceneFeatureTextures::CLOUD_SHADOW)) {
+		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_VOLUMETRIC_CLOUDS;
+	}
+
+	// GROUP_BAKE_REQUIRES_WATER is never unmet: OceanGPU::device_supported() asks for compute and the workgroup limits,
+	// and WebGPU's guaranteed minimums (16384 bytes of workgroup memory, 256 invocations) fit the largest FFT, so a web
+	// target runs the ocean as a native one does and its group is baked.
 
 	if (!bool(p_preset->get_project_setting("xr/shaders/enabled"))) {
 		unmet_group_requirements |= ShaderRD::GROUP_BAKE_REQUIRES_XR;

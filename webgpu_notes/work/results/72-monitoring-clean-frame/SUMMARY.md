@@ -6,7 +6,7 @@
 - `monitoring_clean_texture_enabled` (bool, default `false`, inspector: Monitoring, after Visible in Output) and
   `get_monitoring_clean_texture() -> Texture2D` (`null` while disabled; the same texture while enabled).
 - While enabled, every frame the camera renders is also copied into that texture **before the overlays** (zebras, false
-  color, focus peaking, drawn histogram) and before the viewport's 2D, after tonemapping and NR/sharpening: what the
+  colour, focus peaking, drawn histogram) and before the viewport's 2D, after tonemapping and NR/sharpening: what the
   viewport texture shows with the overlays off. Independent of Visible in Output.
 - Disabling frees everything; a script that kept the texture then reads `null` from it (documented).
 - The texture is an internal class `CameraMonitoringCleanTexture` (`GDREGISTER_INTERNAL_CLASS`, no class XML): a
@@ -28,7 +28,7 @@ with the render target texture's own views/formats, so its readback gives the sa
 
 **Compatibility** (`GLES3::CameraFinish`): same design with a GL texture + FBO and `glBlitFramebuffer`, and
 `GLES3::TextureStorage::render_target_copy_texture_set()` (native-handle style, not freed with the server texture).
-Compatibility *does* draw zebras/peaking/false color (only the histogram is missing), so the clean frame is real there
+Compatibility *does* draw zebras/peaking/false colour (only the histogram is missing), so the clean frame is real there
 too, not "the frame itself" as the task text guessed. `RasterizerSceneGLES3` now overrides `camera_monitoring_free()`.
 
 No shader changed: no interface reference changes, smoke.sh not run (lead instruction).
@@ -40,7 +40,7 @@ the clean texture and the viewport texture with `get_image_async()` and compares
 
 | Check | Forward+ | Mobile | Compatibility | WebGPU Chrome debug / release |
 |---|---|---|---|---|
-| clean (overlays on) vs viewport with overlays off: all / zebras / false color / histogram | 0 px each | 0 px each | 0 px each | 0 px each |
+| clean (overlays on) vs viewport with overlays off: all / zebras / false colour / histogram | 0 px each | 0 px each | 0 px each | 0 px each |
 | same with NR + sharpening | 0 px | 0 px | 0 px | 0 px |
 | overlay frame vs off (overlays really drawn) | 12.8k-230k px | same | 104k-230k (histogram 0: not drawn there) | same as native |
 | one-function pattern (enable, read, disable in callback) | 0 px, 2 frames | 0 px, 2-3 frames | 0 px, 1 frame | 0 px, 5 / 2 frames |

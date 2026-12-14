@@ -45,10 +45,10 @@ script can keep `StandardMaterial3D`s), and its copied `Ava_Outfits3` skin kept 
 
 ## Questions for the user
 
-1. **`Skeleton3D` resolving skin binds ignoring case** — a core change that would remove the error for any
+1. **`Skeleton3D` resolving skin binds ignoring case**: a core change that would remove the error for any
    already-copied skin without a reimport, for every project (only when the exact name is missing).
    Choices: (a) no, keep the fix in the import (default); (b) yes, case-insensitive fallback in `Skeleton3D`.
-   Default (a): it is upstream behavior, and the import option already fixes the source.
+   Default (a): it is upstream behaviour, and the import option already fixes the source.
 
 ## Note for the camera-sim session
 

@@ -1,0 +1,50 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 916,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 8,
+   "y": 8,
+   "w": 784,
+   "h": 900,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "tall",
+   "tag": "div",
+   "x": 8,
+   "y": 8,
+   "w": 784,
+   "h": 900,
+   "text": [
+    [
+     8,
+     8,
+     22.047,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "quirks_body_fill_tall_q",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

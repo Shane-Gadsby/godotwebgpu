@@ -49,6 +49,415 @@ function GodotSampleDriver(audioContext) {
 	/** @type {?AudioContext} */
 	let ctx = audioContext;
 
+	/**
+	 * The AudioWorklet module that does HRTF panning for Sample playbacks. It is the same algorithm as AudioHRTFVoice in
+	 * servers/audio/audio_hrtf.cpp, which AudioServer uses for Stream playbacks, on the table AudioHRTFSet made for the
+	 * context's sample rate: that is what makes a 3D sound pan the same on both. Kept as text because a worklet runs a
+	 * module, and loaded from a Blob so that no extra file has to ship with an export.
+	 * @type {string}
+	 */
+	const HRTF_WORKLET_SOURCE = `'use strict';
+// HRTF panning of one Sample playback: the same algorithm as AudioHRTFVoice in servers/audio/audio_hrtf.cpp, on the
+// table AudioHRTFSet made for this sample rate. Keep the two in step (webgpu_tests/web_audio checks them against each other).
+const RAMP_FRAMES = 512;
+const DELAY_HISTORY = 512;
+const CHUNK_FRAMES = 128;
+const MAX_TAPS = 256;
+const DIRECTION_EPSILON = 1e-4;
+
+/** The grid and the quality the main thread sent through the table loader node. */
+let table = null;
+let quality = { taps: 96, interpolate: true, version: 0 };
+
+function tailWindow(tap, taps) {
+	const fade = Math.max(4, Math.floor(taps / 8));
+	const start = taps - fade;
+	if (tap < start) {
+		return 1;
+	}
+	if (tap >= taps) {
+		return 0;
+	}
+	return 0.5 * (1 + Math.cos(Math.PI * (tap - start + 1) / (fade + 1)));
+}
+
+function newState() {
+	return {
+		taps: [new Float32Array(MAX_TAPS), new Float32Array(MAX_TAPS)],
+		delay: new Float32Array(2),
+		weight: 0,
+		tapCount: 0,
+	};
+}
+
+/**
+ * AudioHRTFSet::get_filter(), straight into a state: taps reversed, the delay clamped.
+ * @param {!Object} state
+ * @param {number} dx
+ * @param {number} dy
+ * @param {number} dz
+ * @param {number} weight
+ */
+function loadState(state, dx, dy, dz, weight) {
+	const t = table;
+	const taps = Math.min(Math.max(quality.taps, 1), Math.min(t.taps, MAX_TAPS));
+	const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+	if (length < 1e-6) {
+		dx = 0;
+		dy = 0;
+		dz = -1;
+	} else {
+		dx /= length;
+		dy /= length;
+		dz /= length;
+	}
+	let azimuth = Math.atan2(-dx, -dz) * 180 / Math.PI;
+	if (azimuth < 0) {
+		azimuth += 360;
+	}
+	const elevation = Math.asin(Math.min(Math.max(dy, -1), 1)) * 180 / Math.PI;
+	const rings = t.ringAzimuths.length;
+	const ringPos = Math.min(Math.max((elevation + 90) / t.ringStep, 0), rings - 1);
+	const ring0 = Math.min(Math.floor(ringPos), rings - 1);
+	const ring1 = Math.min(ring0 + 1, rings - 1);
+	const ringFrac = ringPos - ring0;
+
+	const pickIndex = [];
+	const pickWeight = [];
+	const addRing = (ring, ringWeight) => {
+		const n = t.ringAzimuths[ring];
+		const u = azimuth / 360 * n;
+		let k0 = Math.floor(u);
+		const frac = u - k0;
+		k0 %= n;
+		const k1 = (k0 + 1) % n;
+		if (quality.interpolate) {
+			pickIndex.push(t.ringFirst[ring] + k0, t.ringFirst[ring] + k1);
+			pickWeight.push(ringWeight * (1 - frac), ringWeight * frac);
+		} else {
+			pickIndex.push(t.ringFirst[ring] + (frac >= 0.5 ? k1 : k0));
+			pickWeight.push(ringWeight);
+		}
+	};
+	if (quality.interpolate) {
+		addRing(ring0, 1 - ringFrac);
+		addRing(ring1, ringFrac);
+	} else {
+		addRing(ringFrac >= 0.5 ? ring1 : ring0, 1);
+	}
+
+	state.tapCount = taps;
+	const sum = new Float64Array(taps);
+	for (let e = 0; e < 2; e++) {
+		sum.fill(0);
+		let delay = 0;
+		for (let p = 0; p < pickIndex.length; p++) {
+			const w = pickWeight[p];
+			if (w === 0) {
+				continue;
+			}
+			const base = (pickIndex[p] * 2 + e) * t.taps;
+			for (let k = 0; k < taps; k++) {
+				sum[k] += w * t.filters[base + k];
+			}
+			delay += w * t.delays[pickIndex[p] * 2 + e];
+		}
+		for (let k = 0; k < taps; k++) {
+			state.taps[e][taps - 1 - k] = sum[k] * tailWindow(k, taps);
+		}
+		state.delay[e] = Math.min(Math.max(delay, 0), DELAY_HISTORY - 2);
+	}
+	state.weight = weight;
+}
+
+function copyState(to, from) {
+	to.tapCount = from.tapCount;
+	to.weight = from.weight;
+	to.delay.set(from.delay);
+	to.taps[0].set(from.taps[0]);
+	to.taps[1].set(from.taps[1]);
+}
+
+/**
+ * out[i] = sum of taps[k] * x[base + i - (count - 1) + k] for k below count: the filter over the delayed signal, with the
+ * taps in the reversed order loadState() stores them in, so the loop runs forwards over both.
+ */
+function fir(x, base, taps, count, n, out) {
+	for (let i = 0; i < n; i++) {
+		const start = base + i - (count - 1);
+		let s0 = 0;
+		let s1 = 0;
+		let s2 = 0;
+		let s3 = 0;
+		let k = 0;
+		for (; k + 4 <= count; k += 4) {
+			s0 += taps[k] * x[start + k];
+			s1 += taps[k + 1] * x[start + k + 1];
+			s2 += taps[k + 2] * x[start + k + 2];
+			s3 += taps[k + 3] * x[start + k + 3];
+		}
+		for (; k < count; k++) {
+			s0 += taps[k] * x[start + k];
+		}
+		out[i] = (s0 + s1) + (s2 + s3);
+	}
+}
+
+class HrtfVoice {
+	constructor() {
+		this.states = [newState(), newState()];
+		this.current = 0;
+		this.rampPos = RAMP_FRAMES;
+		this.stale = true;
+		this.targetEnabled = false;
+		this.targetDirection = [0, 0, 0];
+		this.targetQualityVersion = -1;
+		this.ring = new Float32Array(DELAY_HISTORY);
+		this.ringPos = 0;
+		this.history = [new Float32Array(MAX_TAPS - 1), new Float32Array(MAX_TAPS - 1)];
+		this.delayed = [new Float32Array(MAX_TAPS - 1 + CHUNK_FRAMES), new Float32Array(MAX_TAPS - 1 + CHUNK_FRAMES)];
+		this.dryLeft = new Float32Array(CHUNK_FRAMES);
+		this.dryRight = new Float32Array(CHUNK_FRAMES);
+		this.wet = [new Float64Array(CHUNK_FRAMES), new Float64Array(CHUNK_FRAMES)];
+		this.wetPrev = [new Float64Array(CHUNK_FRAMES), new Float64Array(CHUNK_FRAMES)];
+	}
+
+	isActive() {
+		return this.targetEnabled || this.rampPos < RAMP_FRAMES || this.states[this.current].weight > 0;
+	}
+
+	beginRamp(incoming) {
+		this.current = 1 - this.current;
+		copyState(this.states[this.current], incoming);
+		this.rampPos = 0;
+	}
+
+	setTarget(dx, dy, dz, enabled, instant) {
+		if (!enabled) {
+			if (this.targetEnabled) {
+				const incoming = newState();
+				copyState(incoming, this.states[this.current]);
+				incoming.weight = 0;
+				this.targetEnabled = false;
+				this.beginRamp(incoming);
+			}
+			return;
+		}
+		if (!table) {
+			return;
+		}
+		if (this.targetEnabled && this.targetQualityVersion === quality.version) {
+			const d = this.targetDirection;
+			if (Math.abs(dx - d[0]) <= DIRECTION_EPSILON && Math.abs(dy - d[1]) <= DIRECTION_EPSILON && Math.abs(dz - d[2]) <= DIRECTION_EPSILON) {
+				return;
+			}
+		}
+		const incoming = newState();
+		loadState(incoming, dx, dy, dz, 1);
+		const turningOn = !this.targetEnabled;
+		this.targetEnabled = true;
+		this.targetDirection = [dx, dy, dz];
+		this.targetQualityVersion = quality.version;
+		if (turningOn) {
+			if (instant) {
+				// A voice that has not played yet starts in its direction.
+				copyState(this.states[this.current], incoming);
+				this.rampPos = RAMP_FRAMES;
+				return;
+			}
+			copyState(this.states[this.current], incoming);
+			this.states[this.current].weight = 0;
+		}
+		this.beginRamp(incoming);
+	}
+
+	clearHistory() {
+		this.ring.fill(0);
+		this.history[0].fill(0);
+		this.history[1].fill(0);
+	}
+
+	/**
+	 * @param {!Float32Array} inLeft
+	 * @param {!Float32Array} inRight
+	 * @param {!Float32Array} outLeft
+	 * @param {!Float32Array} outRight
+	 * @param {number} frames
+	 */
+	process(inLeft, inRight, outLeft, outRight, frames) {
+		if (!this.isActive()) {
+			if (inLeft !== outLeft) {
+				outLeft.set(inLeft.subarray(0, frames));
+				outRight.set(inRight.subarray(0, frames));
+			}
+			this.stale = true;
+			return;
+		}
+		if (this.stale) {
+			this.clearHistory();
+			this.stale = false;
+		}
+		const history = MAX_TAPS - 1;
+		for (let done = 0; done < frames;) {
+			const n = Math.min(CHUNK_FRAMES, frames - done);
+			const dryL = this.dryLeft;
+			const dryR = this.dryRight;
+			for (let i = 0; i < n; i++) {
+				dryL[i] = inLeft[done + i];
+				dryR[i] = inRight[done + i];
+				this.ring[(this.ringPos + i) & (DELAY_HISTORY - 1)] = 0.5 * (dryL[i] + dryR[i]);
+			}
+			const ramping = this.rampPos < RAMP_FRAMES;
+			const cur = this.states[this.current];
+			const prev = this.states[1 - this.current];
+
+			for (let e = 0; e < 2; e++) {
+				const x = this.delayed[e];
+				x.set(this.history[e]);
+				for (let i = 0; i < n; i++) {
+					let d = cur.delay[e];
+					if (ramping) {
+						const t = Math.fround((this.rampPos + i) / RAMP_FRAMES);
+						d = prev.delay[e] + (cur.delay[e] - prev.delay[e]) * t;
+					}
+					const whole = Math.floor(d);
+					const frac = d - whole;
+					const p = this.ringPos + i;
+					const a = this.ring[(p - whole) & (DELAY_HISTORY - 1)];
+					const b = this.ring[(p - whole - 1) & (DELAY_HISTORY - 1)];
+					x[history + i] = a + (b - a) * frac;
+				}
+			}
+
+			// The filtered signal of each ear (and, while a ramp runs, of the filters it comes from), then the mix.
+			for (let e = 0; e < 2; e++) {
+				fir(this.delayed[e], history, cur.taps[e], cur.tapCount, n, this.wet[e]);
+				if (ramping) {
+					fir(this.delayed[e], history, prev.taps[e], prev.tapCount, n, this.wetPrev[e]);
+				}
+			}
+			const wetL = this.wet[0];
+			const wetR = this.wet[1];
+			const prevL = this.wetPrev[0];
+			const prevR = this.wetPrev[1];
+			for (let i = 0; i < n; i++) {
+				let l = wetL[i];
+				let r = wetR[i];
+				let w = cur.weight;
+				if (ramping) {
+					const t = (this.rampPos + i) / RAMP_FRAMES;
+					l = prevL[i] + (l - prevL[i]) * t;
+					r = prevR[i] + (r - prevR[i]) * t;
+					w = prev.weight + (cur.weight - prev.weight) * t;
+				}
+				outLeft[done + i] = dryL[i] + (l - dryL[i]) * w;
+				outRight[done + i] = dryR[i] + (r - dryR[i]) * w;
+			}
+
+			for (let e = 0; e < 2; e++) {
+				this.history[e].set(this.delayed[e].subarray(n, n + history));
+			}
+			this.ringPos += n;
+			if (ramping) {
+				this.rampPos += n;
+				if (this.rampPos >= RAMP_FRAMES) {
+					this.rampPos = RAMP_FRAMES;
+				}
+			}
+			done += n;
+		}
+	}
+}
+
+/** Takes the table and the quality from the main thread. Every voice of this context reads them. */
+class GodotHrtfTable extends AudioWorkletProcessor {
+	constructor() {
+		super();
+		this.port.onmessage = (event) => {
+			const m = event.data;
+			if (m.table) {
+				const t = m.table;
+				const ringFirst = new Int32Array(t.ringAzimuths.length);
+				let count = 0;
+				for (let i = 0; i < ringFirst.length; i++) {
+					ringFirst[i] = count;
+					count += t.ringAzimuths[i];
+				}
+				table = {
+					rate: t.rate,
+					taps: t.taps,
+					ringStep: t.ringStep,
+					ringAzimuths: t.ringAzimuths,
+					ringFirst,
+					filters: t.filters,
+					delays: t.delays,
+				};
+			}
+			if (m.quality) {
+				quality = { taps: m.quality.taps, interpolate: m.quality.interpolate, version: quality.version + 1 };
+			}
+			this.port.postMessage({ ack: m.id });
+		};
+	}
+
+	process() {
+		return true;
+	}
+}
+
+class GodotHrtfVoice extends AudioWorkletProcessor {
+	static get parameterDescriptors() {
+		return [
+			{ name: 'x', defaultValue: 0, automationRate: 'k-rate' },
+			{ name: 'y', defaultValue: 0, automationRate: 'k-rate' },
+			{ name: 'z', defaultValue: -1, automationRate: 'k-rate' },
+			{ name: 'on', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+			// 1 for a playback that has not been heard yet: the voice then starts in its direction instead of fading in.
+			{ name: 'instant', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+		];
+	}
+
+	constructor() {
+		super();
+		this.voice = new HrtfVoice();
+		this.stopped = false;
+		this.port.onmessage = (event) => {
+			if (event.data.stop) {
+				this.stopped = true;
+			}
+		};
+		// The main thread keeps a few voices made ahead: a node is silent until its processor exists.
+		this.port.postMessage({ ready: true });
+	}
+
+	process(inputs, outputs, parameters) {
+		if (this.stopped) {
+			return false;
+		}
+		const output = outputs[0];
+		if (!output || output.length < 2) {
+			return true;
+		}
+		const frames = output[0].length;
+		const input = inputs[0];
+		if (!input || input.length === 0) {
+			output[0].fill(0);
+			output[1].fill(0);
+			return true;
+		}
+		const voice = this.voice;
+		if (voice.rampPos >= RAMP_FRAMES) {
+			voice.setTarget(parameters.x[0], parameters.y[0], parameters.z[0], parameters.on[0] >= 0.5, parameters.instant[0] >= 0.5);
+		}
+		voice.process(input[0], input.length > 1 ? input[1] : input[0], output[0], output[1], frames);
+		return true;
+	}
+}
+
+registerProcessor('godot-hrtf-table', GodotHrtfTable);
+registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
+`;
+
 	/** @enum {string} */
 	const LoopMode = {
 		DISABLED: 'disabled',
@@ -66,6 +475,10 @@ function GodotSampleDriver(audioContext) {
 	// A volume vector holds one gain per output channel, in Godot's order (L, R, C, LFE, RL, RR, SL, SR). That is
 	// also the Web Audio order of the stereo, 5.1 and 7.1 layouts, the only ones GodotAudio.init() picks.
 	const VOLUME_CHANNELS = 8;
+	// Dynamic occlusion (servers/audio/audio_occlusion.h): the cutoff that means "nothing is muffled" is 20 kHz or
+	// 0.45 of the mix rate, and no cutoff goes below 40 Hz.
+	const OCCLUSION_OPEN_CUTOFF_HZ = 20000;
+	const OCCLUSION_MIN_CUTOFF_HZ = 40;
 	/** @type {number} */
 	const outputChannels = Math.min(ctx.destination.channelCount, VOLUME_CHANNELS);
 
@@ -103,6 +516,11 @@ function GodotSampleDriver(audioContext) {
 	 *   setVolumes: function(!Int32Array, !Float32Array): void,
 	 *   setPitchScale: function(number): void,
 	 *   setHighshelf: function(number, number): void,
+	 *   setHrtf: function(boolean, number, number, number, number=): void,
+	 *   setOcclusion: function(number, number, number=): void,
+	 *   setReverbSend: function(number, number=, number=, number=): void,
+	 *   refreshHrtf: function(number=): void,
+	 *   retryHrtf: function(): void,
 	 *   getPlaybackPosition: function(): number,
 	 * }}
 	 */
@@ -120,6 +538,144 @@ function GodotSampleDriver(audioContext) {
 	/** @param {?function(number): void} callback */
 	function setFinishedCallback(callback) {
 		finishedCallback = callback;
+	}
+
+	// HRTF panning of 3D sounds. The voices run in an AudioWorklet, which needs the table first: a playback keeps
+	// what it was asked for and takes it as soon as the worklet has the table.
+	/** @type {?Promise<void>} */
+	let hrtfModule = null;
+	/** @type {?AudioWorkletNode} */
+	let hrtfLoader = null;
+	let hrtfReady = false;
+	let hrtfMessageId = 0;
+	/** @type {?{taps: number, interpolate: boolean}} */
+	let hrtfQuality = null;
+	/** @type {!Map<number, function(): void>} */
+	const hrtfAcks = new Map();
+	// Voices made ahead: a worklet node is silent until its processor has been made on the worklet's thread, so a
+	// playback takes one that says it is ready instead of making one and starting with a gap.
+	const HRTF_POOL_SIZE = 8;
+	/** @type {!Array<!AudioWorkletNode>} */
+	const hrtfPool = [];
+	/** @type {!Set<!AudioWorkletNode>} */
+	const hrtfPoolReady = new Set();
+	/** @type {?function(): void} */
+	let hrtfPoolWaiter = null;
+
+	/** @return {boolean} */
+	function isHrtfSupported() {
+		return typeof AudioWorkletNode !== 'undefined' && Boolean(ctx.audioWorklet)
+			&& typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
+	}
+	/**
+	 * Sends a message to the worklet's table holder and resolves when it has taken it.
+	 * @param {!Object} message
+	 * @return {!Promise<void>}
+	 */
+	function sendToHrtfLoader(message) {
+		return new Promise((resolve) => {
+			message.id = ++hrtfMessageId;
+			hrtfAcks.set(message.id, resolve);
+			hrtfLoader.port.postMessage(message);
+		});
+	}
+	/** @return {!Promise<void>} */
+	function loadHrtfModule() {
+		if (!hrtfModule) {
+			const url = URL.createObjectURL(new Blob([HRTF_WORKLET_SOURCE], { type: 'text/javascript' }));
+			hrtfModule = ctx.audioWorklet.addModule(url).then(() => {
+				URL.revokeObjectURL(url);
+				hrtfLoader = new AudioWorkletNode(ctx, 'godot-hrtf-table', { numberOfInputs: 0, numberOfOutputs: 1 });
+				hrtfLoader.port.onmessage = (event) => {
+					const resolve = hrtfAcks.get(event.data.ack);
+					if (resolve) {
+						hrtfAcks.delete(event.data.ack);
+						resolve();
+					}
+				};
+			});
+		}
+		return hrtfModule;
+	}
+	/** @return {!AudioWorkletNode} */
+	function createHrtfVoice() {
+		const node = new AudioWorkletNode(ctx, 'godot-hrtf-voice', {
+			numberOfInputs: 1,
+			numberOfOutputs: 1,
+			outputChannelCount: [2],
+			channelCount: 2,
+			channelCountMode: 'explicit',
+			channelInterpretation: 'speakers',
+		});
+		node.port.onmessage = (event) => {
+			if (event.data.ready) {
+				hrtfPoolReady.add(node);
+				if (hrtfPoolWaiter) {
+					hrtfPoolWaiter();
+					hrtfPoolWaiter = null;
+				}
+				// Playbacks that asked while none was ready.
+				playbacks.forEach((playback) => playback.retryHrtf());
+			}
+		};
+		return node;
+	}
+	function refillHrtfPool() {
+		while (hrtfPool.length < HRTF_POOL_SIZE) {
+			hrtfPool.push(createHrtfVoice());
+		}
+	}
+	/**
+	 * Gives the worklet the HRTF table AudioHRTFSet made for this context's sample rate.
+	 * @param {{rate: number, taps: number, ringStep: number, ringAzimuths: !Int32Array, filters: !Float32Array, delays: !Float32Array}} table
+	 *   Copies: the arrays are posted to the worklet as they are.
+	 * @return {!Promise<void>} Resolves when voices can use it.
+	 */
+	function setHrtfTable(table) {
+		if (!isHrtfSupported()) {
+			return Promise.resolve();
+		}
+		return loadHrtfModule().then(() => {
+			const quality = hrtfQuality;
+			return sendToHrtfLoader({ table }).then(() => (quality ? sendToHrtfLoader({ quality }) : undefined));
+		}).then(() => new Promise((resolve) => {
+			hrtfPoolWaiter = resolve;
+			refillHrtfPool();
+			if (hrtfPoolReady.size > 0) {
+				hrtfPoolWaiter = null;
+				resolve();
+			}
+		})).then(() => {
+			hrtfReady = true;
+			playbacks.forEach((playback) => playback.refreshHrtf());
+		});
+	}
+	/**
+	 * @param {number} taps The filter length AudioHRTFSet::get_quality_taps() gives at this context's rate.
+	 * @param {boolean} interpolate
+	 * @return {!Promise<void>}
+	 */
+	function setHrtfQuality(taps, interpolate) {
+		hrtfQuality = { taps, interpolate };
+		if (!hrtfLoader) {
+			return Promise.resolve(); // Sent along with the table.
+		}
+		return sendToHrtfLoader({ quality: hrtfQuality });
+	}
+	/** @return {?AudioWorkletNode} A voice whose processor exists, or null. */
+	function takeHrtfVoice() {
+		const node = hrtfPool.find((n) => hrtfPoolReady.has(n));
+		if (!node) {
+			return null;
+		}
+		hrtfPool.splice(hrtfPool.indexOf(node), 1);
+		hrtfPoolReady.delete(node);
+		refillHrtfPool();
+		return node;
+	}
+	/** @return {boolean} Whether voices can be made. */
+	function isHrtfReady() {
+		return hrtfReady;
 	}
 
 	/**
@@ -409,6 +965,169 @@ function GodotSampleDriver(audioContext) {
 		return position;
 	}
 
+	// Path-traced reverb (servers/audio/audio_reverb.h). Every playback that sends makes a mono mix of itself (a GainNode that
+	// downmixes to one channel) into the input of a zone: zone 0 is the room the listener is in, and a sound that cannot see
+	// the listener is in a zone of its own, whose impulse response was traced from where that sound is. A zone's input feeds a
+	// ConvolverNode with that zone's impulse response, and the results of all the zones go to the reverb bus (Master by
+	// default). A new impulse response gets a convolver of its own that fades in over REVERB_FADE_TIME while the old one fades
+	// out, and one that arrives during a fade waits for it, as in AudioReverbConvolver. A ConvolverNode that is made at that
+	// moment starts with no history, as the engine's does.
+	const REVERB_FADE_TIME = 0.5;
+	const REVERB_ZONES = 4;
+	/** @typedef {{convolver: !ConvolverNode, fade: !GainNode, end: number}} ReverbSlot */
+	/** @typedef {{input: !GainNode, current: ?ReverbSlot, outgoing: ?ReverbSlot, pending: ?{rate: number, left: !Float32Array, right: !Float32Array}}} ReverbZone */
+	/** @type {!Array<?ReverbZone>} */
+	const reverbZones = [];
+	/** @type {?GainNode} */
+	let reverbOutput = null;
+	let reverbLevel = 1;
+	/** @type {?GodotBus} The bus the reverb goes to, null for Master. */
+	let reverbBus = null;
+	let reverbTimer = 0;
+
+	/** Connects the reverb's output to its bus's input, Master's when the bus is gone (as the engine's mixer does). */
+	function connectReverbOutput() {
+		if (!reverbOutput) {
+			return;
+		}
+		reverbOutput.disconnect(); // Its one output: the bus it went to before.
+		const bus = reverbBus && buses.includes(reverbBus) ? reverbBus : buses[0];
+		reverbOutput.connect(bus ? bus.input : ctx.destination);
+	}
+	function ensureReverb() {
+		if (reverbOutput) {
+			return;
+		}
+		reverbOutput = ctx.createGain();
+		reverbOutput.gain.value = reverbLevel;
+		connectReverbOutput();
+	}
+	/**
+	 * @param {number} zone
+	 * @return {!ReverbZone}
+	 */
+	function ensureReverbZone(zone) {
+		ensureReverb();
+		let state = reverbZones[zone];
+		if (!state) {
+			const input = ctx.createGain();
+			input.channelCount = 1;
+			input.channelCountMode = 'explicit';
+			input.channelInterpretation = 'speakers';
+			state = { input, current: null, outgoing: null, pending: null };
+			reverbZones[zone] = state;
+		}
+		return state;
+	}
+	/**
+	 * AudioServer says which bus the wet signal goes to, again whenever the buses change (an index moves when a bus is
+	 * added or removed, and a name can stop or start matching one).
+	 * @param {number} index 0 is Master.
+	 */
+	function setReverbBus(index) {
+		reverbBus = index > 0 ? getBus(index) : null;
+		connectReverbOutput();
+	}
+	/**
+	 * @param {!ReverbZone} state
+	 * @param {!ReverbSlot} slot
+	 */
+	function dropReverbSlot(state, slot) {
+		state.input.disconnect(slot.convolver);
+		slot.convolver.disconnect();
+		slot.fade.disconnect();
+	}
+	/**
+	 * Starts the pending impulse response of a zone if no fade is running there, and retires a convolver that has faded out.
+	 * @param {!ReverbZone} state
+	 * @param {number} now
+	 */
+	function reverbZoneHousekeeping(state, now) {
+		if (state.outgoing && now >= state.outgoing.end) {
+			dropReverbSlot(state, state.outgoing);
+			state.outgoing = null;
+		}
+		if (state.pending && !state.outgoing && (!state.current || now >= state.current.end)) {
+			const impulse = state.pending;
+			state.pending = null;
+			const buffer = ctx.createBuffer(2, impulse.left.length, impulse.rate);
+			buffer.copyToChannel(impulse.left, 0);
+			buffer.copyToChannel(impulse.right, 1);
+			const convolver = ctx.createConvolver();
+			convolver.normalize = false; // Before the buffer: the engine's convolution is not scaled.
+			convolver.buffer = buffer;
+			const fade = ctx.createGain();
+			fade.gain.setValueAtTime(0, now);
+			fade.gain.linearRampToValueAtTime(1, now + REVERB_FADE_TIME);
+			state.input.connect(convolver);
+			convolver.connect(fade);
+			fade.connect(reverbOutput);
+			if (state.current) {
+				state.current.fade.gain.setValueAtTime(1, now);
+				state.current.fade.gain.linearRampToValueAtTime(0, now + REVERB_FADE_TIME);
+				state.outgoing = { convolver: state.current.convolver, fade: state.current.fade, end: now + REVERB_FADE_TIME };
+			}
+			state.current = { convolver, fade, end: now + REVERB_FADE_TIME };
+		}
+	}
+	/**
+	 * Starts the pending impulse responses if no fade is running, and retires the convolvers that have faded out.
+	 * @param {number=} p_now Context time, now by default (tests drive it).
+	 */
+	function reverbHousekeeping(p_now) {
+		if (!reverbOutput) {
+			return;
+		}
+		const now = p_now ?? ctx.currentTime;
+		let wake = -1;
+		for (const state of reverbZones) {
+			if (!state) {
+				continue;
+			}
+			reverbZoneHousekeeping(state, now);
+			if (state.pending || state.outgoing) {
+				let end = now;
+				if (state.outgoing) {
+					end = state.outgoing.end;
+				} else if (state.current) {
+					end = state.current.end;
+				}
+				wake = wake < 0 ? end : Math.min(wake, end);
+			}
+		}
+		// Real contexts look again when the fade has ended; an offline one is driven by the caller.
+		if (wake >= 0 && !reverbTimer && typeof ctx.startRendering !== 'function') {
+			reverbTimer = setTimeout(() => {
+				reverbTimer = 0;
+				if (ctx) {
+					reverbHousekeeping();
+				}
+			}, Math.max(0, wake - now) * 1000 + 30);
+		}
+	}
+	/**
+	 * The impulse response of a reverb zone (the engine's, at the mix rate).
+	 * @param {number} rate
+	 * @param {!Float32Array} left
+	 * @param {!Float32Array} right
+	 * @param {number=} when Context time, now by default.
+	 * @param {number=} zone 0 is the room the listener is in.
+	 */
+	function setReverbImpulse(rate, left, right, when, zone = 0) {
+		if (!(zone >= 0 && zone < REVERB_ZONES)) {
+			return;
+		}
+		ensureReverbZone(zone).pending = { rate, left, right };
+		reverbHousekeeping(when);
+	}
+	/** @param {number} level Linear. */
+	function setReverbLevel(level) {
+		reverbLevel = level;
+		if (reverbOutput) {
+			reverbOutput.gain.value = level;
+		}
+	}
+
 	/**
 	 * Routes a playback to one bus, with one gain per output channel.
 	 * @param {!GodotBus} bus
@@ -503,6 +1222,17 @@ function GodotSampleDriver(audioContext) {
 		source.connect(fader);
 		/** @type {?BiquadFilterNode} */
 		let filter = null;
+		// Dynamic occlusion: a low-pass and a gain after the fader, made when the engine first asks for them.
+		/** @type {?BiquadFilterNode} */
+		let occlusionFilter = null;
+		/** @type {?GainNode} */
+		let occlusionGain = null;
+		// Path-traced reverb: a mono send of what the highshelf filter or the mixers would listen to (before the 3D
+		// attenuation filter and the volumes), made when the engine first asks for one.
+		/** @type {!Array<?GainNode>} One per reverb zone (0 is the listener's room), made when the engine first sends to it. */
+		const reverbSends = [];
+		/** @type {!AudioNode} What the highshelf filter or the mixers listen to. */
+		let head = fader;
 		/** @type {!AudioNode} */
 		let tail = fader; // What the mixers listen to.
 		/** @type {!Map<!GodotBus, !Object>} */
@@ -532,9 +1262,26 @@ function GodotSampleDriver(audioContext) {
 			rate = newRate;
 		}
 
+		/** @type {?AudioWorkletNode} */
+		let hrtfNode = null;
+		/** @type {?number} When the playback first had a non-zero volume, in context time. */
+		let audibleSince = null;
+		// What the engine last asked for, kept until the worklet has the table.
+		const hrtfWanted = { enabled: false, x: 0, y: 0, z: -1 };
+
 		function teardown() {
 			source.disconnect();
+			if (hrtfNode) {
+				hrtfNode.disconnect();
+				hrtfNode.port.postMessage({ stop: true });
+				hrtfNode = null;
+			}
 			fader.disconnect();
+			reverbSends.forEach((node) => node?.disconnect());
+			if (occlusionFilter) {
+				occlusionFilter.disconnect();
+				occlusionGain.disconnect();
+			}
 			if (filter) {
 				filter.disconnect();
 			}
@@ -562,13 +1309,22 @@ function GodotSampleDriver(audioContext) {
 			}
 		}
 		/** @param {number} position In seconds, in the stream. */
-		function start(position) {
+		/**
+		 * @param {number} position In seconds.
+		 * @param {boolean=} startPaused Held silent at that position until unpaused, as AudioServer starts a playback
+		 *     in the PAUSED state when its player cannot process: no fade, nothing heard.
+		 */
+		function start(position, startPaused = false) {
 			const frames = streamToBufferPosition(stream, position * sampleRate);
-			source.playbackRate.value = scale;
+			paused = startPaused;
+			if (startPaused) {
+				fader.gain.value = 0;
+			}
+			rate = startPaused ? 0 : scale;
+			source.playbackRate.value = rate;
 			source.start(0, frames / sampleRate);
 			anchorTime = ctx.currentTime;
 			anchorFrames = frames;
-			rate = scale;
 		}
 		/** @param {number} newScale */
 		function setPitchScale(newScale) {
@@ -626,6 +1382,14 @@ function GodotSampleDriver(audioContext) {
 					mixers.set(bus, mixer);
 				}
 				mixer.setVolume(volumes, i * VOLUME_CHANNELS);
+				if (audibleSince === null) {
+					for (let ch = 0; ch < outputChannels; ch++) {
+						if (volumes[i * VOLUME_CHANNELS + ch] !== 0) {
+							audibleSince = ctx.currentTime;
+							break;
+						}
+					}
+				}
 			}
 			// A bus the playback no longer mixes to fades out; its mixer stays, silent, should it come back.
 			mixers.forEach((mixer, bus) => {
@@ -654,8 +1418,9 @@ function GodotSampleDriver(audioContext) {
 				filter.type = 'highshelf';
 				filter.frequency.value = cutoffHz;
 				filter.gain.value = db;
-				fader.disconnect();
-				fader.connect(filter);
+				head.disconnect();
+				head.connect(filter);
+				reverbSends.forEach((node) => node && head.connect(node));
 				mixers.forEach((mixer) => mixer.reconnect(filter));
 				tail = filter;
 				return;
@@ -663,6 +1428,156 @@ function GodotSampleDriver(audioContext) {
 			const now = ctx.currentTime;
 			filter.frequency.setTargetAtTime(cutoffHz, now, RAMP_TIME_CONSTANT);
 			filter.gain.setTargetAtTime(db, now, RAMP_TIME_CONSTANT);
+		}
+		/**
+		 * Dynamic occlusion: the gain and low-pass cutoff the engine's tracer measured (AudioOcclusionFilter does the
+		 * same for Stream playback). Both approach the new values over about a mix block, like the volumes. A cutoff
+		 * of 0 takes the playback out of occlusion: the filter stays, settled at open and gain 1, as it does natively.
+		 * @param {number} gain Linear.
+		 * @param {number} cutoffHz
+		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
+		 */
+		function setOcclusion(gain, cutoffHz, when) {
+			if (retired) {
+				return;
+			}
+			const open = Math.min(OCCLUSION_OPEN_CUTOFF_HZ, 0.45 * sampleRate);
+			const wants = cutoffHz > 0;
+			const targetCutoff = wants ? Math.min(Math.max(cutoffHz, OCCLUSION_MIN_CUTOFF_HZ), open) : open;
+			const targetGain = wants ? gain : 1;
+			const now = when ?? ctx.currentTime;
+			if (!occlusionFilter) {
+				if (!wants) {
+					return;
+				}
+				// BiquadFilterNode's Q is in dB. Blink clamps a lowpass's below 0 (a Butterworth) and the spec's formula
+				// makes -3.01 dB one too, so this is Q = 1/sqrt(2) in every browser.
+				occlusionFilter = ctx.createBiquadFilter();
+				occlusionFilter.type = 'lowpass';
+				occlusionFilter.Q.value = -3.010299956639812;
+				occlusionFilter.frequency.value = targetCutoff;
+				occlusionGain = ctx.createGain();
+				occlusionGain.gain.value = targetGain;
+				fader.disconnect();
+				fader.connect(occlusionFilter);
+				occlusionFilter.connect(occlusionGain);
+				head = occlusionGain;
+				reverbSends.forEach((node) => node && occlusionGain.connect(node));
+				if (filter) {
+					occlusionGain.connect(filter);
+				} else {
+					mixers.forEach((mixer) => mixer.reconnect(occlusionGain));
+					tail = occlusionGain;
+				}
+				return;
+			}
+			occlusionFilter.frequency.setTargetAtTime(targetCutoff, now, RAMP_TIME_CONSTANT);
+			occlusionGain.gain.setTargetAtTime(targetGain, now, RAMP_TIME_CONSTANT);
+		}
+		/**
+		 * The reverb send: how much of this sound goes to the reverb of a zone. It follows the value over about a mix
+		 * block, as AudioReverbSend does for Stream playback; the zones it is not in settle to 0 (a sound that moves to
+		 * another room fades out of the old one's convolver as it fades into the new one's, as AudioReverbZoneSend does).
+		 * A sound in a zone of its own also sends listenerSend to zone 0, the listener's room: what came through the wall
+		 * or the door rings there too (AudioReverbZoneSend::get_target()).
+		 * @param {number} send Linear; 0 for none.
+		 * @param {number=} when Context time the change counts from, now by default (tests schedule ahead).
+		 * @param {number=} zone The reverb zone, 0 (the listener's room) by default.
+		 * @param {number=} listenerSend Linear, what goes to zone 0 when the zone is another; 0 by default.
+		 */
+		function setReverbSend(send, when, zone = 0, listenerSend = 0) {
+			if (retired) {
+				return;
+			}
+			const at = when ?? ctx.currentTime;
+			const targetOf = (z) => {
+				if (z === zone) {
+					return send;
+				}
+				return z === 0 && zone !== 0 ? listenerSend : 0;
+			};
+			const zones = Math.max(reverbSends.length, zone + 1);
+			for (let z = 0; z < zones; z++) {
+				const target = targetOf(z);
+				const existing = reverbSends[z];
+				if (existing) {
+					existing.gain.setTargetAtTime(target, at, RAMP_TIME_CONSTANT);
+					continue;
+				}
+				if (!(target > 0)) {
+					continue;
+				}
+				const zoneState = ensureReverbZone(z);
+				// One channel, whatever comes in: the mono mix is half of left plus right.
+				const node = ctx.createGain();
+				node.channelCount = 1;
+				node.channelCountMode = 'explicit';
+				node.channelInterpretation = 'speakers';
+				if (when === undefined) {
+					node.gain.value = target;
+				} else {
+					// Tests schedule a send ahead of time: it starts at that time.
+					node.gain.value = 0;
+					node.gain.setValueAtTime(target, when);
+				}
+				head.connect(node);
+				node.connect(zoneState.input);
+				reverbSends[z] = node;
+			}
+		}
+		/** @param {number=} when Context time the change counts from, now by default (tests schedule ahead). */
+		function refreshHrtf(when) {
+			if (retired || !hrtfReady) {
+				return;
+			}
+			const now = when ?? ctx.currentTime;
+			if (!hrtfNode) {
+				if (!hrtfWanted.enabled) {
+					return;
+				}
+				hrtfNode = takeHrtfVoice();
+				if (!hrtfNode) {
+					return; // Tried again when one is ready.
+				}
+				source.disconnect(fader);
+				source.connect(hrtfNode);
+				hrtfNode.connect(fader);
+			}
+			const params = hrtfNode.parameters;
+			// A hair in the past: an event at exactly the time of a render quantum can land in the next one.
+			const at = Math.max(now - 1e-6, 0);
+			params.get('x').setValueAtTime(hrtfWanted.x, at);
+			params.get('y').setValueAtTime(hrtfWanted.y, at);
+			params.get('z').setValueAtTime(hrtfWanted.z, at);
+			params.get('on').setValueAtTime(hrtfWanted.enabled ? 1 : 0, at);
+			// A playback that has not been heard yet starts in its direction (as AudioHRTFVoice does for one that has
+			// not played), one that has fades in.
+			const fresh = audibleSince === null || now - audibleSince < RAMP_TIME;
+			params.get('instant').setValueAtTime(fresh ? 1 : 0, at);
+		}
+		/** Takes a voice for a playback that asked for HRTF when none was ready. */
+		function retryHrtf() {
+			if (!hrtfNode && hrtfWanted.enabled) {
+				refreshHrtf();
+			}
+		}
+		/**
+		 * HRTF panning of this playback: the worklet filters it for the direction (in the listener's frame) and the
+		 * volumes then only scale it. The change counts at the worklet's next block, and fades over one mix block.
+		 * @param {boolean} enabled
+		 * @param {number} x
+		 * @param {number} y
+		 * @param {number} z
+		 * @param {number=} when Context time the change counts from, now by default.
+		 */
+		function setHrtf(enabled, x, y, z, when) {
+			hrtfWanted.enabled = enabled;
+			if (enabled) {
+				hrtfWanted.x = x;
+				hrtfWanted.y = y;
+				hrtfWanted.z = z;
+			}
+			refreshHrtf(when);
 		}
 		/** @return {number} In seconds. */
 		function getPlaybackPosition() {
@@ -682,6 +1597,11 @@ function GodotSampleDriver(audioContext) {
 			setVolumes,
 			setPitchScale,
 			setHighshelf,
+			setOcclusion,
+			setReverbSend,
+			setHrtf,
+			refreshHrtf,
+			retryHrtf,
 			getPlaybackPosition,
 		};
 		source.onended = () => {
@@ -723,18 +1643,27 @@ function GodotSampleDriver(audioContext) {
 	 * @param {number} pitchScale
 	 * @param {!Int32Array} busIndexes
 	 * @param {!Float32Array} volumes
+	 * @param {boolean=} paused Start paused (the player node cannot process).
 	 */
-	function startPlayback(playbackId, streamId, position, pitchScale, busIndexes, volumes) {
+	function startPlayback(playbackId, streamId, position, pitchScale, busIndexes, volumes, paused = false) {
 		removePlayback(playbackId);
 		const playback = createPlayback(playbackId, streamId, pitchScale);
 		if (!playback) {
 			return;
 		}
 		playback.setVolumes(busIndexes, volumes);
-		playback.start(position);
+		playback.start(position, paused);
 		playbacks.set(playbackId, playback);
 	}
 	function clear() {
+		if (reverbTimer) {
+			clearTimeout(reverbTimer);
+			reverbTimer = 0;
+		}
+		hrtfPool.splice(0).forEach((node) => {
+			node.port.postMessage({ stop: true });
+		});
+		hrtfPoolReady.clear();
 		playbacks.forEach((p) => p.retire(false));
 		playbacks.clear();
 		streams.clear();
@@ -753,6 +1682,16 @@ function GodotSampleDriver(audioContext) {
 		startPlayback,
 		getPlayback,
 		removePlayback,
+		// Path-traced reverb
+		setReverbImpulse,
+		setReverbLevel,
+		setReverbBus,
+		reverbHousekeeping,
+		// HRTF panning
+		isHrtfSupported,
+		isHrtfReady,
+		setHrtfTable,
+		setHrtfQuality,
 		// Buses
 		setBusCount,
 		addBusAt,
@@ -1025,14 +1964,14 @@ const _GodotAudioSampleDriver = {
 	},
 
 	godot_audio_sample_start__proxy: 'sync',
-	godot_audio_sample_start__sig: 'viiiffi',
-	godot_audio_sample_start: function (p_playback, p_stream, p_bus, p_offset, p_pitch_scale, p_volume) {
+	godot_audio_sample_start__sig: 'viiiffii',
+	godot_audio_sample_start: function (p_playback, p_stream, p_bus, p_offset, p_pitch_scale, p_volume, p_paused) {
 		if (!GodotAudio.sample_driver) {
 			return;
 		}
 		const VOLUME_CHANNELS = 8;
 		const volume = GodotRuntime.heapSub(HEAPF32, p_volume, VOLUME_CHANNELS); // Not kept.
-		GodotAudio.sample_driver.startPlayback(p_playback, p_stream, p_offset, p_pitch_scale, Int32Array.of(p_bus), volume);
+		GodotAudio.sample_driver.startPlayback(p_playback, p_stream, p_offset, p_pitch_scale, Int32Array.of(p_bus), volume, Boolean(p_paused));
 	},
 
 	godot_audio_sample_stop__proxy: 'sync',
@@ -1103,6 +2042,102 @@ const _GodotAudioSampleDriver = {
 		const playback = GodotAudio.sample_driver.getPlayback(p_id);
 		if (playback) {
 			playback.setHighshelf(p_gain, p_cutoff_hz);
+		}
+	},
+
+	godot_audio_sample_set_occlusion__proxy: 'sync',
+	godot_audio_sample_set_occlusion__sig: 'viff',
+	godot_audio_sample_set_occlusion: function (p_id, p_gain, p_cutoff_hz) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		const playback = GodotAudio.sample_driver.getPlayback(p_id);
+		if (playback) {
+			playback.setOcclusion(p_gain, p_cutoff_hz);
+		}
+	},
+
+	godot_audio_sample_set_reverb_send__proxy: 'sync',
+	godot_audio_sample_set_reverb_send__sig: 'vifif',
+	godot_audio_sample_set_reverb_send: function (p_id, p_send, p_zone, p_listener_send) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		const playback = GodotAudio.sample_driver.getPlayback(p_id);
+		if (playback) {
+			playback.setReverbSend(p_send, undefined, p_zone, p_listener_send);
+		}
+	},
+
+	godot_audio_sample_reverb_set_impulse__proxy: 'sync',
+	godot_audio_sample_reverb_set_impulse__sig: 'viiiii',
+	godot_audio_sample_reverb_set_impulse: function (p_zone, p_rate, p_frames, p_left, p_right) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		// Copies: the heap can move, and the AudioBuffer takes its own copy anyway.
+		GodotAudio.sample_driver.setReverbImpulse(p_rate, GodotRuntime.heapSub(HEAPF32, p_left, p_frames).slice(), GodotRuntime.heapSub(HEAPF32, p_right, p_frames).slice(), undefined, p_zone);
+	},
+
+	godot_audio_sample_reverb_set_level__proxy: 'sync',
+	godot_audio_sample_reverb_set_level__sig: 'vf',
+	godot_audio_sample_reverb_set_level: function (p_level) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		GodotAudio.sample_driver.setReverbLevel(p_level);
+	},
+
+	godot_audio_sample_reverb_set_bus__proxy: 'sync',
+	godot_audio_sample_reverb_set_bus__sig: 'vi',
+	godot_audio_sample_reverb_set_bus: function (p_bus) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		GodotAudio.sample_driver.setReverbBus(p_bus);
+	},
+
+	godot_audio_sample_has_hrtf__proxy: 'sync',
+	godot_audio_sample_has_hrtf__sig: 'i',
+	godot_audio_sample_has_hrtf: function () {
+		return GodotAudio.sample_driver && GodotAudio.sample_driver.isHrtfSupported() ? 1 : 0;
+	},
+
+	godot_audio_sample_hrtf_set_table__proxy: 'sync',
+	godot_audio_sample_hrtf_set_table__sig: 'viifiiiiii',
+	godot_audio_sample_hrtf_set_table: function (p_rate, p_taps, p_ring_step_deg, p_ring_count, p_ring_azimuths, p_filters, p_filter_count, p_delays, p_delay_count) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		// Copies (slice): the worklet gets the arrays as they are, and a view of the heap would send the whole heap.
+		GodotAudio.sample_driver.setHrtfTable({
+			rate: p_rate,
+			taps: p_taps,
+			ringStep: p_ring_step_deg,
+			ringAzimuths: GodotRuntime.heapSub(HEAP32, p_ring_azimuths, p_ring_count).slice(),
+			filters: GodotRuntime.heapSub(HEAPF32, p_filters, p_filter_count).slice(),
+			delays: GodotRuntime.heapSub(HEAPF32, p_delays, p_delay_count).slice(),
+		});
+	},
+
+	godot_audio_sample_hrtf_set_quality__proxy: 'sync',
+	godot_audio_sample_hrtf_set_quality__sig: 'vii',
+	godot_audio_sample_hrtf_set_quality: function (p_taps, p_interpolate) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		GodotAudio.sample_driver.setHrtfQuality(p_taps, Boolean(p_interpolate));
+	},
+
+	godot_audio_sample_set_hrtf__proxy: 'sync',
+	godot_audio_sample_set_hrtf__sig: 'viifff',
+	godot_audio_sample_set_hrtf: function (p_id, p_enabled, p_x, p_y, p_z) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		const playback = GodotAudio.sample_driver.getPlayback(p_id);
+		if (playback) {
+			playback.setHrtf(Boolean(p_enabled), p_x, p_y, p_z);
 		}
 	},
 

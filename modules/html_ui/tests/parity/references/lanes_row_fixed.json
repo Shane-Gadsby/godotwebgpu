@@ -1,0 +1,180 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "m",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 300,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 41.109,
+   "h": 60,
+   "text": [
+    [
+     0,
+     0,
+     41.109,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 66,
+   "w": 19.594,
+   "h": 80,
+   "text": [
+    [
+     0,
+     66,
+     19.594,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 27.594,
+   "y": 66,
+   "w": 156.719,
+   "h": 80,
+   "text": [
+    [
+     27.594,
+     66,
+     156.719,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 49.109,
+   "y": 0,
+   "w": 8.734,
+   "h": 60,
+   "text": [
+    [
+     49.109,
+     0,
+     8.734,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 65.844,
+   "y": 0,
+   "w": 66.453,
+   "h": 60,
+   "text": [
+    [
+     65.844,
+     0,
+     66.453,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(6)",
+   "id": "f",
+   "tag": "div",
+   "x": 140.297,
+   "y": 0,
+   "w": 190.109,
+   "h": 60,
+   "text": [
+    [
+     140.297,
+     0,
+     190.109,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(7)",
+   "id": "g",
+   "tag": "div",
+   "x": 192.313,
+   "y": 66,
+   "w": 9.594,
+   "h": 80,
+   "text": [
+    [
+     192.313,
+     66,
+     9.594,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(8)",
+   "id": "h",
+   "tag": "div",
+   "x": 209.906,
+   "y": 66,
+   "w": 43.5,
+   "h": 80,
+   "text": [
+    [
+     209.906,
+     66,
+     43.5,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "lanes_row_fixed",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

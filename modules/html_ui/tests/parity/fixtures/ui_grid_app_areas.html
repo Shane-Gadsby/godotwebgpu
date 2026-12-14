@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_grid_app_areas</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#app{display:grid;width:700px;height:400px;grid-template-columns:160px 1fr;grid-template-rows:48px 1fr 32px;grid-template-areas:"head head" "nav main" "foot foot"}
+#head{grid-area:head;padding:12px}
+#nav{grid-area:nav;padding:8px}
+#main{grid-area:main;padding:8px}
+#foot{grid-area:foot;padding:6px}
+</style>
+</head>
+<body>
+<div id="app"><div id="head">Game title bar</div><div id="nav">Menu entries<br>Second entry</div><div id="main">Main content area with some text that will wrap when the column is narrow enough to need it.</div><div id="foot">Status line</div></div>
+</body>
+</html>

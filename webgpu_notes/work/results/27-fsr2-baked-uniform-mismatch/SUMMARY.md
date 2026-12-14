@@ -18,7 +18,7 @@ State: ready-for-integration. The GPU browser runs are left for the lead: the `g
   `--export-release` does not reproduce it, because it never draws the 3D viewport, which is why no tier saw it.
 - The task's unverified lead (FSR 2 baked without WebGPU's variant) was right about a real split, but that split is a
   second bug, not the cause of the errors. FSR 2 built its mode list from `has_feature()` once, at construction:
-  different variant count and text per device, and no refresh callback. So the bake baked the editor's flavor (FP16 +
+  different variant count and text per device, and no refresh callback. So the bake baked the editor's flavour (FP16 +
   image atomics) under cache keys the WebGPU runtime never looks up, and dropped 7 unconvertible FSR 2 stages. Seven
   passes (all but RCAS) therefore miss the cache on the web; this follows from the key construction in
   `ShaderRD::_initialize_cache()`. The runtime log confirming it is pending (see below).
@@ -46,7 +46,7 @@ State: ready-for-integration. The GPU browser runs are left for the lead: the `g
 4. New tier `webgpu_tests/bake_isolation/run.sh` (fixture project + editor plugin): an interactive Web export from a
    windowed editor under Xvfb with FSR 2 + TAA. It FAILs on any "Mismatch uniform type" / "Uniforms were never
    supplied" in the editor log, on an editor that drew no frame during the bake (inconclusive), on an unbaked FSR 2
-   pass, or on an FSR 2 stage baked in the editor's flavor.
+   pass, or on an FSR 2 stage baked in the editor's flavour.
 5. `wgsl_precompile.py`: comment only.
 
 ## Other shaders checked for the same split
@@ -59,9 +59,9 @@ builder declares both variants. Point size is a spec constant. `modules/` has no
 
 | check | before (lead editor 72e741beb) | after (work/27) |
 |---|---|---|
-| `bake_isolation/run.sh` | FAIL: 4 Mismatch + 4 never-supplied over 9 bake frames; 7 FSR 2 stages dropped | PASS: 17 bake frames, 0 errors, 8/8 FSR 2 passes baked in WebGPU flavor |
+| `bake_isolation/run.sh` | FAIL: 4 Mismatch + 4 never-supplied over 9 bake frames; 7 FSR 2 stages dropped | PASS: 17 bake frames, 0 errors, 8/8 FSR 2 passes baked in WebGPU flavour |
 | camera-sim scratch (FSR 2 + TAA, dlink nothreads release, pruning Automatic, separate pack), interactive export | 64 Mismatch (16 per pass x 4) over 15 frames; left out 4455; 7 dropped | 0 Mismatch over 15 frames; left out 4481 (+26 = FSR 2's unselectable groups); 0 dropped |
-| baked depth-clip group in index.shaders.pck | editor flavor `20a55a1f...` | `adaafa8e...` = group 2 (NO_IMAGE_ATOMICS, FP32), the one WebGPU enables |
+| baked depth-clip group in index.shaders.pck | editor flavour `20a55a1f...` | `adaafa8e...` = group 2 (NO_IMAGE_ATOMICS, FP32), the one WebGPU enables |
 | smoke.sh | | SMOKE OK |
 | pre-commit (changed files) | | clean |
 
@@ -96,8 +96,8 @@ in system Chrome on the real GPU with `--verbose`, and prints the adapter, the F
 
 ## Risks
 
-- Shader text that the bake-start refresh callbacks switch to the target flavor stays switched until the bake ends.
-  So a version the editor first compiles mid-export is compiled in WebGPU flavor. This was already the case before.
+- Shader text that the bake-start refresh callbacks switch to the target flavour stays switched until the bake ends.
+  So a version the editor first compiles mid-export is compiled in WebGPU flavour. This was already the case before.
 - Native backends now compile only the selected FSR 2 group (less work, same variant indices). Native FSR 2 was not
   checked by eye; the `--parity` run covers it.
 - Any code that relied on the override outside the three scoped callbacks now sees the editor's answers. The bake

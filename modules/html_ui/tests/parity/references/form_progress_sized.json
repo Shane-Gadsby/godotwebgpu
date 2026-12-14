@@ -1,0 +1,73 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 74,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "o",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 300,
+   "h": 66,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>progress:nth-child(1)",
+   "id": "a",
+   "tag": "progress",
+   "x": 0,
+   "y": 0,
+   "w": 200,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>progress:nth-child(2)",
+   "id": "b",
+   "tag": "progress",
+   "x": 0,
+   "y": 24,
+   "w": 300,
+   "h": 10,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>progress:nth-child(3)",
+   "id": "c",
+   "tag": "progress",
+   "x": 0,
+   "y": 42,
+   "w": 150,
+   "h": 24,
+   "text": []
+  }
+ ],
+ "fixture": "form_progress_sized",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

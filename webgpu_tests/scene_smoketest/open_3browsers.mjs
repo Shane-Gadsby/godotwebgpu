@@ -3,6 +3,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, extname, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
+import * as browsers from '../lib/launch.mjs';
 import pw from 'playwright';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -31,23 +32,13 @@ await serve(8098);
 console.log('Servers running on 8096 (Safari), 8097 (Chrome), 8098 (Firefox)');
 
 // Chrome via Playwright
-const chrome = await pw.chromium.launch({
-  headless: false,
-  args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan,UseSkiaRenderer'],
-});
+const chrome = await browsers.launchChrome({ pw, mode: 'real', headless: false });
 const chromePage = await chrome.newPage();
 await chromePage.goto('http://127.0.0.1:8097');
 console.log('Chrome open at http://127.0.0.1:8097');
 
 // Firefox via Playwright
-const firefox = await pw.firefox.launch({
-  headless: false,
-  firefoxUserPrefs: {
-    'dom.webgpu.enabled': true,
-    'gfx.webgpu.force-enabled': true,
-    'dom.security.https_first': false,
-  },
-});
+const firefox = await browsers.launchFirefox({ pw, headless: false, prefs: { 'dom.security.https_first': false } });
 const firefoxPage = await firefox.newPage();
 await firefoxPage.goto('http://127.0.0.1:8098');
 console.log('Firefox open at http://127.0.0.1:8098');

@@ -1,0 +1,27 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px}
+body{margin:0;background:#fff}
+p{position:absolute;margin:0;width:170px;color:transparent}
+.a{left:10px;top:10px}
+.a::first-line{background:#e53935}
+.b{left:210px;top:10px}
+.b::first-line{background:linear-gradient(90deg,#1e88e5,#43a047);font-size:26px}
+.c{left:10px;top:110px;text-align:center}
+.c::first-line{background:#fb8c00}
+.d{left:210px;top:110px}
+.d::first-line{background:rgba(142,36,170,.5);text-decoration:underline;text-decoration-color:#000}
+.e{left:10px;top:210px;background:#cfd8dc;padding:4px;width:160px}
+.e::first-line{background:#00897b}
+.e span{background:#ffeb3b}
+.f{left:210px;top:210px;direction:rtl}
+.f::first-line{background:#3949ab;font-weight:700}
+</style></head><body>
+<p class=a>First line with a flat colour behind it, and then the rest of the paragraph below it.</p>
+<p class=b>A taller first line with a gradient behind it, then plain lines after that one.</p>
+<p class=c>Centred first line coloured, and the rest of the text is not.</p>
+<p class=d>Translucent first line with an underline, and the remaining lines do not have it.</p>
+<p class=e>An inline <span>span with its own</span> background over the first line of a padded block.</p>
+<p class=f>abc def ghi jkl mno pqr stu vwx yz abc def ghi</p>
+</body></html>

@@ -1,0 +1,21 @@
+; AT-SPI harness project (modules/html_ui/tests/accessibility_atspi): one HtmlView that announces, and fields whose caret moves.
+
+config_version=5
+
+[application]
+
+config/name="a11y probe"
+run/main_scene="res://main.tscn"
+
+[accessibility]
+
+general/accessibility_support=1
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=600
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"

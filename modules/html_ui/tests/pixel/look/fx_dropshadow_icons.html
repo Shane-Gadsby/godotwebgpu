@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>fx_dropshadow_icons</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:14px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden}
+body{background:#e9edf5}
+.cap{position:absolute;font-size:11px;line-height:14px;color:#47516d;letter-spacing:.04em;width:170px}
+img.ic{position:absolute;width:96px;height:96px;image-rendering:pixelated}
+.card{position:absolute;width:150px;height:96px;border-radius:14px;background:linear-gradient(135deg,#6c63ff,#3ec6e0)}
+.btn{position:absolute;width:150px;height:44px;border-radius:10px;background:#2f3b66;border:2px solid #8da2e8;color:#fff;font-weight:700;text-align:center;line-height:40px;font-size:15px}
+.frame{position:absolute;width:150px;height:96px;box-sizing:border-box;border:16px solid #daa520;border-image:url(../art/frame48.png) 16 fill / 16px round}
+.row{position:absolute;left:0;width:800px;height:1px;background:#cfd6e6}
+</style>
+</head>
+<body>
+<div class=cap style="left:30px;top:20px">drop-shadow(6px 6px 0 #000) on a PNG</div>
+<img class=ic src="../art/icon8.png" style="left:40px;top:60px;filter:drop-shadow(6px 6px 0 #000)">
+<div class=cap style="left:230px;top:20px">drop-shadow(0 8px 6px #0007)</div>
+<img class=ic src="../art/icon8.png" style="left:240px;top:60px;filter:drop-shadow(0 8px 6px rgba(0,0,0,.45))">
+<div class=cap style="left:430px;top:20px">glow: two drop-shadows</div>
+<img class=ic src="../art/icon8.png" style="left:440px;top:60px;filter:drop-shadow(0 0 4px #ffcf33) drop-shadow(0 0 14px #ff5a1f)">
+<div class=cap style="left:630px;top:20px">sepia + brightness on the icon</div>
+<img class=ic src="../art/icon8.png" style="left:640px;top:60px;filter:sepia(1) hue-rotate(160deg) saturate(2.5) brightness(1.1) drop-shadow(0 4px 3px #0006)">
+<div class=row style="top:200px"></div>
+<div class=cap style="left:30px;top:220px">drop-shadow follows alpha, not the box</div>
+<div class=card style="left:30px;top:260px;border-radius:50%;width:96px;filter:drop-shadow(8px 10px 8px rgba(20,20,60,.55))"></div>
+<div class=card style="left:200px;top:260px;background:rgba(108,99,255,.35);border:4px solid #6c63ff;filter:drop-shadow(6px 8px 6px rgba(20,20,60,.6))"></div>
+<div class=cap style="left:400px;top:220px">card with overflow clip and a soft shadow</div>
+<div class=card style="left:400px;top:260px;overflow:hidden;filter:drop-shadow(0 12px 12px rgba(20,20,60,.5))"><div style="width:200px;height:34px;background:#ffd166"></div></div>
+<div class=cap style="left:600px;top:220px">frame (nine-slice) with a shadow</div>
+<div class=frame style="left:600px;top:260px;filter:drop-shadow(5px 7px 5px rgba(0,0,0,.5))"></div>
+<div class=row style="top:400px"></div>
+<div class=cap style="left:30px;top:420px">buttons: brightness, contrast, blur</div>
+<div class=btn style="left:30px;top:460px">Normal</div>
+<div class=btn style="left:210px;top:460px;filter:brightness(1.35) saturate(1.3)">Hover</div>
+<div class=btn style="left:390px;top:460px;filter:grayscale(1) contrast(.85)">Disabled</div>
+<div class=btn style="left:570px;top:460px;filter:blur(2px) opacity(.8)">Loading</div>
+</body>
+</html>

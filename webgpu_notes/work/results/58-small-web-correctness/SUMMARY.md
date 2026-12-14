@@ -78,6 +78,6 @@ Interface and text-scan references unchanged, so not regenerated.
 - Not run: Firefox, the scene smoketest, `perf_guard` (nothing here adds per-frame work), the unbaked matrix.
 - Shared docs: TASKS §2.42-2.44 to §4, §2.31 follow-up 3 done, `drivers/webgpu/README.md`'s "no texture component
   swizzle" paragraph can add RGBA4444/RGB565 and the new warning.
-- Risks: the swizzle normalization relies on Image conversions writing 0/1 into missing channels (they do; DXT1's
+- Risks: the swizzle normalisation relies on Image conversions writing 0/1 into missing channels (they do; DXT1's
   punch-through alpha is the one exception, handled). DXT1 kept compressed as BC1 on the web still decodes punch-through
   blocks to alpha 0, as before this task (Godot's BC1 encoders are not known to emit them for RGB images; not proven).

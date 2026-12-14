@@ -1348,9 +1348,9 @@ void Window::_update_window_size() {
 			DisplayServer::get_singleton()->window_set_max_size(max_size_used, window_id);
 			DisplayServer::get_singleton()->window_set_min_size(size_limit, window_id);
 			DisplayServer::get_singleton()->window_set_size(size, window_id);
-		} else if (Engine::get_singleton()->is_embedded_in_editor()) {
-			size = DisplayServer::get_singleton()->window_get_size(window_id); // Reset size.
 		}
+		// Always check size because WM or embedded window can mess with window set_size
+		size = DisplayServer::get_singleton()->window_get_size(window_id);
 	}
 
 	//update the viewport
@@ -1676,7 +1676,9 @@ void Window::_notification(int p_what) {
 				if (announcement.is_empty()) {
 					AccessibilityServer::get_singleton()->update_set_live(accessibility_announcement_element, AccessibilityServerEnums::AccessibilityLiveMode::LIVE_OFF);
 				} else {
+					// Static text is a Label to AccessKit, whose accessible name is its value: set both, or the AT-SPI adapter has no text to announce.
 					AccessibilityServer::get_singleton()->update_set_name(accessibility_announcement_element, announcement);
+					AccessibilityServer::get_singleton()->update_set_value(accessibility_announcement_element, announcement);
 					AccessibilityServer::get_singleton()->update_set_live(accessibility_announcement_element, AccessibilityServerEnums::AccessibilityLiveMode::LIVE_ASSERTIVE);
 				}
 			}

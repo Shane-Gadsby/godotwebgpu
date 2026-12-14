@@ -1,0 +1,176 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 248,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 244,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 400,
+   "h": 20,
+   "text": [
+    [
+     0,
+     4,
+     212.391,
+     12
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 24,
+   "w": 400,
+   "h": 40,
+   "text": [
+    [
+     0,
+     22,
+     382.656,
+     24
+    ],
+    [
+     0,
+     42,
+     36.516,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 68,
+   "w": 400,
+   "h": 40,
+   "text": [
+    [
+     0,
+     63,
+     363.609,
+     29
+    ],
+    [
+     0,
+     83,
+     139.375,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 0,
+   "y": 112,
+   "w": 400,
+   "h": 20,
+   "text": [
+    [
+     0,
+     112,
+     339.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 0,
+   "y": 136,
+   "w": 400,
+   "h": 40,
+   "text": [
+    [
+     0,
+     131,
+     363.609,
+     29
+    ],
+    [
+     0,
+     151,
+     139.375,
+     29
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "f",
+   "tag": "div",
+   "x": 0,
+   "y": 180,
+   "w": 400,
+   "h": 40,
+   "text": [
+    [
+     0,
+     178,
+     367.109,
+     24
+    ],
+    [
+     0,
+     198,
+     35.031,
+     24
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(7)",
+   "id": "g",
+   "tag": "div",
+   "x": 0,
+   "y": 224,
+   "w": 400,
+   "h": 20,
+   "text": [
+    [
+     0,
+     226,
+     276.109,
+     16
+    ]
+   ]
+  }
+ ],
+ "fixture": "inline_font_size_units",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

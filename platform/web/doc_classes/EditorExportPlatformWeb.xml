@@ -18,6 +18,12 @@
 		<member name="custom_template/release" type="String" setter="" getter="">
 			File path to the custom export template used for release builds. If left empty, the default template is used.
 		</member>
+		<member name="custom_template/webgl_debug" type="String" setter="" getter="">
+			File path to the custom export template of the WebGL 2 build, used for debug builds, when [member variant/renderer] is [b]WebGPU with WebGL 2 fallback[/b]. If left empty, the default [code]web_webgl[/code] template is used.
+		</member>
+		<member name="custom_template/webgl_release" type="String" setter="" getter="">
+			File path to the custom export template of the WebGL 2 build, used for release builds, when [member variant/renderer] is [b]WebGPU with WebGL 2 fallback[/b]. If left empty, the default [code]web_webgl[/code] template is used.
+		</member>
 		<member name="html/canvas_resize_policy" type="int" setter="" getter="">
 			Determines how the canvas should be resized by Godot.
 			- [b]None:[/b] The canvas is not automatically resized.
@@ -346,9 +352,15 @@
 		<member name="variant/extensions_support" type="bool" setter="" getter="">
 			If [code]true[/code] enables [GDExtension] support for this web build.
 		</member>
+		<member name="variant/renderer" type="int" setter="" getter="">
+			Which renderer the exported game runs on. The templates of each choice are separate builds of the engine ([code]web[/code] for WebGPU, [code]web_webgl[/code] for WebGL 2), so a WebGPU export carries no WebGL code and a WebGL 2 export no WebGPU driver.
+			[b]WebGPU[/b] (the default) runs the project's renderer, Forward+ or Mobile, on WebGPU, as exports did before this option existed. The project's [code]rendering/renderer/rendering_method.web[/code] must be [code]forward_plus[/code] or [code]mobile[/code].
+			[b]WebGL 2 (Compatibility)[/b] runs the Compatibility renderer on WebGL 2, whatever the project's web renderer says, with the [code]web_webgl[/code] templates. Nothing is baked for WebGPU: no shader packs are written and the [code]shader_baker/*[/code] options do not apply. VRAM texture compression is as in stock Godot (S3TC and BPTC for desktop, ETC2 and ASTC for mobile). Features that only Forward+ and Mobile have (VoxelGI, SDFGI, screen-space reflections and ambient occlusion, volumetric fog, TAA, FSR 2 and compute shaders in scripts) do not render, and the export warns about the ones the project uses.
+			[b]WebGPU with WebGL 2 fallback[/b] ships both builds in one export, with one main [code].pck[/code]. The page asks the browser for a WebGPU adapter as in the WebGPU choice and runs the WebGPU build when it gets a hardware adapter; when the browser has no WebGPU, finds no adapter, offers only a software ("fallback") adapter, or cannot create the device, it runs the WebGL 2 build with the Compatibility renderer instead, and prints one console line naming the renderer and why. Only the files the chosen renderer needs are downloaded: the WebGPU build's shader packs are fetched on the WebGPU path only, and the texture pack is chosen from the formats of whichever renderer runs. Adding [code]?godot_renderer=webgl[/code] or [code]?godot_renderer=webgpu[/code] to the page's address forces one. Needs both the [code]web[/code] and the [code]web_webgl[/code] templates of the same build.
+		</member>
 		<member name="variant/separate_render_thread" type="bool" setter="" getter="">
-			If [code]true[/code] (the default), a thread-enabled export renders on its own thread: the WebGPU device and the canvas belong to a worker, and the main thread only runs the game. Equivalent to running with [code]--render-thread separate[/code], so it takes precedence over [member ProjectSettings.rendering/driver/threads/thread_model]. Browsers that cannot use WebGPU from a worker fall back to the Safe model on their own. Has no effect unless [member variant/thread_support] is enabled, or with the WebGL renderer.
-			If [code]false[/code], the project setting decides, as on other platforms.
+			If [code]true[/code], a thread-enabled export renders on its own thread: the WebGPU device and the canvas belong to a worker, and the main thread only runs the game. Equivalent to running with [code]--render-thread separate[/code], so it takes precedence over [member ProjectSettings.rendering/driver/threads/thread_model]. Browsers that cannot use WebGPU from a worker fall back to the Safe model on their own. Has no effect unless [member variant/thread_support] is enabled, or with the WebGL renderer.
+			If [code]false[/code] (the default), the project setting decides, as on other platforms. On a CPU-bound scene the separate render thread is faster than the Safe model, since game logic runs while the previous frame renders.
 		</member>
 		<member name="variant/thread_support" type="bool" setter="" getter="">
 			If [code]true[/code], the exported game will support threads. It requires [url=https://web.dev/articles/coop-coep]a "cross-origin isolated" website[/url], which may be difficult to set up and is limited for security reasons (such as not being able to communicate with third-party websites).

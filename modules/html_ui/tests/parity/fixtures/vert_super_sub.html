@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_super_sub</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:20px;line-height:28px;overflow:hidden}
+body{margin:0}
+.c{position:absolute;top:10px;height:220px;width:100px;background:#eee}
+#c1{left:10px;writing-mode:vertical-rl}
+#c2{left:130px;writing-mode:vertical-lr}
+#c3{left:250px;writing-mode:vertical-rl;font-size:16px;line-height:24px}
+#c4{left:370px;writing-mode:vertical-lr;font-size:24px;line-height:36px}
+#c5{left:490px;writing-mode:sideways-lr}
+#c6{left:610px;writing-mode:sideways-rl}
+sup,sub{line-height:0}
+</style>
+</head>
+<body>
+<div class="c" id="c1">日<span style="vertical-align:super" id="a1">上</span>本<span style="vertical-align:sub" id="a2">下</span>語<sup id="a3">上</sup>文<sub id="a4">下</sub>章</div>
+<div class="c" id="c2">日<span style="vertical-align:super" id="b1">上</span>本<span style="vertical-align:sub" id="b2">下</span>語<sup id="b3">上</sup>文<sub id="b4">下</sub>章</div>
+<div class="c" id="c3">日<span style="vertical-align:super" id="d1">上</span>本<span style="vertical-align:sub" id="d2">下</span>語<sup id="d3">上</sup>文<sub id="d4">下</sub>章</div>
+<div class="c" id="c4">日<span style="vertical-align:super" id="e1">上</span>本<span style="vertical-align:sub" id="e2">下</span>語<sup id="e3">上</sup>文<sub id="e4">下</sub>章</div>
+<div class="c" id="c5">abc<span style="vertical-align:super" id="f1">up</span>de<span style="vertical-align:sub" id="f2">dn</span>fg<sup id="f3">s</sup>h<sub id="f4">b</sub>i</div>
+<div class="c" id="c6">abc<span style="vertical-align:super" id="g1">up</span>de<span style="vertical-align:sub" id="g2">dn</span>fg<sup id="g3">s</sup>h<sub id="g4">b</sub>i</div>
+</body>
+</html>

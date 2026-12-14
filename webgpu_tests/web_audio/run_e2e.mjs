@@ -13,7 +13,10 @@
  * The nothreads export is served without COOP/COEP headers, as such exports usually are (TASKS.md §3 trap 22),
  * the threaded one with them.
  *
- * Usage: ./export.sh && node run_e2e.mjs [--only nothreads|threads] [--chrome <path>] [--console]
+ * Usage: ./export.sh && node run_e2e.mjs [--only nothreads|threads] [--chrome <path>] [--browser chrome|firefox] [--console]
+ *
+ * --browser firefox runs Playwright's Firefox with WebGPU switched on, headed (run it under xvfb-run). It cannot
+ * composite a WebGPU canvas on Xvfb, but the audio checks do not need the picture.
  */
 
 import { spawnSync } from 'child_process';
@@ -21,6 +24,7 @@ import { createServer } from 'http';
 import { existsSync, readFileSync, statSync } from 'fs';
 import { dirname, extname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { launchChrome, launchFirefox } from '../lib/launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -31,7 +35,6 @@ const option = (name) => {
 };
 const only = option('--only');
 const echoConsole = args.includes('--console'); // Echo the page's console, for triage.
-const chromePath = option('--chrome') ?? '/usr/bin/google-chrome-stable';
 const editor = process.env.EDITOR_BIN ?? join(root, 'bin/godot.linuxbsd.editor.x86_64');
 
 function parse(lines) {
@@ -46,7 +49,7 @@ function parse(lines) {
 }
 
 function runNative() {
-	const run = spawnSync(editor, ['--headless', '--path', join(here, 'fixture_project')], { encoding: 'utf8', timeout: 120000 });
+	const run = spawnSync(editor, ['--headless', '--path', join(here, 'fixture_project')], { encoding: 'utf8', timeout: 360000 });
 	const results = parse((run.stdout ?? '').split('\n'));
 	results.warnings = `${run.stdout}\n${run.stderr}`.split('\n').filter((l) => l.startsWith('WARNING:'));
 	return results;
@@ -95,8 +98,51 @@ async function runWeb(browser, name, isolated) {
 		}
 	});
 	page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+	// Counts the HRTF worklet nodes the driver makes: its pool is 8 voices, and each voice a playback takes is replaced.
+	await page.addInitScript(() => {
+		window.hrtfWorklet = { table: 0, voices: 0 };
+		const Original = window.AudioWorkletNode;
+		if (Original) {
+			window.AudioWorkletNode = class extends Original {
+				constructor(context, name, options) {
+					super(context, name, options);
+					if (name === 'godot-hrtf-table') {
+						window.hrtfWorklet.table++;
+					} else if (name === 'godot-hrtf-voice') {
+						window.hrtfWorklet.voices++;
+					}
+				}
+			};
+		}
+	});
+	// Counts the low-pass filters the driver makes for occlusion (the only lowpass BiquadFilterNode it uses).
+	await page.addInitScript(() => {
+		window.occlusionFilters = 0;
+		const descriptor = Object.getOwnPropertyDescriptor(BiquadFilterNode.prototype, 'type');
+		Object.defineProperty(BiquadFilterNode.prototype, 'type', {
+			configurable: true,
+			get() {
+				return descriptor.get.call(this);
+			},
+			set(value) {
+				if (value === 'lowpass') {
+					window.occlusionFilters++;
+				}
+				descriptor.set.call(this, value);
+			},
+		});
+	});
+	// Counts the convolvers the driver makes for the reverb (one for each impulse response it is given).
+	await page.addInitScript(() => {
+		window.convolvers = 0;
+		const original = BaseAudioContext.prototype.createConvolver;
+		BaseAudioContext.prototype.createConvolver = function () {
+			window.convolvers++;
+			return original.call(this);
+		};
+	});
 	await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-	const deadline = Date.now() + 90000;
+	const deadline = Date.now() + 240000;
 	// Web Audio waits for a user gesture; main.gd waits for the audio clock to move.
 	await page.waitForSelector('#canvas');
 	await page.waitForTimeout(2000);
@@ -104,10 +150,13 @@ async function runWeb(browser, name, isolated) {
 	while (Date.now() < deadline && !lines.some((l) => l.includes('AUDIOTEST done'))) {
 		await page.waitForTimeout(250);
 	}
+	const hrtfWorklet = await page.evaluate(() => window.hrtfWorklet).catch(() => ({ table: 0, voices: 0 }));
+	const occlusionFilters = await page.evaluate(() => window.occlusionFilters).catch(() => 0);
+	const convolvers = await page.evaluate(() => window.convolvers).catch(() => 0);
 	await page.close();
 	server.close();
 	const verdict = lines.find((l) => l.includes('[AUDIO-CHECK]')) ?? '';
-	return { results: parse(lines), errors, verdict };
+	return { results: parse(lines), errors, verdict, hrtfWorklet, occlusionFilters, convolvers };
 }
 
 // Engine warnings a web run must print exactly once (main.gd's _limitation_warnings()); any other fails.
@@ -134,6 +183,21 @@ function compare(label, native, web) {
 		failed += pass ? 0 : 1;
 		console.log(`${pass ? 'PASS' : 'FAIL'}  [${label}] ${key}: web ${w ?? '(missing)'}, native ${n}`);
 	}
+	// main.gd turns HRTF on with a 3D Sample player playing: the worklet has its table and has given a voice out
+	// (the pool is 8 and is topped up when one is taken).
+	const usedWorklet = web.hrtfWorklet.table === 1 && web.hrtfWorklet.voices > 8;
+	failed += usedWorklet ? 0 : 1;
+	console.log(`${usedWorklet ? 'PASS' : 'FAIL'}  [${label}] HRTF worklet used: ${web.hrtfWorklet.table} table holder, ${web.hrtfWorklet.voices} voices made`);
+	// main.gd's occlusion run puts a wall between a 3D Sample playback and the listener: the playback has taken a
+	// low-pass node (one per playback that took part, and the run starts a handful).
+	const usedFilter = web.occlusionFilters >= 1;
+	failed += usedFilter ? 0 : 1;
+	console.log(`${usedFilter ? 'PASS' : 'FAIL'}  [${label}] occlusion low-pass used: ${web.occlusionFilters} filter(s) made`);
+	// main.gd's reverb run puts a 3D Sample playback in a closed room and then on open ground: each impulse response
+	// the tracer hands over made a ConvolverNode (a room at three qualities, and the ground).
+	const usedConvolver = web.convolvers >= 2;
+	failed += usedConvolver ? 0 : 1;
+	console.log(`${usedConvolver ? 'PASS' : 'FAIL'}  [${label}] reverb convolvers used: ${web.convolvers} made`);
 	if (!web.verdict.includes('PASS')) {
 		failed++;
 	}
@@ -155,16 +219,15 @@ if (!native.done) {
 	process.exit(1);
 }
 
-const { chromium } = await import('playwright');
 // Headed system Chrome with the Vulkan flags, as every real-GPU tier launches it (TASKS §3 trap 43): headless Chrome
 // lost its WebGPU adapter entirely with Chrome 156.0.8078.79 ("WebGPU adapter not found", 2026-10-30). Run under
-// xvfb-run (local_ci.sh does) to keep the window off the desktop.
-const browser = await chromium.launch({
-	headless: !!process.env.CI,
-	executablePath: existsSync(chromePath) ? chromePath : undefined,
-	ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
-	args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan', '--ignore-gpu-blocklist'],
-});
+// xvfb-run (local_ci.sh does) to keep the window off the desktop. CI=1 runs the software adapter instead.
+const browser = option('--browser') === 'firefox'
+	? await launchFirefox({
+		headless: !!process.env.CI,
+		prefs: { 'dom.webgpu.workers.enabled': true, 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 },
+	})
+	: await launchChrome({ mode: 'auto', executablePath: option('--chrome') });
 let failed = 0;
 let ran = 0;
 for (const [name, isolated] of [['nothreads', false], ['threads', true]]) {

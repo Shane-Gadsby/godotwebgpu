@@ -1,0 +1,15 @@
+{
+  "name": "audio_rays",
+  "version": "1.0.0",
+  "description": "Physics ray cost for spatial audio, native and web.",
+  "main": "run_tests.mjs",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "playwright": "^1.59.1"
+  }
+}

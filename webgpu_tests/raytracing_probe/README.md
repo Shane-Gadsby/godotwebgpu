@@ -1,6 +1,6 @@
 # Software ray tracing probe
 
-How many rays per second a WGSL BVH traversal reaches on an adapter, through the browser — and a correctness
+How many rays per second a WGSL BVH traversal reaches on an adapter, through the browser, and a correctness
 test of that traversal. WebGPU has no hardware ray tracing and none is scheduled (gpuweb issue #535 sits at
 "Milestone 4+"), so any ray or path tracing in the WebGPU Forward+ renderer is compute-shader traversal of an
 acceleration structure we build ourselves, in storage buffers. This probe is that kernel on its own, with
@@ -25,7 +25,7 @@ wall clock where `timestamp-query` is missing:
 It also prints the adapter's features and the limits that bound a software ray tracer (storage buffer
 binding size, buffers per stage, workgroup limits, subgroup sizes), the BVH build time (a proxy for a CPU
 build in wasm), tree depth and the mean and maximum traversal steps per ray. The page draws the last
-result — normals, darkened where the shadow ray was blocked — so a wrong traversal is visible at a glance.
+result (normals, darkened where the shadow ray was blocked) so a wrong traversal is visible at a glance.
 
 ## What it checks
 
@@ -60,7 +60,7 @@ Flags: `--tris a,b,…` triangle targets, `--w`/`--h` resolution, `--iters` time
 
 The real-GPU launch is the one every real-GPU tier uses (system Chrome, `--enable-unsafe-webgpu
 --enable-features=Vulkan --use-vulkan --ignore-gpu-blocklist`, `headless: false`). **Check `nvidia-smi`
-first**: another process using the GPU (a game, a loaded local LLM) makes the numbers meaningless — that is
+first**: another process using the GPU (a game, a loaded local LLM) makes the numbers meaningless. That is
 why the 2026-10-23 session has only software-adapter numbers. Results are written to `results/latest.json`
 and a timestamped copy beside it (`results/` is ignored by git); the numbers that matter are recorded in
 `webgpu_notes/TASKS.md` §2.34.
@@ -68,7 +68,7 @@ and a timestamped copy beside it (`results/` is ignored by git); the numbers tha
 **On the phone** (Motorola Razr 60 over USB): `node run_probe_phone.mjs [--shot phone.png --display
 4627039422300187648]`. It serves the probe on port 8099, runs `adb reverse` so `http://localhost:8099/` is a
 secure context on the device, starts Chrome, opens the tab through CDP (`Target.createTarget` on the browser
-socket — a VIEW intent does not reliably open a tab on a locked phone, and Chrome 155 refuses `/json/new`),
+socket: a VIEW intent does not reliably open a tab on a locked phone, and Chrome 155 refuses `/json/new`),
 polls the page's log, reads `window.__probeResult`, takes the screenshot, and closes only the tab it opened.
 Defaults there are 1280×720, 100 k triangles, 10 dispatches, 32 verified rays. The manual route still
 works: `node run_probe.mjs --url-only --port 8099`, `adb reverse tcp:8099 tcp:8099`, open the printed URL in

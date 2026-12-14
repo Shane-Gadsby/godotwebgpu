@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Every form control, styled like a game menu</title>
+<style>
+@font-face{font-family:Inter;src:url(../parity/fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Inter;src:url(../parity/fonts/Inter_Bold.woff2);font-weight:700}
+:root{--bg:#14161f;--panel:#1d2030;--line:#394063;--text:#e8ebff;--dim:#8b92b8;--gold:#ffc24a;--glow:#5b8cff}
+html{font-family:Inter;font-size:14px;background:var(--bg);color:var(--text)}
+body{margin:16px}
+h4{margin:0 0 6px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);font-weight:700}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:16px}
+input,select,button,textarea{font:inherit;color:var(--text)}
+/* check box and radio */
+input[type=checkbox],input[type=radio]{appearance:none;width:20px;height:20px;margin:0;border:2px solid var(--line);background:var(--panel);border-radius:5px;position:relative}
+input[type=radio]{border-radius:50%}
+input[type=checkbox]:checked{background:var(--gold);border-color:var(--gold);box-shadow:0 0 10px #ffc24a88}
+input[type=checkbox]::before{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid var(--bg);border-width:0 3px 3px 0;transform:rotate(45deg);opacity:0}
+input[type=checkbox]:checked::before{opacity:1}
+input[type=radio]:checked{border-color:var(--gold);box-shadow:0 0 10px #ffc24a88}
+input[type=radio]::before{content:"";position:absolute;left:3px;top:3px;width:10px;height:10px;border-radius:50%;background:var(--gold);opacity:0}
+input[type=radio]:checked::before{opacity:1}
+label{display:flex;align-items:center;gap:8px}
+/* range */
+input[type=range]{appearance:none;width:200px;height:24px;background:none}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:var(--panel);box-shadow:inset 0 0 0 2px var(--line)}
+input[type=range]::-moz-range-progress{height:8px;border-radius:4px;background:linear-gradient(90deg,#3a6bff,#7fb0ff)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:22px;height:22px;margin-top:-7px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px var(--bg),0 0 12px #ffc24acc}
+/* progress, meter */
+progress,meter{appearance:none;width:180px;height:14px}
+progress::-webkit-progress-bar,meter::-webkit-meter-bar{background:var(--panel);border-radius:7px;box-shadow:inset 0 0 0 2px var(--line);height:14px}
+progress::-webkit-progress-value{background:linear-gradient(90deg,#3a6bff,#7fb0ff);border-radius:7px}
+meter::-webkit-meter-optimum-value{background:#4ade80;border-radius:7px}
+meter::-webkit-meter-suboptimum-value,meter::-webkit-meter-even-less-good-value{background:#fb7185;border-radius:7px}
+/* customizable select */
+select,select::picker(select){appearance:base-select}
+select{min-width:180px;padding:0;border:2px solid var(--line);border-radius:8px;background:var(--panel)}
+select>button{display:flex;padding:8px 12px;gap:8px;font:inherit;color:var(--text);background:none;border:0}
+select::picker-icon{color:var(--gold)}
+select::picker(select){margin-top:4px;padding:6px;border:2px solid var(--gold);border-radius:10px;background:var(--panel);box-shadow:0 10px 30px #000a}
+option{padding:8px 12px;border-radius:6px;gap:10px;color:var(--text)}
+option:hover,option:focus-visible{background:#2b3358}
+option:checked{color:var(--gold)}
+option::checkmark{color:var(--gold)}
+.icon{display:inline-block;width:18px;height:18px;border-radius:5px;text-align:center;line-height:18px;font-size:12px;color:#000;background:var(--gold)}
+/* text, buttons, date, colour, file */
+input[type=text],textarea,input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week]{background:var(--panel);border:2px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--text)}
+input:focus,textarea:focus{border-color:var(--glow);outline:none;box-shadow:0 0 12px #5b8cff88}
+input::placeholder{color:var(--dim)}
+button{background:linear-gradient(#3a4166,#2a2f4d);border:2px solid var(--line);border-radius:8px;padding:6px 16px;color:var(--text)}
+input::-webkit-datetime-edit-month-field:focus,input::-webkit-datetime-edit-day-field:focus,input::-webkit-datetime-edit-year-field:focus,input::-webkit-datetime-edit-hour-field:focus,input::-webkit-datetime-edit-minute-field:focus,input::-webkit-datetime-edit-ampm-field:focus{background:var(--gold);color:#000;border-radius:4px}
+input::-webkit-calendar-picker-indicator{filter:invert(1);color:#fff}
+input::-godot-picker{background:var(--panel);border:2px solid var(--gold);border-radius:12px;color:var(--text);box-shadow:0 10px 30px #000a}
+input::-godot-calendar-day{border-radius:50%}
+input::-godot-calendar-day:hover{background:#2b3358}
+input::-godot-calendar-day:-godot-selected{background:var(--gold);color:#000}
+input::-godot-calendar-weekday,input::-godot-calendar-title{color:var(--gold)}
+input[type=color]{width:60px;height:34px;padding:2px;border:2px solid var(--line);border-radius:8px;background:var(--panel)}
+input::file-selector-button{background:var(--gold);color:#000;border:none;border-radius:8px;padding:6px 14px;font-weight:700}
+</style>
+</head>
+<body>
+<h4>Options</h4>
+<div class="row"><label><input type="checkbox"> Subtitles</label><label><input type="checkbox" checked> Screen shake</label><label><input type="radio" name="q"> Low</label><label><input type="radio" name="q" checked> High</label></div>
+<div class="row"><input type="range" value="60"><progress value="62" max="100"></progress><meter value="0.85"></meter><meter value="0.2" low="0.4" high="0.8" optimum="1"></meter></div>
+<h4>Class and difficulty</h4>
+<div class="row"><select id="sel"><button><selectedcontent></selectedcontent></button><option value="w"><span class="icon">W</span> Warrior</option><option value="m" selected><span class="icon">M</span> Mage</option><option value="r"><span class="icon">R</span> Rogue</option></select>
+<button>Start</button><input type="text" placeholder="Name your hero" style="width:140px"></div>
+<h4>Schedule</h4>
+<div class="row"><input id="date" type="date" value="2024-05-17"><input type="time" value="20:30"><input id="color" type="color" value="#ffc24a"><input type="file"></div>
+</body>
+</html>

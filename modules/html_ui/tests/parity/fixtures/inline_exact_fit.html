@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_exact_fit</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.r{display:flex;gap:8px;margin:0 0 2px}
+.r div{background:#eee}
+</style>
+</head>
+<body>
+<!-- Each row: a line box exactly as wide as Chrome lets the text fit (one line), and one 1/64 px narrower (two lines). Chrome fits a
+     line when the text is at most 1/64 px wider than the box; the widths are Chrome 159 thresholds for Inter, found by bisection. -->
+<div class="r" style="font-size:16px"><div id="f0" style="width:277.859375px">labore ea quote—dash reprehenderit</div><div id="n0" style="width:277.84375px">labore ea quote—dash reprehenderit</div></div>
+<div class="r" style="font-size:11px"><div id="f1" style="width:223.875px">fl sit quote—dash eiusmod do quote—dash</div><div id="n1" style="width:223.859375px">fl sit quote—dash eiusmod do quote—dash</div></div>
+<div class="r" style="font-size:24px"><div id="f2" style="width:262.15625px">ipsum sit reprehenderit</div><div id="n2" style="width:262.140625px">ipsum sit reprehenderit</div></div>
+<div class="r" style="font-size:22.4px"><div id="f3" style="width:363.71875px">elit ipsum velit esse AVAIL pariatur</div><div id="n3" style="width:363.703125px">elit ipsum velit esse AVAIL pariatur</div></div>
+<div class="r" style="font-size:14px"><div id="f4" style="width:177.015625px">ipsum dolore elit irure Quis</div><div id="n4" style="width:177px">ipsum dolore elit irure Quis</div></div>
+<div class="r" style="font-size:17.5px"><div id="f5" style="width:230.296875px">et AVAIL ea eiusmod laboris</div><div id="n5" style="width:230.28125px">et AVAIL ea eiusmod laboris</div></div>
+<div class="r" style="font-size:20px"><div id="f6" style="width:228.5625px">labore Type Duis magna</div><div id="n6" style="width:228.546875px">labore Type Duis magna</div></div>
+<div class="r" style="font-size:13px"><div id="f7" style="width:254.234375px">incididunt nisi Quis aute voluptate tempor</div><div id="n7" style="width:254.21875px">incididunt nisi Quis aute voluptate tempor</div></div>
+<div class="r" style="font-size:14.4px"><div id="f8" style="width:253.96875px">lorem labore fugiat fugiat exercitation</div><div id="n8" style="width:253.953125px">lorem labore fugiat fugiat exercitation</div></div>
+<div class="r" style="font-size:15px"><div id="f9" style="width:111.4375px">AVAIL voluptate</div><div id="n9" style="width:111.421875px">AVAIL voluptate</div></div>
+<div class="r" style="font-size:13.5px"><div id="f10" style="width:82.09375px">WAVE labore</div><div id="n10" style="width:82.078125px">WAVE labore</div></div>
+<div class="r" style="font-size:12.5px"><div id="f11" style="width:181.421875px">fugiat aliqua lorem exercitation</div><div id="n11" style="width:181.40625px">fugiat aliqua lorem exercitation</div></div>
+<div class="r" style="font-size:18px"><div id="f12" style="width:198.203125px">magna dolor adipiscing</div><div id="n12" style="width:198.1875px">magna dolor adipiscing</div></div>
+<div class="r" style="font-size:30px"><div id="f13" style="width:295.046875px">dolore laboris aliquip</div><div id="n13" style="width:295.03125px">dolore laboris aliquip</div></div>
+</body>
+</html>

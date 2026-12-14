@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ui_grid_place_items</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#g{display:grid;place-items:center;width:300px;height:150px;border:1px solid #000}
+#g2{display:grid;grid-template-columns:repeat(3,100px);grid-auto-rows:50px;place-items:end center;margin-top:10px}
+#g3{display:grid;place-content:center;width:300px;height:100px;margin-top:10px}
+#g3>div{width:60px;height:30px}
+</style>
+</head>
+<body>
+<div id="g"><div id="c" style="padding:6px">Centered</div></div><div id="g2"><div id="a">A</div><div id="b">Longer B</div><div id="c2">C</div></div><div id="g3"><div id="x"></div></div>
+</body>
+</html>

@@ -43,6 +43,15 @@
 
 #include "modules/modules_enabled.gen.h" // For freetype, msdfgen, svg.
 
+// A span whose OpenType feature dictionary has this key (any value) is shaped with exact advances: HarfBuzz's FreeType font rounds
+// every glyph's advance to 1/64 px, which adds up over a line (HtmlView matches a browser's line breaks, which do not round).
+static constexpr const char *PRECISE_ADVANCES_KEY = "precise_advances";
+// A span whose feature dictionary has this key draws an emoji from a text face of its font list that has the glyph, as a browser does
+// (a family with its own U+1F600 draws that one), where it would otherwise look for a colour face; emoji sequences (VS16, ZWJ, modifiers,
+// flags, keycaps, tags) still do.
+static constexpr const char *TEXT_EMOJI_KEY = "text_emoji_glyphs";
+static constexpr int PRECISE_ADVANCES_MULT = 256;
+
 // Built-in ICU data.
 
 #ifdef ICU_STATIC_DATA
@@ -1670,14 +1679,33 @@ bool TextServerAdvanced::_ensure_cache_for_size(FontAdvanced *p_font_data, const
 
 		if (FT_HAS_COLOR(p_font_data->face) && p_font_data->face->num_fixed_sizes > 0) {
 			int best_match = 0;
-			int diff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[0].width));
-			fd->scale = sz / p_font_data->face->available_sizes[0].width;
-			for (int i = 1; i < p_font_data->face->num_fixed_sizes; i++) {
-				int ndiff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[i].width));
-				if (ndiff < diff) {
-					best_match = i;
-					diff = ndiff;
-					fd->scale = sz / p_font_data->face->available_sizes[i].width;
+			if (p_font_data->bitmap_scale_by_ppem) {
+				// The strike's size is its ppem (109 for Noto Color Emoji, whose bitmaps are 136 px wide), as in browsers: the
+				// emoji come out about 1.25 em wide. By default it is the bitmap's width, so they are 1 em wide.
+				auto strike_ppem = [&](int p_index) {
+					const FT_Bitmap_Size &bs = p_font_data->face->available_sizes[p_index];
+					return bs.y_ppem > 0 ? bs.y_ppem / 64.0 : (double)bs.width;
+				};
+				double diff = Math::abs(sz - strike_ppem(0));
+				fd->scale = sz / strike_ppem(0);
+				for (int i = 1; i < p_font_data->face->num_fixed_sizes; i++) {
+					double ndiff = Math::abs(sz - strike_ppem(i));
+					if (ndiff < diff) {
+						best_match = i;
+						diff = ndiff;
+						fd->scale = sz / strike_ppem(i);
+					}
+				}
+			} else {
+				int diff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[0].width));
+				fd->scale = sz / p_font_data->face->available_sizes[0].width;
+				for (int i = 1; i < p_font_data->face->num_fixed_sizes; i++) {
+					int ndiff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[i].width));
+					if (ndiff < diff) {
+						best_match = i;
+						diff = ndiff;
+						fd->scale = sz / p_font_data->face->available_sizes[i].width;
+					}
 				}
 			}
 			FT_Select_Size(p_font_data->face, best_match);
@@ -2311,6 +2339,38 @@ hb_font_t *TextServerAdvanced::_font_get_hb_handle(const RID &p_font_rid, int64_
 	return ffsd->hb_handle;
 }
 
+hb_font_t *TextServerAdvanced::_font_get_hb_precise_handle(const RID &p_font_rid, int64_t p_size) const {
+#ifdef MODULE_FREETYPE_ENABLED
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, nullptr);
+
+	MutexLock lock(fd->mutex);
+	Vector2i size = _get_size(fd, p_size);
+
+	FontForSizeAdvanced *ffsd = nullptr;
+	ERR_FAIL_COND_V(!_ensure_cache_for_size(fd, size, ffsd), nullptr);
+	if (!ffsd->hb_precise_tried) {
+		ffsd->hb_precise_tried = true;
+		// Outline fonts only: a bitmap strike has its own advances, and synthetic bold or a transform moves them.
+		if (fd->face && FT_IS_SCALABLE(fd->face) && fd->embolden == 0.0 && fd->transform == Transform2D() && ffsd->hb_handle) {
+			hb_font_t *h = hb_font_create(hb_font_get_face(ffsd->hb_handle));
+			int sx = 0, sy = 0;
+			hb_font_get_scale(ffsd->hb_handle, &sx, &sy);
+			hb_font_set_scale(h, sx * PRECISE_ADVANCES_MULT, sy * PRECISE_ADVANCES_MULT);
+			unsigned int n = 0;
+			const int *coords = hb_font_get_var_coords_normalized(ffsd->hb_handle, &n);
+			if (n > 0 && coords) {
+				hb_font_set_var_coords_normalized(h, coords, n);
+			}
+			ffsd->hb_precise = h;
+		}
+	}
+	return ffsd->hb_precise;
+#else
+	return nullptr;
+#endif
+}
+
 RID TextServerAdvanced::_create_font() {
 	_THREAD_SAFE_METHOD_
 
@@ -2692,6 +2752,25 @@ bool TextServerAdvanced::_font_get_disable_embedded_bitmaps(const RID &p_font_ri
 
 	MutexLock lock(fd->mutex);
 	return fd->disable_embedded_bitmaps;
+}
+
+void TextServerAdvanced::_font_set_bitmap_scale_by_ppem(const RID &p_font_rid, bool p_bitmap_scale_by_ppem) {
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL(fd);
+
+	MutexLock lock(fd->mutex);
+	if (fd->bitmap_scale_by_ppem != p_bitmap_scale_by_ppem) {
+		_font_clear_cache(fd);
+		fd->bitmap_scale_by_ppem = p_bitmap_scale_by_ppem;
+	}
+}
+
+bool TextServerAdvanced::_font_get_bitmap_scale_by_ppem(const RID &p_font_rid) const {
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, false);
+
+	MutexLock lock(fd->mutex);
+	return fd->bitmap_scale_by_ppem;
 }
 
 void TextServerAdvanced::_font_set_generate_mipmaps(const RID &p_font_rid, bool p_generate_mipmaps) {
@@ -6206,8 +6285,24 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 #endif
 	}
 
+	// Ask the system for the characters themselves: variation selectors, joiners and tag characters (the glue of an emoji
+	// sequence, or VS15 on a text symbol) are in no symbol font's character map, so a font that has to cover them is a font
+	// that does not cover the symbol. The first of the rest is the one a candidate must have.
+	String sys_text;
+	for (int i = 0; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if ((c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF) || (c >= 0xE0020 && c <= 0xE007F) || c == 0x200C || c == 0x200D) {
+			continue;
+		}
+		sys_text += c;
+	}
+	if (sys_text.is_empty()) {
+		sys_text = p_text;
+	}
+	const char32_t sys_first = sys_text[0];
+
 	String locale = (p_language.is_empty()) ? TranslationServer::get_singleton()->get_tool_locale() : p_language;
-	PackedStringArray fallback_font_name = OS::get_singleton()->get_system_font_path_for_text(font_name, p_text, locale, p_script_code, font_weight, font_stretch, font_style & TextServer::FONT_ITALIC);
+	PackedStringArray fallback_font_name = OS::get_singleton()->get_system_font_path_for_text(font_name, sys_text, locale, p_script_code, font_weight, font_stretch, font_style & TextServer::FONT_ITALIC);
 	for (const String &E : fallback_font_name) {
 		SystemFontKey key = SystemFontKey(E, font_style & TextServer::FONT_ITALIC, font_weight, font_stretch, p_fdef, this);
 		if (system_fonts.has(key)) {
@@ -6216,7 +6311,7 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 			int best_match = -1;
 			for (int face_idx = 0; face_idx < sysf_cache.var.size(); face_idx++) {
 				const SystemFontCacheRec &F = sysf_cache.var[face_idx];
-				if (unlikely(!_font_has_char(F.rid, p_text[0]))) {
+				if (unlikely(!_font_has_char(F.rid, sys_first))) {
 					continue;
 				}
 				BitField<FontStyle> style = _font_get_style(F.rid);
@@ -6268,7 +6363,7 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 			int best_match = -1;
 			for (int face_idx = 0; face_idx < _font_get_face_count(sysf.rid); face_idx++) {
 				_font_set_face_index(sysf.rid, face_idx);
-				if (unlikely(!_font_has_char(sysf.rid, p_text[0]))) {
+				if (unlikely(!_font_has_char(sysf.rid, sys_first))) {
 					continue;
 				}
 				BitField<FontStyle> style = _font_get_style(sysf.rid);
@@ -6331,6 +6426,7 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 
 			_font_set_antialiasing(sysf.rid, key.antialiasing);
 			_font_set_disable_embedded_bitmaps(sysf.rid, key.disable_embedded_bitmaps);
+			_font_set_bitmap_scale_by_ppem(sysf.rid, key.bitmap_scale_by_ppem);
 			_font_set_generate_mipmaps(sysf.rid, key.mipmaps);
 			_font_set_multichannel_signed_distance_field(sysf.rid, fb_use_msdf);
 			_font_set_msdf_pixel_range(sysf.rid, key.msdf_range);
@@ -7193,6 +7289,9 @@ Glyph TextServerAdvanced::_shape_single_glyph(ShapedTextDataAdvanced *p_sd, char
 
 _FORCE_INLINE_ void TextServerAdvanced::_add_features(const Dictionary &p_source, Vector<hb_feature_t> &r_ftrs) {
 	for (const KeyValue<Variant, Variant> &key_value : p_source) {
+		if (key_value.key.is_string() && (String(key_value.key) == PRECISE_ADVANCES_KEY || String(key_value.key) == TEXT_EMOJI_KEY)) {
+			continue; // Not an OpenType feature: asks _shape_run() for exact advances or a text face's emoji.
+		}
 		int32_t value = key_value.value;
 		if (value >= 0) {
 			hb_feature_t feature;
@@ -7365,7 +7464,26 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 	Vector2i fss = _get_size(fd, fs);
 	hb_font_t *hb_font = _font_get_hb_handle(f, fs, color);
 
-	if (p_script == HB_TAG('Z', 's', 'y', 'e') && !color && _font_is_allow_system_fallback(p_fonts[0])) {
+	bool skip_non_color = false;
+	if (p_script == HB_TAG('Z', 's', 'y', 'e') && !color) {
+		// With the system fallback on, the platform's emoji font is the one to find. With it off, a colour font in the list is.
+		skip_non_color = _font_is_allow_system_fallback(p_fonts[0]);
+		for (int i = 0; i < (int)p_fonts.size() && !skip_non_color; i++) {
+			skip_non_color = _font_is_color(p_fonts[i]);
+		}
+	}
+	if (skip_non_color && p_sd->spans[p_span_start].features.has(TEXT_EMOJI_KEY)) {
+		bool plain = true;
+		for (int64_t i = p_start; i < p_end && plain; i++) {
+			const char32_t c = p_sd->text[i];
+			plain = c != 0x200D && c != 0xFE0F && c != 0x20E3 && !(c >= 0x1F3FB && c <= 0x1F3FF) && !(c >= 0x1F1E6 && c <= 0x1F1FF) && !(c >= 0xE0020 && c <= 0xE007F);
+			plain = plain && _font_has_char(f, c);
+		}
+		if (plain && p_end > p_start) {
+			skip_non_color = false;
+		}
+	}
+	if (skip_non_color) {
 		// Color emoji is requested, skip non-color font.
 		_shape_run(p_sd, p_start, p_end, p_language, p_script, p_direction, p_fonts, p_span_start, p_span_end, p_fb_index + 1, p_start, p_end, f);
 		return;
@@ -7378,6 +7496,16 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 	double ea = _get_extra_advance(f, fs);
 	bool subpos = (scale != 1.0) || (_font_get_subpixel_positioning(f) == SUBPIXEL_POSITIONING_ONE_HALF) || (_font_get_subpixel_positioning(f) == SUBPIXEL_POSITIONING_ONE_QUARTER) || (_font_get_subpixel_positioning(f) == SUBPIXEL_POSITIONING_AUTO && fs <= SUBPIXEL_POSITIONING_ONE_HALF_MAX_SIZE);
 	ERR_FAIL_NULL(hb_font);
+	// Exact advances (the "precise_advances" feature): shape on a HarfBuzz font whose units are 1/PRECISE_ADVANCES_MULT of
+	// the usual 1/64 px, instead of rounding every glyph's advance to 1/64 px as the FreeType-backed font does.
+	double adv_div = 64.0 / scale;
+	if (subpos && p_sd->orientation == ORIENTATION_HORIZONTAL && p_sd->spans[p_span_start].features.has(PRECISE_ADVANCES_KEY)) {
+		hb_font_t *precise = _font_get_hb_precise_handle(f, fs);
+		if (precise) {
+			hb_font = precise;
+			adv_div = 64.0 * PRECISE_ADVANCES_MULT / scale;
+		}
+	}
 
 	hb_buffer_clear_contents(p_sd->hb_buffer);
 	hb_buffer_set_direction(p_sd->hb_buffer, p_direction);
@@ -7503,29 +7631,29 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 				FontGlyph fgl;
 				_ensure_glyph(fd, fss, gl.index | mod, fgl);
 				if (subpos) {
-					gl.x_off = (double)glyph_pos[i].x_offset / (64.0 / scale);
+					gl.x_off = (double)glyph_pos[i].x_offset / adv_div;
 				} else if (p_sd->orientation == ORIENTATION_HORIZONTAL) {
-					gl.x_off = Math::round(adv_rem + ((double)glyph_pos[i].x_offset / (64.0 / scale)));
+					gl.x_off = Math::round(adv_rem + ((double)glyph_pos[i].x_offset / adv_div));
 				} else {
-					gl.x_off = Math::round((double)glyph_pos[i].x_offset / (64.0 / scale));
+					gl.x_off = Math::round((double)glyph_pos[i].x_offset / adv_div);
 				}
 				if (p_sd->orientation == ORIENTATION_HORIZONTAL) {
-					gl.y_off = -Math::round((double)glyph_pos[i].y_offset / (64.0 / scale));
+					gl.y_off = -Math::round((double)glyph_pos[i].y_offset / adv_div);
 				} else {
-					gl.y_off = -Math::round(adv_rem + ((double)glyph_pos[i].y_offset / (64.0 / scale)));
+					gl.y_off = -Math::round(adv_rem + ((double)glyph_pos[i].y_offset / adv_div));
 				}
 				if (p_sd->orientation == ORIENTATION_HORIZONTAL) {
 					if (subpos) {
-						gl.advance = (double)glyph_pos[i].x_advance / (64.0 / scale) + ea;
+						gl.advance = (double)glyph_pos[i].x_advance / adv_div + ea;
 					} else {
-						double full_adv = adv_rem + ((double)glyph_pos[i].x_advance / (64.0 / scale) + ea);
+						double full_adv = adv_rem + ((double)glyph_pos[i].x_advance / adv_div + ea);
 						gl.advance = Math::round(full_adv);
 						if (fd->keep_rounding_remainders) {
 							adv_rem = full_adv - gl.advance;
 						}
 					}
 				} else {
-					double full_adv = adv_rem + ((double)glyph_pos[i].y_advance / (64.0 / scale));
+					double full_adv = adv_rem + ((double)glyph_pos[i].y_advance / adv_div);
 					gl.advance = -Math::round(full_adv);
 					if (fd->keep_rounding_remainders) {
 						adv_rem = full_adv + gl.advance;

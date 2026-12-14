@@ -1,0 +1,32 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[sub_resource type="Shader" id="Shader_wrkbv"]
+code = "shader_type canvas_item;
+// A glow round whatever the element draws: the layer is the shader's screen_texture, so a halo of its own alpha can go under it.
+uniform sampler2D screen_texture : hint_screen_texture, filter_linear, repeat_disable;
+uniform vec4 glow_color : source_color = vec4(1.0, 0.72, 0.2, 1.0);
+uniform float strength : hint_range(0.0, 2.0) = 0.0;
+uniform float radius = 12.0;
+
+void fragment() {
+	vec4 base = texture(screen_texture, SCREEN_UV);
+	float halo = 0.0;
+	for (int i = 0; i < 16; i++) {
+		float a = float(i) * 0.3926991;
+		for (int r = 1; r <= 3; r++) {
+			halo += texture(screen_texture, SCREEN_UV + vec2(cos(a), sin(a)) * radius * float(r) / 3.0 * SCREEN_PIXEL_SIZE).a;
+		}
+	}
+	halo = clamp(halo / 48.0 * 2.2, 0.0, 1.0);
+	float ga = glow_color.a * halo * strength;
+	float oa = base.a + ga * (1.0 - base.a);
+	vec3 rgb = oa > 0.0 ? (base.rgb * base.a + glow_color.rgb * ga * (1.0 - base.a)) / oa : vec3(0.0);
+	COLOR = vec4(rgb, oa);
+}
+"
+
+[resource]
+shader = SubResource("Shader_wrkbv")
+shader_parameter/glow_color = null
+shader_parameter/strength = 0.0
+shader_parameter/radius = null

@@ -37,6 +37,9 @@
 #include "servers/audio/audio_effect.h"
 #include "servers/audio/audio_filter_sw.h"
 #include "servers/audio/audio_frame.h"
+#include "servers/audio/audio_hrtf.h"
+#include "servers/audio/audio_occlusion.h"
+#include "servers/audio/audio_reverb.h"
 #include "servers/audio/audio_server_constants.h"
 #include "servers/audio/audio_server_enums.h"
 #include "servers/audio/audio_server_types.h" // IWYU pragma: keep. Included to have a dedicated file to move stuff over.
@@ -46,6 +49,7 @@ class AudioStream;
 class AudioStreamPlayback;
 class AudioSamplePlayback;
 class AudioBusLayout;
+class AcousticMaterial;
 
 class AudioServer : public Object {
 	GDCLASS(AudioServer, Object);
@@ -145,6 +149,23 @@ private:
 		SafeNumeric<float> pitch_scale;
 		SafeNumeric<float> highshelf_gain;
 		SafeNumeric<float> attenuation_filter_cutoff_hz; // This isn't used unless highshelf_gain is nonzero.
+		// HRTF panning (stereo output only). The direction is set from the main thread, the voice is the audio thread's.
+		SafeFlag hrtf_enabled;
+		SafeNumeric<float> hrtf_direction_x;
+		SafeNumeric<float> hrtf_direction_y;
+		SafeNumeric<float> hrtf_direction_z;
+		AudioHRTFVoice hrtf_voice;
+		// Dynamic occlusion: the gain and low-pass cutoff the tracer last measured (cutoff 0: this sound takes no part).
+		SafeNumeric<float> occlusion_gain{ 1.0f };
+		SafeNumeric<float> occlusion_cutoff_hz{ 0.0f };
+		AudioOcclusionFilter occlusion_filter;
+		// Path-traced reverb: how much of this sound goes to the reverb (0: none), and the send's gain as it settles.
+		SafeNumeric<float> reverb_send{ 0.0f };
+		// The zone it sends to (0 is the listener's room); the other zones' sends settle to 0.
+		SafeNumeric<int> reverb_zone{ 0 };
+		// In a zone of its own: what it also sends to zone 0, the listener's room (what came through the wall or the door).
+		SafeNumeric<float> reverb_listener_send{ 0.0f };
+		AudioReverbZoneSend reverb_send_state;
 		AudioFilterSW::Processor filter_process[8];
 		// Updating this ref after the list node is created breaks consistency guarantees, don't do it!
 		Ref<AudioStreamPlayback> stream_playback;
@@ -205,6 +226,56 @@ private:
 	void _driver_process(int p_frames, int32_t *p_buffer);
 
 	LocalVector<Ref<AudioSamplePlayback>> sample_playback_list;
+
+	SafeFlag hrtf_enabled;
+	SafeNumeric<int> hrtf_quality;
+	// Made on the main thread the first time HRTF is enabled and never replaced; the audio thread reads the pointer.
+	Ref<AudioHRTFSet> hrtf_set_ref;
+	std::atomic<AudioHRTFSet *> hrtf_set{ nullptr };
+	void _ensure_hrtf_set();
+
+	SafeFlag occlusion_enabled;
+	SafeNumeric<int> occlusion_quality;
+	// The acoustic material of each physics layer, and of a layer with none. Main thread only; the tracer reads the
+	// version to know when to take a copy.
+	Ref<AcousticMaterial> occlusion_layer_materials[32];
+	Ref<AcousticMaterial> occlusion_default_material;
+	uint32_t occlusion_materials_version = 1;
+	void _occlusion_material_changed();
+	int occlusion_stats_sources = 0;
+	int occlusion_stats_rays = 0;
+	uint64_t occlusion_stats_usec = 0;
+
+	// Path-traced reverb (design: SPATIAL_AUDIO_DESIGN.md 3.8, 3.9). The sends of the Stream playbacks are mixed into
+	// reverb_mix, one per zone, convolved with the impulse response the tracer made for that zone, and added to the reverb bus
+	// (Master by default). Sample playback (the web's) does the same in its driver, which is given the same impulse responses.
+	SafeFlag reverb_enabled;
+	// A sound that cannot see the listener rings with the room it is in (a zone of its own), not the listener's.
+	SafeFlag reverb_per_room;
+	SafeNumeric<int> reverb_quality;
+	SafeNumeric<float> reverb_level_db;
+	// The bus the wet signal is added to, found by name at every block (under lock()): a name that no bus has means Master.
+	StringName reverb_bus = StringName("Master");
+	void _update_sample_reverb_bus();
+	AudioReverbConvolver reverb_convolver[AudioReverb::MAX_ZONES];
+	LocalVector<float> reverb_mix[AudioReverb::MAX_ZONES];
+	bool reverb_mix_dirty[AudioReverb::MAX_ZONES] = {};
+	// The newest impulse response of each zone (main thread), and the one the mixer takes up at its next block (under lock()).
+	Ref<AudioReverbImpulse> reverb_impulse[AudioReverb::MAX_ZONES];
+	Ref<AudioReverbImpulse> reverb_pending[AudioReverb::MAX_ZONES];
+	// Set when a Stream playback first sends to the reverb: only then is the convolver given impulse responses.
+	bool reverb_native_used = false;
+	int reverb_stats_paths = 0;
+	int reverb_stats_rays = 0;
+	uint64_t reverb_stats_usec = 0;
+	int reverb_stats_updates = 0;
+	float reverb_stats_length = 0.0f;
+	int reverb_stats_zones = 1;
+	int reverb_stats_estimates = 0;
+	uint64_t reverb_stats_assign_usec = 0;
+	int reverb_stats_assign_rays = 0;
+	uint64_t reverb_stats_total_usec = 0;
+	void _hand_reverb_impulse_to_mixer(int p_zone);
 	// _warn_sample_bus_effects(): buses warned about (once each, ever), and buses found to have no effects down their
 	// send chain, which any change to the bus graph or its effects forgets.
 	HashSet<StringName> sample_effects_warned_buses;
@@ -293,9 +364,9 @@ public:
 	float get_playback_speed_scale() const;
 
 	// Convenience method.
-	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const StringName &p_bus, Vector<AudioFrame> p_volume_db_vector, float p_start_time = 0, float p_pitch_scale = 1);
+	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const StringName &p_bus, Vector<AudioFrame> p_volume_db_vector, float p_start_time = 0, float p_pitch_scale = 1, bool p_paused = false);
 	// Expose all parameters.
-	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes, float p_start_time = 0, float p_pitch_scale = 1, float p_highshelf_gain = 0, float p_attenuation_cutoff_hz = 0);
+	void start_playback_stream(Ref<AudioStreamPlayback> p_playback, const HashMap<StringName, Vector<AudioFrame>> &p_bus_volumes, float p_start_time = 0, float p_pitch_scale = 1, float p_highshelf_gain = 0, float p_attenuation_cutoff_hz = 0, bool p_paused = false);
 	void stop_playback_stream(Ref<AudioStreamPlayback> p_playback);
 
 	void set_playback_bus_exclusive(Ref<AudioStreamPlayback> p_playback, const StringName &p_bus, Vector<AudioFrame> p_volumes);
@@ -304,6 +375,63 @@ public:
 	void set_playback_pitch_scale(Ref<AudioStreamPlayback> p_playback, float p_pitch_scale);
 	void set_playback_paused(Ref<AudioStreamPlayback> p_playback, bool p_paused);
 	void set_playback_highshelf_params(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_attenuation_cutoff_hz);
+	// p_direction is the direction to the source in the listener's frame. Only stereo output uses it (see is_hrtf_active()).
+	void set_playback_hrtf(Ref<AudioStreamPlayback> p_playback, bool p_enabled, const Vector3 &p_direction);
+
+	void set_hrtf_enabled(bool p_enabled);
+	bool is_hrtf_enabled() const;
+	void set_hrtf_quality(AuSE::HRTFQuality p_quality);
+	AuSE::HRTFQuality get_hrtf_quality() const;
+	bool is_hrtf_supported() const;
+	// HRTF panning reaches the speakers when it is enabled and supported and the output is stereo.
+	bool is_hrtf_active() const;
+
+	// Dynamic occlusion: p_gain and p_cutoff_hz are what the tracer measured for the sound (see AudioOcclusion). A
+	// cutoff of 0 takes the sound out of occlusion.
+	void set_playback_occlusion(Ref<AudioStreamPlayback> p_playback, float p_gain, float p_cutoff_hz);
+	void set_occlusion_enabled(bool p_enabled);
+	bool is_occlusion_enabled() const;
+	void set_occlusion_quality(AuSE::OcclusionQuality p_quality);
+	AuSE::OcclusionQuality get_occlusion_quality() const;
+	bool is_occlusion_supported() const;
+	// Occlusion works on 3D sounds when it is enabled and supported.
+	bool is_occlusion_active() const;
+	// Layers are numbered from 1, as in the physics layer properties.
+	void set_occlusion_layer_material(int p_layer_number, const Ref<AcousticMaterial> &p_material);
+	Ref<AcousticMaterial> get_occlusion_layer_material(int p_layer_number) const;
+	void set_occlusion_default_material(const Ref<AcousticMaterial> &p_material);
+	Ref<AcousticMaterial> get_occlusion_default_material() const;
+	// Changes whenever a material is set or edited.
+	uint32_t get_occlusion_materials_version() const { return occlusion_materials_version; }
+	// What the tracer did in its last update (it calls set_occlusion_stats(); see AudioOcclusionTracer).
+	void set_occlusion_stats(int p_sources, int p_rays, uint64_t p_usec);
+	Dictionary get_occlusion_stats() const;
+
+	// Path-traced reverb: p_send is how much of the sound goes to the reverb (about its volume, 0 for none), and p_zone
+	// the zone it goes to (0 is the listener's room, the others are rooms the tracer found sounds in).
+	void set_playback_reverb_send(Ref<AudioStreamPlayback> p_playback, float p_send, int p_zone = 0, float p_listener_send = 0.0f);
+	void set_reverb_enabled(bool p_enabled);
+	bool is_reverb_enabled() const;
+	void set_reverb_per_room(bool p_enabled);
+	bool is_reverb_per_room() const;
+	void set_reverb_quality(AuSE::ReverbQuality p_quality);
+	AuSE::ReverbQuality get_reverb_quality() const;
+	void set_reverb_bus(const StringName &p_bus);
+	StringName get_reverb_bus() const;
+	void set_reverb_level_db(float p_level_db);
+	float get_reverb_level_db() const;
+	bool is_reverb_supported() const;
+	// Reverb works on 3D sounds when it is enabled and supported.
+	bool is_reverb_active() const;
+	// True once a Stream playback sends to the reverb: the mixer then convolves, and wants the impulse responses prepared.
+	bool is_reverb_native_needed() const { return reverb_native_used; }
+	// The tracer's result: the impulse response of a zone (0: the room the listener is in). A null one takes nothing out.
+	void set_reverb_impulse(const Ref<AudioReverbImpulse> &p_impulse, int p_zone = 0);
+	// What the tracer did in its last update (it calls set_reverb_stats(); see AudioReverbTracer).
+	void set_reverb_stats(int p_paths, int p_rays, uint64_t p_usec, float p_impulse_seconds, bool p_new_impulse, int p_zones = 1, uint64_t p_assign_usec = 0, int p_assign_rays = 0);
+	Dictionary get_reverb_stats() const;
+	// The impulse response in use in a zone, for looking at (rate, left, right as PackedFloat32Arrays); empty before the first.
+	Dictionary get_reverb_impulse(int p_zone = 0) const;
 
 	bool is_playback_active(Ref<AudioStreamPlayback> p_playback);
 	float get_playback_position(Ref<AudioStreamPlayback> p_playback);
@@ -376,7 +504,7 @@ public:
 	void unregister_stream_as_sample(const Ref<AudioStream> &p_stream);
 	void register_sample(const Ref<AudioSample> &p_sample);
 	void unregister_sample(const Ref<AudioSample> &p_sample);
-	void start_sample_playback(const Ref<AudioSamplePlayback> &p_playback);
+	void start_sample_playback(const Ref<AudioSamplePlayback> &p_playback, bool p_paused = false);
 	void stop_sample_playback(const Ref<AudioSamplePlayback> &p_playback);
 	void set_sample_playback_pause(const Ref<AudioSamplePlayback> &p_playback, bool p_paused);
 	bool is_sample_playback_active(const Ref<AudioSamplePlayback> &p_playback);
@@ -389,3 +517,6 @@ public:
 
 VARIANT_ENUM_CAST_EXT(AuSE::SpeakerMode, AudioServer::SpeakerMode);
 VARIANT_ENUM_CAST_EXT(AuSE::PlaybackType, AudioServer::PlaybackType);
+VARIANT_ENUM_CAST_EXT(AuSE::HRTFQuality, AudioServer::HRTFQuality);
+VARIANT_ENUM_CAST_EXT(AuSE::OcclusionQuality, AudioServer::OcclusionQuality);
+VARIANT_ENUM_CAST_EXT(AuSE::ReverbQuality, AudioServer::ReverbQuality);

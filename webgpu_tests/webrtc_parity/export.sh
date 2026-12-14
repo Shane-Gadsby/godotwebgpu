@@ -17,6 +17,8 @@
 # Setting it implies RTC_THREADS=no and RTC_DLINK=no, since the override is
 # applied to every preset in the file.
 set -uo pipefail
+# Keep this run's sound off the speakers (lib/silent.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TIER="$ROOT/webgpu_tests/webrtc_parity"

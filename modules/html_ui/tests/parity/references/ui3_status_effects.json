@@ -1,0 +1,151 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 68,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 68,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "fx",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 200,
+   "h": 68,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)",
+   "id": "a",
+   "tag": "span",
+   "x": 0,
+   "y": 0,
+   "w": 73.109,
+   "h": 20,
+   "text": [
+    [
+     18,
+     2,
+     49.109,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(1)>i:nth-child(1)",
+   "id": "ia",
+   "tag": "i",
+   "x": 6,
+   "y": 6,
+   "w": 8,
+   "h": 8,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)",
+   "id": "b",
+   "tag": "span",
+   "x": 77.109,
+   "y": 0,
+   "w": 68.109,
+   "h": 20,
+   "text": [
+    [
+     95.109,
+     2,
+     44.109,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(2)>i:nth-child(1)",
+   "id": "ib",
+   "tag": "i",
+   "x": 83.109,
+   "y": 6,
+   "w": 8,
+   "h": 8,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(3)",
+   "id": "c",
+   "tag": "span",
+   "x": 0,
+   "y": 24,
+   "w": 56.797,
+   "h": 20,
+   "text": [
+    [
+     18,
+     26,
+     32.797,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(3)>i:nth-child(1)",
+   "id": "ic",
+   "tag": "i",
+   "x": 6,
+   "y": 30,
+   "w": 8,
+   "h": 8,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(4)",
+   "id": "d",
+   "tag": "span",
+   "x": 0,
+   "y": 48,
+   "w": 148.969,
+   "h": 20,
+   "text": [
+    [
+     18,
+     50,
+     124.969,
+     15
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>span:nth-child(4)>i:nth-child(1)",
+   "id": "id",
+   "tag": "i",
+   "x": 6,
+   "y": 54,
+   "w": 8,
+   "h": 8,
+   "text": []
+  }
+ ],
+ "fixture": "ui3_status_effects",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

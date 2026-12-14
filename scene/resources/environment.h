@@ -35,6 +35,7 @@
 #include "scene/resources/texture.h"
 
 class Sky;
+class AtmospherePreset;
 
 class Environment : public Resource {
 	GDCLASS(Environment, Resource);
@@ -81,6 +82,11 @@ public:
 	enum FogMode {
 		FOG_MODE_EXPONENTIAL,
 		FOG_MODE_DEPTH,
+	};
+
+	enum CloudsAmbientSource {
+		CLOUDS_AMBIENT_SOURCE_ATMOSPHERE,
+		CLOUDS_AMBIENT_SOURCE_COLOR,
 	};
 
 	enum GlowBlendMode {
@@ -217,6 +223,61 @@ private:
 	float light_shafts_decay = 2.0;
 	Color light_shafts_tint = Color(1, 1, 1);
 	void _update_light_shafts();
+
+	bool atmosphere_enabled = false;
+	float atmosphere_intensity = 1.0;
+	float atmosphere_sun_disc_intensity = 100.0;
+	float atmosphere_planet_radius = 6360000.0;
+	float atmosphere_height = 100000.0;
+	float atmosphere_ground_altitude = 0.0;
+	Color atmosphere_ground_albedo = Color(0.3, 0.3, 0.3);
+	Color atmosphere_rayleigh_scattering = Color(0.1753, 0.4096, 1.0);
+	float atmosphere_rayleigh_density = 1.0;
+	float atmosphere_mie_density = 1.0;
+	float atmosphere_mie_anisotropy = 0.8;
+	float atmosphere_ozone_density = 1.0;
+	float atmosphere_aerial_perspective = 1.0;
+	float atmosphere_aerial_distance_scale = 1.0;
+	bool atmosphere_affects_sky = true;
+	Color atmosphere_aerial_color = Color(1, 1, 1);
+	float atmosphere_aerial_color_mix = 0.0;
+	Ref<AtmospherePreset> atmosphere_preset;
+	float atmosphere_sun_angular_size = 0.0;
+	float atmosphere_sun_limb_darkening = 1.0;
+	float atmosphere_sun_corona = 0.0;
+	float atmosphere_sun_corona_size = 4.0;
+	float atmosphere_shafts = 0.0;
+	bool atmosphere_moon_enabled = false;
+	float atmosphere_moon_disc_intensity = 1.0;
+	float atmosphere_stars_intensity = 0.0;
+	float atmosphere_milky_way_intensity = 0.0;
+	Vector3 atmosphere_stars_rotation = Vector3();
+	Color atmosphere_mie_color = Color(1, 1, 1);
+	Color atmosphere_ozone_absorption = Color(0.3455, 1.0, 0.0452);
+	float atmosphere_rayleigh_scale_height = 8000.0;
+	float atmosphere_mie_scale_height = 1200.0;
+	void _update_atmosphere();
+
+	bool volumetric_clouds_enabled = false;
+	float volumetric_clouds_coverage = 0.5;
+	float volumetric_clouds_density = 1.0;
+	float volumetric_clouds_altitude = 2000.0;
+	float volumetric_clouds_thickness = 2500.0;
+	float volumetric_clouds_scale = 1.0;
+	float volumetric_clouds_type = 0.6;
+	float volumetric_clouds_brightness = 1.0;
+	float volumetric_clouds_wind_direction = 0.0;
+	float volumetric_clouds_wind_speed = 10.0;
+	float volumetric_clouds_shadow_strength = 1.0;
+	float volumetric_clouds_shadow_distance = 16000.0;
+	float volumetric_clouds_max_distance = 80000.0;
+	Color volumetric_clouds_albedo = Color(1, 1, 1);
+	CloudsAmbientSource volumetric_clouds_ambient_source = CLOUDS_AMBIENT_SOURCE_ATMOSPHERE;
+	Color volumetric_clouds_ambient_color = Color(1, 1, 1);
+	float volumetric_clouds_ambient_energy = 0.5;
+	float volumetric_clouds_aerial_perspective = 1.0;
+	float volumetric_clouds_sun_energy = 1.0;
+	void _update_volumetric_clouds();
 
 	// Fog
 	bool fog_enabled = false;
@@ -507,6 +568,110 @@ public:
 	void set_light_shafts_tint(const Color &p_tint);
 	Color get_light_shafts_tint() const;
 
+	void set_atmosphere_enabled(bool p_enabled);
+	bool is_atmosphere_enabled() const;
+	void set_atmosphere_intensity(float p_intensity);
+	float get_atmosphere_intensity() const;
+	void set_atmosphere_sun_disc_intensity(float p_sun_disc_intensity);
+	float get_atmosphere_sun_disc_intensity() const;
+	void set_atmosphere_planet_radius(float p_planet_radius);
+	float get_atmosphere_planet_radius() const;
+	void set_atmosphere_height(float p_height);
+	float get_atmosphere_height() const;
+	void set_atmosphere_ground_altitude(float p_ground_altitude);
+	float get_atmosphere_ground_altitude() const;
+	void set_atmosphere_ground_albedo(const Color &p_ground_albedo);
+	Color get_atmosphere_ground_albedo() const;
+	void set_atmosphere_rayleigh_scattering(const Color &p_rayleigh_scattering);
+	Color get_atmosphere_rayleigh_scattering() const;
+	void set_atmosphere_rayleigh_density(float p_rayleigh_density);
+	float get_atmosphere_rayleigh_density() const;
+	void set_atmosphere_mie_density(float p_mie_density);
+	float get_atmosphere_mie_density() const;
+	void set_atmosphere_mie_anisotropy(float p_mie_anisotropy);
+	float get_atmosphere_mie_anisotropy() const;
+	void set_atmosphere_ozone_density(float p_ozone_density);
+	float get_atmosphere_ozone_density() const;
+	void set_atmosphere_aerial_perspective(float p_aerial_perspective);
+	float get_atmosphere_aerial_perspective() const;
+	void set_atmosphere_aerial_distance_scale(float p_aerial_distance_scale);
+	float get_atmosphere_aerial_distance_scale() const;
+
+	void set_volumetric_clouds_enabled(bool p_enabled);
+	bool is_volumetric_clouds_enabled() const;
+	void set_volumetric_clouds_coverage(float p_coverage);
+	float get_volumetric_clouds_coverage() const;
+	void set_volumetric_clouds_density(float p_density);
+	float get_volumetric_clouds_density() const;
+	void set_volumetric_clouds_altitude(float p_altitude);
+	float get_volumetric_clouds_altitude() const;
+	void set_volumetric_clouds_thickness(float p_thickness);
+	float get_volumetric_clouds_thickness() const;
+	void set_volumetric_clouds_scale(float p_scale);
+	float get_volumetric_clouds_scale() const;
+	void set_volumetric_clouds_type(float p_type);
+	float get_volumetric_clouds_type() const;
+	void set_volumetric_clouds_brightness(float p_brightness);
+	float get_volumetric_clouds_brightness() const;
+	void set_volumetric_clouds_wind_direction(float p_wind_direction);
+	float get_volumetric_clouds_wind_direction() const;
+	void set_volumetric_clouds_wind_speed(float p_wind_speed);
+	float get_volumetric_clouds_wind_speed() const;
+	void set_volumetric_clouds_shadow_strength(float p_shadow_strength);
+	float get_volumetric_clouds_shadow_strength() const;
+	void set_volumetric_clouds_shadow_distance(float p_shadow_distance);
+	float get_volumetric_clouds_shadow_distance() const;
+	void set_volumetric_clouds_max_distance(float p_max_distance);
+	float get_volumetric_clouds_max_distance() const;
+	void set_volumetric_clouds_albedo(const Color &p_albedo);
+	Color get_volumetric_clouds_albedo() const;
+	void set_volumetric_clouds_ambient_source(CloudsAmbientSource p_source);
+	CloudsAmbientSource get_volumetric_clouds_ambient_source() const;
+	void set_volumetric_clouds_ambient_color(const Color &p_color);
+	Color get_volumetric_clouds_ambient_color() const;
+	void set_volumetric_clouds_ambient_energy(float p_energy);
+	float get_volumetric_clouds_ambient_energy() const;
+	void set_volumetric_clouds_aerial_perspective(float p_aerial_perspective);
+	float get_volumetric_clouds_aerial_perspective() const;
+	void set_volumetric_clouds_sun_energy(float p_sun_energy);
+	float get_volumetric_clouds_sun_energy() const;
+	void set_atmosphere_affects_sky(bool p_affects_sky);
+	bool is_atmosphere_affecting_sky() const;
+	void set_atmosphere_aerial_color(const Color &p_aerial_color);
+	Color get_atmosphere_aerial_color() const;
+	void set_atmosphere_aerial_color_mix(float p_aerial_color_mix);
+	float get_atmosphere_aerial_color_mix() const;
+	void set_atmosphere_preset(const Ref<AtmospherePreset> &p_preset);
+	Ref<AtmospherePreset> get_atmosphere_preset() const;
+	void set_atmosphere_sun_angular_size(float p_value);
+	float get_atmosphere_sun_angular_size() const;
+	void set_atmosphere_sun_limb_darkening(float p_value);
+	float get_atmosphere_sun_limb_darkening() const;
+	void set_atmosphere_sun_corona(float p_value);
+	float get_atmosphere_sun_corona() const;
+	void set_atmosphere_sun_corona_size(float p_value);
+	float get_atmosphere_sun_corona_size() const;
+	void set_atmosphere_shafts(float p_value);
+	float get_atmosphere_shafts() const;
+	void set_atmosphere_moon_enabled(bool p_value);
+	bool is_atmosphere_moon_enabled() const;
+	void set_atmosphere_moon_disc_intensity(float p_value);
+	float get_atmosphere_moon_disc_intensity() const;
+	void set_atmosphere_stars_intensity(float p_value);
+	float get_atmosphere_stars_intensity() const;
+	void set_atmosphere_milky_way_intensity(float p_value);
+	float get_atmosphere_milky_way_intensity() const;
+	void set_atmosphere_stars_rotation(const Vector3 &p_value);
+	Vector3 get_atmosphere_stars_rotation() const;
+	void set_atmosphere_mie_color(const Color &p_value);
+	Color get_atmosphere_mie_color() const;
+	void set_atmosphere_ozone_absorption(const Color &p_value);
+	Color get_atmosphere_ozone_absorption() const;
+	void set_atmosphere_rayleigh_scale_height(float p_value);
+	float get_atmosphere_rayleigh_scale_height() const;
+	void set_atmosphere_mie_scale_height(float p_value);
+	float get_atmosphere_mie_scale_height() const;
+
 	// Fog
 
 	void set_fog_enabled(bool p_enabled);
@@ -648,3 +813,4 @@ VARIANT_ENUM_CAST(Environment::ToneMapper)
 VARIANT_ENUM_CAST(Environment::SDFGIYScale)
 VARIANT_ENUM_CAST(Environment::GlowBlendMode)
 VARIANT_ENUM_CAST(Environment::FogMode)
+VARIANT_ENUM_CAST(Environment::CloudsAmbientSource)

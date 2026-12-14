@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_letter_word_spacing</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+div{width:250px;margin-bottom:6px}
+#b{letter-spacing:2px}
+#c{word-spacing:10px}
+#d{letter-spacing:-1px}
+#e{letter-spacing:3px;word-spacing:-3px}
+#f{letter-spacing:0.1em}
+</style>
+</head>
+<body>
+<div id="a">The quick brown fox jumps over the lazy dog</div><div id="b">The quick brown fox jumps over the lazy dog</div><div id="c">The quick brown fox jumps over the lazy dog</div><div id="d">The quick brown fox jumps over the lazy dog</div><div id="e">The quick brown fox jumps over the lazy dog</div><div id="f">The quick brown fox jumps over the lazy dog</div>
+</body>
+</html>
