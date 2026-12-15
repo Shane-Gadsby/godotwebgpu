@@ -220,6 +220,45 @@ void FormControls::_set_part_style(HtmlView &p_view, NodeId p_part, const String
 	dom.set_attribute(p_part, attr_style(), p_style);
 }
 
+// A part's style written as "<property>:<number>" from a number: the text is built only when the number is not the one the part
+// already has, to the 6 decimals it is written with (the slider's two spacers every frame a script moves a thumb).
+void FormControls::_set_part_number(HtmlView &p_view, NodeId p_part, const char *p_property, double p_value) {
+	Dom &dom = p_view.dom;
+	const String *cur = dom.get_attribute(p_part, attr_style());
+	if (cur) {
+		const int plen = (int)strlen(p_property);
+		const char32_t *c = cur->ptr();
+		int i = 0;
+		for (; i < plen && c[i] == (char32_t)p_property[i]; i++) {
+		}
+		if (i == plen && c[i] == ':') {
+			i++;
+			// Digits, an optional point and fraction: what String::num() writes. Anything else is not the number, and is written over.
+			bool ok = c[i] != 0;
+			double whole = 0.0, frac = 0.0, scale = 1.0;
+			bool point = false;
+			for (; c[i] != 0 && ok; i++) {
+				if (c[i] >= '0' && c[i] <= '9') {
+					if (point) {
+						scale *= 0.1;
+						frac += (c[i] - '0') * scale;
+					} else {
+						whole = whole * 10.0 + (c[i] - '0');
+					}
+				} else if (c[i] == '.' && !point) {
+					point = true;
+				} else {
+					ok = false;
+				}
+			}
+			if (ok && Math::round((whole + frac) * 1e6) == Math::round(p_value * 1e6) && p_value >= 0.0) {
+				return;
+			}
+		}
+	}
+	_set_part_style(p_view, p_part, String(p_property) + ":" + String::num(p_value, 6));
+}
+
 // Does the change the DOM logged for p_touch stay inside the controls it sits in? Marks those controls (and a select around an option)
 // in r_dirty and says yes, or says no when it can reach other controls: a form, fieldset or datalist, a radio (its group), or the
 // attributes that decide group, owner, list and kind.

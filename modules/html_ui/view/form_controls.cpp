@@ -533,7 +533,12 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 			const RangeParams p = range_params(dom, p_node);
 			const String s = p_value.strip_edges();
 			const double v = s.is_valid_float() ? s.to_float() : p.min + (p.max - p.min) / 2.0;
-			write_attr_quiet(p_view, dom, p_node, names().value, format_number(range_snap(p, v)));
+			const String nv = format_number(range_snap(p, v));
+			const String *have = dom.get_attribute(p_node, names().value);
+			if (have && *have == nv) {
+				break; // the value it has: no thumb to move, nothing to repaint or validate
+			}
+			write_attr_quiet(p_view, dom, p_node, names().value, nv);
 			_sync_range(p_view, p_node);
 			_touch(p_view, p_node);
 		} break;
@@ -1194,8 +1199,8 @@ void FormControls::_sync_range(HtmlView &p_view, NodeId p_node) {
 	const double mx = MAX(mn, number_attr(p_view.dom, p_node, names().max, 100.0));
 	const double v = range_value(p_view.dom, p_node);
 	const double t = mx > mn ? CLAMP((v - mn) / (mx - mn), 0.0, 1.0) : 0.0;
-	_set_part_style(p_view, ids[1], vformat("flex-grow:%s", String::num(t, 6)));
-	_set_part_style(p_view, ids[3], vformat("flex-grow:%s", String::num(1.0 - t, 6)));
+	_set_part_number(p_view, ids[1], "flex-grow", t);
+	_set_part_number(p_view, ids[3], "flex-grow", 1.0 - t);
 }
 
 // Along which way a slider's track runs: the track is the control's line, so in a vertical control it runs down the page, or up it in
