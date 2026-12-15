@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ThemeVariantPreview" inherits="PopupMenu" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Project &gt; Tools &gt; Preview Theme Variant: shows the editor's running scenes in another theme variant or font scale without changing the project. Editor only, internal.
+	</brief_description>
+	<description>
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="choose_scale">
+			<return type="void" />
+			<param index="0" name="scale" type="float" />
+			<description>
+			</description>
+		</method>
+		<method name="choose_variant">
+			<return type="void" />
+			<param index="0" name="variant" type="String" />
+			<description>
+			</description>
+		</method>
+	</methods>
+</class>

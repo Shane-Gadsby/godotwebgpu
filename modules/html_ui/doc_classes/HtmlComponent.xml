@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlComponent" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlComponent" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		Optional base class for the script of an HTML component.
 	</brief_description>
@@ -9,13 +9,6 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="_ready" qualifiers="virtual">
-			<return type="void" />
-			<param index="0" name="host" type="HtmlElement" />
-			<description>
-				Called once the template and the slotted children are in place. Nested components are ready first.
-			</description>
-		</method>
 		<method name="_attribute_changed" qualifiers="virtual">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
@@ -23,6 +16,13 @@
 			<param index="2" name="new_value" type="String" />
 			<description>
 				Called when [method HtmlElement.set_attribute] or [method HtmlElement.remove_attribute] changes an attribute of the host. The value is [code]""[/code] when the attribute was absent.
+			</description>
+		</method>
+		<method name="_ready" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="host" type="HtmlElement" />
+			<description>
+				Called once the template and the slotted children are in place. Nested components are ready first.
 			</description>
 		</method>
 		<method name="_removed" qualifiers="virtual">

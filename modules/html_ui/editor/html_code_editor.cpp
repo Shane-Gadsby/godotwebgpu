@@ -214,22 +214,7 @@ void HtmlCodeEditor::_bind_methods() {
 
 void HtmlCodeEditor::register_with_editor() {
 	HtmlCodeHover::register_shortcut();
-	// Behavior > Formatting: what Reformat Code does with .html and .css, named as the GDScript formatter's settings are. Rider's own
-	// defaults; a project's .editorconfig overrides them (language/lang_format.h).
-	EDITOR_DEF("text_editor/behavior/formatting/html_max_line_length", 120);
-	EDITOR_DEF("text_editor/behavior/formatting/html_blank_lines_max", 2);
-	EDITOR_DEF("text_editor/behavior/formatting/html_do_not_indent_children_of", "html, body, thead, tbody, tfoot");
-	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_max", 2);
-	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_between_rules_min", 1);
-	EDITOR_DEF("text_editor/behavior/formatting/css_hex_color_case", 0);
-	if (EditorSettings::get_singleton()) {
-		EditorSettings *settings = EditorSettings::get_singleton();
-		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/html_max_line_length", PROPERTY_HINT_RANGE, "0,400,1,or_greater"));
-		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/html_blank_lines_max", PROPERTY_HINT_RANGE, "0,5,1"));
-		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/css_blank_lines_max", PROPERTY_HINT_RANGE, "0,5,1"));
-		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/css_blank_lines_between_rules_min", PROPERTY_HINT_RANGE, "0,5,1"));
-		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/css_hex_color_case", PROPERTY_HINT_ENUM, "Keep,Lower Case,Upper Case"));
-	}
+	// Behavior > Formatting's .html and .css settings are editor defaults (editor/settings/editor_settings.cpp), for --doctool.
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
 	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
 	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);

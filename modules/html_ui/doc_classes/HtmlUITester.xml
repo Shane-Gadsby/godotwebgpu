@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlUITester" inherits="RefCounted" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlUITester" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		Drives an [HtmlView] the way a player does, for a game's own tests.
 	</brief_description>
@@ -20,309 +20,11 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="create" qualifiers="static">
-			<return type="HtmlUITester" />
-			<param index="0" name="view" type="HtmlView" />
-			<description>
-				Makes a tester for [param view]. The tester takes over the view's clock ([method HtmlView.set_manual_clock]), so animations, transitions and held presses move only when the tester steps them, and stops the caret blinking. The view stays the caller's.
-			</description>
-		</method>
-		<method name="from_html" qualifiers="static">
-			<return type="HtmlUITester" />
-			<param index="0" name="html" type="String" />
-			<param index="1" name="size" type="Vector2" default="Vector2(800, 600)" />
-			<param index="2" name="base_path" type="String" default="&quot;&quot;" />
-			<description>
-				Makes a tester over a view of its own holding [param html], [param size] pixels big, not in a scene tree. For layout, style, DOM and input tests that need no window; it has no pixels to [method capture]. The view is freed with the tester.
-			</description>
-		</method>
-		<method name="set_view">
-			<return type="void" />
-			<param index="0" name="view" type="HtmlView" />
-			<description>
-				Points the tester at another [HtmlView].
-			</description>
-		</method>
-		<method name="get_view" qualifiers="const">
-			<return type="HtmlView" />
-			<description>
-				The view under test.
-			</description>
-		</method>
-		<method name="query">
-			<return type="HtmlElement" />
-			<param index="0" name="selector" type="String" />
-			<description>
-				The first element matching the CSS [param selector], or [code]null[/code].
-			</description>
-		</method>
-		<method name="query_all">
-			<return type="HtmlElement[]" />
-			<param index="0" name="selector" type="String" />
-			<description>
-				Every element matching [param selector], in document order.
-			</description>
-		</method>
-		<method name="exists">
-			<return type="bool" />
-			<param index="0" name="selector" type="String" />
-			<description>
-				Whether anything matches [param selector].
-			</description>
-		</method>
-		<method name="count">
-			<return type="int" />
-			<param index="0" name="selector" type="String" />
-			<description>
-				How many elements match [param selector].
-			</description>
-		</method>
-		<method name="get_focused">
-			<return type="HtmlElement" />
-			<description>
-				The element with focus, or [code]null[/code].
-			</description>
-		</method>
-		<method name="get_rect">
-			<return type="Rect2" />
-			<param index="0" name="target" type="Variant" />
-			<description>
-				The border box of [param target] (a selector or an [HtmlElement]) in the view's coordinates, scroll applied, where it is drawn: the box of its corners with every transform and perspective applied (what [code]getBoundingClientRect()[/code] reports). [method click] and [method hover] aim at the centre of the part of this box inside the view.
-			</description>
-		</method>
-		<method name="hover">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<description>
-				Moves the mouse to the centre of [param target] (a selector or an [HtmlElement]) and runs a frame, so [code]:hover[/code] and [code]mouseover[/code] happen. [code]false[/code], with the reason in [method get_last_error], when there is no such element, it has no box, or something else covers its centre.
-			</description>
-		</method>
-		<method name="click">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<param index="1" name="button" type="int" default="1" />
-			<description>
-				Scrolls [param target] into view and clicks its centre: [code]mousemove[/code], press, a frame, release, a frame. [param button] is 1 (left), 2 (right) or 3 (middle). Fails like [method hover]. With [method set_strict_hit_test] off, the click goes to whatever is on top.
-			</description>
-		</method>
-		<method name="double_click">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<description>
-				Clicks [param target] twice, the second marked as a double click.
-			</description>
-		</method>
-		<method name="focus">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<description>
-				Gives [param target] focus, with the focus ring showing as for the keyboard. [code]false[/code] when it cannot take focus.
-			</description>
-		</method>
-		<method name="blur">
-			<return type="bool" />
-			<description>
-				Takes focus off whatever has it.
-			</description>
-		</method>
-		<method name="type_text">
-			<return type="bool" />
-			<param index="0" name="text" type="String" />
-			<param index="1" name="target" type="Variant" default="null" />
-			<description>
-				Types [param text] with key events into what has focus; with [param target], focuses it first. [code]false[/code] when nothing has focus.
-			</description>
-		</method>
-		<method name="press_key">
-			<return type="bool" />
-			<param index="0" name="keycode" type="int" enum="Key" />
-			<param index="1" name="shift" type="bool" default="false" />
-			<param index="2" name="ctrl" type="bool" default="false" />
-			<param index="3" name="alt" type="bool" default="false" />
-			<description>
-				Presses and releases a key, with the modifiers given.
-			</description>
-		</method>
-		<method name="press_action">
-			<return type="bool" />
-			<param index="0" name="action" type="StringName" />
-			<param index="1" name="hold_seconds" type="float" default="0.0" />
-			<description>
-				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time.
-			</description>
-		</method>
-		<method name="drag">
-			<return type="bool" />
-			<param index="0" name="from" type="Variant" />
-			<param index="1" name="to" type="Variant" />
-			<param index="2" name="steps" type="int" default="8" />
-			<description>
-				Drags from the centre of [param from] to the centre of [param to] (selectors or elements): press, [param steps] moves with a frame each, release. The drag and drop events happen as for a player, including the drag threshold.
-			</description>
-		</method>
-		<method name="drag_by">
-			<return type="bool" />
-			<param index="0" name="from" type="Variant" />
-			<param index="1" name="offset" type="Vector2" />
-			<param index="2" name="steps" type="int" default="8" />
-			<description>
-				Like [method drag], to a point [param offset] pixels from where it started.
-			</description>
-		</method>
-		<method name="scroll">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<param index="1" name="delta" type="Vector2" />
-			<description>
-				Turns the mouse wheel over [param target] (or the middle of the view when it is [code]null[/code]) by [param delta] pixels.
-			</description>
-		</method>
-		<method name="scroll_into_view">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<description>
-				Scrolls [param target] into view.
-			</description>
-		</method>
-		<method name="pick_up">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<description>
-				The keyboard and gamepad way to start a drag ([method HtmlView.pick_up]).
-			</description>
-		</method>
-		<method name="put_down">
-			<return type="bool" />
-			<description>
-				Drops what [method pick_up] carries.
-			</description>
-		</method>
-		<method name="cancel">
-			<return type="bool" />
-			<description>
-				Escape: the top modal dialog or the page gets a [code skip-lint]cancel[/code] event ([method HtmlView.request_cancel]).
-			</description>
-		</method>
-		<method name="set_frame_time">
-			<return type="void" />
-			<param index="0" name="seconds" type="float" />
-			<description>
-				The length of one frame the clock steps by. The default is 1/60 s.
-			</description>
-		</method>
-		<method name="get_frame_time" qualifiers="const">
-			<return type="float" />
-			<description>
-				The length of one frame.
-			</description>
-		</method>
-		<method name="get_time" qualifiers="const">
-			<return type="float" />
-			<description>
-				Seconds the tester has advanced the view by since it started.
-			</description>
-		</method>
-		<method name="step">
-			<return type="void" />
-			<param index="0" name="delta" type="float" default="-1.0" />
-			<description>
-				Runs one frame of [param delta] seconds (a negative value is the frame time): transitions, animations, held presses, drags, the update.
-			</description>
-		</method>
 		<method name="advance">
 			<return type="void" />
 			<param index="0" name="seconds" type="float" />
 			<description>
 				Runs frames until [param seconds] have passed. A transition of one second is at its end after [code]advance(1.0)[/code], whatever the machine's speed.
-			</description>
-		</method>
-		<method name="settle">
-			<return type="bool" />
-			<param index="0" name="max_seconds" type="float" default="10.0" />
-			<description>
-				Runs frames until nothing animates any more, or [param max_seconds] have passed. [code]false[/code] when something still runs (an infinite animation): a golden of such a page is then taken at a fixed time, which is still repeatable.
-			</description>
-		</method>
-		<method name="wait_for">
-			<return type="bool" />
-			<param index="0" name="condition" type="Variant" />
-			<param index="1" name="timeout" type="float" default="5.0" />
-			<description>
-				Runs frames until [param condition] holds, up to [param timeout] seconds of the tester's clock. A selector holds when it matches a visible element; a [Callable] holds when it returns [code]true[/code]. [code]false[/code] on a timeout, with what was waited for in [method get_last_error]. The clock is virtual, so a three second wait takes no real time.
-			</description>
-		</method>
-		<method name="wait_until_gone">
-			<return type="bool" />
-			<param index="0" name="selector" type="String" />
-			<param index="1" name="timeout" type="float" default="5.0" />
-			<description>
-				Runs frames until nothing visible matches [param selector].
-			</description>
-		</method>
-		<method name="wait_for_text">
-			<return type="bool" />
-			<param index="0" name="selector" type="String" />
-			<param index="1" name="text" type="String" />
-			<param index="2" name="timeout" type="float" default="5.0" />
-			<description>
-				Runs frames until the first element matching [param selector] holds [param text].
-			</description>
-		</method>
-		<method name="assert_exists">
-			<return type="bool" />
-			<param index="0" name="selector" type="String" />
-			<param index="1" name="count" type="int" default="-1" />
-			<description>
-				Whether [param count] elements match [param selector] (at least one when [param count] is negative). A failure carries an outline of the page.
-			</description>
-		</method>
-		<method name="assert_missing">
-			<return type="bool" />
-			<param index="0" name="selector" type="String" />
-			<description>
-				Whether nothing matches [param selector].
-			</description>
-		</method>
-		<method name="assert_text">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<param index="1" name="expected" type="String" />
-			<param index="2" name="contains" type="bool" default="false" />
-			<description>
-				Whether the text of [param target], white space collapsed and trimmed, is [param expected] (or contains it).
-			</description>
-		</method>
-		<method name="get_shown_text">
-			<return type="String" />
-			<param index="0" name="target" type="Variant" />
-			<description>
-				The text of [param target] as the page shows it: the text boxes layout made, after translation, with the white space collapsed by layout and the ends trimmed. Empty when the element has no box.
-			</description>
-		</method>
-		<method name="assert_shown_text">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<param index="1" name="expected" type="String" />
-			<param index="2" name="contains" type="bool" default="false" />
-			<description>
-				Whether the text the page shows for [param target] (see [method get_shown_text]) is [param expected] (or contains it). [method assert_text] compares the text in the document, which a translation does not change; this one compares what a player reads, so it is the one to use for localisation tests.
-			</description>
-		</method>
-		<method name="assert_visible">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<param index="1" name="visible" type="bool" default="true" />
-			<description>
-				Whether [param target] is visible ([param visible]) or hidden: it has a box inside the view and inside every scrolling or clipping ancestor, [code]visibility[/code] is not hidden and no ancestor has [code]opacity: 0[/code]. A selector that matches nothing is hidden.
-			</description>
-		</method>
-		<method name="assert_style">
-			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<param index="1" name="property" type="String" />
-			<param index="2" name="expected" type="String" />
-			<description>
-				Whether the computed value of [param property] on [param target] reads [param expected], as [method HtmlElement.get_computed_style] gives it.
 			</description>
 		</method>
 		<method name="assert_attribute">
@@ -334,12 +36,12 @@
 				Whether [param target] has the attribute [param name] with the value [param expected].
 			</description>
 		</method>
-		<method name="assert_value">
+		<method name="assert_exists">
 			<return type="bool" />
-			<param index="0" name="target" type="Variant" />
-			<param index="1" name="expected" type="String" />
+			<param index="0" name="selector" type="String" />
+			<param index="1" name="count" type="int" default="-1" />
 			<description>
-				Whether the value of the form control [param target] is [param expected].
+				Whether [param count] elements match [param selector] (at least one when [param count] is negative). A failure carries an outline of the page.
 			</description>
 		</method>
 		<method name="assert_focused">
@@ -347,6 +49,13 @@
 			<param index="0" name="target" type="Variant" />
 			<description>
 				Whether [param target] has focus.
+			</description>
+		</method>
+		<method name="assert_missing">
+			<return type="bool" />
+			<param index="0" name="selector" type="String" />
+			<description>
+				Whether nothing matches [param selector].
 			</description>
 		</method>
 		<method name="assert_rect">
@@ -358,22 +67,66 @@
 				Whether the border box of [param target] is [param expected], give or take [param tolerance] pixels.
 			</description>
 		</method>
-		<method name="get_failures" qualifiers="const">
-			<return type="PackedStringArray" />
+		<method name="assert_shown_text">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="expected" type="String" />
+			<param index="2" name="contains" type="bool" default="false" />
 			<description>
-				Every failure so far, oldest first: what was looked for and what the page held.
+				Whether the text the page shows for [param target] (see [method get_shown_text]) is [param expected] (or contains it). [method assert_text] compares the text in the document, which a translation does not change; this one compares what a player reads, so it is the one to use for localisation tests.
 			</description>
 		</method>
-		<method name="get_failure_count" qualifiers="const">
-			<return type="int" />
+		<method name="assert_style">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="property" type="String" />
+			<param index="2" name="expected" type="String" />
 			<description>
-				How many failures there are.
+				Whether the computed value of [param property] on [param target] reads [param expected], as [method HtmlElement.get_computed_style] gives it.
 			</description>
 		</method>
-		<method name="get_last_error" qualifiers="const">
-			<return type="String" />
+		<method name="assert_text">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="expected" type="String" />
+			<param index="2" name="contains" type="bool" default="false" />
 			<description>
-				The newest failure.
+				Whether the text of [param target], white space collapsed and trimmed, is [param expected] (or contains it).
+			</description>
+		</method>
+		<method name="assert_value">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="expected" type="String" />
+			<description>
+				Whether the value of the form control [param target] is [param expected].
+			</description>
+		</method>
+		<method name="assert_visible">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="visible" type="bool" default="true" />
+			<description>
+				Whether [param target] is visible ([param visible]) or hidden: it has a box inside the view and inside every scrolling or clipping ancestor, [code]visibility[/code] is not hidden and no ancestor has [code]opacity: 0[/code]. A selector that matches nothing is hidden.
+			</description>
+		</method>
+		<method name="blur">
+			<return type="bool" />
+			<description>
+				Takes focus off whatever has it.
+			</description>
+		</method>
+		<method name="cancel">
+			<return type="bool" />
+			<description>
+				Escape: the top modal dialog or the page gets a [code skip-lint]cancel[/code] event ([method HtmlView.request_cancel]).
+			</description>
+		</method>
+		<method name="capture">
+			<return type="Image" />
+			<param index="0" name="target" type="Variant" default="null" />
+			<description>
+				The picture of the whole view, or of [param target], as the window drew it. Needs the view in a scene tree of a windowed run (not [code]--headless[/code]; use [code]xvfb-run[/code] on a build server) and the window's content scale off, so view pixels are window pixels. [code]null[/code], with the reason in [method get_last_error], when there is nothing to read.
 			</description>
 		</method>
 		<method name="clear_failures">
@@ -382,57 +135,12 @@
 				Forgets the failures.
 			</description>
 		</method>
-		<method name="set_print_failures">
-			<return type="void" />
-			<param index="0" name="print" type="bool" />
-			<description>
-				Whether a failure is also printed as an error. On by default; test frameworks that count printed errors as failures get them for free, others turn it off and read [method get_failures].
-			</description>
-		</method>
-		<method name="get_print_failures" qualifiers="const">
+		<method name="click">
 			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="button" type="int" default="1" />
 			<description>
-				Whether failures are printed.
-			</description>
-		</method>
-		<method name="set_strict_hit_test">
-			<return type="void" />
-			<param index="0" name="strict" type="bool" />
-			<description>
-				With it on (the default), [method click], [method hover] and [method drag] fail when something other than the target (or a descendant) is at the point they would use, as a player would find the button covered. Off, the event goes to what is on top.
-			</description>
-		</method>
-		<method name="get_strict_hit_test" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Whether the hit test is strict.
-			</description>
-		</method>
-		<method name="get_outline">
-			<return type="String" />
-			<param index="0" name="max_nodes" type="int" default="300" />
-			<description>
-				An indented outline of the page, [code]tag#id.class[/code] and the text, for a failure message.
-			</description>
-		</method>
-		<method name="set_deterministic">
-			<return type="void" />
-			<param index="0" name="deterministic" type="bool" />
-			<description>
-				On by default: the caret does not blink and time moves only by the tester's frames. Off, the caret blinks as it does for a player.
-			</description>
-		</method>
-		<method name="is_deterministic" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Whether the tester is deterministic.
-			</description>
-		</method>
-		<method name="capture">
-			<return type="Image" />
-			<param index="0" name="target" type="Variant" default="null" />
-			<description>
-				The picture of the whole view, or of [param target], as the window drew it. Needs the view in a scene tree of a windowed run (not [code]--headless[/code]; use [code]xvfb-run[/code] on a build server) and the window's content scale off, so view pixels are window pixels. [code]null[/code], with the reason in [method get_last_error], when there is nothing to read.
+				Scrolls [param target] into view and clicks its centre: [code]mousemove[/code], press, a frame, release, a frame. [param button] is 1 (left), 2 (right) or 3 (middle). Fails like [method hover]. With [method set_strict_hit_test] off, the click goes to whatever is on top.
 			</description>
 		</method>
 		<method name="compare_golden">
@@ -453,6 +161,20 @@
 				[method compare_golden] for a picture the caller already has.
 			</description>
 		</method>
+		<method name="count">
+			<return type="int" />
+			<param index="0" name="selector" type="String" />
+			<description>
+				How many elements match [param selector].
+			</description>
+		</method>
+		<method name="create" qualifiers="static">
+			<return type="HtmlUITester" />
+			<param index="0" name="view" type="HtmlView" />
+			<description>
+				Makes a tester for [param view]. The tester takes over the view's clock ([method HtmlView.set_manual_clock]), so animations, transitions and held presses move only when the tester steps them, and stops the caret blinking. The view stays the caller's.
+			</description>
+		</method>
 		<method name="diff_images" qualifiers="static">
 			<return type="Dictionary" />
 			<param index="0" name="expected" type="Image" />
@@ -462,17 +184,101 @@
 				Compares two pictures: [code]{same_size, expected_size, actual_size, differing_pixels, total_pixels, share, max_channel_difference, diff}[/code], [code]diff[/code] being the picture with the differing pixels in red.
 			</description>
 		</method>
+		<method name="double_click">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				Clicks [param target] twice, the second marked as a double click.
+			</description>
+		</method>
+		<method name="drag">
+			<return type="bool" />
+			<param index="0" name="from" type="Variant" />
+			<param index="1" name="to" type="Variant" />
+			<param index="2" name="steps" type="int" default="8" />
+			<description>
+				Drags from the centre of [param from] to the centre of [param to] (selectors or elements): press, [param steps] moves with a frame each, release. The drag and drop events happen as for a player, including the drag threshold.
+			</description>
+		</method>
+		<method name="drag_by">
+			<return type="bool" />
+			<param index="0" name="from" type="Variant" />
+			<param index="1" name="offset" type="Vector2" />
+			<param index="2" name="steps" type="int" default="8" />
+			<description>
+				Like [method drag], to a point [param offset] pixels from where it started.
+			</description>
+		</method>
+		<method name="exists">
+			<return type="bool" />
+			<param index="0" name="selector" type="String" />
+			<description>
+				Whether anything matches [param selector].
+			</description>
+		</method>
+		<method name="focus">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				Gives [param target] focus, with the focus ring showing as for the keyboard. [code]false[/code] when it cannot take focus.
+			</description>
+		</method>
+		<method name="from_html" qualifiers="static">
+			<return type="HtmlUITester" />
+			<param index="0" name="html" type="String" />
+			<param index="1" name="size" type="Vector2" default="Vector2(800, 600)" />
+			<param index="2" name="base_path" type="String" default="&quot;&quot;" />
+			<description>
+				Makes a tester over a view of its own holding [param html], [param size] pixels big, not in a scene tree. For layout, style, DOM and input tests that need no window; it has no pixels to [method capture]. The view is freed with the tester.
+			</description>
+		</method>
+		<method name="get_channel_threshold" qualifiers="const">
+			<return type="float" />
+			<description>
+				The channel threshold.
+			</description>
+		</method>
+		<method name="get_failure_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many failures there are.
+			</description>
+		</method>
+		<method name="get_failures" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Every failure so far, oldest first: what was looked for and what the page held.
+			</description>
+		</method>
+		<method name="get_focused">
+			<return type="HtmlElement" />
+			<description>
+				The element with focus, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_frame_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				The length of one frame.
+			</description>
+		</method>
 		<method name="get_last_comparison" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
 				What the last [method compare_golden] found: the keys of [method diff_images] plus [code]golden[/code], [code]tolerance[/code], [code]passed[/code] and, after a failure, [code]actual_path[/code] and [code]diff_path[/code]; [code]updated[/code] after an update.
 			</description>
 		</method>
-		<method name="set_output_dir">
-			<return type="void" />
-			<param index="0" name="dir" type="String" />
+		<method name="get_last_error" qualifiers="const">
+			<return type="String" />
 			<description>
-				Where failed comparisons write their pictures. The default is the environment variable [code]HTML_UI_TEST_OUTPUT[/code], else [code]user://html_ui_test_output[/code].
+				The newest failure.
+			</description>
+		</method>
+		<method name="get_outline">
+			<return type="String" />
+			<param index="0" name="max_nodes" type="int" default="300" />
+			<description>
+				An indented outline of the page, [code]tag#id.class[/code] and the text, for a failure message.
 			</description>
 		</method>
 		<method name="get_output_dir" qualifiers="const">
@@ -481,17 +287,121 @@
 				The folder for failed comparisons.
 			</description>
 		</method>
-		<method name="set_update_goldens">
-			<return type="void" />
-			<param index="0" name="update" type="bool" />
+		<method name="get_print_failures" qualifiers="const">
+			<return type="bool" />
 			<description>
-				Whether [method compare_golden] writes the golden instead of comparing. Off unless [code]HTML_UI_UPDATE_GOLDENS[/code] is set in the environment.
+				Whether failures are printed.
+			</description>
+		</method>
+		<method name="get_rect">
+			<return type="Rect2" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				The border box of [param target] (a selector or an [HtmlElement]) in the view's coordinates, scroll applied, where it is drawn: the box of its corners with every transform and perspective applied (what [code]getBoundingClientRect()[/code] reports). [method click] and [method hover] aim at the centre of the part of this box inside the view.
+			</description>
+		</method>
+		<method name="get_shown_text">
+			<return type="String" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				The text of [param target] as the page shows it: the text boxes layout made, after translation, with the white space collapsed by layout and the ends trimmed. Empty when the element has no box.
+			</description>
+		</method>
+		<method name="get_strict_hit_test" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the hit test is strict.
+			</description>
+		</method>
+		<method name="get_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Seconds the tester has advanced the view by since it started.
 			</description>
 		</method>
 		<method name="get_update_goldens" qualifiers="const">
 			<return type="bool" />
 			<description>
 				Whether goldens are being written.
+			</description>
+		</method>
+		<method name="get_view" qualifiers="const">
+			<return type="HtmlView" />
+			<description>
+				The view under test.
+			</description>
+		</method>
+		<method name="hover">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				Moves the mouse to the centre of [param target] (a selector or an [HtmlElement]) and runs a frame, so [code]:hover[/code] and [code]mouseover[/code] happen. [code]false[/code], with the reason in [method get_last_error], when there is no such element, it has no box, or something else covers its centre.
+			</description>
+		</method>
+		<method name="is_deterministic" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the tester is deterministic.
+			</description>
+		</method>
+		<method name="pick_up">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				The keyboard and gamepad way to start a drag ([method HtmlView.pick_up]).
+			</description>
+		</method>
+		<method name="press_action">
+			<return type="bool" />
+			<param index="0" name="action" type="StringName" />
+			<param index="1" name="hold_seconds" type="float" default="0.0" />
+			<description>
+				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time.
+			</description>
+		</method>
+		<method name="press_key">
+			<return type="bool" />
+			<param index="0" name="keycode" type="int" enum="Key" />
+			<param index="1" name="shift" type="bool" default="false" />
+			<param index="2" name="ctrl" type="bool" default="false" />
+			<param index="3" name="alt" type="bool" default="false" />
+			<description>
+				Presses and releases a key, with the modifiers given.
+			</description>
+		</method>
+		<method name="put_down">
+			<return type="bool" />
+			<description>
+				Drops what [method pick_up] carries.
+			</description>
+		</method>
+		<method name="query">
+			<return type="HtmlElement" />
+			<param index="0" name="selector" type="String" />
+			<description>
+				The first element matching the CSS [param selector], or [code]null[/code].
+			</description>
+		</method>
+		<method name="query_all">
+			<return type="HtmlElement[]" />
+			<param index="0" name="selector" type="String" />
+			<description>
+				Every element matching [param selector], in document order.
+			</description>
+		</method>
+		<method name="scroll">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="delta" type="Vector2" />
+			<description>
+				Turns the mouse wheel over [param target] (or the middle of the view when it is [code]null[/code]) by [param delta] pixels.
+			</description>
+		</method>
+		<method name="scroll_into_view">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				Scrolls [param target] into view.
 			</description>
 		</method>
 		<method name="set_channel_threshold">
@@ -501,10 +411,100 @@
 				How far a colour channel may be off (0 to 1) before the pixel counts as different. The default is 2/255, which the same engine on another GPU stays inside.
 			</description>
 		</method>
-		<method name="get_channel_threshold" qualifiers="const">
-			<return type="float" />
+		<method name="set_deterministic">
+			<return type="void" />
+			<param index="0" name="deterministic" type="bool" />
 			<description>
-				The channel threshold.
+				On by default: the caret does not blink and time moves only by the tester's frames. Off, the caret blinks as it does for a player.
+			</description>
+		</method>
+		<method name="set_frame_time">
+			<return type="void" />
+			<param index="0" name="seconds" type="float" />
+			<description>
+				The length of one frame the clock steps by. The default is 1/60 s.
+			</description>
+		</method>
+		<method name="set_output_dir">
+			<return type="void" />
+			<param index="0" name="dir" type="String" />
+			<description>
+				Where failed comparisons write their pictures. The default is the environment variable [code]HTML_UI_TEST_OUTPUT[/code], else [code]user://html_ui_test_output[/code].
+			</description>
+		</method>
+		<method name="set_print_failures">
+			<return type="void" />
+			<param index="0" name="print" type="bool" />
+			<description>
+				Whether a failure is also printed as an error. On by default; test frameworks that count printed errors as failures get them for free, others turn it off and read [method get_failures].
+			</description>
+		</method>
+		<method name="set_strict_hit_test">
+			<return type="void" />
+			<param index="0" name="strict" type="bool" />
+			<description>
+				With it on (the default), [method click], [method hover] and [method drag] fail when something other than the target (or a descendant) is at the point they would use, as a player would find the button covered. Off, the event goes to what is on top.
+			</description>
+		</method>
+		<method name="set_update_goldens">
+			<return type="void" />
+			<param index="0" name="update" type="bool" />
+			<description>
+				Whether [method compare_golden] writes the golden instead of comparing. Off unless [code]HTML_UI_UPDATE_GOLDENS[/code] is set in the environment.
+			</description>
+		</method>
+		<method name="set_view">
+			<return type="void" />
+			<param index="0" name="view" type="HtmlView" />
+			<description>
+				Points the tester at another [HtmlView].
+			</description>
+		</method>
+		<method name="settle">
+			<return type="bool" />
+			<param index="0" name="max_seconds" type="float" default="10.0" />
+			<description>
+				Runs frames until nothing animates any more, or [param max_seconds] have passed. [code]false[/code] when something still runs (an infinite animation): a golden of such a page is then taken at a fixed time, which is still repeatable.
+			</description>
+		</method>
+		<method name="step">
+			<return type="void" />
+			<param index="0" name="delta" type="float" default="-1.0" />
+			<description>
+				Runs one frame of [param delta] seconds (a negative value is the frame time): transitions, animations, held presses, drags, the update.
+			</description>
+		</method>
+		<method name="type_text">
+			<return type="bool" />
+			<param index="0" name="text" type="String" />
+			<param index="1" name="target" type="Variant" default="null" />
+			<description>
+				Types [param text] with key events into what has focus; with [param target], focuses it first. [code]false[/code] when nothing has focus.
+			</description>
+		</method>
+		<method name="wait_for">
+			<return type="bool" />
+			<param index="0" name="condition" type="Variant" />
+			<param index="1" name="timeout" type="float" default="5.0" />
+			<description>
+				Runs frames until [param condition] holds, up to [param timeout] seconds of the tester's clock. A selector holds when it matches a visible element; a [Callable] holds when it returns [code]true[/code]. [code]false[/code] on a timeout, with what was waited for in [method get_last_error]. The clock is virtual, so a three second wait takes no real time.
+			</description>
+		</method>
+		<method name="wait_for_text">
+			<return type="bool" />
+			<param index="0" name="selector" type="String" />
+			<param index="1" name="text" type="String" />
+			<param index="2" name="timeout" type="float" default="5.0" />
+			<description>
+				Runs frames until the first element matching [param selector] holds [param text].
+			</description>
+		</method>
+		<method name="wait_until_gone">
+			<return type="bool" />
+			<param index="0" name="selector" type="String" />
+			<param index="1" name="timeout" type="float" default="5.0" />
+			<description>
+				Runs frames until nothing visible matches [param selector].
 			</description>
 		</method>
 	</methods>

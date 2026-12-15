@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlElement" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlElement" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		A script handle to one element of an [HtmlView].
 	</brief_description>
@@ -9,58 +9,295 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="add_class">
+			<return type="void" />
+			<param index="0" name="class_name" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="add_event_listener">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="callback" type="Callable" />
+			<param index="2" name="capture" type="bool" default="false" />
+			<description>
+				Adds a listener; the callable receives an [HtmlEvent] unless it takes no arguments.
+			</description>
+		</method>
+		<method name="animate">
+			<return type="HtmlAnimation" />
+			<param index="0" name="keyframes" type="Variant" />
+			<param index="1" name="options" type="Variant" default="null" />
+			<description>
+				Starts an animation of CSS properties (Web Animations [code]element.animate()[/code]) and returns it; [code]null[/code] with an error when the keyframes or options are invalid.
+				[b]keyframes[/b] is an Array of Dictionaries, each a keyframe with CSS properties and optionally [code]offset[/code] (0 to 1, or [code]null[/code] to space the keyframes out), [code]easing[/code] and [code]composite[/code] ([code]"replace"[/code], [code]"add"[/code], [code]"accumulate"[/code]); or a Dictionary of Arrays ([code]{"opacity": [0, 1], "transform": ["none", "scale(2)"]}[/code]). Property names may be CSS ([code]background-color[/code]), camelCase or snake_case. A value is a CSS string, or a number (a bare number, px or deg, whichever the property takes), a [Color] or a [Vector2]. A keyframe that gives only some properties leaves the others alone, and a property missing at the start or end uses the value underneath.
+				[b]options[/b] is a duration in milliseconds, or a Dictionary of [code]duration[/code] (ms or [code]"auto"[/code]), [code]delay[/code], [code]endDelay[/code], [code]easing[/code] (any CSS easing: [code]"ease-out"[/code], [code]"cubic-bezier(...)"[/code], [code]"steps(4)"[/code], [code]"linear(...)"[/code]), [code]iterations[/code] (a number or [code]INF[/code]), [code]iterationStart[/code], [code]direction[/code], [code]fill[/code] ([code]"none"[/code] by default: the element goes back to its own style when the animation ends), [code]composite[/code] and [code]id[/code].
+				[codeblock]
+				var anim = menu.animate([
+					{"transform": "translateX(-100%)", "opacity": 0},
+					{"transform": "none", "opacity": 1},
+				], {"duration": 250, "easing": "ease-out", "fill": "forwards"})
+				await anim.finished
+				[/codeblock]
+			</description>
+		</method>
+		<method name="append_child">
+			<return type="void" />
+			<param index="0" name="child" type="HtmlElement" />
+			<description>
+				Moves [param child] to the end of this element.
+			</description>
+		</method>
+		<method name="blur">
+			<return type="void" />
+			<description>
+			</description>
+		</method>
+		<method name="can_play_type" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="type" type="String" />
+			<description>
+				For a [code]&lt;video&gt;[/code]: [code]canPlayType()[/code] for the formats the engine plays, as Chrome answers for its own. [code]""[/code] when it cannot, [code]"maybe"[/code] for the container alone ([code]video/ogg[/code] or [code]application/ogg[/code]) and [code]"probably"[/code] when the [code]codecs[/code] it names are all ones the engine plays (Theora and Vorbis). This is what a [code skip-lint]type[/code] attribute on a [code]&lt;source&gt;[/code] child is checked with.
+			</description>
+		</method>
+		<method name="check_validity" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the control satisfies its constraints ([code]required[/code], [code]minlength[/code], [code]pattern[/code], the type, [code]min[/code], [code]max[/code], [code]step[/code], a custom message). On a [code]form[/code], whether every control in it does. Fires a cancelable [code]invalid[/code] event on each control that does not.
+			</description>
+		</method>
+		<method name="click">
+			<return type="void" />
+			<description>
+				Dispatches a click as the mouse would, including the default action.
+			</description>
+		</method>
+		<method name="close">
+			<return type="void" />
+			<param index="0" name="return_value" type="Variant" default="null" />
+			<description>
+				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code skip-lint]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
+			</description>
+		</method>
+		<method name="closest" qualifiers="const">
+			<return type="HtmlElement" />
+			<param index="0" name="selector" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="dispatch_event">
+			<return type="bool" />
+			<param index="0" name="event" type="HtmlEvent" />
+			<description>
+				Dispatches an event; returns [code]false[/code] if a listener called [method HtmlEvent.prevent_default].
+			</description>
+		</method>
+		<method name="focus">
+			<return type="void" />
+			<description>
+				Focuses the element if it can take focus.
+			</description>
+		</method>
+		<method name="get_animations" qualifiers="const">
+			<return type="HtmlAnimation[]" />
+			<param index="0" name="subtree" type="bool" default="false" />
+			<description>
+				The animations that are running or filling on this element (and its descendants when [param subtree] is [code]true[/code]), CSS animations and transitions included, in the order the browser's [code]getAnimations()[/code] gives them: transitions, CSS animations, then script animations.
+			</description>
+		</method>
+		<method name="get_attribute" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="name" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="get_binding_variable" qualifiers="const" experimental="">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The value of a [code]bind:for[/code] row variable visible at this element: the item (named in [code]bind:for="item in list"[/code]), [code]index[/code], or the alias given as [code]bind:for="item, i in list"[/code]. Returns [code]null[/code] outside a row or for an unknown name. This is how an [code]on:click[/code] handler learns which row was clicked: [code]event.current_target.get_binding_variable("item")[/code].
+			</description>
+		</method>
+		<method name="get_bounding_rect" qualifiers="const">
+			<return type="Rect2" />
+			<description>
+				The border box in the view, with scrolling applied but no transform (its layout position and size, as [code]offsetLeft[/code] and [code]offsetWidth[/code] give them). Runs a pending update first. For the box where it is drawn, see [method get_transformed_bounding_rect].
+			</description>
+		</method>
 		<method name="get_canvas_image" experimental="">
 			<return type="Image" />
 			<description>
 				Returns the [Image] of a [code]&lt;canvas&gt;[/code], made on the first call at the size of its [code]width[/code] and [code]height[/code] attributes (300x150 by default, transparent). Draw into it with [method Image.fill_rect], [method Image.blit_rect] and the rest, then call [method update_canvas]. This is the whole 2D drawing API: the canvas has no [code]getContext("2d")[/code].
 			</description>
 		</method>
-		<method name="get_canvas_texture" experimental="">
+		<method name="get_canvas_texture" qualifiers="const" experimental="">
 			<return type="Texture2D" />
 			<description>
 				Returns what a [code]&lt;canvas&gt;[/code] shows: the texture it was given, the texture of its [SubViewport], or the one of [method get_canvas_image]. Null when it shows nothing.
 			</description>
 		</method>
-		<method name="get_current_frame">
+		<method name="get_child_count" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="get_children" qualifiers="const">
+			<return type="HtmlElement[]" />
+			<description>
+				Child elements, as an [code]Array[HtmlElement][/code].
+			</description>
+		</method>
+		<method name="get_client_size" qualifiers="const" experimental="">
+			<return type="Vector2" />
+			<description>
+				[code]clientWidth[/code] and [code]clientHeight[/code]: what the container shows of its content, which is its padding box less the scrollbars that take room.
+			</description>
+		</method>
+		<method name="get_component" qualifiers="const">
+			<return type="RefCounted" />
+			<description>
+				The script instance of a component element, or [code]null[/code] when the element is not a component or its component has no script.
+			</description>
+		</method>
+		<method name="get_computed_style" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="property" type="String" />
+			<description>
+				Returns the computed value serialised like [code]getComputedStyle()[/code]. Runs a pending update first.
+			</description>
+		</method>
+		<method name="get_current_frame" qualifiers="const">
 			<return type="float" />
 			<description>
 				Returns the frame a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) shows, as a frame of the animation (0 is its first). During playback that is a whole frame; after [method set_current_frame] it is the exact one asked for. 0 when no animation is loaded.
 			</description>
 		</method>
-		<method name="get_current_time">
+		<method name="get_current_src" qualifiers="const">
+			<return type="String" />
+			<description>
+				For a [code]&lt;video&gt;[/code]: [code]currentSrc[/code], the file that plays, as written. It is the [code]src[/code] attribute, or when there is none the first [code]&lt;source&gt;[/code] child whose [code]media[/code] query holds, whose [code]type[/code] the engine can play and whose file loads. The choice is made once, when the video is first given its sources, as in a browser. Empty when none could be played.
+			</description>
+		</method>
+		<method name="get_current_time" qualifiers="const">
 			<return type="float" />
 			<description>
 				Returns the playback position of a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code], in seconds (into the segment for an animation).
 			</description>
 		</method>
-		<method name="get_duration">
+		<method name="get_duration" qualifiers="const">
 			<return type="float" />
 			<description>
 				Returns the length of a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (its segment) in seconds, or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_count">
+		<method name="get_files" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The files chosen in an [code]input type="file"[/code], as paths (on the web, paths of copies in the engine's in-memory file system, named as the files were). Empty for any other element, and until a file is chosen.
+			</description>
+		</method>
+		<method name="get_first_child" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_frame_count" qualifiers="const">
 			<return type="float" />
 			<description>
 				Returns how many frames the whole animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) has (the last is one less), or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_rate">
+		<method name="get_frame_rate" qualifiers="const">
 			<return type="float" />
 			<description>
 				Returns the frames per second the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) was made at, or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_view">
+		<method name="get_frame_view" qualifiers="const">
 			<return type="HtmlView" />
 			<description>
 				Returns the [HtmlView] an [code]&lt;iframe&gt;[/code] shows its document in, or null when the frame is not made yet or its depth is past [member HtmlView.max_iframe_depth]. Use it to reach the elements of the inner document.
 			</description>
 		</method>
-		<method name="get_markers" experimental="">
-			<return type="Array" />
+		<method name="get_id" qualifiers="const">
+			<return type="String" />
+			<description>
+				The [code]id[/code] attribute.
+			</description>
+		</method>
+		<method name="get_last_child" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_markers" qualifiers="const" experimental="">
+			<return type="Dictionary[]" />
 			<description>
 				Returns the markers of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) as dictionaries with [code]name[/code], [code]begin[/code] and [code]end[/code] (frames). Empty when there are none.
+			</description>
+		</method>
+		<method name="get_next_sibling" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_parent" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_playback_rate" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file): 1 is as made, 2 twice as fast, negative plays backwards. For a [code]&lt;video&gt;[/code] it is [code]playbackRate[/code] (1 is normal speed). See [method set_playback_rate].
+			</description>
+		</method>
+		<method name="get_preserves_pitch" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]preservesPitch[/code] of a [code]&lt;video&gt;[/code]: [code]true[/code] (the default, as in a browser) when its audio keeps its pitch at a [method set_playback_rate] other than 1. See [method set_preserves_pitch].
+			</description>
+		</method>
+		<method name="get_previous_sibling" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_progress" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how far through its segment (the whole animation unless [method set_segment], [method set_marker] or the [code]segment[/code] and [code]marker[/code] attributes say otherwise) a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) is, 0 to 1.
+			</description>
+		</method>
+		<method name="get_scroll_position" qualifiers="const" experimental="">
+			<return type="Vector2" />
+			<description>
+				[code]scrollLeft[/code] and [code]scrollTop[/code]: where a scroll container is scrolled to.
+			</description>
+		</method>
+		<method name="get_scroll_size" qualifiers="const" experimental="">
+			<return type="Vector2" />
+			<description>
+				[code]scrollWidth[/code] and [code]scrollHeight[/code]: the size of the content, never less than [method get_client_size].
+			</description>
+		</method>
+		<method name="get_selected_text" qualifiers="const">
+			<return type="String" />
+			<description>
+				The text selected in a text field ([code]input[/code] or [code]textarea[/code]), or an empty string.
+			</description>
+		</method>
+		<method name="get_selection_range" qualifiers="const">
+			<return type="Vector2i" />
+			<description>
+				The selection of a text field as (start, end) character indices, like [code]selectionStart[/code] and [code]selectionEnd[/code]. Both are the caret position when nothing is selected.
+			</description>
+		</method>
+		<method name="get_shader_parameter" qualifiers="const" experimental="">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the value [method set_shader_parameter] gave a uniform, or [code]null[/code] when script has not set it (the CSS value is then in effect: read it with [method get_computed_style] of [code]-godot-shader-params[/code]).
 			</description>
 		</method>
 		<method name="get_state_machine_ids" qualifiers="const" experimental="">
@@ -69,30 +306,10 @@
 				The ids of the state machines of the dotLottie file a [code]&lt;lottie&gt;[/code] plays (its [code]s/[/code] folder). Empty for a plain [code].json[/code]. Name one in the [code]state-machine[/code] attribute, or pass it to [method state_machine_load].
 			</description>
 		</method>
-		<method name="state_machine_load" experimental="">
-			<return type="bool" />
-			<param index="0" name="id" type="String" />
+		<method name="get_state_machine_inputs" qualifiers="const" experimental="">
+			<return type="Dictionary" />
 			<description>
-				Makes the state machine [param id] of the file the one a [code]&lt;lottie&gt;[/code] plays, replacing (and stopping) the one that ran. It does not start; see [method state_machine_start]. [code]false[/code] when the file has none of that name, or it is not one dotLottie can run (duplicate state names, a guard against an input that is not there and so on: the reason goes to the log). A machine is dotLottie's description of an interactive animation: states that play a marker, transitions that wait for input values or fired events, and interactions that read the pointer on named layers. It follows dotlottie-rs 0.1.x, as dotlottie-web plays it. While one runs it has the element's clock: [code]autoplay[/code], [code]loop[/code], [code]speed[/code], [code]segment[/code] and [code]marker[/code] stop applying until [method state_machine_stop] puts back what they said. The element's own mouse events feed it (the position over the picture, as drawn, is worked out from the box, undoing the scrolling and the CSS transforms of the element and everything above it), and it answers with the [code]statemachine*[/code] events: [code]statemachinestart[/code], [code]statemachinestop[/code], [code]statemachinetransition[/code] ([member HtmlEvent.old_state], [member HtmlEvent.new_state]), [code]statemachinestateenter[/code] ([member HtmlEvent.new_state]), [code]statemachinestateexit[/code] ([member HtmlEvent.old_state]), [code]statemachineinput[/code] ([member HtmlEvent.input_name], [member HtmlEvent.old_value], [member HtmlEvent.new_value]), [code]statemachinefired[/code], [code]statemachinecustom[/code], [code]statemachineerror[/code] and [code]statemachineinternal[/code] ([member HtmlEvent.message]).
-			</description>
-		</method>
-		<method name="state_machine_load_data" experimental="">
-			<return type="bool" />
-			<param index="0" name="json" type="String" />
-			<description>
-				The same for a definition written out as JSON text, the format of a dotLottie [code]s/&lt;id&gt;.json[/code].
-			</description>
-		</method>
-		<method name="state_machine_start" experimental="">
-			<return type="bool" />
-			<description>
-				Starts the loaded state machine: the animation takes the first state's settings and the machine takes the clock. Fires [code]statemachinestart[/code] and the enter events of the first state. The [code]state-machine[/code] attribute does this by itself when the file has loaded.
-			</description>
-		</method>
-		<method name="state_machine_stop" experimental="">
-			<return type="void" />
-			<description>
-				Stops the state machine and puts back the loop, speed, mode and segment the element had. Fires [code]statemachinestop[/code].
+				The inputs of the state machine, each name with its type: [code]"Numeric"[/code], [code]"String"[/code], [code]"Boolean"[/code] or [code]"Event"[/code].
 			</description>
 		</method>
 		<method name="get_state_machine_state" qualifiers="const" experimental="">
@@ -107,94 +324,23 @@
 				[code]"running"[/code], [code]"tweening"[/code] (a tweened transition is blending) or [code]"stopped"[/code].
 			</description>
 		</method>
-		<method name="get_state_machine_inputs" qualifiers="const" experimental="">
-			<return type="Dictionary" />
-			<description>
-				The inputs of the state machine, each name with its type: [code]"Numeric"[/code], [code]"String"[/code], [code]"Boolean"[/code] or [code]"Event"[/code].
-			</description>
-		</method>
-		<method name="state_machine_set_input" experimental="">
-			<return type="bool" />
-			<param index="0" name="name" type="String" />
-			<param index="1" name="value" type="Variant" />
-			<description>
-				Sets an input of the state machine and looks for a transition. A number sets a Numeric input, a [bool] a Boolean one, a [String] a String one. [code]false[/code] when no input of that name and type exists. Fires [code]statemachineinput[/code] when the value changes.
-			</description>
-		</method>
-		<method name="state_machine_get_input" qualifiers="const" experimental="">
-			<return type="Variant" />
-			<param index="0" name="name" type="String" />
-			<description>
-				The value of an input of the state machine: a [float], [bool] or [String], or [code]null[/code] when there is none of that name.
-			</description>
-		</method>
-		<method name="state_machine_fire" experimental="">
-			<return type="bool" />
-			<param index="0" name="name" type="String" />
-			<description>
-				Fires an Event input, which a transition with an Event guard waits for, and looks for the transition. [code]false[/code] when there is no Event input of that name.
-			</description>
-		</method>
-		<method name="state_machine_reset_input" experimental="">
-			<return type="void" />
-			<param index="0" name="name" type="String" />
-			<description>
-				Puts a Numeric, String or Boolean input back to the value the definition gave it.
-			</description>
-		</method>
-		<method name="state_machine_override_state" experimental="">
-			<return type="bool" />
-			<param index="0" name="state" type="String" />
-			<param index="1" name="tick" type="bool" default="false" />
-			<description>
-				Moves the machine to a state at once, with no transition and no guard looked at; with [param tick] it then looks for a transition out of it.
-			</description>
-		</method>
-		<method name="state_machine_post_pointer" experimental="">
-			<return type="void" />
-			<param index="0" name="kind" type="String" />
-			<param index="1" name="position" type="Vector2" />
-			<description>
-				Tells the state machine of a [code]&lt;lottie&gt;[/code] the pointer did something at [param position], in the view's coordinates (like a mouse event's): [param kind] is [code]"down"[/code], [code]"up"[/code], [code]"move"[/code], [code]"enter"[/code], [code]"exit"[/code] or [code]"click"[/code]. Real mouse events do this by themselves; this is for scripts and tests. An interaction with a [code]layerName[/code] reacts when the position is inside that layer's bounding box as it is drawn.
-			</description>
-		</method>
-		<method name="state_machine_set_open_url_policy" experimental="">
-			<return type="void" />
-			<param index="0" name="whitelist" type="PackedStringArray" />
-			<param index="1" name="require_user_interaction" type="bool" default="true" />
-			<description>
-				Which URLs an [code]OpenUrl[/code] action of the state machine may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] it only opens after a press or a click. An allowed address is opened with [method OS.shell_open], as dotlottie-web calls [code]window.open[/code] in a browser, and then no event is made; only [code]http[/code], [code]https[/code] and [code]mailto[/code] addresses are opened, and any other is reported as a [code]statemachineinternal[/code] event ([member HtmlEvent.message] is [code]"OpenUrl: &lt;url&gt;"[/code]) for the page to deal with. The action's target is not used.
-			</description>
-		</method>
-		<method name="can_play_type">
+		<method name="get_style" qualifiers="const">
 			<return type="String" />
-			<param index="0" name="type" type="String" />
+			<param index="0" name="property" type="String" />
 			<description>
-				For a [code]&lt;video&gt;[/code]: [code]canPlayType()[/code] for the formats the engine plays, as Chrome answers for its own. [code]""[/code] when it cannot, [code]"maybe"[/code] for the container alone ([code]video/ogg[/code] or [code]application/ogg[/code]) and [code]"probably"[/code] when the [code]codecs[/code] it names are all ones the engine plays (Theora and Vorbis). This is what a [code skip-lint]type[/code] attribute on a [code]&lt;source&gt;[/code] child is checked with.
+				Returns an inline style property.
 			</description>
 		</method>
-		<method name="get_current_src">
+		<method name="get_tag_name" qualifiers="const">
 			<return type="String" />
 			<description>
-				For a [code]&lt;video&gt;[/code]: [code]currentSrc[/code], the file that plays, as written. It is the [code]src[/code] attribute, or when there is none the first [code]&lt;source&gt;[/code] child whose [code]media[/code] query holds, whose [code]type[/code] the engine can play and whose file loads. The choice is made once, when the video is first given its sources, as in a browser. Empty when none could be played.
+				The lower-case tag name.
 			</description>
 		</method>
-		<method name="get_playback_rate">
-			<return type="float" />
+		<method name="get_transformed_bounding_rect" qualifiers="const">
+			<return type="Rect2" />
 			<description>
-				Returns the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file): 1 is as made, 2 twice as fast, negative plays backwards. For a [code]&lt;video&gt;[/code] it is [code]playbackRate[/code] (1 is normal speed). See [method set_playback_rate].
-			</description>
-		</method>
-		<method name="get_preserves_pitch">
-			<return type="bool" />
-			<description>
-				Returns [code]preservesPitch[/code] of a [code]&lt;video&gt;[/code]: [code]true[/code] (the default, as in a browser) when its audio keeps its pitch at a [method set_playback_rate] other than 1. See [method set_preserves_pitch].
-			</description>
-		</method>
-		<method name="get_progress">
-			<return type="float" />
-			<description>
-				Returns how far through its segment (the whole animation unless [method set_segment], [method set_marker] or the [code]segment[/code] and [code]marker[/code] attributes say otherwise) a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) is, 0 to 1.
+				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports). A 3D transform and a perspective count: the corners are projected, a child of an element that is not [code]preserve-3d[/code] is flattened into it first, and a plane brought past the viewer's eye is mirrored, as Chrome does.
 			</description>
 		</method>
 		<method name="get_typewriter_count" qualifiers="const" experimental="">
@@ -209,40 +355,115 @@
 				How many graphemes the typewriter has shown so far, in reading order (also for right to left and mixed text). Equals [method get_typewriter_count] once it has finished or is skipped.
 			</description>
 		</method>
-		<method name="get_video_player" experimental="">
+		<method name="get_validation_message" qualifiers="const">
+			<return type="String" />
+			<description>
+				The message that says why the control is invalid, or an empty string when it is valid.
+			</description>
+		</method>
+		<method name="get_validity" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The validity state: the booleans [code]value_missing[/code], [code]type_mismatch[/code], [code]pattern_mismatch[/code], [code]too_long[/code], [code]too_short[/code], [code]range_underflow[/code], [code]range_overflow[/code], [code]step_mismatch[/code], [code]bad_input[/code], [code]custom_error[/code] and [code]valid[/code].
+			</description>
+		</method>
+		<method name="get_video_player" qualifiers="const" experimental="">
 			<return type="VideoStreamPlayer" />
 			<description>
 				Returns the [VideoStreamPlayer] behind a [code]&lt;video&gt;[/code], for what the element does not offer (the audio bus, the stream itself). The page draws its texture; do not move or free it. Null when the audio server is not running.
 			</description>
 		</method>
-		<method name="get_volume">
+		<method name="get_volume" qualifiers="const">
 			<return type="float" />
 			<description>
 				Returns the volume of a [code]&lt;video&gt;[/code], 0 to 1.
 			</description>
 		</method>
-		<method name="has_ended">
+		<method name="has_attribute" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="has_class" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="class_name" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="has_ended" qualifiers="const">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] once a [code]&lt;video&gt;[/code] has played to its end (and does not [code]loop[/code]). An [code]ended[/code] event fires at that moment.
 			</description>
 		</method>
-		<method name="is_fullscreen">
+		<method name="has_pointer_capture" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Returns [code]true[/code] when this element has captured [param pointer_id] (or has just asked to).
+			</description>
+		</method>
+		<method name="hide_popover">
+			<return type="void" />
+			<description>
+				Hides a showing popover, and the popovers opened from it above it first. Fires [code]beforetoggle[/code] (not cancelable) and [code]toggle[/code], and gives the focus back to what had it before the popover showed, when it was inside.
+			</description>
+		</method>
+		<method name="insert_before">
+			<return type="void" />
+			<param index="0" name="child" type="HtmlElement" />
+			<param index="1" name="reference" type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="is_fullscreen" qualifiers="const">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] while a [code]&lt;video&gt;[/code] fills the view (it is in the top layer, which [code skip-lint]video:-godot-top-layer[/code] in the user agent style sheet makes full size). The [code]f[/code] key and the control bar's fullscreen button do it for a video with [code]controls[/code].
 			</description>
 		</method>
-		<method name="is_muted">
+		<method name="is_inert" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the element is inert: it, or an ancestor, has the [code]inert[/code] attribute, a modal dialog or [member HtmlView.inert] left it out, or its screen is below the top of an [HtmlScreenStack].
+			</description>
+		</method>
+		<method name="is_modal" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this is a [code]&lt;dialog&gt;[/code] opened with [method show_modal] (it matches [code]:modal[/code]).
+			</description>
+		</method>
+		<method name="is_muted" qualifiers="const">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] when a [code]&lt;video&gt;[/code] is silent.
 			</description>
 		</method>
-		<method name="is_paused">
+		<method name="is_open" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
+			</description>
+		</method>
+		<method name="is_paused" qualifiers="const">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] when a [code]&lt;video&gt;[/code] is not playing: it has not started, was paused, or has ended.
+			</description>
+		</method>
+		<method name="is_popover_open" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this popover is showing (it matches [code]:popover-open[/code]).
+			</description>
+		</method>
+		<method name="is_same" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="other" type="HtmlElement" />
+			<description>
+				Returns [code]true[/code] if [param other] is the same element.
 			</description>
 		</method>
 		<method name="is_typewriter_running" qualifiers="const" experimental="">
@@ -257,36 +478,23 @@
 				Whether the typewriter has stopped at a [code]data-pause="input"[/code] and waits for [method typewriter_continue] or [method typewriter_advance].
 			</description>
 		</method>
-		<method name="is_valid">
+		<method name="is_valid" qualifiers="const">
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] while the element is still in its view's document.
 			</description>
 		</method>
-		<method name="is_same">
+		<method name="matches" qualifiers="const">
 			<return type="bool" />
-			<param index="0" name="other" type="HtmlElement" />
+			<param index="0" name="selector" type="String" />
 			<description>
-				Returns [code]true[/code] if [param other] is the same element.
 			</description>
 		</method>
-		<method name="get_tag_name">
-			<return type="String" />
+		<method name="notify_changed">
+			<return type="void" />
+			<param index="0" name="path" type="String" default="&quot;&quot;" />
 			<description>
-				The lower-case tag name.
-			</description>
-		</method>
-		<method name="get_id">
-			<return type="String" />
-			<description>
-				The [code]id[/code] attribute.
-			</description>
-		</method>
-		<method name="get_attribute">
-			<return type="String" />
-			<param index="0" name="name" type="String" />
-			<description>
-
+				Like [method HtmlView.notify_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
 			</description>
 		</method>
 		<method name="pause">
@@ -301,40 +509,104 @@
 				Starts, or resumes, a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (one that has finished starts again). Does nothing when nothing is loaded (see [code]src[/code]). Fires a [code skip-lint]play[/code] event.
 			</description>
 		</method>
-		<method name="set_attribute">
-			<return type="void" />
-			<param index="0" name="name" type="String" />
-			<param index="1" name="value" type="String" />
+		<method name="play_sound" experimental="">
+			<return type="bool" />
+			<param index="0" name="event" type="String" />
 			<description>
-
+				Plays this element's [code]-godot-sound-[/code][param event] sound: [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] [code]"error"[/code] or [code]"type"[/code]. Returns [code]true[/code] when the element has a sound for it. Like [method HtmlView.play_ui_sound] it ignores the rate limit.
+			</description>
+		</method>
+		<method name="query_selector" qualifiers="const">
+			<return type="HtmlElement" />
+			<param index="0" name="selectors" type="String" />
+			<description>
+				The first descendant matching the selector, or [code]null[/code].
+			</description>
+		</method>
+		<method name="query_selector_all" qualifiers="const">
+			<return type="HtmlElement[]" />
+			<param index="0" name="selectors" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="release_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Ends this element's capture of [param pointer_id].
+			</description>
+		</method>
+		<method name="remove">
+			<return type="void" />
+			<description>
+				Removes the element and its descendants from the document. Handles to them become invalid.
 			</description>
 		</method>
 		<method name="remove_attribute">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
-
-			</description>
-		</method>
-		<method name="has_attribute">
-			<return type="bool" />
-			<param index="0" name="name" type="String" />
-			<description>
-
-			</description>
-		</method>
-		<method name="add_class">
-			<return type="void" />
-			<param index="0" name="class_name" type="String" />
-			<description>
-
 			</description>
 		</method>
 		<method name="remove_class">
 			<return type="void" />
 			<param index="0" name="class_name" type="String" />
 			<description>
-
+			</description>
+		</method>
+		<method name="remove_event_listener">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="callback" type="Callable" />
+			<param index="2" name="capture" type="bool" default="false" />
+			<description>
+			</description>
+		</method>
+		<method name="report_validity" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Like [method check_validity], and focuses the first invalid control and shows its message in a bubble under it (the [code]::-godot-validation-bubble[/code] part).
+			</description>
+		</method>
+		<method name="request_submit" qualifiers="const">
+			<return type="void" />
+			<description>
+				Submits the form as a submit button would: not while a control is invalid (the first one is shown instead), otherwise by firing [code]submit[/code].
+			</description>
+		</method>
+		<method name="reset_form" qualifiers="const">
+			<return type="void" />
+			<description>
+				Fires [code]reset[/code] on the form and, unless it is cancelled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
+			</description>
+		</method>
+		<method name="scroll_by" experimental="">
+			<return type="void" />
+			<param index="0" name="delta" type="Vector2" />
+			<param index="1" name="behavior" type="int" default="0" />
+			<description>
+				Scrolls by [param delta] from where the container is going, so two smooth calls add up.
+			</description>
+		</method>
+		<method name="scroll_into_view">
+			<return type="void" />
+			<description>
+				Scrolls the containers around the element until it is visible.
+			</description>
+		</method>
+		<method name="scroll_to" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<param index="1" name="behavior" type="int" default="0" />
+			<description>
+				Scrolls this scroll container to [param position] (the document, for [code]html[/code] and [code]body[/code]), instantly or with an animation (see [enum HtmlView.ScrollBehavior]). A container with [code]scroll-snap-type[/code] ends on a snap position. [code]scroll[/code] fires as it moves and [code]scrollend[/code] when it is over.
+			</description>
+		</method>
+		<method name="set_attribute">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="String" />
+			<description>
 			</description>
 		</method>
 		<method name="set_canvas_texture" experimental="">
@@ -347,7 +619,7 @@
 		<method name="set_canvas_viewport" experimental="">
 			<return type="void" />
 			<param index="0" name="viewport" type="SubViewport" />
-			<param index="1" name="resize_to_box" type="bool" />
+			<param index="1" name="resize_to_box" type="bool" default="false" />
 			<description>
 				Makes a [code]&lt;canvas&gt;[/code] show what a [SubViewport] renders (a live 3D scene, a minimap). The viewport is not owned by the page: add it to the scene tree somewhere and set its [member SubViewport.render_target_update_mode] to [constant SubViewport.UPDATE_ALWAYS]. Without [code]width[/code] and [code]height[/code] attributes the canvas takes the viewport's size.
 			</description>
@@ -366,11 +638,19 @@
 				Seeks a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] to [param seconds].
 			</description>
 		</method>
-		<method name="set_marker" experimental="">
-			<return type="bool" />
-			<param index="0" name="name" type="String" />
+		<method name="set_custom_validity">
+			<return type="void" />
+			<param index="0" name="message" type="String" />
 			<description>
-				Plays only the part of the animation a marker names (the [code]marker[/code] attribute, set from script here) and goes back to its start. Returns [code]false[/code] when the animation has no marker of that name or none is loaded. See [method get_markers].
+				Makes the control invalid with [param message], until it is set to an empty string.
+			</description>
+		</method>
+		<method name="set_files">
+			<return type="void" />
+			<param index="0" name="paths" type="PackedStringArray" />
+			<param index="1" name="emit_events" type="bool" default="true" />
+			<description>
+				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same.
 			</description>
 		</method>
 		<method name="set_fullscreen">
@@ -380,6 +660,13 @@
 				Makes a [code]&lt;video&gt;[/code] fill the view, or puts it back, and fires [code]fullscreenchange[/code]. The view only; a game that wants the window full screen sets [member Window.mode] itself when it hears the event.
 			</description>
 		</method>
+		<method name="set_marker" experimental="">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Plays only the part of the animation a marker names (the [code]marker[/code] attribute, set from script here) and goes back to its start. Returns [code]false[/code] when the animation has no marker of that name or none is loaded. See [method get_markers].
+			</description>
+		</method>
 		<method name="set_muted">
 			<return type="void" />
 			<param index="0" name="muted" type="bool" />
@@ -387,18 +674,25 @@
 				Mutes or unmutes a [code]&lt;video&gt;[/code] (the [code skip-lint]muted[/code] attribute sets the starting state).
 			</description>
 		</method>
-		<method name="set_preserves_pitch">
-			<return type="void" />
-			<param index="0" name="preserves" type="bool" />
-			<description>
-				Sets [code]preservesPitch[/code] of a [code]&lt;video&gt;[/code]. [code]true[/code] (the default) time-stretches the audio at a [method set_playback_rate] other than 1 so that it keeps its pitch, through [member VideoStreamPlayer.preserve_pitch]; [code]false[/code] lets the pitch follow the speed, as a record does. Chrome plays no audio outside 0.25 to 4; here the pitch follows the speed outside that range.
-			</description>
-		</method>
 		<method name="set_playback_rate">
 			<return type="void" />
 			<param index="0" name="rate" type="float" />
 			<description>
 				Sets the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) (the [code]speed[/code] attribute sets the starting one). 1 is as made, 2 twice as fast, 0.5 half, a negative number plays backwards (a stopped animation then starts at its end). Clamped to plus or minus 64. On a [code]&lt;video&gt;[/code] it sets [code]playbackRate[/code]: from 0 to 16 (the engine does not play video backwards, a negative rate is refused), the overflow menu's [i]Playback speed[/i] list sets it too, and a [code]ratechange[/code] event follows a change.
+			</description>
+		</method>
+		<method name="set_pointer_capture">
+			<return type="void" />
+			<param index="0" name="pointer_id" type="int" />
+			<description>
+				Sends the pointer events (and the mouse events of the mouse) of [param pointer_id] to this element until the pointer is released, wherever the pointer goes: the way to build a slider thumb or a joystick. Call it from a [code]pointerdown[/code] listener. [code]gotpointercapture[/code] follows; [code]lostpointercapture[/code] when the pointer lifts or [method release_pointer_capture] is called. A touch is captured by the element it lands on without asking. The pointer must be down: the mouse has id 1 and a touch 2 plus its finger index.
+			</description>
+		</method>
+		<method name="set_preserves_pitch">
+			<return type="void" />
+			<param index="0" name="preserves" type="bool" />
+			<description>
+				Sets [code]preservesPitch[/code] of a [code]&lt;video&gt;[/code]. [code]true[/code] (the default) time-stretches the audio at a [method set_playback_rate] other than 1 so that it keeps its pitch, through [member VideoStreamPlayer.preserve_pitch]; [code]false[/code] lets the pitch follow the speed, as a record does. Chrome plays no audio outside 0.25 to 4; here the pitch follows the speed outside that range.
 			</description>
 		</method>
 		<method name="set_progress" experimental="">
@@ -416,34 +710,12 @@
 				Plays only the frames from [param begin] to [param end] of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) and goes back to the start of that part. An [param end] at or before [param begin] means the rest of the animation. Returns [code]false[/code] when no animation is loaded.
 			</description>
 		</method>
-		<method name="set_volume">
+		<method name="set_selection_range">
 			<return type="void" />
-			<param index="0" name="volume" type="float" />
+			<param index="0" name="start" type="int" />
+			<param index="1" name="end" type="int" />
 			<description>
-				Sets the volume of a [code]&lt;video&gt;[/code], 0 to 1.
-			</description>
-		</method>
-		<method name="toggle_class">
-			<return type="bool" />
-			<param index="0" name="class_name" type="String" />
-			<param index="1" name="force" type="Variant" default="null" />
-			<description>
-				Toggles a class, or forces it on or off. Returns whether the class is now present.
-			</description>
-		</method>
-		<method name="has_class">
-			<return type="bool" />
-			<param index="0" name="class_name" type="String" />
-			<description>
-
-			</description>
-		</method>
-		<method name="set_style">
-			<return type="void" />
-			<param index="0" name="property" type="String" />
-			<param index="1" name="value" type="String" />
-			<description>
-				Sets an inline style property; an empty value removes it.
+				Selects the characters from [param start] to [param end] of a text field and puts the caret at [param end].
 			</description>
 		</method>
 		<method name="set_shader_parameter" experimental="">
@@ -454,114 +726,133 @@
 				Sets a uniform of the shader this element draws with through the CSS property [code]-godot-material[/code], through [code]filter: url(...)[/code] or [code]filter: shader(...)[/code] with a shader or a ShaderMaterial, or through [code]background-image: shader(...)[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code], by the arguments of [code]shader()[/code], by the element's [code]--shader-*[/code] custom properties and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has none of those.
 			</description>
 		</method>
-		<method name="get_shader_parameter" experimental="">
+		<method name="set_style">
+			<return type="void" />
+			<param index="0" name="property" type="String" />
+			<param index="1" name="value" type="String" />
+			<description>
+				Sets an inline style property; an empty value removes it.
+			</description>
+		</method>
+		<method name="set_volume">
+			<return type="void" />
+			<param index="0" name="volume" type="float" />
+			<description>
+				Sets the volume of a [code]&lt;video&gt;[/code], 0 to 1.
+			</description>
+		</method>
+		<method name="show">
+			<return type="void" />
+			<description>
+				Opens a [code]&lt;dialog&gt;[/code] in place (sets [code]open[/code]) and focuses its first [code]autofocus[/code] element, else its first focusable one. The rest of the page stays live.
+			</description>
+		</method>
+		<method name="show_modal">
+			<return type="void" />
+			<description>
+				Opens a [code]&lt;dialog&gt;[/code] as a modal: everything outside it becomes inert (no focus, no hit testing, no events; [code]:-godot-inert[/code] matches, so a rule can dim it), Tab and the D-pad stay inside (the dialog wraps by default), and Escape, [code]ui_cancel[/code] and the back button close it. Modals stack: the last one opened is the active one. Modal dialogs are [code]position: fixed[/code] with a very high [code]z-index[/code] rather than in a top layer, so one inside an element with a [code]transform[/code] or [code]opacity[/code] is clipped and ordered by that element.
+			</description>
+		</method>
+		<method name="show_popover">
+			<return type="void" />
+			<param index="0" name="source" type="HtmlElement" default="null" />
+			<description>
+				Shows an element that has the [code skip-lint]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
+			</description>
+		</method>
+		<method name="state_machine_fire" experimental="">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Fires an Event input, which a transition with an Event guard waits for, and looks for the transition. [code]false[/code] when there is no Event input of that name.
+			</description>
+		</method>
+		<method name="state_machine_get_input" qualifiers="const" experimental="">
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
-				Returns the value [method set_shader_parameter] gave a uniform, or [code]null[/code] when script has not set it (the CSS value is then in effect: read it with [method get_computed_style] of [code]-godot-shader-params[/code]).
+				The value of an input of the state machine: a [float], [bool] or [String], or [code]null[/code] when there is none of that name.
 			</description>
 		</method>
-		<method name="get_style">
-			<return type="String" />
-			<param index="0" name="property" type="String" />
+		<method name="state_machine_load" experimental="">
+			<return type="bool" />
+			<param index="0" name="id" type="String" />
 			<description>
-				Returns an inline style property.
+				Makes the state machine [param id] of the file the one a [code]&lt;lottie&gt;[/code] plays, replacing (and stopping) the one that ran. It does not start; see [method state_machine_start]. [code]false[/code] when the file has none of that name, or it is not one dotLottie can run (duplicate state names, a guard against an input that is not there and so on: the reason goes to the log). A machine is dotLottie's description of an interactive animation: states that play a marker, transitions that wait for input values or fired events, and interactions that read the pointer on named layers. It follows dotlottie-rs 0.1.x, as dotlottie-web plays it. While one runs it has the element's clock: [code]autoplay[/code], [code]loop[/code], [code]speed[/code], [code]segment[/code] and [code]marker[/code] stop applying until [method state_machine_stop] puts back what they said. The element's own mouse events feed it (the position over the picture, as drawn, is worked out from the box, undoing the scrolling and the CSS transforms of the element and everything above it), and it answers with the [code]statemachine*[/code] events: [code]statemachinestart[/code], [code]statemachinestop[/code], [code]statemachinetransition[/code] ([member HtmlEvent.old_state], [member HtmlEvent.new_state]), [code]statemachinestateenter[/code] ([member HtmlEvent.new_state]), [code]statemachinestateexit[/code] ([member HtmlEvent.old_state]), [code]statemachineinput[/code] ([member HtmlEvent.input_name], [member HtmlEvent.old_value], [member HtmlEvent.new_value]), [code]statemachinefired[/code], [code]statemachinecustom[/code], [code]statemachineerror[/code] and [code]statemachineinternal[/code] ([member HtmlEvent.message]).
 			</description>
 		</method>
-		<method name="get_computed_style">
-			<return type="String" />
-			<param index="0" name="property" type="String" />
+		<method name="state_machine_load_data" experimental="">
+			<return type="bool" />
+			<param index="0" name="json" type="String" />
 			<description>
-				Returns the computed value serialised like [code]getComputedStyle()[/code]. Runs a pending update first.
+				The same for a definition written out as JSON text, the format of a dotLottie [code]s/&lt;id&gt;.json[/code].
 			</description>
 		</method>
-		<method name="get_parent">
-			<return type="HtmlElement" />
+		<method name="state_machine_override_state" experimental="">
+			<return type="bool" />
+			<param index="0" name="state" type="String" />
+			<param index="1" name="tick" type="bool" default="false" />
 			<description>
-
+				Moves the machine to a state at once, with no transition and no guard looked at; with [param tick] it then looks for a transition out of it.
 			</description>
 		</method>
-		<method name="get_children">
-			<return type="Array" />
-			<description>
-				Child elements, as an [code]Array[HtmlElement][/code].
-			</description>
-		</method>
-		<method name="get_child_count">
-			<return type="int" />
-			<description>
-
-			</description>
-		</method>
-		<method name="get_first_child">
-			<return type="HtmlElement" />
-			<description>
-
-			</description>
-		</method>
-		<method name="get_last_child">
-			<return type="HtmlElement" />
-			<description>
-
-			</description>
-		</method>
-		<method name="get_next_sibling">
-			<return type="HtmlElement" />
-			<description>
-
-			</description>
-		</method>
-		<method name="get_previous_sibling">
-			<return type="HtmlElement" />
-			<description>
-
-			</description>
-		</method>
-		<method name="append_child">
+		<method name="state_machine_post_pointer" experimental="">
 			<return type="void" />
-			<param index="0" name="child" type="HtmlElement" />
+			<param index="0" name="kind" type="String" />
+			<param index="1" name="position" type="Vector2" />
 			<description>
-				Moves [param child] to the end of this element.
+				Tells the state machine of a [code]&lt;lottie&gt;[/code] the pointer did something at [param position], in the view's coordinates (like a mouse event's): [param kind] is [code]"down"[/code], [code]"up"[/code], [code]"move"[/code], [code]"enter"[/code], [code]"exit"[/code] or [code]"click"[/code]. Real mouse events do this by themselves; this is for scripts and tests. An interaction with a [code]layerName[/code] reacts when the position is inside that layer's bounding box as it is drawn.
 			</description>
 		</method>
-		<method name="insert_before">
+		<method name="state_machine_reset_input" experimental="">
 			<return type="void" />
-			<param index="0" name="child" type="HtmlElement" />
-			<param index="1" name="reference" type="HtmlElement" />
+			<param index="0" name="name" type="String" />
 			<description>
-
+				Puts a Numeric, String or Boolean input back to the value the definition gave it.
 			</description>
 		</method>
-		<method name="remove">
+		<method name="state_machine_set_input" experimental="">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Sets an input of the state machine and looks for a transition. A number sets a Numeric input, a [bool] a Boolean one, a [String] a String one. [code]false[/code] when no input of that name and type exists. Fires [code]statemachineinput[/code] when the value changes.
+			</description>
+		</method>
+		<method name="state_machine_set_open_url_policy" experimental="">
 			<return type="void" />
+			<param index="0" name="whitelist" type="PackedStringArray" />
+			<param index="1" name="require_user_interaction" type="bool" default="true" />
 			<description>
-				Removes the element and its descendants from the document. Handles to them become invalid.
+				Which URLs an [code]OpenUrl[/code] action of the state machine may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] it only opens after a press or a click. An allowed address is opened with [method OS.shell_open], as dotlottie-web calls [code]window.open[/code] in a browser, and then no event is made; only [code]http[/code], [code]https[/code] and [code]mailto[/code] addresses are opened, and any other is reported as a [code]statemachineinternal[/code] event ([member HtmlEvent.message] is [code]"OpenUrl: &lt;url&gt;"[/code]) for the page to deal with. The action's target is not used.
 			</description>
 		</method>
-		<method name="query_selector">
-			<return type="HtmlElement" />
-			<param index="0" name="selectors" type="String" />
-			<description>
-				The first descendant matching the selector, or [code]null[/code].
-			</description>
-		</method>
-		<method name="query_selector_all">
-			<return type="Array" />
-			<param index="0" name="selectors" type="String" />
-			<description>
-
-			</description>
-		</method>
-		<method name="check_validity" qualifiers="const">
+		<method name="state_machine_start" experimental="">
 			<return type="bool" />
 			<description>
-				Whether the control satisfies its constraints ([code]required[/code], [code]minlength[/code], [code]pattern[/code], the type, [code]min[/code], [code]max[/code], [code]step[/code], a custom message). On a [code]form[/code], whether every control in it does. Fires a cancelable [code]invalid[/code] event on each control that does not.
+				Starts the loaded state machine: the animation takes the first state's settings and the machine takes the clock. Fires [code]statemachinestart[/code] and the enter events of the first state. The [code]state-machine[/code] attribute does this by itself when the file has loaded.
 			</description>
 		</method>
-		<method name="report_validity" qualifiers="const">
-			<return type="bool" />
+		<method name="state_machine_stop" experimental="">
+			<return type="void" />
 			<description>
-				Like [method check_validity], and focuses the first invalid control and shows its message in a bubble under it (the [code]::-godot-validation-bubble[/code] part).
+				Stops the state machine and puts back the loop, speed, mode and segment the element had. Fires [code]statemachinestop[/code].
+			</description>
+		</method>
+		<method name="toggle_class">
+			<return type="bool" />
+			<param index="0" name="class_name" type="String" />
+			<param index="1" name="force" type="Variant" default="null" />
+			<description>
+				Toggles a class, or forces it on or off. Returns whether the class is now present.
+			</description>
+		</method>
+		<method name="toggle_popover">
+			<return type="bool" />
+			<param index="0" name="force" type="Variant" default="null" />
+			<param index="1" name="source" type="HtmlElement" default="null" />
+			<description>
+				Shows the popover when it is hidden and hides it when it is showing. With [param force] [code]true[/code] it only shows, with [code]false[/code] it only hides. Returns whether it is showing afterwards.
 			</description>
 		</method>
 		<method name="typewriter_advance" experimental="">
@@ -600,344 +891,31 @@
 				Whether the constraints apply to this element: not disabled, not hidden, not a button, not read-only.
 			</description>
 		</method>
-		<method name="get_validation_message" qualifiers="const">
-			<return type="String" />
-			<description>
-				The message that says why the control is invalid, or an empty string when it is valid.
-			</description>
-		</method>
-		<method name="set_custom_validity">
-			<return type="void" />
-			<param index="0" name="message" type="String" />
-			<description>
-				Makes the control invalid with [param message], until it is set to an empty string.
-			</description>
-		</method>
-		<method name="get_validity" qualifiers="const">
-			<return type="Dictionary" />
-			<description>
-				The validity state: the booleans [code]value_missing[/code], [code]type_mismatch[/code], [code]pattern_mismatch[/code], [code]too_long[/code], [code]too_short[/code], [code]range_underflow[/code], [code]range_overflow[/code], [code]step_mismatch[/code], [code]bad_input[/code], [code]custom_error[/code] and [code]valid[/code].
-			</description>
-		</method>
-		<method name="request_submit" qualifiers="const">
-			<return type="void" />
-			<description>
-				Submits the form as a submit button would: not while a control is invalid (the first one is shown instead), otherwise by firing [code]submit[/code].
-			</description>
-		</method>
-		<method name="reset_form" qualifiers="const">
-			<return type="void" />
-			<description>
-				Fires [code]reset[/code] on the form and, unless it is cancelled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
-			</description>
-		</method>
-		<method name="matches">
-			<return type="bool" />
-			<param index="0" name="selector" type="String" />
-			<description>
-
-			</description>
-		</method>
-		<method name="get_component">
-			<return type="RefCounted" />
-			<description>
-				The script instance of a component element, or [code]null[/code] when the element is not a component or its component has no script.
-			</description>
-		</method>
-		<method name="notify_changed">
-			<return type="void" />
-			<param index="0" name="path" type="String" default="&quot;&quot;" />
-			<description>
-				Like [method HtmlView.notify_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
-			</description>
-		</method>
-		<method name="get_binding_variable" experimental="">
-			<return type="Variant" />
-			<param index="0" name="name" type="String" />
-			<description>
-				The value of a [code]bind:for[/code] row variable visible at this element: the item (named in [code]bind:for="item in list"[/code]), [code]index[/code], or the alias given as [code]bind:for="item, i in list"[/code]. Returns [code]null[/code] outside a row or for an unknown name. This is how an [code]on:click[/code] handler learns which row was clicked: [code]event.current_target.get_binding_variable("item")[/code].
-			</description>
-		</method>
-		<method name="closest">
-			<return type="HtmlElement" />
-			<param index="0" name="selector" type="String" />
-			<description>
-
-			</description>
-		</method>
-		<method name="add_event_listener">
-			<return type="void" />
-			<param index="0" name="type" type="String" />
-			<param index="1" name="callback" type="Callable" />
-			<param index="2" name="capture" type="bool" default="false" />
-			<description>
-				Adds a listener; the callable receives an [HtmlEvent] unless it takes no arguments.
-			</description>
-		</method>
-		<method name="remove_event_listener">
-			<return type="void" />
-			<param index="0" name="type" type="String" />
-			<param index="1" name="callback" type="Callable" />
-			<param index="2" name="capture" type="bool" default="false" />
-			<description>
-
-			</description>
-		</method>
-		<method name="dispatch_event">
-			<return type="bool" />
-			<param index="0" name="event" type="HtmlEvent" />
-			<description>
-				Dispatches an event; returns [code]false[/code] if a listener called [method HtmlEvent.prevent_default].
-			</description>
-		</method>
-		<method name="get_bounding_rect">
-			<return type="Rect2" />
-			<description>
-				The border box in the view, with scrolling applied but no transform (its layout position and size, as [code]offsetLeft[/code] and [code]offsetWidth[/code] give them). Runs a pending update first. For the box where it is drawn, see [method get_transformed_bounding_rect].
-			</description>
-		</method>
-		<method name="get_transformed_bounding_rect">
-			<return type="Rect2" />
-			<description>
-				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports). A 3D transform and a perspective count: the corners are projected, a child of an element that is not [code]preserve-3d[/code] is flattened into it first, and a plane brought past the viewer's eye is mirrored, as Chrome does.
-			</description>
-		</method>
-		<method name="animate">
-			<return type="HtmlAnimation" />
-			<param index="0" name="keyframes" type="Variant" />
-			<param index="1" name="options" type="Variant" default="null" />
-			<description>
-				Starts an animation of CSS properties (Web Animations [code]element.animate()[/code]) and returns it; [code]null[/code] with an error when the keyframes or options are invalid.
-				[b]keyframes[/b] is an Array of Dictionaries, each a keyframe with CSS properties and optionally [code]offset[/code] (0 to 1, or [code]null[/code] to space the keyframes out), [code]easing[/code] and [code]composite[/code] ([code]"replace"[/code], [code]"add"[/code], [code]"accumulate"[/code]); or a Dictionary of Arrays ([code]{"opacity": [0, 1], "transform": ["none", "scale(2)"]}[/code]). Property names may be CSS ([code]background-color[/code]), camelCase or snake_case. A value is a CSS string, or a number (a bare number, px or deg, whichever the property takes), a [Color] or a [Vector2]. A keyframe that gives only some properties leaves the others alone, and a property missing at the start or end uses the value underneath.
-				[b]options[/b] is a duration in milliseconds, or a Dictionary of [code]duration[/code] (ms or [code]"auto"[/code]), [code]delay[/code], [code]endDelay[/code], [code]easing[/code] (any CSS easing: [code]"ease-out"[/code], [code]"cubic-bezier(...)"[/code], [code]"steps(4)"[/code], [code]"linear(...)"[/code]), [code]iterations[/code] (a number or [code]INF[/code]), [code]iterationStart[/code], [code]direction[/code], [code]fill[/code] ([code]"none"[/code] by default: the element goes back to its own style when the animation ends), [code]composite[/code] and [code]id[/code].
-				[codeblock]
-				var anim = menu.animate([
-					{"transform": "translateX(-100%)", "opacity": 0},
-					{"transform": "none", "opacity": 1},
-				], {"duration": 250, "easing": "ease-out", "fill": "forwards"})
-				await anim.finished
-				[/codeblock]
-			</description>
-		</method>
-		<method name="get_animations" qualifiers="const">
-			<return type="HtmlAnimation[]" />
-			<param index="0" name="subtree" type="bool" default="false" />
-			<description>
-				The animations that are running or filling on this element (and its descendants when [param subtree] is [code]true[/code]), CSS animations and transitions included, in the order the browser's [code]getAnimations()[/code] gives them: transitions, CSS animations, then script animations.
-			</description>
-		</method>
-		<method name="focus">
-			<return type="void" />
-			<description>
-				Focuses the element if it can take focus.
-			</description>
-		</method>
-		<method name="blur">
-			<return type="void" />
-			<description>
-
-			</description>
-		</method>
-		<method name="click">
-			<return type="void" />
-			<description>
-				Dispatches a click as the mouse would, including the default action.
-			</description>
-		</method>
-		<method name="set_pointer_capture">
-			<return type="void" />
-			<param index="0" name="pointer_id" type="int" />
-			<description>
-				Sends the pointer events (and the mouse events of the mouse) of [param pointer_id] to this element until the pointer is released, wherever the pointer goes: the way to build a slider thumb or a joystick. Call it from a [code]pointerdown[/code] listener. [code]gotpointercapture[/code] follows; [code]lostpointercapture[/code] when the pointer lifts or [method release_pointer_capture] is called. A touch is captured by the element it lands on without asking. The pointer must be down: the mouse has id 1 and a touch 2 plus its finger index.
-			</description>
-		</method>
-		<method name="release_pointer_capture">
-			<return type="void" />
-			<param index="0" name="pointer_id" type="int" />
-			<description>
-				Ends this element's capture of [param pointer_id].
-			</description>
-		</method>
-		<method name="has_pointer_capture" qualifiers="const">
-			<return type="bool" />
-			<param index="0" name="pointer_id" type="int" />
-			<description>
-				Returns [code]true[/code] when this element has captured [param pointer_id] (or has just asked to).
-			</description>
-		</method>
-		<method name="scroll_into_view">
-			<return type="void" />
-			<description>
-				Scrolls the containers around the element until it is visible.
-			</description>
-		</method>
-		<method name="scroll_to" experimental="">
-			<return type="void" />
-			<param index="0" name="position" type="Vector2" />
-			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
-			<description>
-				Scrolls this scroll container to [param position] (the document, for [code]html[/code] and [code]body[/code]), instantly or with an animation (see [enum HtmlView.ScrollBehavior]). A container with [code]scroll-snap-type[/code] ends on a snap position. [code]scroll[/code] fires as it moves and [code]scrollend[/code] when it is over.
-			</description>
-		</method>
-		<method name="scroll_by" experimental="">
-			<return type="void" />
-			<param index="0" name="delta" type="Vector2" />
-			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
-			<description>
-				Scrolls by [param delta] from where the container is going, so two smooth calls add up.
-			</description>
-		</method>
-		<method name="get_scroll_position" experimental="">
-			<return type="Vector2" />
-			<description>
-				[code]scrollLeft[/code] and [code]scrollTop[/code]: where a scroll container is scrolled to.
-			</description>
-		</method>
-		<method name="get_scroll_size" experimental="">
-			<return type="Vector2" />
-			<description>
-				[code]scrollWidth[/code] and [code]scrollHeight[/code]: the size of the content, never less than [method get_client_size].
-			</description>
-		</method>
-		<method name="get_client_size" experimental="">
-			<return type="Vector2" />
-			<description>
-				[code]clientWidth[/code] and [code]clientHeight[/code]: what the container shows of its content, which is its padding box less the scrollbars that take room.
-			</description>
-		</method>
-		<method name="get_files" qualifiers="const">
-			<return type="PackedStringArray" />
-			<description>
-				The files chosen in an [code]input type="file"[/code], as paths (on the web, paths of copies in the engine's in-memory file system, named as the files were). Empty for any other element, and until a file is chosen.
-			</description>
-		</method>
-		<method name="get_selected_text">
-			<return type="String" />
-			<description>
-				The text selected in a text field ([code]input[/code] or [code]textarea[/code]), or an empty string.
-			</description>
-		</method>
-		<method name="set_files">
-			<return type="void" />
-			<param index="0" name="paths" type="PackedStringArray" />
-			<param index="1" name="emit_events" type="bool" default="true" />
-			<description>
-				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same.
-			</description>
-		</method>
-		<method name="get_selection_range">
-			<return type="Vector2i" />
-			<description>
-				The selection of a text field as (start, end) character indices, like [code]selectionStart[/code] and [code]selectionEnd[/code]. Both are the caret position when nothing is selected.
-			</description>
-		</method>
-		<method name="set_selection_range">
-			<return type="void" />
-			<param index="0" name="start" type="int" />
-			<param index="1" name="end" type="int" />
-			<description>
-				Selects the characters from [param start] to [param end] of a text field and puts the caret at [param end].
-			</description>
-		</method>
-		<method name="close">
-			<return type="void" />
-			<param index="0" name="return_value" type="Variant" default="null" />
-			<description>
-				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code skip-lint]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
-			</description>
-		</method>
-		<method name="show_popover">
-			<return type="void" />
-			<param index="0" name="source" type="HtmlElement" default="null" />
-			<description>
-				Shows an element that has the [code skip-lint]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
-			</description>
-		</method>
-		<method name="hide_popover">
-			<return type="void" />
-			<description>
-				Hides a showing popover, and the popovers opened from it above it first. Fires [code]beforetoggle[/code] (not cancelable) and [code]toggle[/code], and gives the focus back to what had it before the popover showed, when it was inside.
-			</description>
-		</method>
-		<method name="toggle_popover">
-			<return type="bool" />
-			<param index="0" name="force" type="Variant" default="null" />
-			<param index="1" name="source" type="HtmlElement" default="null" />
-			<description>
-				Shows the popover when it is hidden and hides it when it is showing. With [param force] [code]true[/code] it only shows, with [code]false[/code] it only hides. Returns whether it is showing afterwards.
-			</description>
-		</method>
-		<method name="is_popover_open" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Whether this popover is showing (it matches [code]:popover-open[/code]).
-			</description>
-		</method>
-		<method name="is_inert" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Whether the element is inert: it, or an ancestor, has the [code]inert[/code] attribute, a modal dialog or [member HtmlView.inert] left it out, or its screen is below the top of an [HtmlScreenStack].
-			</description>
-		</method>
-		<method name="is_modal" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Whether this is a [code]&lt;dialog&gt;[/code] opened with [method show_modal] (it matches [code]:modal[/code]).
-			</description>
-		</method>
-		<method name="is_open" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
-			</description>
-		</method>
-		<method name="play_sound" experimental="">
-			<return type="bool" />
-			<param index="0" name="event" type="String" />
-			<description>
-				Plays this element's [code]-godot-sound-[/code][param event] sound: [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] [code]"error"[/code] or [code]"type"[/code]. Returns [code]true[/code] when the element has a sound for it. Like [method HtmlView.play_ui_sound] it ignores the rate limit.
-			</description>
-		</method>
-		<method name="show">
-			<return type="void" />
-			<description>
-				Opens a [code]&lt;dialog&gt;[/code] in place (sets [code]open[/code]) and focuses its first [code]autofocus[/code] element, else its first focusable one. The rest of the page stays live.
-			</description>
-		</method>
-		<method name="show_modal">
-			<return type="void" />
-			<description>
-				Opens a [code]&lt;dialog&gt;[/code] as a modal: everything outside it becomes inert (no focus, no hit testing, no events; [code]:-godot-inert[/code] matches, so a rule can dim it), Tab and the D-pad stay inside (the dialog wraps by default), and Escape, [code]ui_cancel[/code] and the back button close it. Modals stack: the last one opened is the active one. Modal dialogs are [code]position: fixed[/code] with a very high [code]z-index[/code] rather than in a top layer, so one inside an element with a [code]transform[/code] or [code]opacity[/code] is clipped and ordered by that element.
-			</description>
-		</method>
 	</methods>
 	<members>
-		<member name="css" type="HtmlCss" setter="set_css" getter="get_css">
-			The element's CSS properties as Object properties, for [Tween] and [AnimationPlayer]: [code]tween_property(element, "css:opacity", 0.0, 0.3)[/code]. See [HtmlCss]. Also reachable as [code]css/&lt;property&gt;[/code] and [code]style/&lt;property&gt;[/code] on the element itself.
-		</member>
-		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
-			A model for the bindings of this element's descendants, taking the place of the view's [member HtmlView.model] there (and of nothing for the element's own attributes, which belong to the scope around it). A component element already uses its script object as the model of its template; setting this on it overrides that. Set it to [code]null[/code] to remove it. Its bindings are re-read when it is set.
-		</member>
-		<member name="value" type="String" setter="set_value" getter="get_value">
-			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
-		</member>
 		<member name="checked" type="bool" setter="set_checked" getter="is_checked">
 			Whether a checkbox or radio button is checked. Checking a radio button unchecks the others of its group (same [code]name[/code], same form). Setting it does not fire events.
 		</member>
-		<member name="text_content" type="String" setter="set_text_content" getter="get_text_content">
-
+		<member name="css" type="HtmlCss" setter="set_css" getter="get_css">
+			The element's CSS properties as Object properties, for [Tween] and [AnimationPlayer]: [code]tween_property(element, "css:opacity", 0.0, 0.3)[/code]. See [HtmlCss]. Also reachable as [code]css/&lt;property&gt;[/code] and [code]style/&lt;property&gt;[/code] on the element itself.
 		</member>
 		<member name="inner_html" type="String" setter="set_inner_html" getter="get_inner_html">
-
+		</member>
+		<member name="model" type="Variant" setter="set_model" getter="get_model">
+			A model for the bindings of this element's descendants, taking the place of the view's [member HtmlView.model] there (and of nothing for the element's own attributes, which belong to the scope around it). A component element already uses its script object as the model of its template; setting this on it overrides that. Set it to [code]null[/code] to remove it. Its bindings are re-read when it is set.
 		</member>
 		<member name="outer_html" type="String" setter="" getter="get_outer_html">
-
 		</member>
 		<member name="popover" type="String" setter="set_popover" getter="get_popover">
 			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code skip-lint]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
 		</member>
-		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value" default="&quot;&quot;">
+		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value">
 			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code skip-lint]close[/code] event carries it.
+		</member>
+		<member name="text_content" type="String" setter="set_text_content" getter="get_text_content">
+		</member>
+		<member name="value" type="String" setter="set_value" getter="get_value">
+			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
 		</member>
 	</members>
 </class>

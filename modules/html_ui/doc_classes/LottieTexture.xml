@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="LottieTexture" inherits="Texture2D" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="LottieTexture" inherits="Texture2D" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		A Lottie animation as a [Texture2D], for 2D and 3D, with no [HtmlView] needed.
 	</brief_description>
@@ -110,12 +110,6 @@
 				The themes a dotLottie file offers for this animation, in the order of its manifest. Empty for a plain [code].json[/code].
 			</description>
 		</method>
-		<method name="is_playing" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Whether the animation is playing.
-			</description>
-		</method>
 		<method name="is_state_machine_running" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -129,7 +123,7 @@
 			</description>
 		</method>
 		<method name="load_from_buffer">
-			<return type="int" />
+			<return type="int" enum="Error" />
 			<param index="0" name="json" type="PackedByteArray" />
 			<description>
 				Loads a Lottie animation from the text of its JSON (a dotLottie zip needs a file: use [member file]). Returns an [enum Error]; [constant ERR_PARSE_ERROR] when ThorVG cannot read it.
@@ -258,20 +252,21 @@
 		<member name="loop" type="bool" setter="set_loop" getter="get_loop" default="true">
 			Start again from the beginning when the end is reached. Without it the animation stops there and [signal finished] is emitted.
 		</member>
-		<member name="playing" type="bool" setter="set_playing" getter="is_playing" default="false">
+		<member name="playing" type="bool" setter="set_playing" getter="is_playing">
 			Whether the animation is playing. Not stored.
 		</member>
 		<member name="render_size" type="Vector2i" setter="set_render_size" getter="get_render_size" default="Vector2i(0, 0)">
 			The size the animation is drawn at, in pixels, which is also the texture's size. (0, 0) is the composition's own size. The picture is drawn again for the size, so a larger one costs more per frame.
 		</member>
+		<member name="resource_local_to_scene" type="bool" setter="set_local_to_scene" getter="is_local_to_scene" overrides="Resource" default="false" />
 		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="1.0">
 			How fast the clock runs; negative plays backwards.
 		</member>
-		<member name="theme" type="String" setter="set_theme" getter="get_theme" default="&quot;&quot;">
-			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colours when it names none; [code]"none"[/code] is the file's own colours whatever the manifest says. An unknown id also shows the file's own colours, with a warning. A theme replaces the slots of the animation it names (Color, Scalar, Vector, Position, Gradient, BezierPath, Text and Image rules). A state machine's [code]SetTheme[/code] action lays its theme over the values the last one left, as dotLottie's [code]setTheme()[/code] does, and changes this member to its id; a state's [code]backgroundColor[/code] draws a colour behind the picture while the state is current.
-		</member>
 		<member name="state_machine" type="String" setter="set_state_machine" getter="get_state_machine" default="&quot;&quot;">
 			The id of a state machine of the dotLottie file to load and start (see [method get_state_machine_ids]), so a scene can name it in the inspector. Empty stops the machine. A machine is dotLottie's way of describing an interactive animation: states that play segments, transitions between them that wait for inputs, and interactions that read the pointer on named layers. See [method post_pointer_event] and the [code]state_*[/code] signals.
+		</member>
+		<member name="theme" type="String" setter="set_theme" getter="get_theme" default="&quot;&quot;">
+			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colours when it names none; [code]"none"[/code] is the file's own colours whatever the manifest says. An unknown id also shows the file's own colours, with a warning. A theme replaces the slots of the animation it names (Color, Scalar, Vector, Position, Gradient, BezierPath, Text and Image rules). A state machine's [code]SetTheme[/code] action lays its theme over the values the last one left, as dotLottie's [code]setTheme()[/code] does, and changes this member to its id; a state's [code]backgroundColor[/code] draws a colour behind the picture while the state is current.
 		</member>
 		<member name="use_manifest_playback" type="bool" setter="set_use_manifest_playback" getter="get_use_manifest_playback" default="true">
 			For a dotLottie: take [member loop], [member speed] and [member autoplay] from the file's manifest when it states them, over this resource's own values. Turn it off to have the resource decide.

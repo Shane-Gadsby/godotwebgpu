@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlDataTransfer" inherits="RefCounted" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlDataTransfer" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		The data of one drag and drop in an [HtmlView], shared by every drag event.
 	</brief_description>
@@ -13,12 +13,11 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="set_data">
+		<method name="clear_data">
 			<return type="void" />
-			<param index="0" name="type" type="String" />
-			<param index="1" name="data" type="Variant" />
+			<param index="0" name="type" type="String" default="&quot;&quot;" />
 			<description>
-				Stores [param data] under [param type] (a MIME-like name, lower-cased; [code]"text"[/code] means [code]"text/plain"[/code]). Call it in [code]dragstart[/code].
+				Removes the data of [param type], or all of it when [param type] is empty.
 			</description>
 		</method>
 		<method name="get_data" qualifiers="const">
@@ -35,11 +34,12 @@
 				Returns [code]true[/code] when something is stored under [param type].
 			</description>
 		</method>
-		<method name="clear_data">
+		<method name="set_data">
 			<return type="void" />
-			<param index="0" name="type" type="String" default="&quot;&quot;" />
+			<param index="0" name="type" type="String" />
+			<param index="1" name="data" type="Variant" />
 			<description>
-				Removes the data of [param type], or all of it when [param type] is empty.
+				Stores [param data] under [param type] (a MIME-like name, lower-cased; [code]"text"[/code] means [code]"text/plain"[/code]). Call it in [code]dragstart[/code].
 			</description>
 		</method>
 		<method name="set_drag_image">
@@ -50,31 +50,19 @@
 				Uses [param element] (a rendered element, often one parked off-screen) as the drag image instead of the dragged element. [param offset] is the point of the image that sits under the pointer. Call it in [code]dragstart[/code].
 			</description>
 		</method>
-		<method name="get_types" qualifiers="const">
-			<return type="PackedStringArray" />
-			<description>
-				The types stored, in the order they were set.
-			</description>
-		</method>
-		<method name="get_source" qualifiers="const">
-			<return type="HtmlElement" />
-			<description>
-				The element being dragged, or [code]null[/code] for a drag that started outside this page.
-			</description>
-		</method>
 	</methods>
 	<members>
-		<member name="types" type="PackedStringArray" setter="" getter="get_types">
-			The types stored, in the order they were set.
+		<member name="drop_effect" type="String" setter="set_drop_effect" getter="get_drop_effect" default="&quot;none&quot;">
+			The operation of the drag: [code]none[/code], [code]copy[/code], [code]link[/code] or [code]move[/code]. Each [code]dragover[/code] starts with the first one [member effect_allowed] permits, chosen by the modifier keys (Ctrl copies, Alt links, Shift moves) as browsers do; a listener may set it. A drop is accepted only when [code]dragover[/code] is cancelled and the effect is permitted. In [code]dragend[/code] it is the operation that happened, [code]none[/code] for a drag that was cancelled or dropped nowhere.
 		</member>
 		<member name="effect_allowed" type="String" setter="set_effect_allowed" getter="get_effect_allowed" default="&quot;uninitialized&quot;">
 			Which operations the source allows: [code]none[/code], [code]copy[/code], [code]copyLink[/code], [code]copyMove[/code], [code]link[/code], [code]linkMove[/code], [code]move[/code], [code]all[/code] or [code]uninitialized[/code] (everything). Set it in [code]dragstart[/code].
 		</member>
-		<member name="drop_effect" type="String" setter="set_drop_effect" getter="get_drop_effect" default="&quot;none&quot;">
-			The operation of the drag: [code]none[/code], [code]copy[/code], [code]link[/code] or [code]move[/code]. Each [code]dragover[/code] starts with the first one [member effect_allowed] permits, chosen by the modifier keys (Ctrl copies, Alt links, Shift moves) as browsers do; a listener may set it. A drop is accepted only when [code]dragover[/code] is cancelled and the effect is permitted. In [code]dragend[/code] it is the operation that happened, [code]none[/code] for a drag that was cancelled or dropped nowhere.
-		</member>
 		<member name="source" type="HtmlElement" setter="" getter="get_source">
 			The element being dragged, or [code]null[/code].
+		</member>
+		<member name="types" type="PackedStringArray" setter="" getter="get_types" default="PackedStringArray()">
+			The types stored, in the order they were set.
 		</member>
 	</members>
 </class>

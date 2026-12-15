@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlScreenStack" inherits="Control" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlScreenStack" inherits="Control" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		A stack of [HtmlView] screens: the top one is active, the ones below are inert and keep their focus.
 	</brief_description>
@@ -98,26 +98,26 @@
 	</members>
 	<signals>
 		<signal name="back_requested">
-			<param index="0" name="screen" type="HtmlView" />
+			<param index="0" name="screen" type="Object" />
 			<description>
 				Emitted when [method back] was asked of the bottom screen and [member allow_pop_root] is off.
 			</description>
 		</signal>
 		<signal name="screen_popped">
-			<param index="0" name="screen" type="HtmlView" />
+			<param index="0" name="screen" type="Object" />
 			<param index="1" name="result" type="Variant" />
 			<description>
 				Emitted when a screen leaves the stack, with the [code skip-lint]result[/code] given to [method pop]. The screen is freed once its leave transition has finished ([signal screen_removed]).
 			</description>
 		</signal>
 		<signal name="screen_pushed">
-			<param index="0" name="screen" type="HtmlView" />
+			<param index="0" name="screen" type="Object" />
 			<description>
 				Emitted when a screen is pushed (also by [method replace]).
 			</description>
 		</signal>
 		<signal name="screen_removed">
-			<param index="0" name="screen" type="HtmlView" />
+			<param index="0" name="screen" type="Object" />
 			<description>
 				Emitted just before a popped screen is freed.
 			</description>

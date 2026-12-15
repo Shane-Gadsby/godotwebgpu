@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlCodeNavigation" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Go to declaration, find usages and rename in the code of an .html or .css text. Editor only, internal.
+	</brief_description>
+	<description>
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="choose">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="find_usages">
+			<return type="bool" />
+			<param index="0" name="line" type="int" default="-1" />
+			<param index="1" name="column" type="int" default="-1" />
+			<description>
+			</description>
+		</method>
+		<method name="get_chooser" qualifiers="const">
+			<return type="PopupMenu" />
+			<description>
+			</description>
+		</method>
+		<method name="get_chooser_count" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="get_file_path" qualifiers="const">
+			<return type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="get_hover_rect" qualifiers="const">
+			<return type="Rect2" />
+			<description>
+			</description>
+		</method>
+		<method name="get_hover_text" qualifiers="const">
+			<return type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="go_to_declaration">
+			<return type="bool" />
+			<param index="0" name="line" type="int" default="-1" />
+			<param index="1" name="column" type="int" default="-1" />
+			<description>
+			</description>
+		</method>
+		<method name="is_choosing" qualifiers="const">
+			<return type="bool" />
+			<description>
+			</description>
+		</method>
+		<method name="is_hover_active" qualifiers="const">
+			<return type="bool" />
+			<description>
+			</description>
+		</method>
+		<method name="rename">
+			<return type="bool" />
+			<param index="0" name="line" type="int" default="-1" />
+			<param index="1" name="column" type="int" default="-1" />
+			<description>
+			</description>
+		</method>
+		<method name="update_hover_at">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<description>
+			</description>
+		</method>
+	</methods>
+</class>

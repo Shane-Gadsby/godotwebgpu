@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlView3D" inherits="Node3D" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlView3D" inherits="Node3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		An [HtmlView] page on a surface in the 3D world: a panel, a curved screen or any mesh with UVs.
 	</brief_description>
@@ -14,10 +14,10 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="get_mesh_instance" qualifiers="const">
-			<return type="MeshInstance3D" />
+		<method name="get_blit_count" qualifiers="const" experimental="">
+			<return type="int" />
 			<description>
-				The mesh that shows the page. An internal node: do not free it.
+				How many times the mipmapped copy was made.
 			</description>
 		</method>
 		<method name="get_drag_route" qualifiers="const">
@@ -26,6 +26,18 @@
 			<description>
 				The state of an HTML drag that this panel's pointer carries off its surface, or an empty dictionary when there is none. While the ray is off the panel, the drag is handed to whatever it points at: another panel's page (as a drag from outside, so its [code]dragenter[/code], [code]dragover[/code] and [code]drop[/code] run), or a [Control] of the viewport the panel is in ([code]_can_drop_data[/code] and [code]_drop_data[/code], found through the ray's position on the screen of the panel's [Camera3D]), and a ghost of the dragged element follows the ray on a quad in the world.
 				Keys: [code]active[/code] ([code]true[/code]), [code]target_panel[/code] (an [HtmlView3D] or [code]null[/code]), [code]target_control[/code] (a [Control] that accepts the drag, or [code]null[/code]), [code]ghost[/code] (the [Node3D] carrying the ghost, or [code]null[/code]), [code]ghost_quad[/code] (its [MeshInstance3D]) and [code]screen[/code] (the ray's position on the screen).
+			</description>
+		</method>
+		<method name="get_hdr_multiplier" qualifiers="const" experimental="">
+			<return type="float" />
+			<description>
+				The factor [member brightness] is multiplied by for HDR output: paper white over the window's reference luminance while the window's HDR output is on, [code]1.0[/code] otherwise.
+			</description>
+		</method>
+		<method name="get_mesh_instance" qualifiers="const">
+			<return type="MeshInstance3D" />
+			<description>
+				The mesh that shows the page. An internal node: do not free it.
 			</description>
 		</method>
 		<method name="get_pointer_owner" qualifiers="const">
@@ -47,12 +59,6 @@
 				How many times the viewport was asked to draw. For tuning and tests.
 			</description>
 		</method>
-		<method name="get_blit_count" qualifiers="const" experimental="">
-			<return type="int" />
-			<description>
-				How many times the mipmapped copy was made.
-			</description>
-		</method>
 		<method name="get_sub_viewport" qualifiers="const">
 			<return type="SubViewport" />
 			<description>
@@ -69,12 +75,6 @@
 			<return type="HtmlView" />
 			<description>
 				The page. Everything [HtmlView] offers (elements, events, styles, accessibility, [member HtmlView.sound_theme]) is reached through it. An internal node: do not free it.
-			</description>
-		</method>
-		<method name="get_hdr_multiplier" qualifiers="const" experimental="">
-			<return type="float" />
-			<description>
-				The factor [member brightness] is multiplied by for HDR output: paper white over the window's reference luminance while the window's HDR output is on, [code]1.0[/code] otherwise.
 			</description>
 		</method>
 		<method name="grab_focus">
@@ -210,7 +210,7 @@
 		<member name="curve_segments" type="int" setter="set_curve_segments" getter="get_curve_segments" default="32">
 			How many columns the curved mesh is made of.
 		</member>
-		<member name="custom_material" type="ShaderMaterial" setter="set_custom_material" getter="get_custom_material">
+		<member name="custom_material" type="Material" setter="set_custom_material" getter="get_custom_material">
 			Replaces the built-in material. It gets the page in the shader parameter named [member texture_parameter] and, if it has one, [code skip-lint]brightness[/code].
 		</member>
 		<member name="custom_mesh" type="Mesh" setter="set_custom_mesh" getter="get_custom_mesh">

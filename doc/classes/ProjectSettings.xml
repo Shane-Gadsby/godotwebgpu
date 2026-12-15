@@ -592,10 +592,14 @@
 		<member name="audio/general/3d_occlusion_quality" type="int" setter="" getter="" default="1">
 			The starting value of [member AudioServer.occlusion_quality]: [code]0[/code] is Low, [code]1[/code] Medium, [code]2[/code] High.
 		</member>
+		<member name="audio/general/3d_panning_strength" type="float" setter="" getter="" default="0.5">
+			The base strength of the panning effect for all [AudioStreamPlayer3D] nodes. The panning strength can be further scaled on each Node using [member AudioStreamPlayer3D.panning_strength]. A value of [code]0.0[/code] disables stereo panning entirely, leaving only volume attenuation in place. A value of [code]1.0[/code] completely mutes one of the channels if the sound is located exactly to the left (or right) of the listener.
+			The default value of [code]0.5[/code] is tuned for headphones which means that the opposite side channel goes no lower than 50% of the volume of the nearside channel. You may find that you can set this value higher for speakers to have the same effect since both ears can hear from each speaker.
+		</member>
 		<member name="audio/general/3d_reverb" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], 3D sounds get the reverb of the room the listener is in when the game starts, traced from the colliders. See [member AudioServer.reverb_enabled], which changes it at run time.
 		</member>
-		<member name="audio/general/3d_reverb_bus" type="StringName" setter="" getter="" default="&amp;&quot;Master&quot;">
+		<member name="audio/general/3d_reverb_bus" type="StringName" setter="" getter="" default="&quot;Master&quot;">
 			The starting value of [member AudioServer.reverb_bus]: the bus the reverb is mixed into.
 		</member>
 		<member name="audio/general/3d_reverb_level_db" type="float" setter="" getter="" default="0.0">
@@ -606,10 +610,6 @@
 		</member>
 		<member name="audio/general/3d_reverb_quality" type="int" setter="" getter="" default="1">
 			The starting value of [member AudioServer.reverb_quality]: [code]0[/code] is Low, [code]1[/code] Medium, [code]2[/code] High.
-		</member>
-		<member name="audio/general/3d_panning_strength" type="float" setter="" getter="" default="0.5">
-			The base strength of the panning effect for all [AudioStreamPlayer3D] nodes. The panning strength can be further scaled on each Node using [member AudioStreamPlayer3D.panning_strength]. A value of [code]0.0[/code] disables stereo panning entirely, leaving only volume attenuation in place. A value of [code]1.0[/code] completely mutes one of the channels if the sound is located exactly to the left (or right) of the listener.
-			The default value of [code]0.5[/code] is tuned for headphones which means that the opposite side channel goes no lower than 50% of the volume of the nearside channel. You may find that you can set this value higher for speakers to have the same effect since both ears can hear from each speaker.
 		</member>
 		<member name="audio/general/default_playback_type" type="int" setter="" getter="" default="0" experimental="" keywords="stream, sample">
 			Specifies the default playback type of the platform.
@@ -1484,6 +1484,148 @@
 		</member>
 		<member name="gui/timers/tooltip_delay_sec.editor_hint" type="float" setter="" getter="" default="0.5">
 			Delay for tooltips in the editor.
+		</member>
+		<member name="html_ui/accessibility/color_scheme" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/accessibility/color_vision" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/accessibility/color_vision_correction" type="bool" setter="" getter="" default="false">
+		</member>
+		<member name="html_ui/accessibility/contrast" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/accessibility/forced_colors" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/accessibility/min_font_size" type="float" setter="" getter="" default="0.0">
+		</member>
+		<member name="html_ui/accessibility/reduced_motion" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/accessibility/reduced_sound" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/accessibility/text_scale" type="float" setter="" getter="" default="1.0">
+		</member>
+		<member name="html_ui/audio/bus" type="String" setter="" getter="" default="&quot;UI&quot;">
+		</member>
+		<member name="html_ui/audio/sound_theme" type="String" setter="" getter="" default="&quot;&quot;">
+		</member>
+		<member name="html_ui/components/folder" type="String" setter="" getter="" default="&quot;res://components/&quot;">
+		</member>
+		<member name="html_ui/debug/font_load_delay" type="float" setter="" getter="" default="0.0">
+		</member>
+		<member name="html_ui/debug/image_load_delay" type="float" setter="" getter="" default="0.0">
+		</member>
+		<member name="html_ui/debug/warn_unsupported_css" type="bool" setter="" getter="" default="true">
+		</member>
+		<member name="html_ui/drag/autoscroll_edge" type="float" setter="" getter="" default="48.0">
+		</member>
+		<member name="html_ui/drag/autoscroll_speed" type="float" setter="" getter="" default="700.0">
+		</member>
+		<member name="html_ui/drag/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
+		</member>
+		<member name="html_ui/drag/pad_repeat_interval" type="float" setter="" getter="" default="0.18">
+		</member>
+		<member name="html_ui/drag/threshold" type="float" setter="" getter="" default="5.0">
+		</member>
+		<member name="html_ui/editor/live_templates/path" type="String" setter="" getter="" default="&quot;res://html_ui_templates.json&quot;">
+		</member>
+		<member name="html_ui/editor/problems/duplicate_properties" type="bool" setter="" getter="" default="true">
+		</member>
+		<member name="html_ui/editor/problems/missing_files" type="bool" setter="" getter="" default="true">
+		</member>
+		<member name="html_ui/editor/problems/unknown_names" type="bool" setter="" getter="" default="true">
+		</member>
+		<member name="html_ui/editor/problems/unused_rules" type="bool" setter="" getter="" default="true">
+		</member>
+		<member name="html_ui/editor/web_types/custom_data" type="bool" setter="" getter="" default="false">
+		</member>
+		<member name="html_ui/editor/web_types/path" type="String" setter="" getter="" default="&quot;res://.godot/html_ui/web-types.json&quot;">
+		</member>
+		<member name="html_ui/editor/web_types/update_automatically" type="bool" setter="" getter="" default="false">
+		</member>
+		<member name="html_ui/export/bake_shaders" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/export/svg_files" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/gestures/double_tap_distance" type="float" setter="" getter="" default="32.0">
+		</member>
+		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="0.3">
+		</member>
+		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="0.5">
+		</member>
+		<member name="html_ui/gestures/pinch_threshold" type="float" setter="" getter="" default="0.04">
+		</member>
+		<member name="html_ui/gestures/rotate_threshold" type="float" setter="" getter="" default="6.0">
+		</member>
+		<member name="html_ui/gestures/swipe_distance" type="float" setter="" getter="" default="48.0">
+		</member>
+		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="0.6">
+		</member>
+		<member name="html_ui/gestures/swipe_velocity" type="float" setter="" getter="" default="250.0">
+		</member>
+		<member name="html_ui/gestures/touch_slop" type="float" setter="" getter="" default="8.0">
+		</member>
+		<member name="html_ui/hdr/paper_white_nits" type="float" setter="" getter="" default="0.0">
+		</member>
+		<member name="html_ui/images/async_decode" type="bool" setter="" getter="" default="true">
+		</member>
+		<member name="html_ui/images/atlas" type="bool" setter="" getter="" default="false">
+		</member>
+		<member name="html_ui/input/device_switch/axis_engage" type="float" setter="" getter="" default="0.5">
+		</member>
+		<member name="html_ui/input/device_switch/axis_release" type="float" setter="" getter="" default="0.25">
+		</member>
+		<member name="html_ui/input/device_switch/mouse_distance" type="float" setter="" getter="" default="12.0">
+		</member>
+		<member name="html_ui/input/glyph_style" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/input/glyphs" type="String" setter="" getter="" default="&quot;&quot;">
+		</member>
+		<member name="html_ui/limits/max_animations" type="int" setter="" getter="" default="2048">
+		</member>
+		<member name="html_ui/limits/max_dom_depth" type="int" setter="" getter="" default="256">
+		</member>
+		<member name="html_ui/limits/max_dom_nodes" type="int" setter="" getter="" default="200000">
+		</member>
+		<member name="html_ui/limits/max_iframe_depth" type="int" setter="" getter="" default="3">
+		</member>
+		<member name="html_ui/limits/max_image_dimension" type="int" setter="" getter="" default="8192">
+		</member>
+		<member name="html_ui/limits/max_image_pixels" type="int" setter="" getter="" default="33554432">
+		</member>
+		<member name="html_ui/limits/max_images" type="int" setter="" getter="" default="1024">
+		</member>
+		<member name="html_ui/limits/max_import_depth" type="int" setter="" getter="" default="8">
+		</member>
+		<member name="html_ui/limits/max_selector_complexity" type="int" setter="" getter="" default="64">
+		</member>
+		<member name="html_ui/limits/max_style_rules" type="int" setter="" getter="" default="50000">
+		</member>
+		<member name="html_ui/limits/max_stylesheet_bytes" type="int" setter="" getter="" default="4194304">
+		</member>
+		<member name="html_ui/limits/max_svg_cache_bytes" type="int" setter="" getter="" default="33554432">
+		</member>
+		<member name="html_ui/limits/update_budget_ms" type="int" setter="" getter="" default="1000">
+		</member>
+		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/scrolling/trackpad_momentum" type="bool" setter="" getter="" default="true">
+		</member>
+		<member name="html_ui/security/allowed_roots" type="PackedStringArray" setter="" getter="" default="PackedStringArray(&quot;res://&quot;, &quot;user://&quot;)">
+		</member>
+		<member name="html_ui/security/sandbox" type="bool" setter="" getter="" default="false">
+		</member>
+		<member name="html_ui/text/emoji_font" type="String" setter="" getter="" default="&quot;&quot;">
+		</member>
+		<member name="html_ui/text/fallback_fonts" type="PackedStringArray" setter="" getter="" default="PackedStringArray()">
+		</member>
+		<member name="html_ui/text/fallback_fonts_by_language" type="Dictionary" setter="" getter="" default="{}">
+		</member>
+		<member name="html_ui/text/hyphenation_dictionaries" type="Dictionary" setter="" getter="" default="{}">
+		</member>
+		<member name="html_ui/text/msdf_min_size" type="float" setter="" getter="" default="64.0">
+		</member>
+		<member name="html_ui/text/rendering" type="int" setter="" getter="" default="0">
+		</member>
+		<member name="html_ui/text/system_fonts" type="bool" setter="" getter="" default="true">
 		</member>
 		<member name="input/ui_accept" type="Dictionary" setter="" getter="">
 			Default [InputEventAction] to confirm a focused button, menu or list item, or validate input.
@@ -3943,14 +4085,14 @@
 		<member name="rendering/virtual_geometry/max_visible_triangles" type="int" setter="" getter="" default="16000000">
 			The most triangles of virtual geometry meshes the transient index buffer of one pass (the camera, the shadow maps, the moving surfaces) can hold, which is 12 bytes a triangle. The cull writes the indices of the clusters it draws into that buffer every frame, so what it has to hold is the number of triangles drawn, not the size of the meshes. It starts small and grows when a scene needs more, up to this limit; a frame that needs more than it has draws without the clusters that do not fit (a warning says so once), and the next frames have room. Read when the project starts.
 		</member>
+		<member name="rendering/virtual_geometry/page_files" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], importing a scene writes the virtual geometry pages of its meshes (and their vertices and arrays) to a page file next to the imported scene, and a mesh whose data names a page file that is there reads its pages from it while the game runs: the data's payload, the vertex data and the index data then do not stay in system memory, only in the file. System memory holds what the streaming loads (and a little to read it through) rather than every mesh in full. An imported scene's meshes are saved without those arrays and the payload (see [method ArrayMesh.save_virtual_geometry_pages]), so loading them does not build them either; such a mesh needs its file, and renderers that do not stream pages (or a project with this setting off) read the arrays out of it when the mesh loads. A mesh saved by [method ArrayMesh.save_virtual_geometry_pages] with [code]external[/code] [code]false[/code] keeps its data whole in the resource, and works without its file; the file is then used only when its streaming is on (see [member rendering/virtual_geometry/streaming/enabled]) and when it matches the mesh. If [code]false[/code], no page files are written by an import and none are read. Read when the project starts (and by an import). See also [method ArrayMesh.save_virtual_geometry_pages].
+		</member>
 		<member name="rendering/virtual_geometry/shadow_error_threshold" type="float" setter="" getter="" default="2.0">
 			The starting value of [member Viewport.virtual_geometry_shadow_error_threshold] for new viewports, in shadow map texels.
 		</member>
 		<member name="rendering/virtual_geometry/streaming/budget_mb" type="int" setter="" getter="" default="256">
 			How much video memory the geometry of virtual geometry meshes can use, in megabytes, when [member rendering/virtual_geometry/streaming/enabled] is on. The geometry of every such mesh is cut into pages of up to 32 KB of triangles (and, with [member rendering/virtual_geometry/streaming/vertices], the vertices they use); the coarsest pages of a mesh stay resident and the rest are loaded as the cull asks for them (the pages a view needs, coarsest first) and dropped, least recently used first, when the budget is full. The pools grow as pages are needed, so a small scene does not use the whole budget. If the pages in use do not fit, detail stays coarser than it should be. Read when the project starts; [method RenderingServer.virtual_geometry_set_streaming_budget] changes it while the game runs.
-		</member>
-		<member name="rendering/virtual_geometry/page_files" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], importing a scene writes the virtual geometry pages of its meshes (and their vertices and arrays) to a page file next to the imported scene, and a mesh whose data names a page file that is there reads its pages from it while the game runs: the data's payload, the vertex data and the index data then do not stay in system memory, only in the file. System memory holds what the streaming loads (and a little to read it through) rather than every mesh in full. An imported scene's meshes are saved without those arrays and the payload (see [method ArrayMesh.save_virtual_geometry_pages]), so loading them does not build them either; such a mesh needs its file, and renderers that do not stream pages (or a project with this setting off) read the arrays out of it when the mesh loads. A mesh saved by [method ArrayMesh.save_virtual_geometry_pages] with [code]external[/code] [code]false[/code] keeps its data whole in the resource, and works without its file; the file is then used only when its streaming is on (see [member rendering/virtual_geometry/streaming/enabled]) and when it matches the mesh. If [code]false[/code], no page files are written by an import and none are read. Read when the project starts (and by an import). See also [method ArrayMesh.save_virtual_geometry_pages].
 		</member>
 		<member name="rendering/virtual_geometry/streaming/enabled" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the geometry of virtual geometry meshes is streamed: it lives in a shared pool of pages in video memory (see [member rendering/virtual_geometry/streaming/budget_mb]), loaded on demand, and a mesh shows its coarser levels of detail in place of finer ones until their pages arrive, so streaming can lose detail for a moment but never leaves a hole. If [code]false[/code], the whole of each mesh is loaded to video memory the first time it is drawn. Read when the project starts.

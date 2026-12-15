@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlViewTransition" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlViewTransition" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		A running view transition of an [HtmlView]: the page animating from its old state to its new one.
 	</brief_description>
@@ -20,60 +20,6 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="skip_transition">
-			<return type="void" />
-			<description>
-				Ends the transition now. The page shows its new state at once, [signal finished] is emitted, and [method is_skipped] returns [code]true[/code].
-			</description>
-		</method>
-		<method name="is_finished" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] once the transition is over, whether its animations ran out or it was skipped.
-			</description>
-		</method>
-		<method name="is_skipped" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] when the transition did not run to its end: [method skip_transition] was called, another transition started, or it could not run (two elements share a name, or there is no document). The update callback has run in every case.
-			</description>
-		</method>
-		<method name="is_ready" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] once the pseudo-elements exist and the animations have started ([signal ready]).
-			</description>
-		</method>
-		<method name="is_update_callback_done" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] once the update callback is done: it returned, or what it returned (a [Signal], a coroutine) completed.
-			</description>
-		</method>
-		<method name="wait_ready">
-			<return type="Signal" />
-			<description>
-				A [Signal] that fires once the transition is ready, to [code]await[/code]: [code]await transition.wait_ready()[/code]. Unlike [signal ready] it also fires when asked after the fact (at the next idle frame), and when the transition was skipped before it was ready (check [method is_skipped]).
-			</description>
-		</method>
-		<method name="wait_finished">
-			<return type="Signal" />
-			<description>
-				A [Signal] that fires once the transition is over, to [code]await[/code]. Fires at the next idle frame when it already is.
-			</description>
-		</method>
-		<method name="wait_update_callback_done">
-			<return type="Signal" />
-			<description>
-				A [Signal] that fires once the update callback is done, to [code]await[/code]. Fires at the next idle frame when it already is.
-			</description>
-		</method>
-		<method name="get_names" qualifiers="const">
-			<return type="PackedStringArray" />
-			<description>
-				The names of the groups: [code]"root"[/code] first, then the elements with a [code]view-transition-name[/code] in document order (those only in the old state last). Empty for a transition that could not run.
-			</description>
-		</method>
 		<method name="add_type">
 			<return type="void" />
 			<param index="0" name="type" type="String" />
@@ -81,11 +27,16 @@
 				Adds a type to the transition. [code]html:active-view-transition-type(name)[/code] matches the document element while the transition has [code]name[/code], so one set of rules can animate a forwards and a backwards page change differently. Types can change until the transition ends.
 			</description>
 		</method>
-		<method name="remove_type">
+		<method name="clear_types">
 			<return type="void" />
-			<param index="0" name="type" type="String" />
 			<description>
-				Removes a type.
+				Removes every type.
+			</description>
+		</method>
+		<method name="get_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names of the groups: [code]"root"[/code] first, then the elements with a [code]view-transition-name[/code] in document order (those only in the old state last). Empty for a transition that could not run.
 			</description>
 		</method>
 		<method name="has_type" qualifiers="const">
@@ -95,19 +46,73 @@
 				Whether the transition has this type.
 			</description>
 		</method>
-		<method name="clear_types">
+		<method name="is_finished" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once the transition is over, whether its animations ran out or it was skipped.
+			</description>
+		</method>
+		<method name="is_ready" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once the pseudo-elements exist and the animations have started ([signal ready]).
+			</description>
+		</method>
+		<method name="is_skipped" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when the transition did not run to its end: [method skip_transition] was called, another transition started, or it could not run (two elements share a name, or there is no document). The update callback has run in every case.
+			</description>
+		</method>
+		<method name="is_update_callback_done" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once the update callback is done: it returned, or what it returned (a [Signal], a coroutine) completed.
+			</description>
+		</method>
+		<method name="remove_type">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<description>
+				Removes a type.
+			</description>
+		</method>
+		<method name="skip_transition">
 			<return type="void" />
 			<description>
-				Removes every type.
+				Ends the transition now. The page shows its new state at once, [signal finished] is emitted, and [method is_skipped] returns [code]true[/code].
+			</description>
+		</method>
+		<method name="wait_finished">
+			<return type="Signal" />
+			<description>
+				A [Signal] that fires once the transition is over, to [code]await[/code]. Fires at the next idle frame when it already is.
+			</description>
+		</method>
+		<method name="wait_ready">
+			<return type="Signal" />
+			<description>
+				A [Signal] that fires once the transition is ready, to [code]await[/code]: [code]await transition.wait_ready()[/code]. Unlike [signal ready] it also fires when asked after the fact (at the next idle frame), and when the transition was skipped before it was ready (check [method is_skipped]).
+			</description>
+		</method>
+		<method name="wait_update_callback_done">
+			<return type="Signal" />
+			<description>
+				A [Signal] that fires once the update callback is done, to [code]await[/code]. Fires at the next idle frame when it already is.
 			</description>
 		</method>
 	</methods>
 	<members>
-		<member name="types" type="PackedStringArray" setter="set_types" getter="get_types" default="PackedStringArray()">
+		<member name="types" type="PackedStringArray" setter="set_types" getter="get_types">
 			The types of the transition, in the order they were added, each once. They come from [method HtmlView.start_view_transition], or for a page change from the [code skip-lint]types[/code] of the page's [code]@view-transition[/code] rule (the page being left names the types that [signal HtmlView.html_event] [code]pageswap[/code] sees, the page that comes the ones [code]pagereveal[/code] sees; the old page's are not passed on).
 		</member>
 	</members>
 	<signals>
+		<signal name="finished">
+			<description>
+				Emitted when the transition is over: its animations ran out, or it was skipped.
+			</description>
+		</signal>
 		<signal name="ready">
 			<description>
 				Emitted (deferred) once the pseudo-elements exist and the animations have started.
@@ -116,11 +121,6 @@
 		<signal name="update_callback_done">
 			<description>
 				Emitted (deferred) after the update callback returned, or, when it returned a [Signal] or a coroutine to wait for, once that completed.
-			</description>
-		</signal>
-		<signal name="finished">
-			<description>
-				Emitted when the transition is over: its animations ran out, or it was skipped.
 			</description>
 		</signal>
 	</signals>
