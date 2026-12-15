@@ -1510,7 +1510,7 @@ void StyleEngine::Impl::anim_refresh_custom(Dom &p_dom, NodeId p_node, const Com
 
 bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea, LocalVector<NodeId> *r_deferred_anim_erase) {
 	int32_t slot = p_dom.is_alive(p_node) ? p_dom.get(p_node).style_index : -1;
-	if (slot < 0 || slot >= r_result.styles.size()) {
+	if (!r_result.styles.has_slot(slot)) {
 		// Hidden descendants hold no style slot, but script Web Animations still advance and finish (Web Animations 1).
 		if (!ea.scripts.is_empty()) {
 			script_tick(ea);
@@ -1557,10 +1557,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
 	if (diff) {
 		r_result.note_style(displayed);
-		r_result.styles.write[slot] = displayed;
-		if (slot < style_class.size()) {
-			style_class.write[slot] = next_style_class++; // No longer what its cascade alone gives.
-		}
+		*r_result.writable(p_dom, p_node) = displayed;
+		slot = p_dom.get(p_node).style_index; // a shared style was copied first
+		r_result.styles.klass(slot) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 		} else if (diff & STYLE_DIFF_PAINT) {

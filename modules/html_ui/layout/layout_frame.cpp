@@ -292,7 +292,8 @@ void transpose_intrinsics(Box &r_box) {
 bool FlowCtx::assign_frames() {
 	bool any = false;
 	for (int i = 0; styles.may_have_flows && i < styles.styles.size() && !any; i++) { // (the style engine says when no style has a flow: nothing to look for)
-		any = styles.styles[i].writing_mode != WRITING_MODE_HORIZONTAL_TB || styles.styles[i].display == DISPLAY_RUBY; // ruby restructures its boxes: not incremental either
+		const ComputedStyle *si = styles.styles.get_or_null(i);
+		any = si && (si->writing_mode != WRITING_MODE_HORIZONTAL_TB || si->display == DISPLAY_RUBY); // ruby restructures its boxes: not incremental either
 	}
 	tree.has_flows = any;
 	if (!any || tree.boxes.size() < 1) {

@@ -91,6 +91,7 @@ void Dom::clear() {
 	// Every slot goes to the free list with a bumped generation, so a stale (index, generation) handle from before the
 	// clear can never match a node made after it.
 	free_list.clear();
+	released_styles.clear();
 	compat_mode = COMPAT_NO_QUIRKS;
 	const uint32_t count = nodes.size();
 	if (count == 0) {
@@ -639,6 +640,9 @@ void Dom::destroy_subtree(NodeId p_node) {
 	for (uint32_t i = doomed.size(); i > 0; i--) {
 		const NodeId n = doomed[i - 1];
 		implicit_anchors.erase(n);
+		if (nodes[n].style_index >= 0) {
+			released_styles.push_back(nodes[n].style_index);
+		}
 		const uint32_t generation = nodes[n].generation + 1;
 		const bool listed = nodes[n].in_dirty_list;
 		nodes[n] = Node();

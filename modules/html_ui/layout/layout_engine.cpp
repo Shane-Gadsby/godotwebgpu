@@ -1543,7 +1543,7 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 } // namespace
 
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
-	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_styles != p_styles.styles.ptr()) {
+	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_epoch != p_styles.styles.epoch()) {
 		return false;
 	}
 	// A new viewport: the page is laid out again from the initial containing block, and every box that is asked for what it was asked last
@@ -2262,7 +2262,7 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	FlowCtx ctx(*this);
 	ctx.layout_everything(p_viewport);
 	r_tree.retained = incremental;
-	r_tree.retained_styles = p_styles.styles.ptr();
+	r_tree.retained_epoch = p_styles.styles.epoch();
 	r_tree.retained_viewport = p_viewport;
 }
 

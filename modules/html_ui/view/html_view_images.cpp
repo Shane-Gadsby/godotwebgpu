@@ -113,7 +113,7 @@ void HtmlView::_images_arrived(const Vector<String> &p_keys) {
 			}
 		}
 		for (const StyleResult::PseudoStyle &ps : style_result.pseudo_styles) {
-			if (ps.style_index < 0 || ps.style_index >= style_result.styles.size() || !dom.is_alive(ps.element)) {
+			if (!style_result.styles.has_slot(ps.style_index) || !dom.is_alive(ps.element)) {
 				continue;
 			}
 			StyleImageUse use;

@@ -451,7 +451,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	cv_signature = 0;
 	display_list.clear();
 	scrolled_boxes.clear();
-	style_result.styles.clear();
+	style_result.clear_styles();
 	style_result.pseudo_styles.clear();
 	dom.clear();
 	listeners.clear();
@@ -1006,6 +1006,7 @@ void HtmlView::_update(bool p_force) {
 		_update_min_size(true);
 	}
 	_scan_and_clear_dirty(flags, true);
+	style_result.end_frame(); // the layout and paint have used the styles that moved: what was let go of this frame can be freed
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;

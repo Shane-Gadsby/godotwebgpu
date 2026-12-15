@@ -90,7 +90,7 @@ void LayoutTree::clear() {
 	viewport_height = 0.0f;
 	document_scroll_size = Vector2();
 	retained = false;
-	retained_styles = nullptr;
+	retained_epoch = 0;
 	retained_viewport = Vector2();
 	dead_boxes = 0;
 	counters_author = false;
