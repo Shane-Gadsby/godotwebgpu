@@ -484,4 +484,44 @@ TEST_CASE("[HtmlUI][InlineSetters] the HUD frame lays out the positioned boxes i
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][InlineSetters] a style change restyles the children only when what they inherit changed") {
+	// A page with no rule of its own that gives `inherit`: a width on a parent restyles the parent alone, and the properties the
+	// user-agent sheet gives `inherit` (a table cell's vertical-align, a select's overflow) still reach the children.
+	const char *plain_page = "<div id='p' style='width: 200px'><span>kid</span><span>other</span></div>"
+							 "<table><tr id='r' style='vertical-align: top'><td id='t'>cell</td><td style='height: 80px'>tall</td></tr></table>";
+	HtmlView *plain = make_page("", plain_page);
+	plain->get_element_by_id("p")->set_style("width", "300px");
+	plain->update_now();
+	CHECK(int(plain->get_update_stats()["restyled_elements"]) == 1);
+	plain->get_element_by_id("r")->set_style("vertical-align", "bottom");
+	plain->update_now();
+	CHECK_MESSAGE(int(plain->get_update_stats()["restyled_elements"]) >= 2, "the cells did not follow their row");
+	HtmlView *fresh_plain = make_page("", "<div id='p' style='width: 300px'><span>kid</span><span>other</span></div>"
+										  "<table><tr id='r' style='vertical-align: bottom'><td id='t'>cell</td><td style='height: 80px'>tall</td></tr></table>");
+	String d = layout_difference(plain, fresh_plain);
+	CHECK_MESSAGE(d.is_empty(), d);
+	memdelete(fresh_plain);
+	memdelete(plain);
+
+	// A rule of the page that gives `inherit` to a property the engine does not know the page by: every child follows its parent's
+	// every change, as before.
+	const char *css = "#c { border-top-color: inherit; border-top-style: solid; } #d { overflow: inherit; }";
+	HtmlView *view = make_page(css, "<div id='p' style='border-top-color: red; width: 200px'><span id='c'>kid</span><span id='d'>other</span></div>");
+	Ref<HtmlElement> p = view->get_element_by_id("p");
+	p->set_style("width", "300px");
+	view->update_now();
+	CHECK(int(view->get_update_stats()["restyled_elements"]) == 3);
+	p->set_style("border-top-color", "blue");
+	view->update_now();
+	CHECK(view->get_element_by_id("c")->get_computed_style("border-top-color") == "rgb(0, 0, 255)");
+	p->set_style("overflow", "hidden");
+	view->update_now();
+	CHECK(view->get_element_by_id("d")->get_computed_style("overflow-x") == "hidden");
+	HtmlView *fresh = make_page(css, "<div id='p' style='border-top-color: blue; width: 300px; overflow: hidden'><span id='c'>kid</span><span id='d'>other</span></div>");
+	d = layout_difference(view, fresh);
+	CHECK_MESSAGE(d.is_empty(), d);
+	memdelete(fresh);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIInlinePatch
