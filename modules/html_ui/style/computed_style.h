@@ -1633,19 +1633,21 @@ class StyleEngine;
 // ComputedStyle with a fixed address for as long as it lives, and any number of elements may point at one (Node::style_index) when
 // their styles are equal: `refs` counts the elements. A slot with one element is that element's alone, and is written in place (the
 // layout boxes hold its address and see the change); a shared one is copied before it is written (StyleResult::writable()).
-// Pseudo-element styles are slots nobody shares. A slot nobody uses any more is parked, not freed: boxes that have not been
-// re-pointed yet still hold its address (until StyleResult::end_frame()). Per slot the engine keeps what it needs to share and to
-// inherit: the class (equal class, equal style), the font-size keyword and whether the cascade read custom properties.
+// Pseudo-element styles are slots nobody shares. A slot the style sharing table hands out (a donor) is never written: an element that
+// has to change it takes a copy, so the table's entry stays true. A slot nobody uses any more is parked, not freed (a donor stays,
+// with no element on it, for as long as the table keeps it): boxes that have not been re-pointed yet still hold its address (until
+// StyleResult::end_frame()). Per slot the engine keeps what it needs to share and to inherit: the class (equal class, equal style),
+// the font-size keyword and whether the cascade read custom properties.
 class StylePool {
 public:
 	struct Entry {
 		ComputedStyle *style = nullptr;
 		uint32_t refs = 0; // elements that point at it
-		uint32_t stamp = 0; // changes with every write access: a sharing table entry that remembers it knows the slot is as it left it
 		uint32_t klass = 0;
 		uint8_t keyword = 3;
 		uint8_t uses_customs = 0;
-		bool orphan = false; // kept for the sharing table with no element on it
+		bool donor = false; // the style sharing table hands it out under share_key: it is not written, and it lives while the table keeps it
+		uint64_t share_key = 0;
 		bool parked = false; // released, freed when the frame ends
 	};
 
@@ -1669,16 +1671,18 @@ public:
 	int32_t used_count() const { return entries.size() - free_ids.size(); }
 	// Styles alive now: what the memory is made of (a parked one is about to go).
 	int32_t live_count() const { return entries.size() - free_ids.size() - parked_ids.size(); }
+	// Of those, the donors no element is on.
+	int32_t orphan_count() const;
 	bool has_slot(int32_t p_slot) const { return p_slot >= 0 && p_slot < (int32_t)entries.size() && entries[p_slot].style != nullptr; }
 	const ComputedStyle &operator[](int32_t p_slot) const { return *entries[p_slot].style; }
 	const ComputedStyle *get_or_null(int32_t p_slot) const { return has_slot(p_slot) ? entries[p_slot].style : nullptr; }
 	const Entry &entry(int32_t p_slot) const { return entries[p_slot]; }
 	uint32_t refs(int32_t p_slot) const { return entries[p_slot].refs; }
-	uint32_t stamp(int32_t p_slot) const { return entries[p_slot].stamp; }
-	// Whether a sharing table entry that remembered (slot, stamp) may still hand the slot out.
-	bool is_donor(int32_t p_slot, uint32_t p_stamp) const {
-		return has_slot(p_slot) && !entries[p_slot].parked && entries[p_slot].stamp == p_stamp;
+	// Whether the slot is the donor the sharing table hands out under p_key.
+	bool is_donor_for(int32_t p_slot, uint64_t p_key) const {
+		return has_slot(p_slot) && !entries[p_slot].parked && entries[p_slot].donor && entries[p_slot].share_key == p_key;
 	}
+	bool is_donor(int32_t p_slot) const { return has_slot(p_slot) && entries[p_slot].donor; }
 	// Per-slot facts the engine keeps (valid until the next add).
 	uint32_t &klass(int32_t p_slot) { return entries[p_slot].klass; }
 	uint8_t &keyword(int32_t p_slot) { return entries[p_slot].keyword; }
@@ -1688,15 +1692,17 @@ public:
 	int32_t add(const ComputedStyle &p_style);
 	int32_t add(ComputedStyle &&p_style);
 	int32_t push_back(const ComputedStyle &p_style) { return add(p_style); }
-	// A slot with no element: the sharing table keeps it to hand out.
-	int32_t add_orphan(const ComputedStyle &p_style);
+	// A donor with no element on it: the sharing table keeps it to hand out under p_key.
+	int32_t add_donor(const ComputedStyle &p_style, uint64_t p_key);
+	// Makes the slot (which an element is on) the donor for p_key.
+	void make_donor(int32_t p_slot, uint64_t p_key);
+	// The table lets go of the slot: it is freed when no element is on it (at the frame's end).
+	void drop_donor(int32_t p_slot);
 	// One more element on the slot.
 	void retain(int32_t p_slot);
-	// One element less. At none the slot is parked (an orphan stays).
+	// One element less. At none the slot is parked (a donor stays).
 	void release(int32_t p_slot);
-	// Frees an orphan nobody took.
-	void drop_orphan(int32_t p_slot);
-	// For writing: only a slot with at most one element (StyleResult::writable() makes sure). Counts as a write.
+	// For writing: only a slot with at most one element that is not a donor (StyleResult::writable() makes sure).
 	ComputedStyle &write(int32_t p_slot);
 	// Frees the parked slots.
 	void end_frame();

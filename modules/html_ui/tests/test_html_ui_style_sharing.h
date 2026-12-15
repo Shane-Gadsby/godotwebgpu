@@ -68,6 +68,7 @@ struct Rig {
 		env.viewport_size = Vector2(1280, 720);
 		engine.set_environment(env);
 		engine.set_style_sharing_enabled(p_sharing);
+		engine.set_style_pooling_enabled(p_sharing); // off: every element has a slot of its own (the pooled styles of task 400 part B)
 	}
 
 	void update(bool p_full = false) {

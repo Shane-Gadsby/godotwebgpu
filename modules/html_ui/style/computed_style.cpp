@@ -123,17 +123,44 @@ int32_t StylePool::add(ComputedStyle &&p_style) {
 	return id;
 }
 
-int32_t StylePool::add_orphan(const ComputedStyle &p_style) {
+int32_t StylePool::add_donor(const ComputedStyle &p_style, uint64_t p_key) {
 	const int32_t id = add(p_style);
 	entries[id].refs = 0;
-	entries[id].orphan = true;
+	entries[id].donor = true;
+	entries[id].share_key = p_key;
 	return id;
+}
+
+void StylePool::make_donor(int32_t p_slot, uint64_t p_key) {
+	ERR_FAIL_COND(!has_slot(p_slot));
+	entries[p_slot].donor = true;
+	entries[p_slot].share_key = p_key;
+}
+
+void StylePool::drop_donor(int32_t p_slot) {
+	if (!has_slot(p_slot) || !entries[p_slot].donor) {
+		return;
+	}
+	Entry &e = entries[p_slot];
+	e.donor = false;
+	e.share_key = 0;
+	if (e.refs == 0 && !e.parked) {
+		e.parked = true;
+		parked_ids.push_back(p_slot);
+	}
+}
+
+int32_t StylePool::orphan_count() const {
+	int32_t n = 0;
+	for (const Entry &e : entries) {
+		n += (e.style && e.donor && e.refs == 0) ? 1 : 0;
+	}
+	return n;
 }
 
 void StylePool::retain(int32_t p_slot) {
 	ERR_FAIL_COND(!has_slot(p_slot) || entries[p_slot].parked);
 	entries[p_slot].refs++;
-	entries[p_slot].orphan = false;
 }
 
 void StylePool::release(int32_t p_slot) {
@@ -141,35 +168,22 @@ void StylePool::release(int32_t p_slot) {
 	Entry &e = entries[p_slot];
 	ERR_FAIL_COND(e.refs == 0);
 	e.refs--;
-	if (e.refs == 0 && !e.parked) {
+	if (e.refs == 0 && !e.donor && !e.parked) {
 		e.parked = true;
 		parked_ids.push_back(p_slot);
 	}
 }
 
-void StylePool::drop_orphan(int32_t p_slot) {
-	if (!has_slot(p_slot)) {
-		return;
-	}
-	Entry &e = entries[p_slot];
-	if (e.orphan && e.refs == 0) {
-		memdelete(e.style);
-		e = Entry();
-		free_ids.push_back(p_slot);
-	}
-}
-
 ComputedStyle &StylePool::write(int32_t p_slot) {
 	Entry &e = entries[p_slot];
-	DEV_ASSERT(e.refs <= 1);
-	e.stamp++;
+	DEV_ASSERT(e.refs <= 1 && !e.donor);
 	return *e.style;
 }
 
 void StylePool::end_frame() {
 	for (const int32_t id : parked_ids) {
 		Entry &e = entries[id];
-		if (e.parked && e.refs == 0) {
+		if (e.parked && e.refs == 0 && !e.donor) {
 			memdelete(e.style);
 			e = Entry();
 			free_ids.push_back(id);
@@ -234,10 +248,11 @@ ComputedStyle *StyleResult::writable(Dom &p_dom, NodeId p_node) {
 	if (!styles.has_slot(slot)) {
 		return nullptr;
 	}
-	if (styles.refs(slot) <= 1) {
+	if (styles.refs(slot) <= 1 && !styles.is_donor(slot)) {
 		return &styles.write(slot);
 	}
-	// Shared: the element takes a copy of its own (with what the engine keeps per slot), the others keep the slot as it is.
+	// Shared, or handed out by the sharing table: the element takes a copy of its own (with what the engine keeps per slot), the others
+	// keep the slot as it is.
 	const StylePool::Entry old = styles.entry(slot);
 	const int32_t copy = styles.add(*old.style);
 	styles.klass(copy) = old.klass;

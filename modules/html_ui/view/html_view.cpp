@@ -969,6 +969,7 @@ void HtmlView::_update(bool p_force) {
 		if (_alive(focused)) {
 			ctx.focus_key = ((uint64_t)focused.id + 1) | ((uint64_t)(dom.get(focused.id).state & (STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_FOCUS_WITHIN)) << 32);
 		}
+		layout_tree.sync_styles(dom, style_result); // (a paint with no layout before it: the boxes of an element whose style moved)
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();
@@ -1006,6 +1007,8 @@ void HtmlView::_update(bool p_force) {
 		_update_min_size(true);
 	}
 	_scan_and_clear_dirty(flags, true);
+	layout_tree.sync_styles(dom, style_result); // every tree that holds style pointers has seen the moves before they are dropped
+	measure_tree.sync_styles(dom, style_result);
 	style_result.end_frame(); // the layout and paint have used the styles that moved: what was let go of this frame can be freed
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);

@@ -2319,7 +2319,7 @@ void StyleEngine::Impl::rebuild_index() {
 	next_seq = 256;
 	inline_cache.clear();
 	hint_cache.clear();
-	shared_styles.clear();
+	forget_shared_styles();
 	if (ua_enabled) {
 		if (share_ua_index) {
 			ua_index = shared_ua_index(quirks_mode);
@@ -3168,10 +3168,17 @@ bool StyleEngine::is_viewport_height_dependent() const {
 	return impl->viewport_height_dependent;
 }
 
+void StyleEngine::Impl::forget_shared_styles() {
+	for (const KeyValue<uint64_t, SharedStyle> &kv : shared_styles) {
+		pending_donor_drops.push_back(kv.value);
+	}
+	shared_styles.clear();
+}
+
 StyleEngine::StyleCounts StyleEngine::count_styles(const Dom &p_dom, const StyleResult &p_result) const {
 	StyleCounts c;
-	c.result_slots = p_result.styles.size();
-	c.table_copies = impl->shared_styles.size();
+	c.result_slots = p_result.styles.live_count() - p_result.styles.orphan_count();
+	c.table_copies = p_result.styles.orphan_count();
 	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
 		c.animation_bases += kv.value.has_base ? 1 : 0;
 	}
@@ -3184,6 +3191,14 @@ StyleEngine::StyleCounts StyleEngine::count_styles(const Dom &p_dom, const Style
 	}
 	c.unique_styles = unique.size();
 	return c;
+}
+
+void StyleEngine::set_style_pooling_enabled(bool p_enabled) {
+	impl->pooling_enabled = p_enabled;
+}
+
+bool StyleEngine::is_style_pooling_enabled() const {
+	return impl->pooling_enabled;
 }
 
 bool StyleEngine::is_style_sharing_enabled() const {
@@ -3514,7 +3529,23 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	if (!full && r_result.styles.used_count() > 2 * (int)p_dom.size() + 64) {
 		full = true; // Compact: the slots of pseudo-elements that went are not reused.
 	}
+	// The sharing table's donors: the table lets go of them all at once when it grows large (the elements on a donor keep it).
+	auto drop_shared_table = [&]() {
+		for (const KeyValue<uint64_t, StyleEngine::Impl::SharedStyle> &kv : I.shared_styles) {
+			if (kv.value.epoch == r_result.styles.epoch()) {
+				r_result.styles.drop_donor(kv.value.slot);
+			}
+		}
+		I.shared_styles.clear();
+	};
+	for (const StyleEngine::Impl::SharedStyle &d : I.pending_donor_drops) {
+		if (d.epoch == r_result.styles.epoch()) {
+			r_result.styles.drop_donor(d.slot);
+		}
+	}
+	I.pending_donor_drops.clear();
 	if (full) {
+		I.shared_styles.clear(); // its donors go with the pool
 		r_result.may_have_content_visibility = false;
 		r_result.may_have_flows = false;
 		r_result.may_have_resize = false;
@@ -3540,7 +3571,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		}
 		if (link_signature != I.link_colors_signature) {
 			I.link_colors_signature = link_signature;
-			I.shared_styles.clear();
+			drop_shared_table();
 			I.element_shares.clear();
 		}
 	}
@@ -3704,6 +3735,33 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			uint32_t style_class = 0;
 			bool uses_customs = false;
+			// A style the element can take whole, from a donor of the pool, when nothing below would change it: no animation entry
+			// (transitions, animations, script animations, animated custom properties), none declared, not the body (its overflow goes
+			// to the viewport). @starting-style only matters to an element that animates, which this is not.
+			int32_t adopt_slot = -1;
+			bool adopt_possible_for_new = false; // a style computed here would be adoptable: it is registered as the donor itself
+			auto adoptable = [&](const ComputedStyle &p_style) {
+				return I.pooling_enabled && p_style.transitions.is_empty() && p_style.animations.is_empty() && !I.anims.getptr(child) && p_dom.get(child).tag != body_tag;
+			};
+			// A hit of the sharing table: the donor's slot, when the entry is still true.
+			auto find_donor = [&](uint64_t p_key) -> int32_t {
+				const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(p_key);
+				if (hit && hit->epoch == r_result.styles.epoch() && r_result.styles.is_donor_for(hit->slot, p_key)) {
+					return hit->slot;
+				}
+				return -1;
+			};
+			auto take_donor = [&](int32_t p_donor) {
+				const StylePool::Entry &de = r_result.styles.entry(p_donor);
+				kw = de.keyword;
+				style_class = de.klass;
+				uses_customs = de.uses_customs != 0;
+				if (adoptable(*de.style)) {
+					adopt_slot = p_donor;
+				} else {
+					ns = *de.style;
+				}
+			};
 			// Fingerprint sharing: an element every selector reads the same as one already styled, under the same parent
 			// style, takes its style without matching any selector.
 			// Container queries read the size of a container, which no fingerprint holds: with any, every element matches.
@@ -3714,12 +3772,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				element_key = (uint64_t(get_fp()) << 32) | uint64_t(r_result.styles.entry(parent_slot).klass);
 				const StyleEngine::Impl::ElementShare *es = I.element_shares.getptr(element_key);
 				if (es && !es->sibling_dependent && es->root_font_size == I.root_font_size && es->parent_kw == parent_kw) {
-					const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(es->share_key);
-					if (hit) {
-						ns = hit->style;
-						kw = hit->keyword;
-						style_class = hit->class_id;
-						uses_customs = hit->uses_customs;
+					const int32_t donor = find_donor(es->share_key);
+					if (donor >= 0) {
+						take_donor(donor);
 						took_share = true;
 						I.sharing_stats.shared++;
 					}
@@ -3739,26 +3794,32 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				// Style sharing: same winners, same parent style class, same root font size: same computed style.
 				if (shareable) {
 					share_key = I.cascade_signature(I.cascade) * 0x9E3779B97F4A7C15ull + (uint64_t)r_result.styles.entry(parent_slot).klass * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
-					const StyleEngine::Impl::SharedStyle *hit = I.shared_styles.getptr(share_key);
-					if (hit) {
-						ns = hit->style;
-						kw = hit->keyword;
-						style_class = hit->class_id;
+					const int32_t donor = find_donor(share_key);
+					if (donor >= 0) {
+						take_donor(donor);
 					}
 				}
-				uses_customs = cascade_uses_customs(I.cascade);
-				if (!style_class) {
+				const bool got_donor = style_class != 0;
+				uses_customs = got_donor ? uses_customs : cascade_uses_customs(I.cascade);
+				if (!got_donor) {
 					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.cascade, ns, kw);
 					style_class = I.next_style_class++;
 					if (shareable) {
-						if (I.shared_styles.size() > 4096) {
-							I.shared_styles.clear();
+						if (adoptable(ns)) {
+							adopt_possible_for_new = true; // the element's own slot becomes the donor, below
+						} else {
+							// Its style is changed from here on (an animation, the body's overflow): the siblings take this one.
+							if (I.shared_styles.size() > 4096) {
+								drop_shared_table();
+							}
+							const int32_t donor = r_result.styles.add_donor(ns, share_key);
+							r_result.styles.klass(donor) = style_class;
+							r_result.styles.keyword(donor) = (uint8_t)kw;
+							r_result.styles.uses_customs(donor) = uses_customs ? 1 : 0;
+							StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
+							entry.slot = donor;
+							entry.epoch = r_result.styles.epoch();
 						}
-						StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
-						entry.style = ns;
-						entry.keyword = (uint8_t)kw;
-						entry.class_id = style_class;
-						entry.uses_customs = uses_customs;
 					}
 				}
 			}
@@ -3767,79 +3828,131 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			bool had_old = slot >= 0;
 			uint8_t diff = 0;
-			// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
-			// @starting-style rules give, so a transition runs from it (CSS Transitions 2, section 2.2).
-			ComputedStyle starting_style;
-			bool from_starting = false;
-			if (I.has_starting_rules && !I.suppress_transitions) {
-				const uint64_t once_key = (uint64_t(cn.generation) << 32) | uint64_t(child);
-				const bool first = !I.styled_once.has(once_key);
-				if (first) {
-					if (I.styled_once.size() > 4 * p_dom.size() + 1024) {
-						I.styled_once.clear();
+			if (adopt_slot >= 0) {
+				// The donor's slot as it is: nothing to compute, copy or compare field by field when the element is on it already.
+				const ComputedStyle &ds = r_result.styles[adopt_slot];
+				if (I.has_starting_rules && !I.suppress_transitions) {
+					const uint64_t once_key = (uint64_t(cn.generation) << 32) | uint64_t(child); // (what the @starting-style block below keeps)
+					if (!I.styled_once.has(once_key)) {
+						if (I.styled_once.size() > 4 * p_dom.size() + 1024) {
+							I.styled_once.clear();
+						}
+						I.styled_once.insert(once_key);
 					}
-					I.styled_once.insert(once_key);
 				}
-				from_starting = (first && !had_old) || (had_old && r_result.styles[slot].display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
-				if (from_starting && ns.display != DISPLAY_NONE) {
-					I.starting_cascade.clear();
-					I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.starting_cascade, parent_style, true);
-					int starting_kw = kw;
-					I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.starting_cascade, starting_style, starting_kw);
-					if (ElementAnim *running = I.anims.getptr(child)) {
-						running->base = starting_style;
+				if (I.note_container(child, ds) && (I.has_container_rules || I.has_cq_units)) {
+					container_restyle = true;
+				}
+				root_overflow_flip = had_old && p_dom.get(child).parent == doc && ((r_result.styles[slot].overflow_x == OVERFLOW_VISIBLE && r_result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ds.overflow_x == OVERFLOW_VISIBLE && ds.overflow_y == OVERFLOW_VISIBLE));
+				if (had_old) {
+					if (slot != adopt_slot) {
+						const ComputedStyle &old_style = r_result.styles[slot];
+						diff = css_diff_styles(old_style, ds);
+						bool only_custom = false;
+						inherits_changed = diff != 0 && (I.has_inherit_keyword || old_style.display != ds.display || I.inherited_differs(old_style, ds, &only_custom));
+						customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
+						r_result.styles.retain(adopt_slot);
+						r_result.move_to_slot(p_dom, child, adopt_slot);
+						slot = adopt_slot;
+					} else {
+						inherits_changed = false;
 					}
 				} else {
-					from_starting = false;
+					diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					r_result.styles.retain(adopt_slot);
+					cn.style_index = adopt_slot;
+					slot = adopt_slot;
 				}
-			}
-			if (from_starting) {
-				I.anim_style_changed(p_dom, child, parent_style, &starting_style, ns, true);
+				r_result.note_style(ds);
 			} else {
-				I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
-			}
-			I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
-			// Query containers: record this element's type, names and font size after animations/transitions settle its
-			// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
-			if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
-				container_restyle = true;
-			}
-			if (const ElementAnim *running = I.anims.getptr(child)) {
-				if (!running->transitions.is_empty() || !running->animations.is_empty()) {
-					style_class = I.next_style_class++; // Transitions and animations made it its own.
+				// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
+				// @starting-style rules give, so a transition runs from it (CSS Transitions 2, section 2.2).
+				ComputedStyle starting_style;
+				bool from_starting = false;
+				if (I.has_starting_rules && !I.suppress_transitions) {
+					const uint64_t once_key = (uint64_t(cn.generation) << 32) | uint64_t(child);
+					const bool first = !I.styled_once.has(once_key);
+					if (first) {
+						if (I.styled_once.size() > 4 * p_dom.size() + 1024) {
+							I.styled_once.clear();
+						}
+						I.styled_once.insert(once_key);
+					}
+					from_starting = (first && !had_old) || (had_old && r_result.styles[slot].display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
+					if (from_starting && ns.display != DISPLAY_NONE) {
+						I.starting_cascade.clear();
+						I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.starting_cascade, parent_style, true);
+						int starting_kw = kw;
+						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.starting_cascade, starting_style, starting_kw);
+						if (ElementAnim *running = I.anims.getptr(child)) {
+							running->base = starting_style;
+						}
+					} else {
+						from_starting = false;
+					}
 				}
-			}
-			// Overflow: propagation to the viewport. The body's overflow belongs to the viewport when the root's own is visible, and the
-			// body itself is then used as overflow: visible (the root's is dealt with where the viewport's overflow is read).
-			ns.overflow_propagated = false;
-			if (parent_style && p_dom.get(child).tag == body_tag && p_dom.get(parent_node).parent == doc && child == p_dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && ns.display != DISPLAY_NONE && (ns.overflow_x != OVERFLOW_VISIBLE || ns.overflow_y != OVERFLOW_VISIBLE)) {
-				ns.overflow_propagated = true;
-				ns.propagated_overflow_x = ns.overflow_x;
-				ns.propagated_overflow_y = ns.overflow_y;
-				ns.overflow_x = OVERFLOW_VISIBLE;
-				ns.overflow_y = OVERFLOW_VISIBLE;
-			}
-			// The root's overflow turning visible, or not, changes which of the two the viewport takes it from.
-			root_overflow_flip = had_old && p_dom.get(child).parent == doc && ((r_result.styles[slot].overflow_x == OVERFLOW_VISIBLE && r_result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ns.overflow_x == OVERFLOW_VISIBLE && ns.overflow_y == OVERFLOW_VISIBLE));
-			if (had_old) {
-				diff = css_diff_styles(r_result.styles[slot], ns);
-				bool only_custom = false;
-				inherits_changed = diff != 0 && (I.has_inherit_keyword || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
-				customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
-				r_result.note_style(ns);
-				*r_result.writable(p_dom, child) = std::move(ns);
-				slot = p_dom.get(child).style_index; // a shared style was copied first
+				if (from_starting) {
+					I.anim_style_changed(p_dom, child, parent_style, &starting_style, ns, true);
+				} else {
+					I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
+				}
+				I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
+				// Query containers: record this element's type, names and font size after animations/transitions settle its
+				// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
+				if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
+					container_restyle = true;
+				}
+				if (const ElementAnim *running = I.anims.getptr(child)) {
+					if (!running->transitions.is_empty() || !running->animations.is_empty()) {
+						style_class = I.next_style_class++; // Transitions and animations made it its own.
+					}
+				}
+				// Overflow: propagation to the viewport. The body's overflow belongs to the viewport when the root's own is visible, and the
+				// body itself is then used as overflow: visible (the root's is dealt with where the viewport's overflow is read).
+				ns.overflow_propagated = false;
+				if (parent_style && p_dom.get(child).tag == body_tag && p_dom.get(parent_node).parent == doc && child == p_dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && ns.display != DISPLAY_NONE && (ns.overflow_x != OVERFLOW_VISIBLE || ns.overflow_y != OVERFLOW_VISIBLE)) {
+					ns.overflow_propagated = true;
+					ns.propagated_overflow_x = ns.overflow_x;
+					ns.propagated_overflow_y = ns.overflow_y;
+					ns.overflow_x = OVERFLOW_VISIBLE;
+					ns.overflow_y = OVERFLOW_VISIBLE;
+				}
+				// The root's overflow turning visible, or not, changes which of the two the viewport takes it from.
+				root_overflow_flip = had_old && p_dom.get(child).parent == doc && ((r_result.styles[slot].overflow_x == OVERFLOW_VISIBLE && r_result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ns.overflow_x == OVERFLOW_VISIBLE && ns.overflow_y == OVERFLOW_VISIBLE));
+				if (had_old) {
+					diff = css_diff_styles(r_result.styles[slot], ns);
+					bool only_custom = false;
+					inherits_changed = diff != 0 && (I.has_inherit_keyword || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
+					customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
+					r_result.note_style(ns);
+					if (adopt_possible_for_new && (r_result.styles.refs(slot) > 1 || r_result.styles.is_donor(slot))) {
+						// It becomes the donor, which is never written: a slot the element has to itself and that nobody hands out is
+						// written in place (the boxes keep its address), any other is not.
+						const int32_t fresh = r_result.styles.add(std::move(ns));
+						r_result.move_to_slot(p_dom, child, fresh);
+						slot = fresh;
+					} else {
+						*r_result.writable(p_dom, child) = std::move(ns);
+						slot = p_dom.get(child).style_index; // a shared style was copied first
+					}
+				} else {
+					diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					r_result.note_style(ns);
+					slot = r_result.styles.add(std::move(ns));
+					cn.style_index = slot;
+				}
 				r_result.styles.keyword(slot) = (uint8_t)kw;
 				r_result.styles.klass(slot) = style_class;
 				r_result.styles.uses_customs(slot) = uses_customs ? 1 : 0;
-			} else {
-				diff = STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
-				r_result.note_style(ns);
-				slot = r_result.styles.add(std::move(ns));
-				r_result.styles.keyword(slot) = (uint8_t)kw;
-				r_result.styles.klass(slot) = style_class;
-				r_result.styles.uses_customs(slot) = uses_customs ? 1 : 0;
-				cn.style_index = slot;
+				if (adopt_possible_for_new) {
+					if (I.shared_styles.size() > 4096) {
+						drop_shared_table();
+					}
+					r_result.styles.make_donor(slot, share_key);
+					StyleEngine::Impl::SharedStyle &entry = I.shared_styles[share_key];
+					entry.slot = slot;
+					entry.epoch = r_result.styles.epoch();
+				}
 			}
 			// Pseudo-elements: skipped on display: none elements (they generate no boxes; on-demand readers compute them if asked).
 			if (I.skip_hidden_subtrees && r_result.styles[slot].display == DISPLAY_NONE) {

@@ -328,6 +328,10 @@ public:
 	};
 	void set_style_sharing_enabled(bool p_enabled);
 	bool is_style_sharing_enabled() const;
+	// Pooled styles (DESIGN.md "Pooled styles"; never changes a result): elements the sharing above finds equal are on one slot of the
+	// result's pool. Off, every element has a slot of its own and the sharing table keeps a copy per style, as before. The tests compare.
+	void set_style_pooling_enabled(bool p_enabled);
+	bool is_style_pooling_enabled() const;
 	// Counting, not timing (task 400 part B): the ComputedStyle instances this engine and `p_result` hold now. `result_slots` are the
 	// ones in the result's slot table, `table_copies` the copies the style sharing table keeps of a style to hand out, `animation_bases`
 	// the copies an animated element keeps of its cascade result. Each is sizeof(ComputedStyle) bytes.
