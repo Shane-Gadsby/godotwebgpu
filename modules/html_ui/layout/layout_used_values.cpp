@@ -113,7 +113,7 @@ bool used_offset(const LayoutTree &p_tree, const ComputedStyle &p_style, const B
 		}
 		const Rect2 cb = p_tree.boxes[cbid].padding_rect();
 		const Rect2 m = p_box.margin_rect();
-		float v;
+		float v = 0.0f;
 		switch (p_side) {
 			case 0:
 				v = m.position.y - cb.position.y;

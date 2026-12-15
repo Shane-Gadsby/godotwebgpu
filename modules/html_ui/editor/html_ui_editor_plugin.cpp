@@ -2544,7 +2544,7 @@ void HtmlUIEditor::_move_selected(int p_direction) {
 		}
 	}
 	int idx = siblings.find(selected_node);
-	int before;
+	int before = 0;
 	if (p_direction < 0) {
 		if (idx <= 0) {
 			return;

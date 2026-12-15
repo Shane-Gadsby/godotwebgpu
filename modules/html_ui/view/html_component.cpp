@@ -713,7 +713,7 @@ void ViewComponents::_distribute_slots(HtmlView &p_view, NodeId p_host, Vector<N
 				continue;
 			}
 			const NodeId l = p_light[i];
-			bool match;
+			bool match = false;
 			if (dom.get(l).type == NODE_ELEMENT) {
 				const String *sv = dom.get_attribute(l, slot_attr);
 				match = (sv ? *sv : String()) == name;

@@ -89,7 +89,7 @@ bool read_feature_value(TokenReader &r, MediaEval &me, FeatureValue &r_out) {
 		double n = k->number;
 		r.next();
 		if (r.accept_delim('/')) {
-			double d;
+			double d = 0.0;
 			if (!css_parse_number(r, me.ctx, d)) {
 				return false;
 			}
@@ -109,7 +109,7 @@ bool read_feature_value(TokenReader &r, MediaEval &me, FeatureValue &r_out) {
 			r.next();
 			return true;
 		}
-		float px;
+		float px = 0.0f;
 		if (css_length_unit_to_px(u, k->number, me.ctx, px)) {
 			r_out.kind = FeatureValue::LENGTH;
 			r_out.number = px;
@@ -119,7 +119,7 @@ bool read_feature_value(TokenReader &r, MediaEval &me, FeatureValue &r_out) {
 		return false;
 	}
 	if (k->type == CSS_TOKEN_FUNCTION) {
-		float px;
+		float px = 0.0f;
 		TokenReader save = r;
 		if (css_parse_length(r, me.ctx, px)) {
 			r_out.kind = FeatureValue::LENGTH;
@@ -127,7 +127,7 @@ bool read_feature_value(TokenReader &r, MediaEval &me, FeatureValue &r_out) {
 			return true;
 		}
 		r = save;
-		double d;
+		double d = 0.0;
 		if (css_parse_number(r, me.ctx, d)) {
 			r_out.kind = FeatureValue::NUMBER;
 			r_out.number = d;
@@ -344,7 +344,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 				}
 				return T_FALSE;
 			}
-			bool known;
+			bool known = false;
 			String current = discrete_feature(name, me, known);
 			if (!known) {
 				return T_UNKNOWN;
@@ -365,7 +365,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 		FeatureValue value;
 	};
 	Item items[3];
-	int ops[2];
+	int ops[2] = {};
 	int n = 0, nops = 0;
 	while (!inner.at_end()) {
 		if (n > nops + 0 && n == nops) {
@@ -388,7 +388,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 			break;
 		}
 		// Operator.
-		int op;
+		int op = 0;
 		if (inner.accept_delim('<')) {
 			op = inner.accept_delim('=') ? 1 : 0;
 		} else if (inner.accept_delim('>')) {
@@ -552,7 +552,7 @@ void note_problem(MediaEval &me, TokenReader p_inner, bool p_function, const Css
 		bare = bare.substr(4);
 		prefixed = true;
 	}
-	double fv;
+	double fv = 0.0;
 	FeatureValue::Kind fk;
 	bool known = numeric_feature(bare, me, fv, fk);
 	const bool numeric = known;
@@ -616,7 +616,7 @@ Tri eval_condition(TokenReader &r, MediaEval &me, bool p_allow_or) {
 	Tri result = eval_in_parens(r, me);
 	int mode = 0; // 1 and, 2 or
 	while (!r.at_end()) {
-		int m;
+		int m = 0;
 		if (r.accept_ident("and")) {
 			m = 1;
 		} else if (p_allow_or && r.accept_ident("or")) {
@@ -784,7 +784,7 @@ static Tri supports_condition(TokenReader &r) {
 	Tri result = supports_in_parens(r);
 	int mode = 0;
 	while (!r.at_end()) {
-		int m;
+		int m = 0;
 		if (r.accept_ident("and")) {
 			m = 1;
 		} else if (r.accept_ident("or")) {

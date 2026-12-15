@@ -247,7 +247,7 @@ TEST_CASE("[HtmlUI][Filter] fixed and absolute descendants are placed against th
 TEST_CASE("[HtmlUI][Filter] the filters compile into colour stages, one blur and up to four shadows, in order") {
 	TestHtmlUIStyle::Page p("<div id=a></div>", "#a { filter: brightness(1.5) blur(2px) blur(2px) saturate(2) drop-shadow(#000 3px 4px 2px) }");
 	FilterSpec spec;
-	float margin[4];
+	float margin[4] = {};
 	REQUIRE(html_ui_compile_filters(p.style("a").filter, spec, margin));
 	CHECK(spec.pre_count == 1); // brightness runs on every sample, saturate on the result
 	CHECK(spec.post_count == 1);
@@ -296,7 +296,7 @@ TEST_CASE("[HtmlUI][Filter] the colour functions are the matrices of Filter Effe
 		REQUIRE(s.filter.size() == 1);
 		return html_ui_filter_color_matrix(s.filter[0], r_m);
 	};
-	float m[20];
+	float m[20] = {};
 	REQUIRE(stage("grayscale(1)", m));
 	CHECK(m[0] == doctest::Approx(0.2126f));
 	CHECK(m[1] == doctest::Approx(0.7152f));

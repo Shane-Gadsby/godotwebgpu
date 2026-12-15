@@ -367,7 +367,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a selector card: specificity of the whol
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Hover] specificity: ids, classes and attributes and pseudo-classes, types and pseudo-elements; :where adds nothing") {
-	int s[3];
+	int s[3] = {};
 	REQUIRE(LangHover::get_specificity("#a .b.c [d] :hover e::before", s));
 	CHECK_EQ(LangHover::format_specificity(s), String("(1, 4, 2)"));
 	REQUIRE(LangHover::get_specificity("*", s));

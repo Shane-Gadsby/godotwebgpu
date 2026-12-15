@@ -254,7 +254,7 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 		LocalVector<uint8_t> &triangles = triangle_bytes[i];
 		for (uint32_t v : pc.indices) {
 			const HashMap<uint32_t, uint32_t>::Iterator found = local.find(v);
-			uint32_t position;
+			uint32_t position = 0;
 			if (found) {
 				position = found->value;
 			} else {
@@ -302,7 +302,7 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 			key = make_key(c.parent_center, c.parent_radius, c.parent_error);
 		}
 		const HashMap<SetKey, uint32_t, SetKeyHasher>::Iterator found = set_of_key.find(key);
-		uint32_t set_index;
+		uint32_t set_index = 0;
 		if (found) {
 			set_index = found->value;
 		} else {
@@ -312,7 +312,7 @@ Vector<uint8_t> pack(LocalVector<PackCluster> &r_clusters, const PackInfo &p_inf
 			info.key = key;
 			info.root = root;
 			info.level = c.get_level();
-			uint32_t code[3];
+			uint32_t code[3] = {};
 			for (int k = 0; k < 3; k++) {
 				const float center = root ? c.bounds_center[k] : c.parent_center[k];
 				const float span = MAX(hi[k] - lo[k], 1e-20f);
@@ -598,7 +598,7 @@ bool is_upgradable(const Vector<uint8_t> &p_data) {
 	if ((size_t)p_data.size() < 2 * sizeof(uint32_t)) {
 		return false;
 	}
-	uint32_t head[2];
+	uint32_t head[2] = {};
 	memcpy(head, p_data.ptr(), sizeof(head));
 	return head[0] == MAGIC && (head[1] == 1 || head[1] == 4 || head[1] == 5);
 }
@@ -693,7 +693,7 @@ Vector<uint8_t> upgrade(const Vector<uint8_t> &p_data) {
 	if (!is_upgradable(p_data)) {
 		return Vector<uint8_t>();
 	}
-	uint32_t head[2];
+	uint32_t head[2] = {};
 	memcpy(head, p_data.ptr(), sizeof(head));
 	if (head[1] == 5) {
 		return upgrade_v5(p_data);

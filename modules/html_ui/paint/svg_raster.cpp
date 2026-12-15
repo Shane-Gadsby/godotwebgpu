@@ -218,7 +218,7 @@ bool parse_view_box(const String &p_text, Rect2 &r_box) {
 	if (parts.size() != 4) {
 		return false;
 	}
-	float v[4];
+	float v[4] = {};
 	for (int i = 0; i < 4; i++) {
 		if (!parts[i].strip_edges().is_valid_float()) {
 			return false;

@@ -110,7 +110,7 @@ Vector2i make_size(int64_t p_w, int64_t p_h) {
 }
 
 bool peek_png(ByteSource &p_src, Vector2i &r_size) {
-	uint8_t h[24];
+	uint8_t h[24] = {};
 	if (!p_src.read(0, h, 24) || memcmp(h + 12, "IHDR", 4) != 0) {
 		return false;
 	}
@@ -120,7 +120,7 @@ bool peek_png(ByteSource &p_src, Vector2i &r_size) {
 
 bool peek_jpeg(ByteSource &p_src, Vector2i &r_size) {
 	int64_t pos = 2; // past FF D8
-	uint8_t b[9];
+	uint8_t b[9] = {};
 	for (int segments = 0; segments < 4096; segments++) {
 		// Fill bytes: any number of FF before the marker code.
 		if (!p_src.read(pos, b, 2)) {
@@ -164,7 +164,7 @@ bool peek_jpeg(ByteSource &p_src, Vector2i &r_size) {
 }
 
 bool peek_webp(ByteSource &p_src, Vector2i &r_size) {
-	uint8_t h[30];
+	uint8_t h[30] = {};
 	if (!p_src.read(0, h, 30) || memcmp(h + 8, "WEBP", 4) != 0) {
 		return false;
 	}
@@ -192,7 +192,7 @@ bool peek_webp(ByteSource &p_src, Vector2i &r_size) {
 }
 
 bool peek_bmp(ByteSource &p_src, Vector2i &r_size) {
-	uint8_t h[26];
+	uint8_t h[26] = {};
 	if (!p_src.read(0, h, 26)) {
 		return false;
 	}
@@ -211,7 +211,7 @@ bool peek_bmp(ByteSource &p_src, Vector2i &r_size) {
 }
 
 bool peek_dds(ByteSource &p_src, Vector2i &r_size) {
-	uint8_t h[20];
+	uint8_t h[20] = {};
 	if (!p_src.read(0, h, 20)) {
 		return false;
 	}
@@ -220,7 +220,7 @@ bool peek_dds(ByteSource &p_src, Vector2i &r_size) {
 }
 
 bool peek_tga(ByteSource &p_src, Vector2i &r_size) {
-	uint8_t h[18];
+	uint8_t h[18] = {};
 	if (!p_src.read(0, h, 18)) {
 		return false;
 	}
@@ -291,7 +291,7 @@ bool peek_hdr(ByteSource &p_src, Vector2i &r_size) {
 bool peek_exr(ByteSource &p_src, Vector2i &r_size) {
 	int64_t pos = 8; // past the magic and the version
 	for (int attributes = 0; attributes < 128; attributes++) {
-		uint8_t name[256];
+		uint8_t name[256] = {};
 		const int got = p_src.read_some(pos, name, 256);
 		int len = 0;
 		while (len < got && name[len] != 0) {
@@ -304,7 +304,7 @@ bool peek_exr(ByteSource &p_src, Vector2i &r_size) {
 			return false; // the end of the header: no data window
 		}
 		pos += len + 1;
-		uint8_t type[256];
+		uint8_t type[256] = {};
 		const int got_type = p_src.read_some(pos, type, 256);
 		int type_len = 0;
 		while (type_len < got_type && type[type_len] != 0) {
@@ -314,14 +314,14 @@ bool peek_exr(ByteSource &p_src, Vector2i &r_size) {
 			return false;
 		}
 		pos += type_len + 1;
-		uint8_t sz[4];
+		uint8_t sz[4] = {};
 		if (!p_src.read(pos, sz, 4)) {
 			return false;
 		}
 		pos += 4;
 		const int64_t size = le32(sz);
 		if (len == 10 && memcmp(name, "dataWindow", 10) == 0) {
-			uint8_t box[16];
+			uint8_t box[16] = {};
 			if (size != 16 || !p_src.read(pos, box, 16)) {
 				return false;
 			}
@@ -336,7 +336,7 @@ bool peek_exr(ByteSource &p_src, Vector2i &r_size) {
 
 // KTX 1 (pixelWidth at 36, pixelHeight at 40, in the byte order its endianness field names) and KTX 2 (little endian, 20 and 24).
 bool peek_ktx(ByteSource &p_src, Vector2i &r_size) {
-	uint8_t h[44];
+	uint8_t h[44] = {};
 	if (!p_src.read(0, h, 28)) {
 		return false;
 	}
@@ -358,7 +358,7 @@ bool peek_ktx(ByteSource &p_src, Vector2i &r_size) {
 }
 
 bool peek(ByteSource &p_src, Vector2i &r_size, const String &p_file_name) {
-	uint8_t sig[12];
+	uint8_t sig[12] = {};
 	if (!p_src.read(0, sig, 4)) {
 		return false;
 	}

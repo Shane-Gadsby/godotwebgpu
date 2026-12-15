@@ -379,7 +379,7 @@ bool flatten_with(const String &p_data, const Vector2 &p_origin, float p_toleran
 		const bool rel = cmd >= 'a' && cmd <= 'z';
 		const char32_t up = rel ? cmd - 32 : cmd;
 		const Vector2 base = rel ? f.cur : Vector2();
-		float v[7];
+		float v[7] = {};
 		auto nums = [&](int n) {
 			for (int k = 0; k < n; k++) {
 				if (!sc.number(v[k])) {
@@ -556,7 +556,7 @@ bool html_ui_resolve_clip_path(const Box &p_box, const ComputedStyle &p_style, R
 			const float dy[2] = { (float)Math::abs(c.y), (float)Math::abs(R.size.y - c.y) };
 			Vector2 r;
 			if (s.kind == BasicShape::CIRCLE) {
-				float rad;
+				float rad = 0.0f;
 				if (s.radius_keyword[0] == BasicShape::RADIUS_CLOSEST_SIDE) {
 					rad = MIN(MIN(dx[0], dx[1]), MIN(dy[0], dy[1]));
 				} else if (s.radius_keyword[0] == BasicShape::RADIUS_FARTHEST_SIDE) {

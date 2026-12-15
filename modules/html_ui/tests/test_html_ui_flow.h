@@ -150,7 +150,7 @@ static bool near_px(float p_a, float p_b, float p_eps = 0.51f) {
 TEST_CASE("[HtmlUI][Flow] block widths and heights") {
 	Doc d;
 	NodeId a = d.div(d.body, 200, 50);
-	NodeId fill_style_div;
+	NodeId fill_style_div = 0;
 	{
 		ComputedStyle s = Doc::block();
 		s.height = Length::make_px(30);

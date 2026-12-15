@@ -186,7 +186,7 @@ String _num4(float p_value) {
 // ---- Angle ----
 
 bool ValueEditors::parse_angle(const String &p_text, Angle &r_angle) {
-	float number;
+	float number = 0.0f;
 	String unit;
 	if (!_split_number(p_text.strip_edges(), number, unit)) {
 		return false;
@@ -238,7 +238,7 @@ ValueEditors::Angle ValueEditors::angle_from_degrees(float p_degrees, const Stri
 // ---- Shadow ----
 
 static bool _parse_length(const String &p_text, ValueEditors::Length &r_length) {
-	float number;
+	float number = 0.0f;
 	String unit;
 	if (!_split_number(p_text, number, unit)) {
 		return false;
@@ -445,7 +445,7 @@ float ValueEditors::easing_value(const Easing &p_easing, float p_t) {
 		const int n = p_easing.steps;
 		const float scaled = Math::floor(t * n);
 		const bool start = p_easing.jump == "start" || p_easing.jump == "jump-start";
-		float v;
+		float v = 0.0f;
 		if (p_easing.jump == "jump-none") {
 			v = scaled / MAX(1, n - 1);
 		} else if (p_easing.jump == "jump-both") {

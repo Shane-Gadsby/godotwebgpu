@@ -213,8 +213,8 @@ TEST_CASE("[HtmlUI][Vertical] frame maps: inverse, composition, the sides of a b
 	CHECK(mapped.top == 4);
 	CHECK(relabel_edges(e, FRAME_H, FRAME_RL).top == 2); // the physical right is the top of the turned frame
 	// A baseline turns with the line: a y baseline of the logical frame is an x of the page.
-	float value;
-	bool is_x;
+	float value = 0.0f;
+	bool is_x = false;
 	frame_to_physical(FRAME_RL, Vector2(100, 40)).baseline(10.0f, false, value, is_x);
 	CHECK(is_x);
 	CHECK(value == doctest::Approx(30.0f));

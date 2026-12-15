@@ -370,7 +370,7 @@ bool AnchorSession::anchor(const StringName &p_name, bool p_has_name, uint8_t p_
 	const bool horizontal = cur_inset == 1 || cur_inset == 3;
 	const float lo = horizontal ? ar.position.x : ar.position.y;
 	const float hi = lo + (horizontal ? ar.size.x : ar.size.y);
-	float c;
+	float c = 0.0f;
 	switch (p_side) {
 		case CalcNode::ANCHOR_TOP:
 			if (horizontal) {
@@ -526,7 +526,7 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 		return snap_lu(p_lo_auto ? range_hi - p_margin_hi - p_size : range_lo + p_margin_lo);
 	}
 	const bool fits = outer <= range_hi - range_lo;
-	float pos;
+	float pos = 0.0f;
 	switch (p_align) {
 		case ALIGN_MODE_END:
 			pos = range_hi - p_margin_hi - p_size;
@@ -823,7 +823,7 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 	const ComputedStyle old = s;
 	FlipCtx fc;
 	fc.tactic = p_tactic;
-	uint8_t cells[4];
+	uint8_t cells[4] = {};
 	if (old.position_area.is_set) {
 		AnchorSession::resolve_area(old.position_area, p_cb, p_self, cells);
 	}

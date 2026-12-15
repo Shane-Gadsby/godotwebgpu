@@ -186,7 +186,7 @@ void presenter_thread_main(void *p_userdata) {
 		}
 
 		uint64_t watched_done = 0;
-		uint64_t done;
+		uint64_t done = 0;
 		if (job.present && job.seq != 0 && pacing_from_gpu_done()) {
 			// The time the GPU finished, from the thread that only waits for it.
 			done = watched_done = watch_get_time(presenter, job.seq, 0);

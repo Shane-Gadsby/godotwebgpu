@@ -1257,7 +1257,7 @@ TEST_CASE("[HtmlUI][Perf][FirstFrame] a new view's first update, HUD page") {
 #endif
 	LocalVector<double> cols[7];
 	for (int i = 0; i < 20; i++) {
-		double parts[7];
+		double parts[7] = {};
 		one(parts);
 		for (int k = 0; k < 7; k++) {
 			cols[k].push_back(parts[k]);

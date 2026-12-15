@@ -221,7 +221,7 @@ bool css_parse_position_try_fallbacks(TokenReader &r_reader, Vector<PositionTryO
 		TokenReader probe = part;
 		while (!probe.at_end()) {
 			const CssToken *k = probe.next();
-			uint8_t tactic;
+			uint8_t tactic = 0;
 			if (k->type == CSS_TOKEN_IDENT && !k->value.begins_with("--") && !is_tactic(k->value, tactic)) {
 				area_part = true;
 			}
@@ -233,7 +233,7 @@ bool css_parse_position_try_fallbacks(TokenReader &r_reader, Vector<PositionTryO
 		} else {
 			while (!part.at_end()) {
 				const CssToken *k = part.next();
-				uint8_t tactic;
+				uint8_t tactic = 0;
 				if (k->type != CSS_TOKEN_IDENT) {
 					return false;
 				}

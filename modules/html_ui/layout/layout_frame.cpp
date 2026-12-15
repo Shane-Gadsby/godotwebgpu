@@ -147,7 +147,7 @@ EdgeSizes relabel_edges(const EdgeSizes &p_edges, uint8_t p_from, uint8_t p_to) 
 		return p_edges;
 	}
 	const float in[4] = { p_edges.top, p_edges.right, p_edges.bottom, p_edges.left };
-	float out[4];
+	float out[4] = {};
 	for (int to = 0; to < 4; to++) {
 		const int physical = frame_side(p_to, to);
 		for (int from = 0; from < 4; from++) {
@@ -417,7 +417,7 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 			f.rect = p_xf.rect(f.rect);
 			const bool was_x = f.baseline_x;
 			if (f.central) {
-				bool unused;
+				bool unused = false;
 				p_xf.baseline(f.alpha_baseline, was_x, f.alpha_baseline, unused);
 			}
 			p_xf.baseline(f.baseline, was_x, f.baseline, f.baseline_x);

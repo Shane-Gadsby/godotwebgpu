@@ -169,7 +169,7 @@ struct FSR3Resources {
 	LocalVector<uint32_t> free_list;
 
 	uint32_t add(RID p_rid, bool p_dynamic, const FfxResourceDescription &p_description) {
-		uint32_t index;
+		uint32_t index = 0;
 		if (free_list.is_empty()) {
 			index = rids.size();
 			rids.resize(index + 1);

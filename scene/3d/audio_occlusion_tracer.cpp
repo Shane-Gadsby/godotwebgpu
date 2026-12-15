@@ -236,7 +236,7 @@ void AudioOcclusionTracer::_trace_job(uint32_t p_index) {
 		job.params.from = job.from;
 		job.params.to = target;
 		float gain, inverse_square;
-		int hits;
+		int hits = 0;
 		trace_ray(job.space, job.params, job.max_hits, gain, inverse_square, hits);
 		job.accumulator.add_ray(gain, inverse_square);
 		job.hit_count += hits;

@@ -295,7 +295,7 @@ bool match_item(TokenReader &r, const CssSyntaxComponent &p_comp, const StyleCon
 			return true;
 		}
 		case CssSyntaxComponent::NUMBER: {
-			double d;
+			double d = 0.0;
 			if (!css_parse_number(r, p_ctx, d)) {
 				return false;
 			}
@@ -304,7 +304,7 @@ bool match_item(TokenReader &r, const CssSyntaxComponent &p_comp, const StyleCon
 			return true;
 		}
 		case CssSyntaxComponent::INTEGER: {
-			int d;
+			int d = 0;
 			if (!css_parse_integer(r, p_ctx, d)) {
 				return false;
 			}
@@ -341,7 +341,7 @@ bool match_item(TokenReader &r, const CssSyntaxComponent &p_comp, const StyleCon
 			return true;
 		}
 		case CssSyntaxComponent::ANGLE: {
-			double d;
+			double d = 0.0;
 			if (!css_parse_angle(r, p_ctx, d, false)) {
 				return false;
 			}
@@ -350,7 +350,7 @@ bool match_item(TokenReader &r, const CssSyntaxComponent &p_comp, const StyleCon
 			return true;
 		}
 		case CssSyntaxComponent::TIME: {
-			double d;
+			double d = 0.0;
 			if (!css_parse_time(r, p_ctx, d)) {
 				return false;
 			}
@@ -363,7 +363,7 @@ bool match_item(TokenReader &r, const CssSyntaxComponent &p_comp, const StyleCon
 				return false;
 			}
 			String u = k->value.to_lower();
-			double f;
+			double f = 0.0;
 			if (u == "dppx" || u == "x") {
 				f = 1.0;
 			} else if (u == "dpi") {

@@ -343,7 +343,7 @@ bool finish_viewport(RID p_render_target, DisplayServerEnums::WindowID p_window,
 		// GODOT_FSR3_FG_ASYNC=1 tags the passes' compute lists for the async compute queue (when the project has it on,
 		// webgpu_notes/TASKS.md 2.86). Off by default: measured, it does not help (2.87).
 		static const bool async_passes = OS::get_singleton()->get_environment("GODOT_FSR3_FG_ASYNC") == "1";
-		bool interpolated;
+		bool interpolated = false;
 		if (async_passes) {
 			RD::AsyncComputeScope async_scope;
 			interpolated = effect->interpolate(p);

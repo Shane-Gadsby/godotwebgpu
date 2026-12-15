@@ -96,8 +96,8 @@ static bool _parse_track_size(TokenReader &r, const StyleContext &p_ctx, GridTra
 			return true;
 		}
 	}
-	float fr;
-	bool is_fr;
+	float fr = 0.0f;
+	bool is_fr = false;
 	Length l;
 	if (!_parse_breadth(r, p_ctx, l, true, fr, is_fr)) {
 		return false;

@@ -173,7 +173,7 @@ void StylePatch::changed_lines(const StylePatchResult &p_result, int &r_from, in
 			length = e.replacement.length();
 		}
 	}
-	int col;
+	int col = 0;
 	css_offset_to_line_column(p_result.new_text, begin, r_from, col);
 	css_offset_to_line_column(p_result.new_text, begin + length, r_to, col);
 }
@@ -296,7 +296,7 @@ bool StylePatch::css_edits(const String &p_css, const StyleTarget &p_target, con
 			return false;
 		}
 		String value;
-		bool important;
+		bool important = false;
 		split_important(p_op.value, value, important);
 		if (p_op.name.strip_edges().is_empty() || value.is_empty()) {
 			r_error = "A declaration needs a name and a value.";
@@ -313,7 +313,7 @@ bool StylePatch::css_edits(const String &p_css, const StyleTarget &p_target, con
 	switch (p_op.kind) {
 		case StyleOp::SET_VALUE: {
 			String value;
-			bool important;
+			bool important = false;
 			split_important(p_op.value, value, important);
 			if (value.is_empty()) {
 				r_edits = CssSourcePatcher::remove_declaration(p_css, sheet, rule, decl, &r_error);
@@ -356,7 +356,7 @@ bool StylePatch::list_edits(const String &p_list, const StyleTarget &p_target, c
 	CssSourceScanner::scan_declaration_list(p_list, decls);
 	if (p_op.kind == StyleOp::ADD) {
 		String value;
-		bool important;
+		bool important = false;
 		split_important(p_op.value, value, important);
 		if (p_op.name.strip_edges().is_empty() || value.is_empty()) {
 			r_error = "A declaration needs a name and a value.";
@@ -391,7 +391,7 @@ bool StylePatch::list_edits(const String &p_list, const StyleTarget &p_target, c
 	switch (p_op.kind) {
 		case StyleOp::SET_VALUE: {
 			String value;
-			bool important;
+			bool important = false;
 			split_important(p_op.value, value, important);
 			if (value.is_empty()) {
 				r_edits = CssSourcePatcher::remove_declaration_at_in_list(p_list, decl, &r_error);

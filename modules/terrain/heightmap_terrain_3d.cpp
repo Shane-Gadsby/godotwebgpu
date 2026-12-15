@@ -127,7 +127,7 @@ void fragment() {
 
 	vec4 sa = texture(splat_a, uv);
 	vec4 sb = texture(splat_b, uv);
-	float w[8];
+	float w[8] = {};
 	w[0] = sa.r;
 	w[1] = sa.g;
 	w[2] = sa.b;
@@ -143,7 +143,7 @@ void fragment() {
 #if TERRAIN_BLEND_N < 8
 	// Keep the strongest few layers of this pixel.
 	{
-		float tmp[8];
+		float tmp[8] = {};
 		for (int i = 0; i < 8; i++) {
 			tmp[i] = w[i];
 		}
@@ -197,7 +197,7 @@ void fragment() {
 
 	vec4 A[8];
 	vec4 Nh[8];
-	float hb[8];
+	float hb[8] = {};
 	float ma = -1000.0;
 	for (int i = 0; i < TERRAIN_LAYER_COUNT; i++) {
 		hb[i] = -1000.0;
@@ -1205,7 +1205,7 @@ float HeightmapTerrain3D::get_height_at(const Vector3 &p_world_position) const {
 	const float h01 = hp[(z0 + 1) * map_w + x0];
 	const float h11 = hp[(z0 + 1) * map_w + x0 + 1];
 	// The two triangles of a cell, split along the diagonal the mesh uses.
-	float h;
+	float h = 0.0f;
 	if (fx + fz <= 1.0f) {
 		h = h00 + fx * (h10 - h00) + fz * (h01 - h00);
 	} else {

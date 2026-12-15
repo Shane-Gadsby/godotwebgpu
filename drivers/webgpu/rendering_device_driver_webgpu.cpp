@@ -2046,16 +2046,16 @@ void RenderingDeviceDriverWebGPU::texture_readback_convert(TextureID p_texture,
 				uint32_t src_offset = (x * channels + c) * 4; // 4 bytes per component (32-bit)
 				uint32_t dst_offset = x * channels + c;
 				if (is_float) {
-					float f;
+					float f = 0.0f;
 					memcpy(&f, src_row + src_offset, 4);
 					f = CLAMP(f, 0.0f, 1.0f);
 					dst_row[dst_offset] = (uint8_t)(f * 255.0f + 0.5f);
 				} else if (is_uint) {
-					uint32_t u;
+					uint32_t u = 0;
 					memcpy(&u, src_row + src_offset, 4);
 					dst_row[dst_offset] = (uint8_t)MIN(u, 255u);
 				} else if (is_sint) {
-					int32_t s;
+					int32_t s = 0;
 					memcpy(&s, src_row + src_offset, 4);
 					dst_row[dst_offset] = (uint8_t)CLAMP(s, 0, 127);
 				}
@@ -8393,7 +8393,7 @@ void RenderingDeviceDriverWebGPU::_flush_push_constants(WGCommandBuffer *p_cmd_b
 	// offset is appended last (the PC ring binding is always the highest binding
 	// in the merged group — see rendering_shader_container_webgpu.cpp).
 	uint32_t dyn_offsets[WGCommandBuffer::MAX_PC_GROUP_MATERIAL_DYN + 1];
-	uint32_t num_dyn_offsets;
+	uint32_t num_dyn_offsets = 0;
 	if (use_merged && p_cmd_buf->pc_group_material_dyn_count > 0) {
 		uint32_t mat_count = p_cmd_buf->pc_group_material_dyn_count;
 		if (mat_count > WGCommandBuffer::MAX_PC_GROUP_MATERIAL_DYN) {

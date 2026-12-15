@@ -1615,7 +1615,7 @@ class Builder {
 		ResolvedImage p_img = p_loaded;
 		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 		// The border image area: the border box grown by border-image-outset (which never moves the layout).
-		float outset[4];
+		float outset[4] = {};
 		border_image_outsets(p_style, p_box.border, outset);
 		Rect2 area = p_box.border_rect;
 		area.position -= Vector2(outset[3], outset[0]);
@@ -1671,14 +1671,14 @@ class Builder {
 		const Vector2 isz = p_isz;
 		const float *bw = p_bw;
 		// Slices: numbers are px of the image, percentages of its width (left, right) or height (top, bottom); never past the edge.
-		float slice[4];
+		float slice[4] = {};
 		for (int i = 0; i < 4; i++) {
 			const float basis = (i & 1) ? isz.x : isz.y;
 			const Length &l = p_slice.value[i];
 			slice[i] = CLAMP(l.percent != 0.0f ? l.percent * basis / 100.0f : l.px, 0.0f, basis);
 		}
 		// Widths: a number multiplies the border width, auto is the slice, a percentage is of the area.
-		float w[4];
+		float w[4] = {};
 		for (int i = 0; i < 4; i++) {
 			const BorderImageEdge &e = p_widths.side[i];
 			switch (e.kind) {
@@ -2818,7 +2818,7 @@ class Builder {
 				if (fragments.size() > 1 && !clone) {
 					// The strip: the box laid out on one line, this fragment's part of it clipped out (grown by the image's outset on the
 					// sides this fragment has).
-					float outset[4];
+					float outset[4] = {};
 					border_image_outsets(*st, b.border, outset);
 					Rect2 clip = frag.border_rect;
 					clip.position.y -= outset[0];
@@ -3495,7 +3495,7 @@ class Builder {
 					i++;
 				}
 				FilterSpec spec;
-				float margin[4];
+				float margin[4] = {};
 				if (!html_ui_compile_filters(run, spec, margin)) {
 					continue;
 				}
@@ -3518,7 +3518,7 @@ class Builder {
 	// ink area plus whatever the blur and shadows reach, on whole pixels.
 	int add_filter(BoxId p_id, const ComputedStyle &p_style, const RoundedRect *p_clip = nullptr) {
 		FilterSpec spec;
-		float margin[4];
+		float margin[4] = {};
 		if (!html_ui_compile_filters(p_style.filter, spec, margin)) {
 			return -1;
 		}
@@ -3582,7 +3582,7 @@ class Builder {
 	// a gradient that is not sliced is the layer itself; an image (or a sliced gradient, rasterised first) is cut into its nine regions and
 	// drawn into a picture of the area (cached), which is the layer's image. False when the source is not usable (an image that does not load).
 	bool box_image_mask_layer(const BackgroundLayer &p_source, const BorderImageGeometry &p_geometry, const Box &p_box, MaskLayerSpec &r_layer) {
-		float outset[4];
+		float outset[4] = {};
 		edge_outsets(p_geometry.outset, p_box.border, outset);
 		Rect2 area = p_box.border_rect;
 		area.position -= Vector2(outset[3], outset[0]);
@@ -3609,7 +3609,7 @@ class Builder {
 			uint64_t gkey = 0x64AD1E57ULL;
 			auto gmix = [&](uint64_t v) { gkey = (gkey ^ v) * 0x100000001B3ULL; };
 			auto gmixf = [&](float v) {
-				uint32_t bits;
+				uint32_t bits = 0;
 				memcpy(&bits, &v, 4);
 				gmix(bits);
 			};
@@ -3687,7 +3687,7 @@ class Builder {
 		uint64_t key = 0xB0DE12ULL;
 		auto mix = [&](uint64_t v) { key = (key ^ v) * 0x100000001B3ULL; };
 		auto mixf = [&](float v) {
-			uint32_t bits;
+			uint32_t bits = 0;
 			memcpy(&bits, &v, 4);
 			mix(bits);
 		};
@@ -3803,7 +3803,7 @@ class Builder {
 		uint64_t key = 0xA71A5ULL;
 		auto mix = [&](uint64_t v) { key = (key ^ v) * 0x100000001B3ULL; };
 		auto mixf = [&](float v) {
-			uint32_t bits;
+			uint32_t bits = 0;
 			memcpy(&bits, &v, 4);
 			mix(bits);
 		};
@@ -4125,7 +4125,7 @@ class Builder {
 		uint64_t h = 0xCBF29CE484222325ULL;
 		auto mix = [&](uint64_t v) { h = (h ^ v) * 0x100000001B3ULL; };
 		auto mixf = [&](float v) {
-			uint32_t bits;
+			uint32_t bits = 0;
 			memcpy(&bits, &v, 4);
 			mix(bits);
 		};
@@ -4199,7 +4199,7 @@ class Builder {
 		uint64_t h = 0xBEF1EC7ULL;
 		auto mix = [&](uint64_t v) { h = (h ^ v) * 0x100000001B3ULL; };
 		auto mixf = [&](float v) {
-			uint32_t bits;
+			uint32_t bits = 0;
 			memcpy(&bits, &v, 4);
 			mix(bits);
 		};
@@ -4449,7 +4449,7 @@ class Builder {
 	// `backdrop-filter`: the PAINT_BACKDROP_FILTER op's FilterSpec, covering the border box (with its radii), or -1.
 	int add_backdrop_filter(const Box &p_box, const ComputedStyle &p_style, const RoundedRect &p_shape) {
 		FilterSpec spec;
-		float margin[4];
+		float margin[4] = {};
 		if (!html_ui_compile_filters(p_style.backdrop_filter, spec, margin)) {
 			return -1;
 		}
@@ -4520,7 +4520,7 @@ class Builder {
 		return (p_h ^ p_v) * 0x9E3779B97F4A7C15ULL; // each step is a bijection of the hash, so two different lists of values meet only by chance
 	}
 	static _FORCE_INLINE_ uint64_t sig_float(float p_f) {
-		uint32_t u;
+		uint32_t u = 0;
 		memcpy(&u, &p_f, sizeof(u));
 		return u;
 	}

@@ -1657,7 +1657,7 @@ private:
 			return _fail(gt, "a tag that is never closed");
 		}
 		const HfSpacing end_sp = _spacing(0, 0, 0, keep_lb);
-		int desc_start_last;
+		int desc_start_last = 0;
 		if (slash) {
 			desc_start_last = _add(gt - 1, gt + 1, end_sp, -1, 0, tag_index, "/>", true);
 		} else {

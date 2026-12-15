@@ -269,7 +269,7 @@ Vec3 lab_to_lin_srgb(double L, double a, double b) {
 Vec3 lin_srgb_to_lab(const Vec3 &p_lin) {
 	const double k = 24389.0 / 27.0, e = 216.0 / 24389.0;
 	Vec3 xyz = mul3(M_D65_TO_D50, mul3(M_LIN_SRGB_TO_XYZ, p_lin));
-	double f[3];
+	double f[3] = {};
 	for (int i = 0; i < 3; i++) {
 		double t = xyz.v[i] / D50_WHITE[i];
 		f[i] = t > e ? Math::pow(t, 1.0 / 3.0) : (k * t + 16.0) / 116.0;
@@ -360,7 +360,7 @@ bool hex_digit(char32_t c, int &r_v) {
 
 bool parse_hex(const String &p_hex, Color &r_out) {
 	int n = p_hex.length();
-	int d[8];
+	int d[8] = {};
 	if (n != 3 && n != 4 && n != 6 && n != 8) {
 		return false;
 	}
@@ -409,7 +409,7 @@ bool read_comp(TokenReader &r, const StyleContext &p_ctx, Comp &r_c) {
 		return true;
 	}
 	if (k->type == CSS_TOKEN_DIMENSION) {
-		double deg;
+		double deg = 0.0;
 		if (css_parse_angle(r, p_ctx, deg)) {
 			r_c.value = deg;
 			r_c.is_angle = true;
@@ -690,12 +690,12 @@ bool parse_color_mix(TokenReader &p_args, const StyleContext &p_ctx, Color &r_ou
 bool parse_color_function(const String &p_name, TokenReader &p_args, const StyleContext &p_ctx, Color &r_out, int p_depth) {
 	String name = p_name.to_lower();
 	Comp c[3];
-	double alpha;
+	double alpha = 0.0;
 	if (name == "rgb" || name == "rgba") {
 		if (!read_color_args(p_args, p_ctx, c, alpha)) {
 			return false;
 		}
-		double v[3];
+		double v[3] = {};
 		for (int i = 0; i < 3; i++) {
 			if (c[i].is_angle) {
 				return false;

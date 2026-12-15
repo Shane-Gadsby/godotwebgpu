@@ -324,7 +324,7 @@ TEST_SUITE("[AudioHRTF]") {
 			} else {
 				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
 				REQUIRE(f.is_valid());
-				int32_t header[4];
+				int32_t header[4] = {};
 				REQUIRE(f->get_buffer((uint8_t *)header, sizeof(header)) == sizeof(header));
 				REQUIRE(header[1] == Scenario::BLOCKS);
 				REQUIRE(header[3] == Scenario::RUNS);

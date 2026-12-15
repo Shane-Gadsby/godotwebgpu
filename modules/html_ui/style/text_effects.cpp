@@ -929,7 +929,7 @@ double TextFxExpr::_eval(int p_node, const TextFxEnv &p_env) const {
 				return a();
 			}
 			const double q = a() / step;
-			double r;
+			double r = 0.0;
 			switch ((int)n.value) {
 				case 1:
 					r = Math::ceil(q);
@@ -956,7 +956,7 @@ double TextFxExpr::_eval(int p_node, const TextFxEnv &p_env) const {
 			uint64_t h = 0x9E3779B97F4A7C15ULL;
 			auto mix = [&](double p_v) {
 				const float f = (float)p_v;
-				uint32_t bits;
+				uint32_t bits = 0;
 				memcpy(&bits, &f, sizeof(bits));
 				h ^= bits + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
 				h *= 0xBF58476D1CE4E5B9ULL;

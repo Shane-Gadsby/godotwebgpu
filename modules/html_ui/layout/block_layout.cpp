@@ -248,7 +248,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 		if (m.through && !clearance_needed) {
 			// The empty box sits where its top margin (collapsed with what is pending) puts it; its bottom margin then
 			// joins the strut for what follows (Blink places it before merging the bottom).
-			float pos_y;
+			float pos_y = 0.0f;
 			if (at_start && p_top_adjoin) {
 				top_strut.merge(m.top);
 				pos_y = y;
@@ -261,7 +261,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 			eng.move_box(c, Vector2(x, pos_y));
 			continue;
 		}
-		float pos_y;
+		float pos_y = 0.0f;
 		bool cleared = false;
 		if (fc && b(c).style->clear != 0) {
 			// Clearance (CSS 2 section 9.5.2): when the box would otherwise start above the floats it clears, its border
@@ -359,7 +359,7 @@ float FlowCtx::layout_block_children(BoxId p_box, float p_content_left, float p_
 	}
 
 	r_margins.top = top_strut;
-	float content_h;
+	float content_h = 0.0f;
 	if (p_bottom_adjoin) {
 		r_margins.bottom = pending;
 		content_h = y - p_content_top;
@@ -388,7 +388,7 @@ void FlowCtx::place_outside_marker(BoxId p_marker, BoxId p_item) {
 	float content_left = item.border_rect.position.x + item.border.left + item.padding.left;
 	float content_top = item.border_rect.position.y + item.border.top + item.padding.top;
 	bool rtl = item.style->direction == DIRECTION_RTL;
-	float x;
+	float x = 0.0f;
 	if (rtl) {
 		float content_right = item.border_rect.position.x + item.border_rect.size.x - item.border.right - item.padding.right;
 		x = content_right;
@@ -516,7 +516,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	// ---- Width (CSS 2 section 10.3.3; shrink-to-fit per 10.3.5 for atomic inline-level boxes and floats).
 	const float forced_w = p_space.forced_width >= 0.0f ? p_space.forced_width : bx.forced_width;
 	const float forced_h = p_space.forced_height >= 0.0f ? p_space.forced_height : bx.forced_height;
-	float border_w;
+	float border_w = 0.0f;
 	if (forced_w >= 0.0f) {
 		border_w = forced_w;
 	} else {
@@ -679,7 +679,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 
 	// ---- Used height.
 	bx.content_height = content_h;
-	float border_h;
+	float border_h = 0.0f;
 	if (!height_auto) {
 		border_h = spec_h;
 		// A table cell's height is a minimum: the cell grows to what its content needs (the row gives it its height afterwards).

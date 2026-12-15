@@ -48,7 +48,7 @@ static bool _parse_stops(TokenReader &r_reader, const StyleContext &p_ctx, bool 
 		bool is_color = css_parse_color(probe, p_ctx, c);
 		auto read_position = [&](TokenReader &rd, Length &l) -> bool {
 			if (p_angular) {
-				double deg;
+				double deg = 0.0;
 				TokenReader save = rd;
 				if (css_parse_angle(rd, p_ctx, deg, true)) {
 					l = Length::make_percent((float)(deg / 360.0 * 100.0));
@@ -185,7 +185,7 @@ bool css_parse_gradient(TokenReader &r_reader, const StyleContext &p_ctx, Gradie
 					g.to_corner = 0;
 				}
 			} else {
-				double deg;
+				double deg = 0.0;
 				ok = css_parse_angle(first, p_ctx, deg, true);
 				g.angle_deg = (float)deg;
 			}
@@ -251,7 +251,7 @@ bool css_parse_gradient(TokenReader &r_reader, const StyleContext &p_ctx, Gradie
 			g.angle_deg = 0.0f;
 			while (ok && !first.at_end()) {
 				if (first.accept_ident("from")) {
-					double deg;
+					double deg = 0.0;
 					ok = css_parse_angle(first, p_ctx, deg, true);
 					g.angle_deg = (float)deg;
 				} else if (first.accept_ident("at")) {

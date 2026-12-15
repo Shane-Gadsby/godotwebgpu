@@ -278,7 +278,7 @@ Matrix4 transform_box_matrix(const LayoutTree &p_tree, BoxId p_box, bool *r_any)
 }
 
 bool transform_plane_is_backface(const Matrix4 &p_matrix) {
-	double h[9];
+	double h[9] = {};
 	p_matrix.plane_homography(h);
 	const double det = h[0] * (h[4] * h[8] - h[5] * h[7]) - h[1] * (h[3] * h[8] - h[5] * h[6]) + h[2] * (h[3] * h[7] - h[4] * h[6]);
 	return det < 0.0;
@@ -416,7 +416,7 @@ struct BspSide {
 
 BspSide bsp_side_of(const BspPlane &p_poly_plane, const BspPlane &p_splitter) {
 	BspSide s;
-	double v[3];
+	double v[3] = {};
 	for (int k = 0; k < 3; k++) {
 		v[k] = 0.0;
 		for (int r = 0; r < 4; r++) {

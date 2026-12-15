@@ -1686,7 +1686,7 @@ public:
 		const int line = p_match.found ? line_of(data.rules[p_match.rule].declarations[p_match.declaration].span.begin) : 1;
 
 		float border[4]; // top right bottom left
-		float padding[4];
+		float padding[4] = {};
 		for (int i = 0; i < 4; i++) {
 			border[i] = p_style.border_width[i];
 			padding[i] = p_style.padding[i].is_fixed() ? p_style.padding[i].px : 0.0f;
@@ -2307,7 +2307,7 @@ public:
 			} else {
 				// An item the default theme does not have: the value says what it is.
 				Color c;
-				float px;
+				float px = 0.0f;
 				if (StylesheetVariables::parse_color(tokens, c)) {
 					kind = Theme::DATA_TYPE_COLOR;
 				} else if (_single_length(tokens, px)) {

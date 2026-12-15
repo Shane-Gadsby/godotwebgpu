@@ -172,8 +172,8 @@ String dimension_css(double p_value, bool p_percent) {
 }
 
 bool dimension_text(const String &p_in, String &r_css) {
-	double v;
-	bool pct;
+	double v = 0.0;
+	bool pct = false;
 	if (!parse_dimension(p_in, v, pct)) {
 		return false;
 	}
@@ -271,7 +271,7 @@ String legacy_color(const String &p_in) {
 	if (len > 2) {
 		len = 2;
 	}
-	int rgb[3];
+	int rgb[3] = {};
 	for (int c = 0; c < 3; c++) {
 		int v = 0;
 		for (int i = 0; i < len; i++) {
@@ -684,8 +684,8 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 				} else if (n == "background") {
 					o.add_background(v);
 				} else if (n == "cellspacing") {
-					double d;
-					bool pct;
+					double d = 0.0;
+					bool pct = false;
 					if (parse_dimension(v, d, pct)) {
 						o.add("border-spacing", String::num(d, 4) + "px");
 					}

@@ -517,7 +517,7 @@ static void add_specificity(LangHoverCard &r_card, const Ref<LangDocument> &p_do
 	for (const LangRange &part : parts) {
 		if (relative >= part.begin && relative <= part.end) {
 			const String text = raw.substr(part.begin, part.end - part.begin).strip_edges();
-			int s[3];
+			int s[3] = {};
 			if (LangHover::get_specificity(text, s)) {
 				add_fact(r_card, "Selector", "`" + text + "`");
 				add_fact(r_card, "Specificity", LangHover::format_specificity(s) + "  (ids, classes and attributes, types)");

@@ -963,7 +963,7 @@ void FlexLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	// Container's own size.
 	Box &self = e.box(id);
 	const float width = cs.width;
-	float height;
+	float height = 0.0f;
 	if (cs.height >= 0.0f) {
 		height = cs.height;
 	} else if (e.size_axes(id) & CONTAINER_AXIS_BLOCK) {
@@ -1016,7 +1016,7 @@ float LayoutEngine::flex_intrinsic_width(BoxId p_box, bool p_max) {
 		largest = MAX(largest, outer);
 		count++;
 	}
-	float content;
+	float content = 0.0f;
 	if (row) {
 		if (!p_max && wrap) {
 			content = largest;

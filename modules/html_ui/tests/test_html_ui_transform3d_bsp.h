@@ -110,7 +110,7 @@ TEST_CASE("[HtmlUI][Transform3D][BSP] planes that cross are cut along the line, 
 	// Along a line through the middle of both, what the pointer finds is what is nearer there (the larger z / w of the two planes).
 	bool seen_a = false, seen_b = false;
 	for (int x : { 150, 170, 190, 210, 230, 250 }) {
-		double depth[2];
+		double depth[2] = {};
 		const char *ids[2] = { "a", "b" };
 		for (int k = 0; k < 2; k++) {
 			bool any = false;

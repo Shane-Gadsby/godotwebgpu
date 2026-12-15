@@ -355,7 +355,7 @@ TEST_SUITE("[AudioReverb]") {
 		float worst = 0.0f;
 		for (int i = 0; i < BLOCKS * BLOCK; i++) {
 			const int blk = i / BLOCK;
-			float expected;
+			float expected = 0.0f;
 			if (blk < switch_block) {
 				expected = ra[i] * MIN(1.0f, (float)i / fade);
 			} else if (blk < c_block) {
@@ -691,7 +691,7 @@ TEST_SUITE("[AudioReverb]") {
 			} else {
 				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
 				REQUIRE(f.is_valid());
-				int32_t header[6];
+				int32_t header[6] = {};
 				REQUIRE(f->get_buffer((uint8_t *)(header), sizeof(int32_t) * (6)) == sizeof(int32_t) * (uint64_t)(6));
 				REQUIRE(header[1] == BLOCKS);
 				f->seek(sizeof(int32_t) * 6 + sizeof(float) * (1 + BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total);
@@ -899,7 +899,7 @@ TEST_SUITE("[AudioReverb]") {
 		groups[0].loudness = 0.05f;
 		groups[1].loudness = 1.0f;
 		groups[2].loudness = 0.4f;
-		int share[3];
+		int share[3] = {};
 		AudioReverb::share_zones(groups, 3, 1, here, share);
 		print_line(vformat("sharing one zone: next door %d, hall %d, bathroom %d", share[0], share[1], share[2]));
 		CHECK(share[1] == 1);
@@ -1028,7 +1028,7 @@ TEST_SUITE("[AudioReverb]") {
 			} else {
 				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
 				REQUIRE(f.is_valid());
-				int32_t header[6];
+				int32_t header[6] = {};
 				REQUIRE(f->get_buffer((uint8_t *)(header), sizeof(int32_t) * (6)) == sizeof(int32_t) * (uint64_t)(6));
 				REQUIRE(header[1] == BLOCKS);
 				f->seek(before);

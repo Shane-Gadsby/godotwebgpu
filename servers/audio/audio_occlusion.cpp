@@ -138,7 +138,7 @@ void AudioOcclusionFilter::process(AudioFrame *p_buffer, int p_frames, float p_t
 		}
 
 		const double in[2] = { p_buffer[i].left, p_buffer[i].right };
-		double out[2];
+		double out[2] = {};
 		for (int ch = 0; ch < 2; ch++) {
 			const double y = c.b0 * in[ch] + c.b1 * x1[ch] + c.b2 * x2[ch] - c.a1 * y1[ch] - c.a2 * y2[ch];
 			x2[ch] = x1[ch];

@@ -381,7 +381,7 @@ TEST_CASE("[HtmlUI][ContentVisibility] a long page of auto sections is laid out 
 		body += "</section>";
 	}
 	double usec[2][3];
-	int texts[2];
+	int texts[2] = {};
 	for (int mode = 0; mode < 2; mode++) {
 		const String css = mode == 0 ? "" : "content-visibility:auto;contain-intrinsic-size:auto 400px";
 		HtmlView *view = memnew(HtmlView);

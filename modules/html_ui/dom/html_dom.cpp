@@ -344,7 +344,7 @@ bool Dom::dirty_list_complete() const {
 // ---- Nodes ----
 
 NodeId Dom::_alloc_node(NodeType p_type) {
-	NodeId id;
+	NodeId id = 0;
 	if (!free_list.is_empty()) {
 		id = free_list[free_list.size() - 1];
 		free_list.resize(free_list.size() - 1);
@@ -1152,7 +1152,7 @@ static String _serialize(const Dom &p_dom, NodeId p_root, bool p_include_root) {
 		return out;
 	}
 	while (true) {
-		bool descend;
+		bool descend = false;
 		_serialize_open(p_dom, cur, out, descend);
 		if (descend && p_dom.public_first_child(cur) != INVALID_NODE) {
 			cur = p_dom.public_first_child(cur);

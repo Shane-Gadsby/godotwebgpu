@@ -287,7 +287,7 @@ TEST_SUITE("[AudioOcclusion]") {
 			} else {
 				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
 				REQUIRE(f.is_valid());
-				int32_t header[3];
+				int32_t header[3] = {};
 				REQUIRE(f->get_buffer((uint8_t *)(header), sizeof(int32_t) * (3)) == sizeof(int32_t) * (uint64_t)(3));
 				REQUIRE(header[1] == Scenario::BLOCKS);
 				f->seek(sizeof(int32_t) * 3 + sizeof(float) * 2 * Scenario::BLOCKS + sizeof(AudioFrame) * TOTAL);

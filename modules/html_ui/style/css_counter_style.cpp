@@ -187,7 +187,7 @@ bool parse_range(TokenReader &r, Vector<CounterRange> &r_out, bool &r_auto) {
 	Vector<CounterRange> out;
 	TokenReader part;
 	while (r.split_comma(part)) {
-		int64_t bounds[2];
+		int64_t bounds[2] = {};
 		for (int i = 0; i < 2; i++) {
 			if (part.accept_ident("infinite")) {
 				bounds[i] = i == 0 ? COUNTER_INFINITE_LOW : COUNTER_INFINITE_HIGH;
@@ -650,7 +650,7 @@ bool css_counter_style_parse_rule(const CssRule &p_rule, String &r_name, Counter
 				d.range = v;
 			}
 		} else if (n == "pad") {
-			int64_t len;
+			int64_t len = 0;
 			String sym;
 			if (parse_pad(r, len, sym)) {
 				d.has_pad = true;

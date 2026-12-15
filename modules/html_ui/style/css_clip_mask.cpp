@@ -921,7 +921,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 				s.paint_order = 0;
 				return r.at_end() ? 1 : 0;
 			}
-			int order[3];
+			int order[3] = {};
 			int n = 0;
 			bool seen[3] = {};
 			while (!r.at_end() && n < 3) {

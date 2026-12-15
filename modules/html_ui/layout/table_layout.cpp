@@ -937,7 +937,7 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
 		min_sum += c.min_w;
 		max_sum += c.max_w;
 	}
-	float result;
+	float result = 0.0f;
 	const float spacing_total = n > 0 ? (n + 1) * sp : 0.0f;
 	if (s.table_layout_fixed && s.width.kind == Length::FIXED) {
 		// Fixed layout sizes from the specified columns only.

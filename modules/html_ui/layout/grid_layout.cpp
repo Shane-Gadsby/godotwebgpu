@@ -709,7 +709,7 @@ void GridLayout::place_items() {
 
 	Occupancy occ;
 	auto overlaps = [&](const GridItem &p_it, int p_major_pos, int p_minor_pos) {
-		int pos[2];
+		int pos[2] = {};
 		pos[major] = p_major_pos;
 		pos[minor] = p_minor_pos;
 		return occ.overlaps(pos[0], pos[1], p_it.span[0], p_it.span[1]);
@@ -1199,7 +1199,7 @@ float GridLayout::contribution(GridItem &p_it, int p_ax, int p_kind) {
 	const Box &b = e.box(p_it.id);
 	const ComputedStyle &s = *b.style;
 	const float margins = margin_sum(p_it, p_ax);
-	float size;
+	float size = 0.0f;
 	if (p_ax == 0) {
 		float w = length_to_border_box(e, p_it.id, s.width, true, -1.0f, -1.0f);
 		// A definite preferred size is its own minimum contribution (CSS Grid 6.6): min-width: auto, overflow and the content do not lower it.
@@ -2121,7 +2121,7 @@ void GridLayout::place_out_of_flow(const Vector2 &p_content_origin) {
 					continue;
 				}
 				any = true;
-				float phys;
+				float phys = 0.0f;
 				const float origin = ax == 0 ? p_content_origin.x : p_content_origin.y;
 				if (ax == 0 && rtl) {
 					phys = origin + cs.content_w - edge[side];
@@ -2331,7 +2331,7 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		}
 	}
 	size_axis(1, cs.content_h, true);
-	float inner_h;
+	float inner_h = 0.0f;
 	if (cs.content_h >= 0.0f) {
 		inner_h = cs.content_h;
 	} else {
@@ -2639,7 +2639,7 @@ void GridLayout::run_masonry_rows(float p_cb_h) {
 
 	// The lanes (rows) are sized by what is in them, as the rows of a grid are.
 	size_axis(1, cs.content_h, true);
-	float inner_h;
+	float inner_h = 0.0f;
 	if (cs.content_h >= 0.0f) {
 		inner_h = cs.content_h;
 	} else {

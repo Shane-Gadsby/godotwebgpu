@@ -1272,7 +1272,7 @@ bool parse_counter_function(TokenReader &r, ContentItem &r_item) {
 	}
 	if (!inner.at_end()) {
 		const CssToken *comma = inner.next();
-		uint8_t kind;
+		uint8_t kind = 0;
 		String ref;
 		if (!comma || comma->type != CSS_TOKEN_COMMA || !css_parse_counter_style_ref(inner, false, kind, ref)) {
 			return false;
@@ -1427,7 +1427,7 @@ bool parse_counter_ops(TokenReader &r, const StyleContext &ctx, int p_default, V
 		op.reversed = reversed;
 		const CssToken *next = r.peek();
 		if (next && (next->type == CSS_TOKEN_NUMBER || (next->type == CSS_TOKEN_FUNCTION && !(p_allow_reversed && css_ascii_eq(next->value, "reversed"))))) {
-			int v;
+			int v = 0;
 			if (!css_parse_integer(r, ctx, v)) {
 				return false;
 			}
@@ -1453,7 +1453,7 @@ bool parse_bg_position_axis(TokenReader &r, const StyleContext &ctx, bool p_x, L
 	if (k->type == CSS_TOKEN_IDENT) {
 		const char *near_side = p_x ? "left" : "top";
 		const char *far_ = p_x ? "right" : "bottom";
-		float base;
+		float base = 0.0f;
 		bool is_far = false;
 		if (css_ascii_eq(k->value, near_side)) {
 			base = 0;
@@ -2275,7 +2275,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return false;
 			}
 			if (v == FONT_STYLE_OBLIQUE && !r.at_end()) {
-				double deg;
+				double deg = 0.0;
 				if (!css_parse_angle(r, ctx, deg, true)) {
 					return false;
 				}
@@ -2612,7 +2612,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return true;
 		}
 		case CSS_PROP_LIST_STYLE_TYPE: {
-			uint8_t kind;
+			uint8_t kind = 0;
 			String ref;
 			if (!css_parse_counter_style_ref(r, true, kind, ref) || !r.at_end()) {
 				return false;
@@ -3102,7 +3102,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 					continue;
 				}
 				if (!have_axis && !have_angle && r.peek_type(CSS_TOKEN_NUMBER)) {
-					double ax[3];
+					double ax[3] = {};
 					for (int i = 0; i < 3; i++) {
 						if (!css_parse_number(r, ctx, ax[i])) {
 							return false;
@@ -3113,7 +3113,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 					continue;
 				}
 				if (!have_angle) {
-					double deg;
+					double deg = 0.0;
 					if (!css_parse_angle(r, ctx, deg, true)) {
 						return false;
 					}
