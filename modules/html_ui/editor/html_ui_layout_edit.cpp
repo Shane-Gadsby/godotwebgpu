@@ -65,7 +65,7 @@ bool _content_box(Object *p_element, Rect2 &r_content) {
 		return false;
 	}
 	const char *sides[4] = { "top", "right", "bottom", "left" };
-	float inset[4];
+	float inset[4] = {};
 	for (int i = 0; i < 4; i++) {
 		inset[i] = _style_of(p_element, vformat("border-%s-width", sides[i])).to_float() + _style_of(p_element, vformat("padding-%s", sides[i])).to_float();
 	}
@@ -106,7 +106,7 @@ float _flex_base_main(Object *p_item, bool p_column, float p_container_main) {
 	if (basis == "auto") {
 		basis = _style_of(p_item, p_column ? "height" : "width");
 	}
-	float size;
+	float size = 0.0f;
 	if (basis.ends_with("px")) {
 		size = basis.to_float();
 	} else if (basis.ends_with("%")) {

@@ -225,7 +225,7 @@ bool Matrix4::project_plane_point(const Vector2 &p_point, Vector2 &r_out, double
 }
 
 bool Matrix4::unproject_to_plane(const Vector2 &p_screen, Vector2 &r_plane) const {
-	double h[9];
+	double h[9] = {};
 	plane_homography(h);
 	// Invert the 3x3 (adjugate over the determinant).
 	const double a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7], i = h[8];
@@ -439,7 +439,7 @@ bool decompose(const Matrix4 &p_in, Decomposed &r_out) {
 	const double s2 = r_out.scale[2] != 0.0 ? r_out.scale[2] : 1.0;
 	r_out.skew[1] /= s2;
 	r_out.skew[2] /= s2;
-	double pdum[3];
+	double pdum[3] = {};
 	cross3(row[1], row[2], pdum);
 	if (dot3(row[0], pdum) < 0.0) {
 		for (int i = 0; i < 3; i++) {

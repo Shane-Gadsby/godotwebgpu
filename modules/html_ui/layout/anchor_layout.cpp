@@ -186,8 +186,8 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 		const float ys[4] = { y0, y1, y2, y3 };
 		resolve_area(pa, cbw, selfw, cell);
 		imcb = Rect2(xs[cell[0]], ys[cell[2]], xs[cell[1] + 1] - xs[cell[0]], ys[cell[3] + 1] - ys[cell[2]]);
-		const float xu[4] = { x0, ar.position.x, ar.position.x + ar.size.x, x3 };
-		const float yu[4] = { y0, ar.position.y, ar.position.y + ar.size.y, y3 };
+		const float xu[4] = { x0, (float)ar.position.x, (float)(ar.position.x + ar.size.x), x3 };
+		const float yu[4] = { y0, (float)ar.position.y, (float)(ar.position.y + ar.size.y), y3 };
 		area_excess_lo[0] = xu[cell[0]] - xs[cell[0]];
 		area_excess_hi[0] = xu[cell[1] + 1] - xs[cell[1] + 1];
 		area_excess_lo[1] = yu[cell[2]] - ys[cell[2]];
@@ -370,7 +370,7 @@ bool AnchorSession::anchor(const StringName &p_name, bool p_has_name, uint8_t p_
 	const bool horizontal = cur_inset == 1 || cur_inset == 3;
 	const float lo = horizontal ? ar.position.x : ar.position.y;
 	const float hi = lo + (horizontal ? ar.size.x : ar.size.y);
-	float c;
+	float c = 0.0f;
 	switch (p_side) {
 		case CalcNode::ANCHOR_TOP:
 			if (horizontal) {
@@ -526,7 +526,7 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 		return snap_lu(p_lo_auto ? range_hi - p_margin_hi - p_size : range_lo + p_margin_lo);
 	}
 	const bool fits = outer <= range_hi - range_lo;
-	float pos;
+	float pos = 0.0f;
 	switch (p_align) {
 		case ALIGN_MODE_END:
 			pos = range_hi - p_margin_hi - p_size;
@@ -823,7 +823,7 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 	const ComputedStyle old = s;
 	FlipCtx fc;
 	fc.tactic = p_tactic;
-	uint8_t cells[4];
+	uint8_t cells[4] = {};
 	if (old.position_area.is_set) {
 		AnchorSession::resolve_area(old.position_area, p_cb, p_self, cells);
 	}

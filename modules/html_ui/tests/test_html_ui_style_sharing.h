@@ -483,7 +483,7 @@ static void fz_edit(RandomPCG &p_rng, Rig &p_a, Rig &p_b) {
 	const int kind = p_rng.rand() % 9;
 	const String cls = fz_class_list(p_rng);
 	const int v = p_rng.rand() % 3;
-	const int pos = p_rng.rand();
+	const int pos = int(p_rng.rand() % 12); // % 4 and % 3 below; rand() is a uint32_t, which as an int could be negative.
 	for (Rig *r : { &p_a, &p_b }) {
 		Dom &d = r->dom;
 		switch (kind) {

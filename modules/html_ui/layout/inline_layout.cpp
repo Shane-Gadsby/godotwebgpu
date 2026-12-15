@@ -3793,7 +3793,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					ab.position_hidden = p.hidden; // cut away by the ellipsis: placed where it would be, never painted or hit
 					const InlineMetrics &pm = get_metrics(ab.parent, get_metrics);
 					(void)pm;
-					float base_y;
+					float base_y = 0.0f;
 					bool aligned_top = false;
 					bool aligned_bottom = false;
 					for (const AlignedBox &abx : aligned) {
@@ -3802,7 +3802,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							aligned_bottom = abx.kind == 2;
 						}
 					}
-					float margin_top_y;
+					float margin_top_y = 0.0f;
 					if (aligned_top) {
 						margin_top_y = line_top;
 					} else if (aligned_bottom) {

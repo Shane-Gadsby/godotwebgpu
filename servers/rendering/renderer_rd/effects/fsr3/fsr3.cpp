@@ -70,7 +70,7 @@
 #endif
 
 // The SDK's headers carry MSVC pragmas and inline helpers that initialise a structure partly.
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__) // clang-cl defines only __clang__.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunknown-pragmas"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
@@ -80,7 +80,7 @@
 #include <FidelityFX/host/ffx_frameinterpolation.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 #include <FidelityFX/host/ffx_opticalflow.h>
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
 
@@ -169,7 +169,7 @@ struct FSR3Resources {
 	LocalVector<uint32_t> free_list;
 
 	uint32_t add(RID p_rid, bool p_dynamic, const FfxResourceDescription &p_description) {
-		uint32_t index;
+		uint32_t index = 0;
 		if (free_list.is_empty()) {
 			index = rids.size();
 			rids.resize(index + 1);

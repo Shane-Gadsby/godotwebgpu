@@ -224,8 +224,7 @@ bool HtmlCodeSnippets::is_emmet_tab_enabled() {
 }
 
 void HtmlCodeSnippets::register_with_editor() {
-	// Behavior > Html: Tab after an Emmet abbreviation expands it (live templates still do, being words chosen on purpose).
-	EDITOR_DEF("text_editor/behavior/html/emmet_expand_with_tab", true);
+	// Behavior > Html > Emmet Expand With Tab is an editor default (editor/settings/editor_settings.cpp).
 	if (EditorNode::get_singleton()) {
 		EditorNode::get_singleton()->add_tool_menu_item(MENU_TEMPLATES, callable_mp_static(&HtmlCodeSnippets::edit_templates_file));
 		EditorNode::get_singleton()->add_tool_menu_item(MENU_EDITOR_TEMPLATES, callable_mp_static(&HtmlCodeSnippets::edit_editor_templates_file));

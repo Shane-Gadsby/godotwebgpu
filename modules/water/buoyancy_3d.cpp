@@ -169,7 +169,7 @@ void Buoyancy3D::_build_hull() {
 	AABB box;
 	bool first = true;
 	for (int f = 0; f < faces.size(); f++) {
-		int idx[3];
+		int idx[3] = {};
 		for (int k = 0; k < 3; k++) {
 			const Vector3 &v = faces[f].vertex[k];
 			const Vector3i key(Math::round(v.x * 1e4f), Math::round(v.y * 1e4f), Math::round(v.z * 1e4f));
@@ -321,7 +321,7 @@ void Buoyancy3D::_tick_hull(RigidBody3D *p_body, WaterSurface3D *p_water, double
 	const float mass = p_body->get_mass();
 	const Vector3 gscale = gt.basis.get_scale().abs();
 	const float length = reference_length > 0.0f ? reference_length : hull.length * MAX(gscale.x, MAX(gscale.y, gscale.z));
-	const float area_scale = Math::pow(Math::abs(gt.basis.determinant()), 2.0f / 3.0f);
+	const float area_scale = Math::pow((float)Math::abs(gt.basis.determinant()), 2.0f / 3.0f);
 	const float hull_area = MAX(hull.surface_area * area_scale, 1e-6f);
 	const float q_ref = 0.5f * fluid_density * reference_speed * reference_speed;
 	const float inv_ref = 1.0f / MAX(reference_speed, 1e-3f);
@@ -348,7 +348,7 @@ void Buoyancy3D::_tick_hull(RigidBody3D *p_body, WaterSurface3D *p_water, double
 		const float full_area = 0.5f * full_area2;
 
 		Vector3 pts[4];
-		float ds[4];
+		float ds[4] = {};
 		const int n = _clip_wet(p, d, pts, ds);
 		float wet_area = 0.0f;
 		Vector3 wet_centre;

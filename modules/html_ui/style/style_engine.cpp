@@ -2892,7 +2892,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 
 	CustomLookup lookup(s.custom_properties.ptr());
 	lookup.env_vars = &env.env_vars;
-	int count;
+	int count = 0;
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
@@ -3673,7 +3673,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				container_restyle = true;
 			}
 			bool had_old = slot >= 0;
-			uint8_t diff;
+			uint8_t diff = 0;
 			// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
 			// @starting-style rules give, so a transition runs from it (CSS Transitions 2, section 2.2).
 			ComputedStyle starting_style;
@@ -3758,7 +3758,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					}
 					if (!I.cascade.touched.is_empty()) {
 						ComputedStyle ps;
-						int pkw;
+						int pkw = 0;
 						I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, I.cascade, ps, pkw);
 						if ((pe != PSEUDO_ELEMENT_BEFORE && pe != PSEUDO_ELEMENT_AFTER) || !ps.content_none) {
 							present = true;

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlBreadcrumbs" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Keeps the breadcrumb trail of a code editor and places its [HtmlBreadcrumbBar]. Editor only, internal.
+	</brief_description>
+	<description>
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_bar" qualifiers="const">
+			<return type="HtmlBreadcrumbBar" />
+			<description>
+			</description>
+		</method>
+		<method name="get_trail_size" qualifiers="const">
+			<return type="int" />
+			<description>
+			</description>
+		</method>
+		<method name="get_trail_text" qualifiers="const">
+			<return type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="select_crumb">
+			<return type="void" />
+			<param index="0" name="trail_index" type="int" />
+			<description>
+			</description>
+		</method>
+	</methods>
+</class>

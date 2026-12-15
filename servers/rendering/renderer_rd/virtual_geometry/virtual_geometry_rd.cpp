@@ -939,7 +939,7 @@ uint32_t VirtualGeometryRD::_acquire_slot(Pool *p_pool, uint64_t p_frame, uint32
 				return NO_SLOT;
 			}
 		}
-		uint32_t slot;
+		uint32_t slot = 0;
 		if (!p_pool->free_slots.is_empty()) {
 			slot = p_pool->free_slots[p_pool->free_slots.size() - 1];
 			p_pool->free_slots.resize(p_pool->free_slots.size() - 1);

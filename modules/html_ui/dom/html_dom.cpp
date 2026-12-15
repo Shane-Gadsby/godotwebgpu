@@ -344,7 +344,7 @@ bool Dom::dirty_list_complete() const {
 // ---- Nodes ----
 
 NodeId Dom::_alloc_node(NodeType p_type) {
-	NodeId id;
+	NodeId id = 0;
 	if (!free_list.is_empty()) {
 		id = free_list[free_list.size() - 1];
 		free_list.resize(free_list.size() - 1);
@@ -430,8 +430,10 @@ int32_t Dom::get_subtree_height(NodeId p_node) const {
 }
 
 NodeId Dom::create_element(const StringName &p_tag) {
+	// Copied before _alloc_node(): the argument may be another node's (a template being cloned), and the node array can grow.
+	const StringName lowered = _lower_name(p_tag);
 	const NodeId id = _alloc_node(NODE_ELEMENT);
-	nodes[id].tag = _lower_name(p_tag);
+	nodes[id].tag = lowered;
 	static const StringName prompt_tag("godot-input");
 	if (nodes[id].tag == prompt_tag) {
 		input_prompt_seen = true;
@@ -453,14 +455,16 @@ NodeId Dom::create_element(const StringName &p_tag) {
 }
 
 NodeId Dom::create_text(const String &p_text) {
+	const String text = p_text; // Before _alloc_node(), as in create_element(): p_text may be another node's.
 	const NodeId id = _alloc_node(NODE_TEXT);
-	nodes[id].text = p_text;
+	nodes[id].text = text;
 	return id;
 }
 
 NodeId Dom::create_comment(const String &p_text) {
+	const String text = p_text; // Before _alloc_node(), as in create_element(): p_text may be another node's.
 	const NodeId id = _alloc_node(NODE_COMMENT);
-	nodes[id].text = p_text;
+	nodes[id].text = text;
 	return id;
 }
 
@@ -1148,7 +1152,7 @@ static String _serialize(const Dom &p_dom, NodeId p_root, bool p_include_root) {
 		return out;
 	}
 	while (true) {
-		bool descend;
+		bool descend = false;
 		_serialize_open(p_dom, cur, out, descend);
 		if (descend && p_dom.public_first_child(cur) != INVALID_NODE) {
 			cur = p_dom.public_first_child(cur);

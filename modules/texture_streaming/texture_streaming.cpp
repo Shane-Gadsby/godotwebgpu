@@ -526,7 +526,7 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 
 			// Undo the bitwise NOT applied in the shader (reverse of ~floatBitsToUint in shader)
 			uint32_t original_bits = ~material_feedback;
-			float min_uv_sq;
+			float min_uv_sq = 0.0f;
 			memcpy(&min_uv_sq, &original_bits, sizeof(float));
 			min_uv_sq = Math::is_nan(min_uv_sq) ? 1.0f : min_uv_sq;
 			float min_uv_len = Math::sqrt(min_uv_sq);

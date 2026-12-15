@@ -194,7 +194,7 @@ TEST_CASE("[HtmlUI][Vertical] frame maps: inverse, composition, the sides of a b
 		} else {
 			CHECK(end_of_line.y > start_of_line.y);
 		}
-		CHECK(Math::is_equal_approx(to_page.point(Vector2(0, 40)).x - to_page.point(Vector2(0, 0)).x, frame == FRAME_RL ? -40.0f : 40.0f));
+		CHECK(Math::is_equal_approx(to_page.point(Vector2(0, 40)).x - to_page.point(Vector2(0, 0)).x, (real_t)(frame == FRAME_RL ? -40.0 : 40.0)));
 	}
 	// The sides of the logical frame (top is where blocks start, left where lines start) on the page.
 	CHECK(frame_side(FRAME_RL, 0) == 1); // block start: the right
@@ -213,8 +213,8 @@ TEST_CASE("[HtmlUI][Vertical] frame maps: inverse, composition, the sides of a b
 	CHECK(mapped.top == 4);
 	CHECK(relabel_edges(e, FRAME_H, FRAME_RL).top == 2); // the physical right is the top of the turned frame
 	// A baseline turns with the line: a y baseline of the logical frame is an x of the page.
-	float value;
-	bool is_x;
+	float value = 0.0f;
+	bool is_x = false;
 	frame_to_physical(FRAME_RL, Vector2(100, 40)).baseline(10.0f, false, value, is_x);
 	CHECK(is_x);
 	CHECK(value == doctest::Approx(30.0f));
@@ -289,7 +289,7 @@ TEST_CASE("[HtmlUI][Vertical] an orthogonal flow is as long as it needs, up to t
 	// a long one takes all the height there is (the viewport's) and as many lines as it needs
 	CHECK(l.size.y == doctest::Approx(600.0f));
 	CHECK(l.size.x > 40.0f);
-	CHECK(Math::fmod(l.size.x, 20.0f) == doctest::Approx(0.0f).epsilon(0.01));
+	CHECK(Math::fmod(l.size.x, (real_t)20.0) == doctest::Approx(0.0f).epsilon(0.01));
 	// a height of its own is the length of the lines
 	CHECK(f.size.y == doctest::Approx(100.0f));
 	CHECK(f.size.x > 20.0f);
@@ -359,6 +359,9 @@ TEST_CASE("[HtmlUI][Vertical] absolutely positioned boxes and insets follow the 
 	memdelete(view);
 }
 
+// The expected sizes are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Vertical] text-combine-upright takes one cell along the line, and digits N the runs of up to N digits") {
 	const String t = "<style>body{margin:0}div{position:absolute;writing-mode:vertical-rl;width:40px;font-size:20px;line-height:20px;height:auto}</style>";
 	HtmlView *view = make_view(t +
@@ -377,6 +380,7 @@ TEST_CASE("[HtmlUI][Vertical] text-combine-upright takes one cell along the line
 	CHECK(rect_of(view, "e").size.y > 20.0f);
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Vertical] hit testing finds the box under a point in a turned frame") {
 	HtmlView *view = make_view(
@@ -510,6 +514,9 @@ TEST_CASE("[HtmlUI][Ruby] ruby, rt and rp: display, annotation size and the colu
 	memdelete(view);
 }
 
+// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Ruby] a column is as wide as the wider of base and annotation, with the other in its middle or spread") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "}</style>"
@@ -535,6 +542,7 @@ TEST_CASE("[HtmlUI][Ruby] a column is as wide as the wider of base and annotatio
 	CHECK(fragments_of(view, "t3")[0].inset > 0.0f);
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Ruby] ruby-position: under puts the annotation below, and the line box grows by what it needs") {
 	HtmlView *view = make_view(
@@ -553,6 +561,9 @@ TEST_CASE("[HtmlUI][Ruby] ruby-position: under puts the annotation below, and th
 	memdelete(view);
 }
 
+// The expected sizes are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Ruby] several columns of one ruby break between columns, and a ruby column does not break inside") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "width:70px}</style>"
@@ -572,6 +583,7 @@ TEST_CASE("[HtmlUI][Ruby] several columns of one ruby break between columns, and
 	CHECK(lowest > highest + 10.0f);
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Ruby] in vertical text the annotation is to the right of the base, to the left for under") {
 	HtmlView *view = make_view(

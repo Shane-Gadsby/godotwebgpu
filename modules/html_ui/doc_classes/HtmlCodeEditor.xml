@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlCodeEditor" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The HTML and CSS language support of one code editor: it holds the analysed document the other helpers read. Editor only, internal.
+	</brief_description>
+	<description>
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_match_info" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+			</description>
+		</method>
+		<method name="jump_to_match">
+			<return type="void" />
+			<description>
+			</description>
+		</method>
+		<method name="toggle_comment">
+			<return type="void" />
+			<description>
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="document_changed">
+			<description>
+			</description>
+		</signal>
+	</signals>
+</class>

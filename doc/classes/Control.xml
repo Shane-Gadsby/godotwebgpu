@@ -649,7 +649,7 @@
 			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
 			<param index="1" name="name" type="StringName" />
 			<description>
-			Returns the custom property of the style sheet the override [param name] follows (see [method set_theme_override_link]), or an empty string.
+				Returns the custom property of the style sheet the override [param name] follows (see [method set_theme_override_link]), or an empty string.
 			</description>
 		</method>
 		<method name="get_theme_sound" qualifiers="const">
@@ -804,7 +804,7 @@
 			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
 			<param index="1" name="name" type="StringName" />
 			<description>
-			Returns [code]true[/code] if the override [param name] follows a custom property of a style sheet.
+				Returns [code]true[/code] if the override [param name] follows a custom property of a style sheet.
 			</description>
 		</method>
 		<method name="has_theme_sound" qualifiers="const">
@@ -1084,11 +1084,11 @@
 			<param index="1" name="name" type="StringName" />
 			<param index="2" name="variable" type="String" />
 			<description>
-			Makes the override [param name] of kind [param data_type] follow a custom property of the style sheet the control's theme is linked to ([member Theme.stylesheet]). [param variable] is [code]"--name"[/code] or [code]"var(--name)"[/code]; an empty string removes the link and keeps the value the override has then, which is an ordinary override from now on. Only colours, constants and font sizes can be linked.
-			The value is read again whenever the theme changes, so editing the style sheet moves it. The theme that is asked is the nearest one that has the property: the control's own, its ancestors', the project theme. The override is saved with the scene as any other, and the link beside it: a project without the module, or without the style sheet, loads the value the override last had.
-			[codeblock]
-			label.set_theme_override_link(Theme.DATA_TYPE_COLOR, "font_color", "var(--accent)")
-			[/codeblock]
+				Makes the override [param name] of kind [param data_type] follow a custom property of the style sheet the control's theme is linked to ([member Theme.stylesheet]). [param variable] is [code]"--name"[/code] or [code]"var(--name)"[/code]; an empty string removes the link and keeps the value the override has then, which is an ordinary override from now on. Only colours, constants and font sizes can be linked.
+				The value is read again whenever the theme changes, so editing the style sheet moves it. The theme that is asked is the nearest one that has the property: the control's own, its ancestors', the project theme. The override is saved with the scene as any other, and the link beside it: a project without the module, or without the style sheet, loads the value the override last had.
+				[codeblock]
+				label.set_theme_override_link(Theme.DATA_TYPE_COLOR, "font_color", "var(--accent)")
+				[/codeblock]
 			</description>
 		</method>
 		<method name="update_maximum_size">

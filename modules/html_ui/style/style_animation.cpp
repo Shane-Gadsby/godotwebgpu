@@ -223,8 +223,8 @@ void lerp_rotation(const float a_axis[3], float a_deg, const float b_axis[3], fl
 		r_deg = lerp_value(a_deg, b_deg, t);
 		return;
 	}
-	double axis[3];
-	double deg;
+	double axis[3] = {};
+	double deg = 0.0;
 	css_slerp_rotation(aa, a_deg, ba, b_deg, t, axis, deg);
 	r_axis[0] = (float)axis[0];
 	r_axis[1] = (float)axis[1];
@@ -880,8 +880,8 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 		}
 		const AnimationDef &def = ra.def;
 		double duration = def.duration;
-		double active;
-		double total;
+		double active = 0.0;
+		double total = 0.0;
 		if (def.timeline.kind != TimelineRef::AUTO) {
 			// Scroll-driven: the position on the timeline's range replaces time. animation-duration: auto (0 here) is the whole range.
 			double frac = 0.0;

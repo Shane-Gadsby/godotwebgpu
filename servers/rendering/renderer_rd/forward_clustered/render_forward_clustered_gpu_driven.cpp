@@ -261,7 +261,7 @@ void RenderForwardClustered::_gpu_driven_add_shadow_view(RID p_framebuffer, cons
 		depth_texture = light_storage->shadow_atlas_get_texture(gpu_driven_shadow_atlas);
 	}
 	// What stays the same from frame to frame for one map: the atlas's framebuffer and the map's place in it.
-	uint32_t key_hash[2];
+	uint32_t key_hash[2] = {};
 	for (uint32_t h = 0; h < 2; h++) {
 		uint32_t k = hash_murmur3_one_64(p_framebuffer.get_id(), h == 0 ? HASH_MURMUR3_SEED : 0x9E3779B9u);
 		k = hash_murmur3_one_64(((uint64_t)(uint32_t)p_rect.position.x << 32) | (uint32_t)p_rect.position.y, k);

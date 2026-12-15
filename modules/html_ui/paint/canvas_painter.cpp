@@ -446,7 +446,7 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 	float q4 = quarter_len(c_tl);
 	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
 	vec2 p = v_pos;
-	float pos;
+	float pos = 0.0f;
 	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
 		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
 		pos = total - q4 + ell_share(ell_foot(c_tl.x, c_tl.y, vec2(q.x * c_tl.x, q.y * c_tl.y)), c_tl.y, c_tl.x) * q4;
@@ -1282,7 +1282,7 @@ static _FORCE_INLINE_ uint64_t hmix(uint64_t p_h, uint64_t p_w) {
 static uint64_t hbytes(uint64_t p_h, const void *p_data, size_t p_size) {
 	const uint8_t *b = static_cast<const uint8_t *>(p_data);
 	while (p_size >= 8) {
-		uint64_t w;
+		uint64_t w = 0;
 		memcpy(&w, b, 8);
 		p_h = hmix(p_h, w);
 		b += 8;
@@ -1297,7 +1297,7 @@ static uint64_t hbytes(uint64_t p_h, const void *p_data, size_t p_size) {
 }
 
 static _FORCE_INLINE_ uint64_t hfloat(uint64_t p_h, float p_v) {
-	uint32_t bits;
+	uint32_t bits = 0;
 	memcpy(&bits, &p_v, 4);
 	return hmix(p_h, bits);
 }
@@ -1389,7 +1389,7 @@ void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap, const Rect2 *p_i
 			return;
 		}
 	}
-	int row;
+	int row = 0;
 	float *f = _alloc_rows(1, row);
 	ERR_FAIL_NULL(f);
 	put_shape(f, 0, shape);
@@ -1471,7 +1471,7 @@ void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
 	for (int k = 0; k < n; k++) {
 		needed += _mask_layer_rows(p_mask.layers[k]);
 	}
-	int row;
+	int row = 0;
 	float *f = _alloc_rows(needed, row);
 	ERR_FAIL_NULL(f);
 	const int width = 64 * tex_pages;
@@ -1555,7 +1555,7 @@ void CanvasPainter::_draw_polygon(const PaintOp &p_op) {
 	ERR_FAIL_INDEX(p_op.polygon_index, list->polygons.size());
 	const PolygonSpec &poly = list->polygons[p_op.polygon_index];
 	const int rows = 1 + ((int)MIN(poly.points.size(), 120u) + 29) / 30;
-	int row;
+	int row = 0;
 	float *f = _alloc_rows(rows, row);
 	ERR_FAIL_NULL(f);
 	_write_polygon(f, poly);
@@ -1582,7 +1582,7 @@ void CanvasPainter::_draw_shadow(const PaintOp &p_op) {
 	if (sh.color.a <= 0.0f) {
 		return;
 	}
-	int row;
+	int row = 0;
 	float *f = _alloc_rows(1, row);
 	ERR_FAIL_NULL(f);
 	const float sigma = MAX(sh.blur, 0.0f) * 0.5f;
@@ -1783,9 +1783,9 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 	}
 	const int width = 64 * tex_pages;
 
-	float params[4];
-	float reference;
-	int kind;
+	float params[4] = {};
+	float reference = 0.0f;
+	int kind = 0;
 	gradient_geometry(g, tile.size, params, reference, kind);
 
 	LocalVector<ResolvedStop> stops;
@@ -1826,9 +1826,9 @@ Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 
 	if (p_size.x <= 0.0f || p_size.y <= 0.0f || p_px.x <= 0 || p_px.y <= 0 || p_gradient.stops.is_empty()) {
 		return Ref<Image>();
 	}
-	float params[4];
-	float reference;
-	int kind;
+	float params[4] = {};
+	float reference = 0.0f;
+	int kind = 0;
 	gradient_geometry(p_gradient, p_size, params, reference, kind);
 	LocalVector<ResolvedStop> stops;
 	resolve_stops(p_gradient, reference, p_gradient.kind == Gradient::CONIC, stops);
@@ -1842,7 +1842,7 @@ Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 
 	for (int y = 0; y < p_px.y; y++) {
 		for (int x = 0; x < p_px.x; x++) {
 			const Vector2 lp((x + 0.5f) / p_px.x * p_size.x, (y + 0.5f) / p_px.y * p_size.y);
-			float t;
+			float t = 0.0f;
 			if (kind == 0) {
 				t = (lp - p_size * 0.5f).dot(Vector2(params[0], params[1])) / MAX(params[2], 0.0001f) + 0.5f;
 			} else if (kind == 1) {
@@ -1887,7 +1887,7 @@ void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
 	if (p_op.src_rect.size.x <= 0.0f || p_op.src_rect.size.y <= 0.0f || g.stops.size() < 1) {
 		return;
 	}
-	int row;
+	int row = 0;
 	float *f = _alloc_rows(2, row);
 	ERR_FAIL_NULL(f);
 	// The shape the gradient is clipped to is a box: on whole pixels like the box's own background, or the edge of a fractionally placed
@@ -2052,8 +2052,8 @@ static void glyph_outline_polylines(const RID &p_font, int p_size, int64_t p_ind
 		// Start on a point of the curve: the first, else the last, else the middle of the two controls round the seam. The walk then
 		// covers the points after the start up to the one before it again.
 		Vector2 start;
-		int first;
-		int count;
+		int first = 0;
+		int count = 0;
 		if (tag(0) == 1) {
 			start = at(0);
 			first = 1;
@@ -2505,7 +2505,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 				}
 			}
 			const float offset = p_style->text_underline_offset.kind == Length::FIXED ? p_style->text_underline_offset.resolve(p_style->font_size) : 0.0f;
-			float x;
+			float x = 0.0f;
 			if (p_frag.central) {
 				// A thin line keeps inside the content area's edge; a thicker one is centred on it (Chrome).
 				if (thickness < 1.5f) {
@@ -2524,7 +2524,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 		}
 		if (p_style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
-			float x;
+			float x = 0.0f;
 			if (p_frag.central) {
 				x = slr ? p_frag.rect.position.x - 1.5f - thickness : p_frag.rect.get_end().x + 1.5f - thickness;
 			} else {
@@ -2557,7 +2557,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 	// The side the marks go: over a horizontal line, to the right of a vertical one (left with `left`, or in sideways-lr, where over is the left).
 	// the marks sit against the content area, their middle a little into the room beside it (Chrome's measured)
 	const float reach = 0.1f * em * (p_style->text_emphasis_shape == 1 ? 1.0f : 1.9f);
-	float across;
+	float across = 0.0f;
 	if (vertical) {
 		across = p_style->text_emphasis_left ? p_frag.rect.position.x - reach : p_frag.rect.get_end().x + reach;
 	} else {
@@ -3456,7 +3456,7 @@ bool CanvasPainter::_fill_eligible(const PaintOp &p_op) const {
 	if (r.size.x * r.size.y < FILL_MIN_AREA) {
 		return false;
 	}
-	const float edges[4] = { r.position.x, r.position.y, r.position.x + r.size.x, r.position.y + r.size.y };
+	const float edges[4] = { (float)r.position.x, (float)r.position.y, (float)(r.position.x + r.size.x), (float)(r.position.y + r.size.y) };
 	for (int i = 0; i < 4; i++) {
 		const float d = edges[i] * render_scale;
 		if (Math::abs(d - Math::round(d)) > 0.002f) {

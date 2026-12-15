@@ -379,7 +379,7 @@ bool flatten_with(const String &p_data, const Vector2 &p_origin, float p_toleran
 		const bool rel = cmd >= 'a' && cmd <= 'z';
 		const char32_t up = rel ? cmd - 32 : cmd;
 		const Vector2 base = rel ? f.cur : Vector2();
-		float v[7];
+		float v[7] = {};
 		auto nums = [&](int n) {
 			for (int k = 0; k < n; k++) {
 				if (!sc.number(v[k])) {
@@ -552,11 +552,11 @@ bool html_ui_resolve_clip_path(const Box &p_box, const ComputedStyle &p_style, R
 		case BasicShape::CIRCLE:
 		case BasicShape::ELLIPSE: {
 			const Vector2 c(s.center[0].resolve(R.size.x), s.center[1].resolve(R.size.y));
-			const float dx[2] = { Math::abs(c.x), Math::abs(R.size.x - c.x) };
-			const float dy[2] = { Math::abs(c.y), Math::abs(R.size.y - c.y) };
+			const float dx[2] = { (float)Math::abs(c.x), (float)Math::abs(R.size.x - c.x) };
+			const float dy[2] = { (float)Math::abs(c.y), (float)Math::abs(R.size.y - c.y) };
 			Vector2 r;
 			if (s.kind == BasicShape::CIRCLE) {
-				float rad;
+				float rad = 0.0f;
 				if (s.radius_keyword[0] == BasicShape::RADIUS_CLOSEST_SIDE) {
 					rad = MIN(MIN(dx[0], dx[1]), MIN(dy[0], dy[1]));
 				} else if (s.radius_keyword[0] == BasicShape::RADIUS_FARTHEST_SIDE) {

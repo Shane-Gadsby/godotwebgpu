@@ -119,7 +119,7 @@ int _texture_info_texcoord(const Dictionary &p_dict, const String &p_key) {
 	return info.has("texCoord") ? int(info["texCoord"]) : 0;
 }
 
-void _set_material_texture_name(const Ref<Texture2D> &p_texture, const String &p_path, const String &p_mat_name, const String &p_suffix) {
+void _name_extension_texture(const Ref<Texture2D> &p_texture, const String &p_path, const String &p_mat_name, const String &p_suffix) {
 	if (p_texture->get_name().is_empty()) {
 		if (p_path.is_empty()) {
 			p_texture->set_name(p_mat_name + p_suffix);
@@ -474,7 +474,7 @@ void GLTFDocument::_serialize_material_extensions(Ref<GLTFState> p_state, Ref<Ba
 		coat["clearcoatRoughnessFactor"] = p_material->get_clearcoat_roughness();
 		const Ref<Texture2D> texture = p_material->get_texture(BaseMaterial3D::TEXTURE_CLEARCOAT);
 		if (with_textures && texture.is_valid() && texture->get_image().is_valid()) {
-			_set_material_texture_name(texture, texture->get_path(), p_mat_name, "_clearcoat");
+			_name_extension_texture(texture, texture->get_path(), p_mat_name, "_clearcoat");
 			const GLTFTextureIndex index = _set_texture(p_state, texture, filter, repeats);
 			if (index != -1) {
 				// R is the amount and G the roughness in both Godot and glTF, so one texture serves both.

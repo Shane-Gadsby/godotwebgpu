@@ -276,9 +276,14 @@ TEST_CASE("[EngineUpdateLabel] The release's editor for this platform") {
 	CHECK(EngineUpdateDialog::get_editor_asset(release, "").is_empty());
 	CHECK(EngineUpdateDialog::get_editor_asset(release, "android").is_empty());
 
+	// The Dictionary is shared with the release's asset list: put the URL back afterwards, or a macOS editor's own
+	// can_install() below would see the insecure one.
 	Dictionary insecure = assets[2];
+	const String secure_url = insecure["browser_download_url"];
 	insecure["browser_download_url"] = "http://example.com/godot-webgpu-editor-4.8.beta-macos.zip";
 	CHECK(EngineUpdateDialog::get_editor_asset(release, "macos").is_empty());
+	insecure["browser_download_url"] = secure_url;
+	CHECK_FALSE(EngineUpdateDialog::get_editor_asset(release, "macos").is_empty());
 
 	// The build running these tests: an x86_64 Linux or Windows editor, or any macOS one, has a platform.
 	const String own = EngineUpdateDialog::get_editor_platform();

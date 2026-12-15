@@ -1272,7 +1272,7 @@ bool parse_counter_function(TokenReader &r, ContentItem &r_item) {
 	}
 	if (!inner.at_end()) {
 		const CssToken *comma = inner.next();
-		uint8_t kind;
+		uint8_t kind = 0;
 		String ref;
 		if (!comma || comma->type != CSS_TOKEN_COMMA || !css_parse_counter_style_ref(inner, false, kind, ref)) {
 			return false;
@@ -1427,7 +1427,7 @@ bool parse_counter_ops(TokenReader &r, const StyleContext &ctx, int p_default, V
 		op.reversed = reversed;
 		const CssToken *next = r.peek();
 		if (next && (next->type == CSS_TOKEN_NUMBER || (next->type == CSS_TOKEN_FUNCTION && !(p_allow_reversed && css_ascii_eq(next->value, "reversed"))))) {
-			int v;
+			int v = 0;
 			if (!css_parse_integer(r, ctx, v)) {
 				return false;
 			}
@@ -1453,7 +1453,7 @@ bool parse_bg_position_axis(TokenReader &r, const StyleContext &ctx, bool p_x, L
 	if (k->type == CSS_TOKEN_IDENT) {
 		const char *near_side = p_x ? "left" : "top";
 		const char *far_ = p_x ? "right" : "bottom";
-		float base;
+		float base = 0.0f;
 		bool is_far = false;
 		if (css_ascii_eq(k->value, near_side)) {
 			base = 0;
@@ -1565,7 +1565,7 @@ bool parse_variation_settings(TokenReader &r, const StyleContext &ctx, String &r
 		if (!tag || tag->type != CSS_TOKEN_STRING || tag->value.length() != 4) {
 			return false;
 		}
-		double d;
+		double d = 0.0;
 		if (!css_parse_number(part, ctx, d) || !part.at_end()) {
 			return false;
 		}
@@ -2065,7 +2065,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				s.column_count = 0;
 				return r.at_end();
 			}
-			int n;
+			int n = 0;
 			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
 				return false;
 			}
@@ -2142,7 +2142,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return true;
 		case CSS_PROP_ORPHANS:
 		case CSS_PROP_WIDOWS: {
-			int n;
+			int n = 0;
 			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
 				return false;
 			}
@@ -2162,7 +2162,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				s.z_index = 0;
 				return r.at_end();
 			}
-			int i;
+			int i = 0;
 			if (!css_parse_integer(r, ctx, i) || !r.at_end()) {
 				return false;
 			}
@@ -2177,7 +2177,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.visibility = (Visibility)v;
 			return true;
 		case CSS_PROP_OPACITY: {
-			double d;
+			double d = 0.0;
 			if (!css_parse_percentage_or_number(r, ctx, d) || !r.at_end()) {
 				return false;
 			}
@@ -2263,7 +2263,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				r.next();
 				return r.at_end();
 			}
-			double d;
+			double d = 0.0;
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 1 || d > 1000) {
 				return false;
 			}
@@ -2275,7 +2275,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return false;
 			}
 			if (v == FONT_STYLE_OBLIQUE && !r.at_end()) {
-				double deg;
+				double deg = 0.0;
 				if (!css_parse_angle(r, ctx, deg, true)) {
 					return false;
 				}
@@ -2317,7 +2317,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			if (k->type == CSS_TOKEN_FUNCTION) {
 				TokenReader save = r;
-				double d;
+				double d = 0.0;
 				if (css_parse_number(r, ctx, d) && r.at_end() && d >= 0) {
 					s.line_height.kind = LineHeight::NUMBER;
 					s.line_height.value = (float)d;
@@ -2589,7 +2589,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return false;
 		}
 		case CSS_PROP_TAB_SIZE: {
-			double d;
+			double d = 0.0;
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0) {
 				return false;
 			}
@@ -2612,7 +2612,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return true;
 		}
 		case CSS_PROP_LIST_STYLE_TYPE: {
-			uint8_t kind;
+			uint8_t kind = 0;
 			String ref;
 			if (!css_parse_counter_style_ref(r, true, kind, ref) || !r.at_end()) {
 				return false;
@@ -3102,7 +3102,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 					continue;
 				}
 				if (!have_axis && !have_angle && r.peek_type(CSS_TOKEN_NUMBER)) {
-					double ax[3];
+					double ax[3] = {};
 					for (int i = 0; i < 3; i++) {
 						if (!css_parse_number(r, ctx, ax[i])) {
 							return false;
@@ -3113,7 +3113,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 					continue;
 				}
 				if (!have_angle) {
-					double deg;
+					double deg = 0.0;
 					if (!css_parse_angle(r, ctx, deg, true)) {
 						return false;
 					}
@@ -3163,7 +3163,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				s.perspective = 0.0f;
 				return r.at_end();
 			}
-			float d;
+			float d = 0.0f;
 			if (!css_parse_length(r, ctx, d) || !r.at_end() || d < 0.0f) {
 				return false;
 			}
@@ -3498,7 +3498,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 					values[count++] = 0;
 					continue;
 				}
-				double d;
+				double d = 0.0;
 				if (!css_parse_number(r, ctx, d) || d < 1 || d != Math::floor(d)) {
 					return false;
 				}
@@ -3517,7 +3517,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				s.line_clamp = 0;
 				return r.at_end();
 			}
-			int n;
+			int n = 0;
 			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
 				return false;
 			}
@@ -3546,7 +3546,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return true;
 		case CSS_PROP_FLEX_GROW:
 		case CSS_PROP_FLEX_SHRINK: {
-			double d;
+			double d = 0.0;
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0) {
 				return false;
 			}
@@ -3560,7 +3560,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return css_parse_length_percentage(r, ctx, s.flex_basis, LP_AUTO | LP_CONTENT_KEYWORDS | LP_FIT_CONTENT_FUNCTION | LP_NON_NEGATIVE) && r.at_end();
 		case CSS_PROP_ORDER: {
-			int i;
+			int i = 0;
 			if (!css_parse_integer(r, ctx, i) || !r.at_end()) {
 				return false;
 			}
@@ -3775,7 +3775,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 						f = INFINITY;
 						return true;
 					}
-					double d;
+					double d = 0.0;
 					if (!css_parse_number(part, ctx, d) || d < 0) {
 						return false;
 					}

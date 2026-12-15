@@ -717,7 +717,7 @@ float WaterSurface3D::_apply_shore_height(const Vector2 &p_xz, float p_sea_heigh
 	if (uv.x <= 0.0f || uv.y <= 0.0f || uv.x >= 1.0f || uv.y >= 1.0f) {
 		return p_sea_height;
 	}
-	const float edge = Math::smoothstep(0.0f, 0.06f, MIN(MIN(uv.x, uv.y), MIN(1.0f - uv.x, 1.0f - uv.y)));
+	const float edge = Math::smoothstep(0.0f, 0.06f, (float)MIN(MIN(uv.x, uv.y), MIN(1.0f - uv.x, 1.0f - uv.y)));
 	// Bilinear taps at texel centres, as the GPU's sampler does.
 	const float fx = uv.x * shore_ground_size - 0.5f;
 	const float fy = uv.y * shore_ground_size - 0.5f;

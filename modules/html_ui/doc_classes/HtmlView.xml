@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlView" inherits="Control" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlView" inherits="Control" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		Shows an HTML document laid out and painted with CSS.
 	</brief_description>
@@ -13,6 +13,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="add_stylesheet_string">
+			<return type="void" />
+			<param index="0" name="css" type="String" />
+			<description>
+			</description>
+		</method>
 		<method name="advance_typewriters" experimental="">
 			<return type="bool" />
 			<description>
@@ -40,65 +46,10 @@
 				The page is brought up to date first. The editor's UI main screen lists the same findings under its Accessibility tab.
 			</description>
 		</method>
-		<method name="get_accessibility_tree" experimental="">
-			<return type="Dictionary" />
-			<description>
-				The accessibility tree as nested dictionaries, for tests and tools: [code]role[/code] (the ARIA role name, [code]"document"[/code] at the root, [code]"text"[/code] for static text), [code]name[/code], [code]description[/code], [code]value[/code], [code]level[/code], [code]checked[/code], [code]expanded[/code], [code]selected[/code], [code]focusable[/code], [code]disabled[/code], [code]live[/code], [code]bounds[/code] and [code]children[/code]. It is built on demand, so it works with no screen reader running.
-			</description>
-		</method>
-		<method name="get_accessibility_tree_text" experimental="">
-			<return type="String" />
-			<description>
-				The accessibility tree as indented text, one node per line ([code]heading "Settings" [level=1][/code]), for logs and reports.
-			</description>
-		</method>
-		<method name="get_env_variable">
-			<return type="String" />
-			<param index="0" name="name" type="String" />
-			<description>
-				Returns what [method set_env_variable] set for [param name], or an empty string.
-			</description>
-		</method>
-		<method name="get_raster_scale" experimental="">
-			<return type="float" />
-			<description>
-				Returns the scale set by [method set_raster_scale]; 0 when it follows the display.
-			</description>
-		</method>
-		<method name="register_text_effect" experimental="">
-			<return type="void" />
-			<param index="0" name="name" type="StringName" />
-			<param index="1" name="effect" type="HtmlTextEffect" />
-			<description>
-				Makes [code]-godot-text-effect: [/code][param name][code](1, 2)[/code] run [param effect] on every glyph of the element's text, every frame. The numbers are given to the effect as [member HtmlGlyphFx.args]. A null [param effect] removes it. Effects are per view.
-			</description>
-		</method>
-		<method name="retranslate">
+		<method name="cancel_drag" experimental="">
 			<return type="void" />
 			<description>
-				Asks the translation catalogue again for everything the page shows, sets [code]lang[/code] and [code]dir[/code] on the root element from the locale and evaluates the bindings again, in one update. This happens by itself when the locale, the translations or [member Node.auto_translate_mode] change; call it after adding a translation at run time.
-			</description>
-		</method>
-		<method name="find_text_overflows" qualifiers="const" experimental="">
-			<return type="Array" />
-			<description>
-				Returns the boxes whose text does not fit: each entry is a [Dictionary] with [code]element[/code] ([HtmlElement]), [code]rect[/code] ([Rect2], its border box in the view), [code]overflow[/code] ([Vector2], how far the text goes past the right and bottom edges of the padding box) and [code]ellipsis[/code] ([bool], the text is cut by [code]text-overflow: ellipsis[/code]). A box is the limit of its text when it clips ([code]overflow[/code] other than [code]visible[/code]) or has a [code]width[/code] or [code]height[/code] of its own. Use it with pseudolocalisation (project settings [code]internationalization/pseudolocalization[/code], with an expansion ratio) to find the layouts a longer translation breaks.
-			</description>
-		</method>
-		<method name="set_env_variable">
-			<return type="void" />
-			<param index="0" name="name" type="String" />
-			<param index="1" name="value" type="String" />
-			<description>
-				Sets the variable [code]env(name)[/code] reads, with CSS text such as [code]"24px"[/code]; an empty [param value] takes it away. [code]env()[/code] works wherever [code]var()[/code] does and takes a fallback: [code]env(safe-area-inset-top, 8px)[/code]. The view fills in [code]safe-area-inset-top/right/bottom/left[/code] from the display's safe area (cut-outs, rounded corners, a TV's overscan, as far as it overlaps this view; 0 on a desktop window), [code]titlebar-area-x/y/width/height[/code] while the window extends into its title bar, and [code]keyboard-inset-top/right/bottom/left/width/height[/code] while the on-screen keyboard is up. A variable set here wins over those, so a console's title-safe margin can be set by the game.
-			</description>
-		</method>
-		<method name="set_fallback_fonts" qualifiers="static" experimental="">
-			<return type="void" />
-			<param index="0" name="fonts" type="Font[]" />
-			<param index="1" name="language" type="String" default="&quot;&quot;" />
-			<description>
-				Sets the fonts that draw the glyphs the page's own fonts lack, such as CJK, Arabic, Hebrew, Thai and the Indic scripts. With an empty [param language] it is the list for all text; with [code]"ja"[/code], [code]"zh-Hans"[/code], [code]"zh-Hant"[/code], [code]"ko"[/code] and so on, the fonts to try first for text in that language (from [code]lang[/code] on the element or an ancestor), which is how the same Han character gets the Japanese or the Chinese form. The project settings [code]html_ui/text/fallback_fonts[/code] and [code]html_ui/text/fallback_fonts_by_language[/code] give the same lists as font paths. A web export has no system fonts, so list the faces your languages need. Editor builds add the engine's own Noto faces last.
+				Gives up the drag in progress: [code]dragleave[/code] on the target, [code]dragend[/code] with a [member HtmlDataTransfer.drop_effect] of [code]none[/code]. The Escape key ([code]ui_cancel[/code]) does the same.
 			</description>
 		</method>
 		<method name="clear_fallback_fonts" qualifiers="static" experimental="">
@@ -107,38 +58,114 @@
 				Forgets every list set by [method set_fallback_fonts] and by the project settings, and the face set by [method set_emoji_font] (the face built in with [code]html_ui_emoji_font=yes[/code], when the engine has one, comes back).
 			</description>
 		</method>
-		<method name="set_emoji_font" qualifiers="static" experimental="">
+		<method name="clear_find" experimental="">
 			<return type="void" />
-			<param index="0" name="font" type="Font" />
 			<description>
-				Sets the colour emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a colour font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR colour font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font. An engine built with the scons option [code]html_ui_emoji_font=yes[/code] (off by default, about 10 MB) carries Noto Color Emoji as this face until the project setting or this method names another; [code]null[/code] then leaves emoji with no face.
+				Ends the search: the highlights go away and [signal find_changed] says there is no match.
 			</description>
 		</method>
-		<method name="set_system_fonts_enabled" qualifiers="static" experimental="">
+		<method name="clear_highlight" experimental="">
 			<return type="void" />
-			<param index="0" name="enabled" type="bool" />
 			<description>
-				Turns the platform's fonts on or off for pages (the project setting [code]html_ui/text/system_fonts[/code], on by default). Off, generic and installed families resolve to the theme's default font and no glyph comes from the system, so text looks the same on every platform and the same as a web export (which never has system fonts). Fonts the page loads with [code]@font-face[/code] and the fallback lists are switched off from the system fallback too, so call this before the first page is laid out.
-			</description>
-		</method>
-		<method name="is_system_fonts_enabled" qualifiers="static" experimental="">
-			<return type="bool" />
-			<description>
-				Whether pages use the platform's fonts: the setting is on and the platform has any (always false in a web export).
-			</description>
-		</method>
-		<method name="set_hyphenation_dictionary" qualifiers="static" experimental="">
-			<return type="void" />
-			<param index="0" name="language" type="String" />
-			<param index="1" name="patterns" type="String" />
-			<description>
-				Gives [code]hyphens: auto[/code] a dictionary for text in [param language] (the [code]lang[/code] of the element or an ancestor; [code]"de"[/code] also serves [code]de-AT[/code]). [param patterns] is a TeX hyphenation pattern file as the hyph-utf8 project ships them ([code]hyph-de-1996.pat.txt[/code] and so on), one pattern a line, such as [code].ach4[/code] or [code]a1b[/code]; lines starting with [code]%[/code] are comments. American and British English ([code]en[/code], [code]en-US[/code], [code]en-GB[/code]) are built in; every other language is not hyphenated until its patterns are registered here or named in the project setting [code]html_ui/text/hyphenation_dictionaries[/code] (language to the path of a pattern file). A word of a language without a dictionary is never hyphenated, as in a browser without that language's dictionary. The rules are the browser's: a word of at least five letters, two letters kept before the hyphen and three after it ([code]hyphenate-limit-chars[/code] can ask for more), and in English a capitalised word is left alone.
+				Takes the highlight (and the lighter hover highlight) away.
 			</description>
 		</method>
 		<method name="clear_hyphenation_dictionaries" qualifiers="static" experimental="">
 			<return type="void" />
 			<description>
 				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
+			</description>
+		</method>
+		<method name="clear_stylesheet_strings">
+			<return type="void" />
+			<description>
+			</description>
+		</method>
+		<method name="compute_hdr_multiplier" qualifiers="static" experimental="">
+			<return type="float" />
+			<param index="0" name="paper_white_nits" type="float" />
+			<param index="1" name="reference_nits" type="float" />
+			<param index="2" name="hdr_output" type="bool" />
+			<description>
+				The factor a page is scaled by for a paper white and a window reference luminance: [param paper_white_nits] over [param reference_nits] while [param hdr_output] is [code]true[/code], and exactly [code]1.0[/code] otherwise (an SDR window, no reference, or no paper white asked for by the view or by the project setting [code]html_ui/hdr/paper_white_nits[/code]). Clamped to 32.
+			</description>
+		</method>
+		<method name="create_element">
+			<return type="HtmlElement" />
+			<param index="0" name="tag" type="String" />
+			<description>
+				Creates a detached element; add it with [method HtmlElement.append_child].
+			</description>
+		</method>
+		<method name="dump_layout" experimental="">
+			<return type="Dictionary" />
+			<description>
+				The laid-out boxes as [code]{viewport, boxes}[/code], for tests and tools.
+			</description>
+		</method>
+		<method name="edit_sheet_source">
+			<return type="String" />
+			<param index="0" name="sheet_index" type="int" />
+			<param index="1" name="text" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="ensure_input_actions" qualifiers="static" experimental="">
+			<return type="void" />
+			<description>
+				Adds the [code]html_ui_scroll_left/right/up/down[/code] (right stick) and [code]html_ui_cursor_left/right/up/down[/code] (left stick) actions to the [InputMap] when it lacks them. A view does it when it enters the tree. They are ordinary actions: rebind them, or change their dead zone, in the project's Input Map.
+			</description>
+		</method>
+		<method name="find_next" experimental="">
+			<return type="int" />
+			<description>
+				Makes the next match of the last [method find_text] the current one, wrapping from the last to the first, and returns its index. Returns [code]-1[/code] when there is no search or no match.
+			</description>
+		</method>
+		<method name="find_previous" experimental="">
+			<return type="int" />
+			<description>
+				Makes the previous match of the last [method find_text] the current one, wrapping from the first to the last, and returns its index. Returns [code]-1[/code] when there is no search or no match.
+			</description>
+		</method>
+		<method name="find_text" experimental="">
+			<return type="int" />
+			<param index="0" name="text" type="String" />
+			<param index="1" name="case_sensitive" type="bool" default="false" />
+			<description>
+				Finds [param text] in what the page shows, as a browser's find in page does, highlights every match (yellow, the current one orange, the text stays black) and goes to the first. Returns the number of matches. A match can run across inline elements ([code]bo&lt;b&gt;ld&lt;/b&gt;[/code] has "bold" in it) but not past a block, a [code]&lt;br&gt;[/code] or an inline-block. Matching ignores case unless [param case_sensitive] is [code]true[/code]. Text under [code]display: none[/code], [code]visibility: hidden[/code] or [code]content-visibility: hidden[/code], scripts, styles and the values of form controls are not searched. Text that is hidden but findable is: it is inside a closed [code]&lt;details&gt;[/code], under [code]hidden="until-found"[/code], or skipped by [code]content-visibility: auto[/code]. When such a match becomes the current one the page reveals it as for [method scroll_to_fragment]: every [code]hidden="until-found"[/code] element around it gets a [code]beforematch[/code] event and loses the attribute, the closed [code]&lt;details&gt;[/code] around it open. The view then scrolls so the match is in the middle of it, unless it is in view already. The matches are looked for again after every layout. An empty [param text] is [method clear_find].
+			</description>
+		</method>
+		<method name="find_text_overflows" qualifiers="const" experimental="">
+			<return type="Array" />
+			<description>
+				Returns the boxes whose text does not fit: each entry is a [Dictionary] with [code]element[/code] ([HtmlElement]), [code]rect[/code] ([Rect2], its border box in the view), [code]overflow[/code] ([Vector2], how far the text goes past the right and bottom edges of the padding box) and [code]ellipsis[/code] ([bool], the text is cut by [code]text-overflow: ellipsis[/code]). A box is the limit of its text when it clips ([code]overflow[/code] other than [code]visible[/code]) or has a [code]width[/code] or [code]height[/code] of its own. Use it with pseudolocalisation (project settings [code]internationalization/pseudolocalization[/code], with an expansion ratio) to find the layouts a longer translation breaks.
+			</description>
+		</method>
+		<method name="focus_next_element" experimental="">
+			<return type="bool" />
+			<param index="0" name="backward" type="bool" default="false" />
+			<description>
+				Moves focus along the tab order. Returns [code]false[/code] past either end.
+			</description>
+		</method>
+		<method name="format_currency" qualifiers="static" experimental="">
+			<return type="String" />
+			<param index="0" name="value" type="float" />
+			<param index="1" name="currency" type="String" />
+			<param index="2" name="style" type="String" default="&quot;symbol&quot;" />
+			<param index="3" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes an amount of money the way [code]Intl.NumberFormat[/code] does with [code]style: "currency"[/code]. [param currency] is an ISO 4217 code ([code]"USD"[/code], [code]"EUR"[/code], [code]"JPY"[/code] ...). [param style] is [code]"symbol"[/code] ([code]$1,234.50[/code], [code]1.234,50 €[/code], [code]R$ 1.234,50[/code]; the local symbol where the locale's own currency is meant, so [code]$[/code] for Canadian dollars in [code]en_CA[/code] and [code]CA$[/code] elsewhere), [code]"narrow"[/code] ([code]$[/code] for every dollar), [code]"code"[/code] ([code]USD 1,234.50[/code]), [code]"name"[/code] ([code]1,234.50 US dollars[/code]; English names in every locale) or [code]"accounting"[/code] (negative amounts in parentheses in English, Japanese, Chinese, Korean, Hindi and Thai). The number of decimals is the currency's (none for yen and won, three for the Kuwaiti dinar), the digits and separators are the locale's, and the symbol goes where the locale puts it. A currency this build has no data for is written as its code. Binding expressions can call it, as [code]format_currency(price, "EUR")[/code].
+			</description>
+		</method>
+		<method name="format_date" qualifiers="static" experimental="">
+			<return type="String" />
+			<param index="0" name="unix_time" type="float" />
+			<param index="1" name="style" type="String" default="&quot;medium&quot;" />
+			<param index="2" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes a time stamp in the local time zone. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalogue (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
 			</description>
 		</method>
 		<method name="format_number" qualifiers="static" experimental="">
@@ -159,25 +186,6 @@
 				Writes [code]fraction * 100[/code] and a percent sign the way [param locale] does ([code]26%[/code], [code]26 %[/code] in German and French).
 			</description>
 		</method>
-		<method name="format_date" qualifiers="static" experimental="">
-			<return type="String" />
-			<param index="0" name="unix_time" type="float" />
-			<param index="1" name="style" type="String" default="&quot;medium&quot;" />
-			<param index="2" name="locale" type="String" default="&quot;&quot;" />
-			<description>
-				Writes a time stamp in the local time zone. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalogue (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
-			</description>
-		</method>
-		<method name="format_currency" qualifiers="static" experimental="">
-			<return type="String" />
-			<param index="0" name="value" type="float" />
-			<param index="1" name="currency" type="String" />
-			<param index="2" name="style" type="String" default="&quot;symbol&quot;" />
-			<param index="3" name="locale" type="String" default="&quot;&quot;" />
-			<description>
-				Writes an amount of money the way [code]Intl.NumberFormat[/code] does with [code]style: "currency"[/code]. [param currency] is an ISO 4217 code ([code]"USD"[/code], [code]"EUR"[/code], [code]"JPY"[/code] ...). [param style] is [code]"symbol"[/code] ([code]$1,234.50[/code], [code]1.234,50 €[/code], [code]R$ 1.234,50[/code]; the local symbol where the locale's own currency is meant, so [code]$[/code] for Canadian dollars in [code]en_CA[/code] and [code]CA$[/code] elsewhere), [code]"narrow"[/code] ([code]$[/code] for every dollar), [code]"code"[/code] ([code]USD 1,234.50[/code]), [code]"name"[/code] ([code]1,234.50 US dollars[/code]; English names in every locale) or [code]"accounting"[/code] (negative amounts in parentheses in English, Japanese, Chinese, Korean, Hindi and Thai). The number of decimals is the currency's (none for yen and won, three for the Kuwaiti dinar), the digits and separators are the locale's, and the symbol goes where the locale puts it. A currency this build has no data for is written as its code. Binding expressions can call it, as [code]format_currency(price, "EUR")[/code].
-			</description>
-		</method>
 		<method name="format_relative_time" qualifiers="static" experimental="">
 			<return type="String" />
 			<param index="0" name="value" type="float" />
@@ -187,6 +195,370 @@
 			<param index="4" name="locale" type="String" default="&quot;&quot;" />
 			<description>
 				Writes a distance in time the way [code]Intl.RelativeTimeFormat[/code] does: [code]format_relative_time(-3, "day")[/code] is [code]3 days ago[/code], [code]format_relative_time(2, "hour")[/code] is [code]in 2 hours[/code]. A negative [param value] is in the past. [param unit] is [code]second[/code], [code]minute[/code], [code]hour[/code], [code]day[/code], [code]week[/code], [code]month[/code], [code]quarter[/code] or [code]year[/code] (plural spellings too). [param style] is [code]"long"[/code], [code]"short"[/code] ([code]in 3 hr.[/code]) or [code]"narrow"[/code] ([code]in 3h[/code]); a language with no short or narrow names writes its long ones. [param numeric] [code]"auto"[/code] writes [code]yesterday[/code], [code]tomorrow[/code], [code]next year[/code], [code]now[/code] ... where the language has a word for it. English, German, French, Spanish, Italian, Portuguese, Dutch, Russian, Japanese, Chinese and Korean have their own words; any other locale writes English with its own digits. Binding expressions can call it.
+			</description>
+		</method>
+		<method name="get_accessibility_tree" experimental="">
+			<return type="Dictionary" />
+			<description>
+				The accessibility tree as nested dictionaries, for tests and tools: [code]role[/code] (the ARIA role name, [code]"document"[/code] at the root, [code]"text"[/code] for static text), [code]name[/code], [code]description[/code], [code]value[/code], [code]level[/code], [code]checked[/code], [code]expanded[/code], [code]selected[/code], [code]focusable[/code], [code]disabled[/code], [code]live[/code], [code]bounds[/code] and [code]children[/code]. It is built on demand, so it works with no screen reader running.
+			</description>
+		</method>
+		<method name="get_accessibility_tree_text" experimental="">
+			<return type="String" />
+			<description>
+				The accessibility tree as indented text, one node per line ([code]heading "Settings" [level=1][/code]), for logs and reports.
+			</description>
+		</method>
+		<method name="get_animations">
+			<return type="HtmlAnimation[]" />
+			<description>
+				Every animation that is running or filling in the document, CSS animations and transitions included (Web Animations [code]document.getAnimations()[/code]), in document order.
+			</description>
+		</method>
+		<method name="get_binding_stats" qualifiers="const" experimental="">
+			<return type="Dictionary" />
+			<description>
+				Counters of the data bindings, for tests and profiling: [code]bindings[/code] (alive now), [code]evaluations[/code], [code]key_evaluations[/code], [code]dom_writes[/code] (results that differed from the last one), [code]rows_created[/code], [code]rows_removed[/code], [code]rows_moved[/code], [code]write_backs[/code] (form values written into the model), [code]errors[/code] and [code]flushes[/code]. They only count up.
+			</description>
+		</method>
+		<method name="get_body">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_computed_style">
+			<return type="String" />
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="property" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="get_computed_styles">
+			<return type="Dictionary" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_css_warnings" experimental="">
+			<return type="Array" />
+			<description>
+				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code], [code]"unknown_media_feature"[/code] (a [code]@media[/code] condition the engine cannot evaluate, so it is never true) or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect.
+			</description>
+		</method>
+		<method name="get_debug_draw" qualifiers="const" experimental="">
+			<return type="int" enum="HtmlView.DebugDraw" />
+			<description>
+			</description>
+		</method>
+		<method name="get_default_computed_properties">
+			<return type="PackedStringArray" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_document_element">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_element_at">
+			<return type="HtmlElement" />
+			<param index="0" name="point" type="Vector2" />
+			<description>
+				The element a click at [param point] (in the view's own coordinates) would reach, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_element_at_point" experimental="">
+			<return type="HtmlElement" />
+			<param index="0" name="point" type="Vector2" />
+			<description>
+				The element under [param point] (in the view's own coordinates, scroll applied), as [code]document.elementFromPoint()[/code] answers, or [code]null[/code] over nothing.
+			</description>
+		</method>
+		<method name="get_element_by_id">
+			<return type="HtmlElement" />
+			<param index="0" name="id" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="get_env_variable" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns what [method set_env_variable] set for [param name], or an empty string.
+			</description>
+		</method>
+		<method name="get_find_current_index" qualifiers="const" experimental="">
+			<return type="int" />
+			<description>
+				The index of the current match, or [code]-1[/code] when there is none.
+			</description>
+		</method>
+		<method name="get_find_match_count" qualifiers="const" experimental="">
+			<return type="int" />
+			<description>
+				The number of matches of the current search.
+			</description>
+		</method>
+		<method name="get_find_match_rects" qualifiers="const" experimental="">
+			<return type="Rect2[]" />
+			<param index="0" name="index" type="int" />
+			<description>
+				The rectangles of a match in the view's coordinates as drawn, one for each line it is on. Empty for an index out of range and for a match whose text has no layout yet (a match is laid out when it becomes the current one).
+			</description>
+		</method>
+		<method name="get_focused_element">
+			<return type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_forced_state" qualifiers="const" experimental="">
+			<return type="Dictionary" />
+			<description>
+				What [method set_forced_state] holds, as [code]{hover, active, focus, node}[/code] ([code]node[/code] is -1 when nothing is held).
+			</description>
+		</method>
+		<method name="get_gamepad_family" qualifiers="static" experimental="">
+			<return type="String" />
+			<description>
+				The family of the gamepad used last: [code]"xbox"[/code], [code]"playstation"[/code], [code]"switch"[/code] or [code]"generic"[/code], from the pad's name and SDL GUID.
+			</description>
+		</method>
+		<method name="get_hdr_multiplier" qualifiers="const" experimental="">
+			<return type="float" />
+			<description>
+				The factor the page is scaled by now. It is [member paper_white] over the window's reference luminance while the window's HDR output is on and this view is drawn in a HDR 2D viewport ([member Viewport.use_hdr_2d]), and exactly [code]1.0[/code] otherwise, so an SDR display, an SDR viewport and a view inside the [SubViewport] of an [HtmlView3D] are drawn as they always were.
+			</description>
+		</method>
+		<method name="get_inherited_declarations">
+			<return type="Array" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+			</description>
+		</method>
+		<method name="get_input_device" qualifiers="static" experimental="">
+			<return type="String" />
+			<description>
+				The device the player used last: [code]"keyboard"[/code] (keyboard and mouse), [code]"gamepad"[/code] or [code]"touch"[/code]. It follows the input events the views see: a key, mouse button, pad button or touch switches at once, a mouse after it has moved a dozen pixels in one burst, a stick or trigger when it is pushed past its threshold from rest (project settings [code]html_ui/input/device_switch/*[/code]), so a nudge or a drifting stick does not flip it. CSS reads it with [code]:-godot-device(gamepad)[/code] (also [code]keyboard[/code], [code]mouse[/code], [code]touch[/code] and, for the pad in use, [code]xbox[/code], [code]playstation[/code], [code]switch[/code] and [code]generic[/code]), [signal input_device_changed] tells scripts, and [code]&lt;godot-input&gt;[/code] prompts follow it.
+			</description>
+		</method>
+		<method name="get_malloc_memory_usage" qualifiers="static" experimental="">
+			<return type="int" />
+			<description>
+				Live bytes allocated through the process C heap ([code]uordblks + hblkhd[/code] from glibc [code]mallinfo2()[/code]), covering both Godot's allocator and plain [code]malloc[/code] allocations inside third-party libraries (HarfBuzz, ICU, FreeType, lexbor). Returns [code]-1[/code] on platforms where [code]mallinfo2()[/code] is unavailable (including web exports).
+			</description>
+		</method>
+		<method name="get_matched_declarations" experimental="">
+			<return type="Array" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code] and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit. A rule that matches but has no declaration (all removed, or all commented out) has one entry of its own with [code]rule_only[/code] true, an empty [code]property[/code] and a [code]declaration_index[/code] of -1; so does a style attribute that holds none.
+				A declaration the cascade drops (an unknown property, a value that does not parse for it) is listed too, after the working ones, with [code]invalid[/code] [code]true[/code] and [code]invalid_reason[/code] ("Unknown property name." or "Invalid property value."), so a tool can show it struck out with a warning.
+			</description>
+		</method>
+		<method name="get_paint_stats" qualifiers="const" experimental="">
+			<return type="Dictionary" />
+			<description>
+				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]viewports[/code] (the [RID]s of the offscreen viewports that layers drawn into one use: a blend mode, isolation, a 3D transform; [method RenderingServer.viewport_set_measure_render_time] on them gives their GPU time), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
+			</description>
+		</method>
+		<method name="get_part_computed_style" experimental="">
+			<return type="String" />
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="part" type="String" />
+			<param index="2" name="property" type="String" />
+			<description>
+				The computed value of [param property] for a scrollbar part of a scroll container. [param part] is [code]::-webkit-scrollbar[/code], [code]::-webkit-scrollbar-thumb[/code], [code]-track[/code], [code]-button[/code] or [code]-corner[/code], optionally followed by the states [code]:hover[/code], [code]:active[/code], [code]:vertical[/code], [code]:horizontal[/code], [code]:start[/code] and [code]:end[/code]. An empty string when no rule styles that part.
+			</description>
+		</method>
+		<method name="get_raster_scale" qualifiers="const" experimental="">
+			<return type="float" />
+			<description>
+				Returns the scale set by [method set_raster_scale]; 0 when it follows the display.
+			</description>
+		</method>
+		<method name="get_registered_components" qualifiers="static">
+			<return type="PackedStringArray" />
+			<description>
+				The tags of every registered component.
+			</description>
+		</method>
+		<method name="get_scroll_offset" qualifiers="const">
+			<return type="Vector2" />
+			<description>
+			</description>
+		</method>
+		<method name="get_sheet_list" qualifiers="const">
+			<return type="Array" />
+			<description>
+			</description>
+		</method>
+		<method name="get_theme_variants" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the variants the page's own style sheets have rules for, sorted: the values of [code][data-theme="name"][/code] selectors, and [code]dark[/code], [code]light[/code], [code]high-contrast[/code] and [code]low-contrast[/code] for [code]@media (prefers-color-scheme)[/code] and [code]@media (prefers-contrast)[/code]. [method ThemeDB.get_theme_variants] lists them for every page on screen and every theme.
+			</description>
+		</method>
+		<method name="get_timeline_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				The time of the document timeline in milliseconds (the clock of [member HtmlAnimation.start_time]): the seconds the view has animated for, times 1000.
+			</description>
+		</method>
+		<method name="get_ui_sound_bus" qualifiers="const" experimental="">
+			<return type="StringName" />
+			<description>
+				The audio bus the UI sounds play on: [member sound_bus] if the project has a bus of that name, else the theme's [member HtmlSoundTheme.bus], else the project setting [code]html_ui/audio/bus[/code] (default [code]"UI"[/code]), else [code]"Master"[/code]. Give the project a bus called UI and its volume is the players' UI volume.
+			</description>
+		</method>
+		<method name="get_ui_sound_stream" experimental="">
+			<return type="AudioStream" />
+			<param index="0" name="sound" type="String" />
+			<description>
+				The stream a sound name or path plays in this view, or [code]null[/code] when the theme has no such name, the path is not an [AudioStream], or it is outside [member allowed_roots] (or refused by [member sandbox]). It is what a [code]-godot-sound-*[/code] value or [method play_ui_sound] would play.
+			</description>
+		</method>
+		<method name="get_update_stats" qualifiers="const" experimental="">
+			<return type="Dictionary" />
+			<description>
+				What the last update did, for profiling and the editor's HTML UI debugger tab. The timings of [method get_update_timings] (microseconds: [code]sheets[/code], [code]style[/code], [code]layout[/code], [code]display_list[/code], [code]paint[/code]) and [code]total[/code], and:
+				[code]elements[/code] and [code]boxes[/code] in the DOM and the layout tree; [code]canvas_items[/code] the view's painter has made and [code]recorded_items[/code], [code]kept_items[/code] of the last paint (what was recorded again, what was kept); [code]display_ops[/code] in the display list; [code]restyled_elements[/code] the style engine computed (or shared) in that update; [code]laid_out[/code], [code]full_layout[/code] and [code]relaid_boxes[/code] (the block, flex and grid boxes laid out again, all of them after a full layout); [code skip-lint]painted[/code]; [code]incremental_layouts[/code] and [code]full_layouts[/code] since the view was made; [code]update_serial[/code] (counts updates, so a graph can tell a new one from none) and [code]frame_draw_calls[/code] (the whole frame's draw calls, all viewports: the rendering server does not count them per view). With [method set_debug_draw] set to [constant DEBUG_DRAW_OVERDRAW] it also has [code]overdraw_max_layers[/code], [code]overdraw_average_layers[/code], [code]covered_area[/code] and [code]overdrawn_area[/code] (px squared, at 4 px cell resolution).
+			</description>
+		</method>
+		<method name="get_update_timings" qualifiers="const" experimental="">
+			<return type="Dictionary" />
+			<description>
+				Where the last update spent its time, in microseconds, as [code]{sheets, style, layout, display_list, paint}[/code] (stylesheet collection, style, layout, display list, canvas items). A stage that did not run reads 0. For profiling.
+			</description>
+		</method>
+		<method name="get_view_transition" qualifiers="const">
+			<return type="HtmlViewTransition" />
+			<description>
+				The view transition that is running, or [code]null[/code].
+			</description>
+		</method>
+		<method name="get_virtual_cursor_position" qualifiers="const" experimental="">
+			<return type="Vector2" />
+			<description>
+				Where the virtual cursor is, in the view's coordinates.
+			</description>
+		</method>
+		<method name="haptic" experimental="">
+			<return type="void" />
+			<param index="0" name="preset" type="String" />
+			<param index="1" name="device" type="int" default="-1" />
+			<description>
+				Vibrates the gamepad [param device] (the one used last when [code]-1[/code]) with one of the presets [code]"tick"[/code], [code]"light"[/code], [code]"medium"[/code], [code]"heavy"[/code] or [code]"rumble"[/code], and emits [signal haptic_requested]. Activating an element whose [code]-godot-haptic[/code] names a preset calls this when the player is on a gamepad.
+			</description>
+		</method>
+		<method name="highlight_element" experimental="">
+			<return type="void" />
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="layer" type="int" default="-1" />
+			<description>
+				Draws the element's margin, border, padding and content boxes over the page, with a label, as a browser's inspector does. The editor's debugger tab uses it to show the element selected there. [param layer] picks one box to draw at full strength and the others nearly gone ([code]0[/code] margin, [code]1[/code] border, [code]2[/code] padding, [code]3[/code] content), as the debugger tab's box model diagram does while the pointer is on a layer; [code]-1[/code] draws all four evenly.
+			</description>
+		</method>
+		<method name="is_dragging" qualifiers="const" experimental="">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a drag started in or handed to this page is going on.
+			</description>
+		</method>
+		<method name="is_input_device_locked" qualifiers="static" experimental="">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the device in use is held by [method set_input_device_locked].
+			</description>
+		</method>
+		<method name="is_manual_clock" qualifiers="const" experimental="">
+			<return type="bool" />
+			<description>
+				Whether [method set_manual_clock] is on.
+			</description>
+		</method>
+		<method name="is_sound_reduced" qualifiers="const" experimental="">
+			<return type="bool" />
+			<description>
+				Whether the reduced-sound preference is on for this view: [member reduced_sound], and for [constant SOUNDS_AUTO] the project setting [code]html_ui/accessibility/reduced_sound[/code].
+			</description>
+		</method>
+		<method name="is_system_fonts_enabled" qualifiers="static" experimental="">
+			<return type="bool" />
+			<description>
+				Whether pages use the platform's fonts: the setting is on and the platform has any (always false in a web export).
+			</description>
+		</method>
+		<method name="is_update_suspended" qualifiers="const" experimental="">
+			<return type="bool" />
+			<description>
+				[code]true[/code] while an update that ran over [member update_budget_ms] keeps the page as it was last drawn.
+			</description>
+		</method>
+		<method name="load_html_string">
+			<return type="void" />
+			<param index="0" name="html" type="String" />
+			<param index="1" name="base_path" type="String" default="&quot;&quot;" />
+			<description>
+				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path). A [code]#fragment[/code] on the end of [param base_path] is not part of the path: the view navigates to it (see [method scroll_to_fragment]) once the document is laid out.
+				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
+				A page change dispatches [code]pageswap[/code] on the document element of the page being left, before it goes (the old state is captured after it, so a handler can give the element that leaves a [code]view-transition-name[/code]), and [code]pagereveal[/code] on the page that comes, after its first update. Both are [HtmlEvent]s that do not bubble; [member HtmlEvent.view_transition] is the transition, or [code]null[/code] when a page did not opt in. Add listeners on [method get_document_element] (for [code]pagereveal[/code], after this call and before the first update), or connect to [signal html_event]. The transition's types are those of [code]@view-transition { navigation: auto; types: slide forwards }[/code] on the page the event is for, and handlers can change them with [member HtmlViewTransition.types]. The first page loaded gets a [code]pagereveal[/code] too, without a transition.
+			</description>
+		</method>
+		<method name="move_focus" experimental="">
+			<return type="bool" />
+			<param index="0" name="direction" type="int" enum="HtmlView.Direction" />
+			<description>
+				Moves focus to the nearest focusable element in a [enum Direction].
+			</description>
+		</method>
+		<method name="notify_changed">
+			<return type="void" />
+			<param index="0" name="path" type="String" default="&quot;&quot;" />
+			<description>
+				Tells the data bindings that something in [member model] changed, so they re-read it before the next style pass. [param path] names what changed, like [code]"player.health"[/code] or [code]"inventory[3].name"[/code]: every binding whose expression reads that path, something under it or something above it (for a list, [code]"inventory"[/code] alone means its entries were added, removed or reordered) is re-evaluated, and no other. An empty path re-evaluates every binding, including those of component models. A binding whose result did not change writes nothing to the document. Expressions that call a method on the model, or use [code]self[/code], are re-evaluated on every call, as they could read anything.
+				Several calls in one frame cost one pass. Objects that emit [code]changed[/code] (every [Resource]) or [code]property_changed[/code] are watched without any call, and [member bind_poll] makes the call unnecessary.
+			</description>
+		</method>
+		<method name="pick_up" experimental="">
+			<return type="bool" />
+			<param index="0" name="element" type="HtmlElement" />
+			<description>
+				Starts a drag of [param element] (or the draggable it is inside, or the first draggable inside it) without a pointer, the way the keyboard and gamepad do it: [code]dragstart[/code] fires, and then the focus navigation actions ([code]ui_up[/code], [code]ui_down[/code], [code]ui_left[/code], [code]ui_right[/code]) move between the elements that accept the drag (only those whose [code]dragover[/code] is cancelled can be reached), [method put_down] or [code]ui_accept[/code] drops it, [code]ui_cancel[/code] gives it up. A focused draggable is picked up by the [code]ui_html_pick_up[/code] action when the project defines it, otherwise by [code]ui_accept[/code] or the bottom face button of a gamepad. Returns [code]false[/code] if nothing could be picked up or [code]dragstart[/code] was cancelled.
+			</description>
+		</method>
+		<method name="play_ui_sound" experimental="">
+			<return type="bool" />
+			<param index="0" name="sound" type="String" />
+			<param index="1" name="volume_db" type="float" default="0.0" />
+			<param index="2" name="pitch_scale" type="float" default="1.0" />
+			<description>
+				Plays a UI sound on the UI bus: [param sound] is a name in [member sound_theme] (or the project's default theme) or a [code]res://[/code], [code]uid://[/code] or [code]user://[/code] path to an [AudioStream]. It is announced by [signal ui_sound_requested] whether or not a sound is found. A call from a script ignores the theme's [member HtmlSoundTheme.min_interval], but not its [member HtmlSoundTheme.max_polyphony]. Returns [code]true[/code] when it was requested. Nothing plays while [member sounds_enabled] is [code]false[/code] or the view is outside the scene tree. A path is checked against [member allowed_roots] and [member sandbox] like every other file the view reads, and is refused (one warning) outside them; a theme name is not a path and is never refused. The preference [member reduced_sound] does not apply to a call from a script.
+			</description>
+		</method>
+		<method name="process_frame_for_test" experimental="">
+			<return type="void" />
+			<param index="0" name="delta" type="float" />
+			<description>
+				Runs one frame of [param delta] seconds: animations, transitions, held presses, drags and the update. Meant for tests, with [method set_manual_clock].
+			</description>
+		</method>
+		<method name="put_down" experimental="">
+			<return type="bool" />
+			<description>
+				Drops the element carried by [method pick_up] on the current target. A target that does not accept the drag gets [code]dragleave[/code] instead. Returns [code]false[/code] when nothing is being carried.
+			</description>
+		</method>
+		<method name="query_selector">
+			<return type="HtmlElement" />
+			<param index="0" name="selectors" type="String" />
+			<description>
+			</description>
+		</method>
+		<method name="query_selector_all">
+			<return type="HtmlElement[]" />
+			<param index="0" name="selectors" type="String" />
+			<description>
 			</description>
 		</method>
 		<method name="register_component" qualifiers="static">
@@ -207,49 +579,6 @@
 				Like [method register_component], with the template as text and the script as a resource.
 			</description>
 		</method>
-		<method name="set_raster_scale" experimental="">
-			<return type="void" />
-			<param index="0" name="scale" type="float" />
-			<description>
-				Sets the device pixels per CSS pixel that SVG is rasterised at, and that [code]image-set()[/code], [code](resolution)[/code] and [code]devicePixelRatio[/code]-style queries see. [code]0[/code] (the default) follows the display's scale and the scale the canvas has (content scale, stretch, a scaled parent). An SVG is drawn again, at the new size, when this changes.
-			</description>
-		</method>
-		<method name="unregister_component" qualifiers="static">
-			<return type="void" />
-			<param index="0" name="tag" type="String" />
-			<description>
-				Forgets a component. Elements already expanded keep what they have.
-			</description>
-		</method>
-		<method name="rescan_components" qualifiers="static">
-			<return type="void" />
-			<description>
-				Reads the components folder again (after adding a file while the game runs).
-			</description>
-		</method>
-		<method name="get_registered_components" qualifiers="static">
-			<return type="PackedStringArray" />
-			<description>
-				The tags of every registered component.
-			</description>
-		</method>
-		<method name="load_html_string">
-			<return type="void" />
-			<param index="0" name="html" type="String" />
-			<param index="1" name="base_path" type="String" default="&quot;&quot;" />
-			<description>
-				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path). A [code]#fragment[/code] on the end of [param base_path] is not part of the path: the view navigates to it (see [method scroll_to_fragment]) once the document is laid out.
-				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
-				A page change dispatches [code]pageswap[/code] on the document element of the page being left, before it goes (the old state is captured after it, so a handler can give the element that leaves a [code]view-transition-name[/code]), and [code]pagereveal[/code] on the page that comes, after its first update. Both are [HtmlEvent]s that do not bubble; [member HtmlEvent.view_transition] is the transition, or [code]null[/code] when a page did not opt in. Add listeners on [method get_document_element] (for [code]pagereveal[/code], after this call and before the first update), or connect to [signal html_event]. The transition's types are those of [code]@view-transition { navigation: auto; types: slide forwards }[/code] on the page the event is for, and handlers can change them with [member HtmlViewTransition.types]. The first page loaded gets a [code]pagereveal[/code] too, without a transition.
-			</description>
-		</method>
-		<method name="add_stylesheet_string">
-			<return type="void" />
-			<param index="0" name="css" type="String" />
-			<description>
-
-			</description>
-		</method>
 		<method name="register_property">
 			<return type="String" />
 			<param index="0" name="name" type="String" />
@@ -261,105 +590,160 @@
 				Returns an empty string on success. On failure nothing is registered and the result is the error Chrome would throw, as [code]"Name: message"[/code]: a [code]SyntaxError[/code] (a name that does not start with [code]--[/code], a syntax that is not valid, a missing or unparsable initial value, an initial value that depends on its context such as [code]1em[/code] or [code]var()[/code]), or an [code]InvalidModificationError[/code] when the name was already registered this way.
 			</description>
 		</method>
-		<method name="clear_stylesheet_strings">
+		<method name="register_text_effect" experimental="">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="effect" type="HtmlTextEffect" />
+			<description>
+				Makes [code]-godot-text-effect: [/code][param name][code](1, 2)[/code] run [param effect] on every glyph of the element's text, every frame. The numbers are given to the effect as [member HtmlGlyphFx.args]. A null [param effect] removes it. Effects are per view.
+			</description>
+		</method>
+		<method name="request_cancel" experimental="">
+			<return type="bool" />
+			<description>
+				What Escape, [code]ui_cancel[/code] and the Android back button do. With a modal [code]&lt;dialog&gt;[/code] open it gets a cancelable [code]cancel[/code] event and closes unless that is prevented. With none, the document element gets [code]cancel[/code]. Returns [code]true[/code] when a dialog took it or a listener prevented it.
+			</description>
+		</method>
+		<method name="rescan_components" qualifiers="static">
 			<return type="void" />
 			<description>
-
+				Reads the components folder again (after adding a file while the game runs).
 			</description>
 		</method>
-		<method name="get_document_element">
-			<return type="HtmlElement" />
+		<method name="retranslate">
+			<return type="void" />
 			<description>
-
+				Asks the translation catalogue again for everything the page shows, sets [code]lang[/code] and [code]dir[/code] on the root element from the locale and evaluates the bindings again, in one update. This happens by itself when the locale, the translations or [member Node.auto_translate_mode] change; call it after adding a translation at run time.
 			</description>
 		</method>
-		<method name="get_body">
-			<return type="HtmlElement" />
+		<method name="route_action" experimental="">
+			<return type="bool" />
+			<param index="0" name="action" type="StringName" />
+			<param index="1" name="pressed" type="bool" default="true" />
+			<param index="2" name="strength" type="float" default="1.0" />
+			<param index="3" name="echo" type="bool" default="false" />
 			<description>
-
+				Routes an [InputMap] action as if the player pressed or released it: an [code skip-lint]action[/code] (or [code]actionup[/code]) event is dispatched at the focused element, else the top modal dialog, else the body, and bubbles. Handlers can be listeners or [code]on:action.ui_accept="_method"[/code] attributes; [method HtmlEvent.stop_propagation] or [method HtmlEvent.prevent_default] marks it handled. What nothing handled runs the built-in behaviour: starting a hold for an element with [code]hold-action[/code], closing a modal dialog for [code]ui_cancel[/code], clicking for the virtual cursor. Returns [code]true[/code] when something handled it. Views route the actions of input events they receive on their own; call this to drive one from script.
 			</description>
 		</method>
-		<method name="get_element_by_id">
-			<return type="HtmlElement" />
-			<param index="0" name="id" type="String" />
+		<method name="scroll_by" experimental="">
+			<return type="void" />
+			<param index="0" name="delta" type="Vector2" />
+			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
 			<description>
-
+				Scrolls the document by [param delta] from where it is going (the end of the animation in progress, when there is one), so two calls add up.
 			</description>
 		</method>
-		<method name="query_selector">
-			<return type="HtmlElement" />
-			<param index="0" name="selectors" type="String" />
+		<method name="scroll_to" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
 			<description>
-
+				Scrolls the document to [param position]. With [constant SCROLL_BEHAVIOR_AUTO] the root element's [code]scroll-behavior[/code] decides between jumping and an animation. When the document snaps ([code]scroll-snap-type[/code] on [code]html[/code] or [code]body[/code]) the scroll ends on a snap position; [code]scrollend[/code] fires when it is over.
 			</description>
 		</method>
-		<method name="query_selector_all">
-			<return type="Array" />
-			<param index="0" name="selectors" type="String" />
+		<method name="scroll_to_fragment" experimental="">
+			<return type="bool" />
+			<param index="0" name="fragment" type="String" />
 			<description>
-
+				Navigates to a fragment of the document, as a browser does for [code]#fragment[/code] in a URL or a click on [code]&lt;a href="#fragment"&gt;[/code]: the element whose [code]id[/code] (or [code]&lt;a name&gt;[/code]) is [param fragment] becomes the [code]:target[/code], is revealed and scrolled to the top of the view. Revealing opens every closed [code]&lt;details&gt;[/code] around it and removes [code]hidden="until-found"[/code] from the elements around it (each gets a [code]beforematch[/code] event first); content hidden by [code]content-visibility: auto[/code] is laid out as it comes into view. An empty fragment, or [code]top[/code] when nothing has that id, scrolls to the top of the document. Returns [code]false[/code] when nothing matches. A [code]#fragment[/code] at the end of the [code]base_path[/code] given to [method load_html_string] is navigated to once the document is laid out.
 			</description>
 		</method>
-		<method name="create_element">
-			<return type="HtmlElement" />
-			<param index="0" name="tag" type="String" />
+		<method name="set_debug_draw" experimental="">
+			<return type="void" />
+			<param index="0" name="mode" type="int" enum="HtmlView.DebugDraw" />
 			<description>
-				Creates a detached element; add it with [method HtmlElement.append_child].
+				Tints what the view paints: [constant DEBUG_DRAW_OVERDRAW] colours every painted area by how many layers cover it, [constant DEBUG_DRAW_PAINT_FLASH] flashes the regions an update recorded again.
 			</description>
 		</method>
-		<method name="compute_hdr_multiplier" qualifiers="static" experimental="">
-			<return type="float" />
-			<param index="0" name="paper_white_nits" type="float" />
-			<param index="1" name="reference_nits" type="float" />
-			<param index="2" name="hdr_output" type="bool" />
+		<method name="set_emoji_font" qualifiers="static" experimental="">
+			<return type="void" />
+			<param index="0" name="font" type="Font" />
 			<description>
-				The factor a page is scaled by for a paper white and a window reference luminance: [param paper_white_nits] over [param reference_nits] while [param hdr_output] is [code]true[/code], and exactly [code]1.0[/code] otherwise (an SDR window, no reference, or no paper white asked for by the view or by the project setting [code]html_ui/hdr/paper_white_nits[/code]). Clamped to 32.
+				Sets the colour emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a colour font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR colour font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font. An engine built with the scons option [code]html_ui_emoji_font=yes[/code] (off by default, about 10 MB) carries Noto Color Emoji as this face until the project setting or this method names another; [code]null[/code] then leaves emoji with no face.
 			</description>
 		</method>
-		<method name="get_hdr_multiplier" qualifiers="const" experimental="">
-			<return type="float" />
+		<method name="set_env_variable">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="String" />
 			<description>
-				The factor the page is scaled by now. It is [member paper_white] over the window's reference luminance while the window's HDR output is on and this view is drawn in a HDR 2D viewport ([member Viewport.use_hdr_2d]), and exactly [code]1.0[/code] otherwise, so an SDR display, an SDR viewport and a view inside the [SubViewport] of an [HtmlView3D] are drawn as they always were.
+				Sets the variable [code]env(name)[/code] reads, with CSS text such as [code]"24px"[/code]; an empty [param value] takes it away. [code]env()[/code] works wherever [code]var()[/code] does and takes a fallback: [code]env(safe-area-inset-top, 8px)[/code]. The view fills in [code]safe-area-inset-top/right/bottom/left[/code] from the display's safe area (cut-outs, rounded corners, a TV's overscan, as far as it overlaps this view; 0 on a desktop window), [code]titlebar-area-x/y/width/height[/code] while the window extends into its title bar, and [code]keyboard-inset-top/right/bottom/left/width/height[/code] while the on-screen keyboard is up. A variable set here wins over those, so a console's title-safe margin can be set by the game.
 			</description>
 		</method>
-		<method name="get_computed_style">
-			<return type="String" />
+		<method name="set_fallback_fonts" qualifiers="static" experimental="">
+			<return type="void" />
+			<param index="0" name="fonts" type="Font[]" />
+			<param index="1" name="language" type="String" default="&quot;&quot;" />
+			<description>
+				Sets the fonts that draw the glyphs the page's own fonts lack, such as CJK, Arabic, Hebrew, Thai and the Indic scripts. With an empty [param language] it is the list for all text; with [code]"ja"[/code], [code]"zh-Hans"[/code], [code]"zh-Hant"[/code], [code]"ko"[/code] and so on, the fonts to try first for text in that language (from [code]lang[/code] on the element or an ancestor), which is how the same Han character gets the Japanese or the Chinese form. The project settings [code]html_ui/text/fallback_fonts[/code] and [code]html_ui/text/fallback_fonts_by_language[/code] give the same lists as font paths. A web export has no system fonts, so list the faces your languages need. Editor builds add the engine's own Noto faces last.
+			</description>
+		</method>
+		<method name="set_forced_state" experimental="">
+			<return type="void" />
 			<param index="0" name="element" type="HtmlElement" />
-			<param index="1" name="property" type="String" />
+			<param index="1" name="hover" type="bool" />
+			<param index="2" name="active" type="bool" />
+			<param index="3" name="focus" type="bool" />
 			<description>
-
+				Holds [code]:hover[/code], [code]:active[/code] and [code]:focus[/code] on [param element], as the browsers' dev tools do with their forced element state: [code]:hover[/code] and [code]:active[/code] on its ancestors too, and [code]:focus-within[/code] for [code]:focus[/code]. The pointer and the keyboard go on working. Only one element is held at a time, so calling this again, with a null element or with all three [code]false[/code], lets go of the last one (an element the pointer is really on stays hovered).
 			</description>
 		</method>
-		<method name="get_animations">
-			<return type="HtmlAnimation[]" />
+		<method name="set_hyphenation_dictionary" qualifiers="static" experimental="">
+			<return type="void" />
+			<param index="0" name="language" type="String" />
+			<param index="1" name="patterns" type="String" />
 			<description>
-				Every animation that is running or filling in the document, CSS animations and transitions included (Web Animations [code]document.getAnimations()[/code]), in document order.
+				Gives [code]hyphens: auto[/code] a dictionary for text in [param language] (the [code]lang[/code] of the element or an ancestor; [code]"de"[/code] also serves [code]de-AT[/code]). [param patterns] is a TeX hyphenation pattern file as the hyph-utf8 project ships them ([code]hyph-de-1996.pat.txt[/code] and so on), one pattern a line, such as [code].ach4[/code] or [code]a1b[/code]; lines starting with [code]%[/code] are comments. American and British English ([code]en[/code], [code]en-US[/code], [code]en-GB[/code]) are built in; every other language is not hyphenated until its patterns are registered here or named in the project setting [code]html_ui/text/hyphenation_dictionaries[/code] (language to the path of a pattern file). A word of a language without a dictionary is never hyphenated, as in a browser without that language's dictionary. The rules are the browser's: a word of at least five letters, two letters kept before the hyphen and three after it ([code]hyphenate-limit-chars[/code] can ask for more), and in English a capitalised word is left alone.
 			</description>
 		</method>
-		<method name="get_theme_variants" qualifiers="const">
-			<return type="PackedStringArray" />
+		<method name="set_input_device" qualifiers="static" experimental="">
+			<return type="void" />
+			<param index="0" name="device" type="String" />
+			<param index="1" name="gamepad_family" type="String" default="&quot;generic&quot;" />
 			<description>
-				Returns the names of the variants the page's own style sheets have rules for, sorted: the values of [code][data-theme="name"][/code] selectors, and [code]dark[/code], [code]light[/code], [code]high-contrast[/code] and [code]low-contrast[/code] for [code]@media (prefers-color-scheme)[/code] and [code]@media (prefers-contrast)[/code]. [method ThemeDB.get_theme_variants] lists them for every page on screen and every theme.
+				Sets the device in use by hand, for a game that knows better than the events do (a controller that never reports a button until pressed) and for tests. The next input event can change it again; to keep it, see [method set_input_device_locked].
 			</description>
 		</method>
-		<method name="get_timeline_time" qualifiers="const">
-			<return type="float" />
+		<method name="set_input_device_locked" qualifiers="static" experimental="">
+			<return type="void" />
+			<param index="0" name="locked" type="bool" />
 			<description>
-				The time of the document timeline in milliseconds (the clock of [member HtmlAnimation.start_time]): the seconds the view has animated for, times 1000.
+				While [code]true[/code], what the player presses and moves no longer changes the device in use, so [code]&lt;godot-input&gt;[/code] prompts and [code]:-godot-device()[/code] stay as [method set_input_device] left them: a console build that only ever shows its pad's glyphs, a tutorial that shows one family. [method set_input_device] itself still works.
 			</description>
 		</method>
-		<method name="get_matched_declarations" experimental="">
-			<return type="Array" />
-			<param index="0" name="element" type="HtmlElement" />
+		<method name="set_manual_clock" experimental="">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
 			<description>
-				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code] and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit. A rule that matches but has no declaration (all removed, or all commented out) has one entry of its own with [code]rule_only[/code] true, an empty [code]property[/code] and a [code]declaration_index[/code] of -1; so does a style attribute that holds none.
-				A declaration the cascade drops (an unknown property, a value that does not parse for it) is listed too, after the working ones, with [code]invalid[/code] [code]true[/code] and [code]invalid_reason[/code] ("Unknown property name." or "Invalid property value."), so a tool can show it struck out with a warning.
+				With [param enabled], the view stops running its own frames (animations, transitions, the caret, long presses, drags): it moves only when [method process_frame_for_test] says so, which makes a run repeatable. [HtmlUITester] turns this on.
 			</description>
 		</method>
-		<method name="dump_layout" experimental="">
-			<return type="Dictionary" />
+		<method name="set_raster_scale" experimental="">
+			<return type="void" />
+			<param index="0" name="scale" type="float" />
 			<description>
-				The laid-out boxes as [code]{viewport, boxes}[/code], for tests and tools.
+				Sets the device pixels per CSS pixel that SVG is rasterised at, and that [code]image-set()[/code], [code](resolution)[/code] and [code]devicePixelRatio[/code]-style queries see. [code]0[/code] (the default) follows the display's scale and the scale the canvas has (content scale, stretch, a scaled parent). An SVG is drawn again, at the new size, when this changes.
+			</description>
+		</method>
+		<method name="set_scroll_offset">
+			<return type="void" />
+			<param index="0" name="offset" type="Vector2" />
+			<description>
+			</description>
+		</method>
+		<method name="set_system_fonts_enabled" qualifiers="static" experimental="">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns the platform's fonts on or off for pages (the project setting [code]html_ui/text/system_fonts[/code], on by default). Off, generic and installed families resolve to the theme's default font and no glyph comes from the system, so text looks the same on every platform and the same as a web export (which never has system fonts). Fonts the page loads with [code]@font-face[/code] and the fallback lists are switched off from the system fallback too, so call this before the first page is laid out.
+			</description>
+		</method>
+		<method name="set_virtual_cursor_position" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<description>
+				Puts the virtual cursor at [param position] in the view's coordinates.
 			</description>
 		</method>
 		<method name="start_view_transition">
@@ -379,43 +763,11 @@
 				[/codeblock]
 			</description>
 		</method>
-		<method name="get_view_transition" qualifiers="const">
-			<return type="HtmlViewTransition" />
-			<description>
-				The view transition that is running, or [code]null[/code].
-			</description>
-		</method>
-		<method name="get_element_at_point" experimental="">
-			<return type="HtmlElement" />
-			<param index="0" name="point" type="Vector2" />
-			<description>
-				The element under [param point] (in the view's own coordinates, scroll applied), as [code]document.elementFromPoint()[/code] answers, or [code]null[/code] over nothing.
-			</description>
-		</method>
-		<method name="set_manual_clock" experimental="">
+		<method name="unregister_component" qualifiers="static">
 			<return type="void" />
-			<param index="0" name="enabled" type="bool" />
+			<param index="0" name="tag" type="String" />
 			<description>
-				With [param enabled], the view stops running its own frames (animations, transitions, the caret, long presses, drags): it moves only when [method process_frame_for_test] says so, which makes a run repeatable. [HtmlUITester] turns this on.
-			</description>
-		</method>
-		<method name="is_manual_clock" qualifiers="const" experimental="">
-			<return type="bool" />
-			<description>
-				Whether [method set_manual_clock] is on.
-			</description>
-		</method>
-		<method name="process_frame_for_test" experimental="">
-			<return type="void" />
-			<param index="0" name="delta" type="float" />
-			<description>
-				Runs one frame of [param delta] seconds: animations, transitions, held presses, drags and the update. Meant for tests, with [method set_manual_clock].
-			</description>
-		</method>
-		<method name="is_update_suspended" qualifiers="const" experimental="">
-			<return type="bool" />
-			<description>
-				[code]true[/code] while an update that ran over [member update_budget_ms] keeps the page as it was last drawn.
+				Forgets a component. Elements already expanded keep what they have.
 			</description>
 		</method>
 		<method name="unregister_text_effect" experimental="">
@@ -431,342 +783,12 @@
 				Runs style and layout now instead of at the end of the frame.
 			</description>
 		</method>
-		<method name="get_update_timings" qualifiers="const" experimental="">
-			<return type="Dictionary" />
-			<description>
-				Where the last update spent its time, in microseconds, as [code]{sheets, style, layout, display_list, paint}[/code] (stylesheet collection, style, layout, display list, canvas items). A stage that did not run reads 0. For profiling.
-			</description>
-		</method>
-		<method name="get_update_stats" qualifiers="const" experimental="">
-			<return type="Dictionary" />
-			<description>
-				What the last update did, for profiling and the editor's HTML UI debugger tab. The timings of [method get_update_timings] (microseconds: [code]sheets[/code], [code]style[/code], [code]layout[/code], [code]display_list[/code], [code]paint[/code]) and [code]total[/code], and:
-				[code]elements[/code] and [code]boxes[/code] in the DOM and the layout tree; [code]canvas_items[/code] the view's painter has made and [code]recorded_items[/code], [code]kept_items[/code] of the last paint (what was recorded again, what was kept); [code]display_ops[/code] in the display list; [code]restyled_elements[/code] the style engine computed (or shared) in that update; [code]laid_out[/code], [code]full_layout[/code] and [code]relaid_boxes[/code] (the block, flex and grid boxes laid out again, all of them after a full layout); [code skip-lint]painted[/code]; [code]incremental_layouts[/code] and [code]full_layouts[/code] since the view was made; [code]update_serial[/code] (counts updates, so a graph can tell a new one from none) and [code]frame_draw_calls[/code] (the whole frame's draw calls, all viewports: the rendering server does not count them per view). With [method set_debug_draw] set to [constant DEBUG_DRAW_OVERDRAW] it also has [code]overdraw_max_layers[/code], [code]overdraw_average_layers[/code], [code]covered_area[/code] and [code]overdrawn_area[/code] (px squared, at 4 px cell resolution).
-			</description>
-		</method>
-		<method name="get_css_warnings" experimental="">
-			<return type="Array" />
-			<description>
-				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code], [code]"unknown_media_feature"[/code] (a [code]@media[/code] condition the engine cannot evaluate, so it is never true) or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect.
-			</description>
-		</method>
-		<method name="set_forced_state" experimental="">
-			<return type="void" />
-			<param index="0" name="element" type="HtmlElement" />
-			<param index="1" name="hover" type="bool" />
-			<param index="2" name="active" type="bool" />
-			<param index="3" name="focus" type="bool" />
-			<description>
-				Holds [code]:hover[/code], [code]:active[/code] and [code]:focus[/code] on [param element], as the browsers' dev tools do with their forced element state: [code]:hover[/code] and [code]:active[/code] on its ancestors too, and [code]:focus-within[/code] for [code]:focus[/code]. The pointer and the keyboard go on working. Only one element is held at a time, so calling this again, with a null element or with all three [code]false[/code], lets go of the last one (an element the pointer is really on stays hovered).
-			</description>
-		</method>
-		<method name="get_forced_state" qualifiers="const" experimental="">
-			<return type="Dictionary" />
-			<description>
-				What [method set_forced_state] holds, as [code]{hover, active, focus, node}[/code] ([code]node[/code] is -1 when nothing is held).
-			</description>
-		</method>
-		<method name="set_debug_draw" experimental="">
-			<return type="void" />
-			<param index="0" name="mode" type="int" enum="HtmlView.DebugDraw" />
-			<description>
-				Tints what the view paints: [constant DEBUG_DRAW_OVERDRAW] colours every painted area by how many layers cover it, [constant DEBUG_DRAW_PAINT_FLASH] flashes the regions an update recorded again.
-			</description>
-		</method>
-		<method name="get_debug_draw" qualifiers="const" experimental="">
-			<return type="int" enum="HtmlView.DebugDraw" />
-			<description>
-			</description>
-		</method>
-		<method name="highlight_element" experimental="">
-			<return type="void" />
-			<param index="0" name="element" type="HtmlElement" />
-			<param index="1" name="layer" type="int" default="-1" />
-			<description>
-				Draws the element's margin, border, padding and content boxes over the page, with a label, as a browser's inspector does. The editor's debugger tab uses it to show the element selected there. [param layer] picks one box to draw at full strength and the others nearly gone ([code]0[/code] margin, [code]1[/code] border, [code]2[/code] padding, [code]3[/code] content), as the debugger tab's box model diagram does while the pointer is on a layer; [code]-1[/code] draws all four evenly.
-			</description>
-		</method>
-		<method name="clear_highlight" experimental="">
-			<return type="void" />
-			<description>
-				Takes the highlight (and the lighter hover highlight) away.
-			</description>
-		</method>
-		<method name="get_element_at">
-			<return type="HtmlElement" />
-			<param index="0" name="point" type="Vector2" />
-			<description>
-				The element a click at [param point] (in the view's own coordinates) would reach, or [code]null[/code].
-			</description>
-		</method>
-		<method name="get_paint_stats" qualifiers="const" experimental="">
-			<return type="Dictionary" />
-			<description>
-				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]viewports[/code] (the [RID]s of the offscreen viewports that layers drawn into one use: a blend mode, isolation, a 3D transform; [method RenderingServer.viewport_set_measure_render_time] on them gives their GPU time), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
-			</description>
-		</method>
-		<method name="get_malloc_memory_usage" qualifiers="static" experimental="">
-			<return type="int" />
-			<description>
-				Live bytes allocated through the process C heap ([code]uordblks + hblkhd[/code] from glibc [code]mallinfo2()[/code]), covering both Godot's allocator and plain [code]malloc[/code] allocations inside third-party libraries (HarfBuzz, ICU, FreeType, lexbor). Returns [code]-1[/code] on platforms where [code]mallinfo2()[/code] is unavailable (including web exports).
-			</description>
-		</method>
-		<method name="is_dragging" qualifiers="const" experimental="">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] while a drag started in or handed to this page is going on.
-			</description>
-		</method>
-		<method name="is_input_device_locked" qualifiers="static" experimental="">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] while the device in use is held by [method set_input_device_locked].
-			</description>
-		</method>
-		<method name="cancel_drag" experimental="">
-			<return type="void" />
-			<description>
-				Gives up the drag in progress: [code]dragleave[/code] on the target, [code]dragend[/code] with a [member HtmlDataTransfer.drop_effect] of [code]none[/code]. The Escape key ([code]ui_cancel[/code]) does the same.
-			</description>
-		</method>
-		<method name="pick_up" experimental="">
-			<return type="bool" />
-			<param index="0" name="element" type="HtmlElement" />
-			<description>
-				Starts a drag of [param element] (or the draggable it is inside, or the first draggable inside it) without a pointer, the way the keyboard and gamepad do it: [code]dragstart[/code] fires, and then the focus navigation actions ([code]ui_up[/code], [code]ui_down[/code], [code]ui_left[/code], [code]ui_right[/code]) move between the elements that accept the drag (only those whose [code]dragover[/code] is cancelled can be reached), [method put_down] or [code]ui_accept[/code] drops it, [code]ui_cancel[/code] gives it up. A focused draggable is picked up by the [code]ui_html_pick_up[/code] action when the project defines it, otherwise by [code]ui_accept[/code] or the bottom face button of a gamepad. Returns [code]false[/code] if nothing could be picked up or [code]dragstart[/code] was cancelled.
-			</description>
-		</method>
-		<method name="put_down" experimental="">
-			<return type="bool" />
-			<description>
-				Drops the element carried by [method pick_up] on the current target. A target that does not accept the drag gets [code]dragleave[/code] instead. Returns [code]false[/code] when nothing is being carried.
-			</description>
-		</method>
-		<method name="get_focused_element">
-			<return type="HtmlElement" />
-			<description>
-
-			</description>
-		</method>
-		<method name="set_scroll_offset">
-			<return type="void" />
-			<param index="0" name="offset" type="Vector2" />
-			<description>
-
-			</description>
-		</method>
-		<method name="get_scroll_offset">
-			<return type="Vector2" />
-			<description>
-
-			</description>
-		</method>
-		<method name="scroll_to_fragment" experimental="">
-			<return type="bool" />
-			<param index="0" name="fragment" type="String" />
-			<description>
-				Navigates to a fragment of the document, as a browser does for [code]#fragment[/code] in a URL or a click on [code]&lt;a href="#fragment"&gt;[/code]: the element whose [code]id[/code] (or [code]&lt;a name&gt;[/code]) is [param fragment] becomes the [code]:target[/code], is revealed and scrolled to the top of the view. Revealing opens every closed [code]&lt;details&gt;[/code] around it and removes [code]hidden="until-found"[/code] from the elements around it (each gets a [code]beforematch[/code] event first); content hidden by [code]content-visibility: auto[/code] is laid out as it comes into view. An empty fragment, or [code]top[/code] when nothing has that id, scrolls to the top of the document. Returns [code]false[/code] when nothing matches. A [code]#fragment[/code] at the end of the [code]base_path[/code] given to [method load_html_string] is navigated to once the document is laid out.
-			</description>
-		</method>
-		<method name="find_text" experimental="">
-			<return type="int" />
-			<param index="0" name="text" type="String" />
-			<param index="1" name="case_sensitive" type="bool" default="false" />
-			<description>
-				Finds [param text] in what the page shows, as a browser's find in page does, highlights every match (yellow, the current one orange, the text stays black) and goes to the first. Returns the number of matches. A match can run across inline elements ([code]bo&lt;b&gt;ld&lt;/b&gt;[/code] has "bold" in it) but not past a block, a [code]&lt;br&gt;[/code] or an inline-block. Matching ignores case unless [param case_sensitive] is [code]true[/code]. Text under [code]display: none[/code], [code]visibility: hidden[/code] or [code]content-visibility: hidden[/code], scripts, styles and the values of form controls are not searched. Text that is hidden but findable is: it is inside a closed [code]&lt;details&gt;[/code], under [code]hidden="until-found"[/code], or skipped by [code]content-visibility: auto[/code]. When such a match becomes the current one the page reveals it as for [method scroll_to_fragment]: every [code]hidden="until-found"[/code] element around it gets a [code]beforematch[/code] event and loses the attribute, the closed [code]&lt;details&gt;[/code] around it open. The view then scrolls so the match is in the middle of it, unless it is in view already. The matches are looked for again after every layout. An empty [param text] is [method clear_find].
-			</description>
-		</method>
-		<method name="find_next" experimental="">
-			<return type="int" />
-			<description>
-				Makes the next match of the last [method find_text] the current one, wrapping from the last to the first, and returns its index. Returns [code]-1[/code] when there is no search or no match.
-			</description>
-		</method>
-		<method name="find_previous" experimental="">
-			<return type="int" />
-			<description>
-				Makes the previous match of the last [method find_text] the current one, wrapping from the first to the last, and returns its index. Returns [code]-1[/code] when there is no search or no match.
-			</description>
-		</method>
-		<method name="clear_find" experimental="">
-			<return type="void" />
-			<description>
-				Ends the search: the highlights go away and [signal find_changed] says there is no match.
-			</description>
-		</method>
-		<method name="get_find_match_count" qualifiers="const" experimental="">
-			<return type="int" />
-			<description>
-				The number of matches of the current search.
-			</description>
-		</method>
-		<method name="get_find_current_index" qualifiers="const" experimental="">
-			<return type="int" />
-			<description>
-				The index of the current match, or [code]-1[/code] when there is none.
-			</description>
-		</method>
-		<method name="get_find_match_rects" qualifiers="const" experimental="">
-			<return type="Rect2[]" />
-			<param index="0" name="index" type="int" />
-			<description>
-				The rectangles of a match in the view's coordinates as drawn, one for each line it is on. Empty for an index out of range and for a match whose text has no layout yet (a match is laid out when it becomes the current one).
-			</description>
-		</method>
-		<method name="scroll_to" experimental="">
-			<return type="void" />
-			<param index="0" name="position" type="Vector2" />
-			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
-			<description>
-				Scrolls the document to [param position]. With [constant SCROLL_BEHAVIOR_AUTO] the root element's [code]scroll-behavior[/code] decides between jumping and an animation. When the document snaps ([code]scroll-snap-type[/code] on [code]html[/code] or [code]body[/code]) the scroll ends on a snap position; [code]scrollend[/code] fires when it is over.
-			</description>
-		</method>
-		<method name="scroll_by" experimental="">
-			<return type="void" />
-			<param index="0" name="delta" type="Vector2" />
-			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
-			<description>
-				Scrolls the document by [param delta] from where it is going (the end of the animation in progress, when there is one), so two calls add up.
-			</description>
-		</method>
-		<method name="get_part_computed_style" experimental="">
-			<return type="String" />
-			<param index="0" name="element" type="HtmlElement" />
-			<param index="1" name="part" type="String" />
-			<param index="2" name="property" type="String" />
-			<description>
-				The computed value of [param property] for a scrollbar part of a scroll container. [param part] is [code]::-webkit-scrollbar[/code], [code]::-webkit-scrollbar-thumb[/code], [code]-track[/code], [code]-button[/code] or [code]-corner[/code], optionally followed by the states [code]:hover[/code], [code]:active[/code], [code]:vertical[/code], [code]:horizontal[/code], [code]:start[/code] and [code]:end[/code]. An empty string when no rule styles that part.
-			</description>
-		</method>
-		<method name="focus_next_element" experimental="">
-			<return type="bool" />
-			<param index="0" name="backward" type="bool" default="false" />
-			<description>
-				Moves focus along the tab order. Returns [code]false[/code] past either end.
-			</description>
-		</method>
-		<method name="move_focus" experimental="">
-			<return type="bool" />
-			<param index="0" name="direction" type="int" />
-			<description>
-				Moves focus to the nearest focusable element in a [enum Direction].
-			</description>
-		</method>
-		<method name="ensure_input_actions" qualifiers="static" experimental="">
-			<return type="void" />
-			<description>
-				Adds the [code]html_ui_scroll_left/right/up/down[/code] (right stick) and [code]html_ui_cursor_left/right/up/down[/code] (left stick) actions to the [InputMap] when it lacks them. A view does it when it enters the tree. They are ordinary actions: rebind them, or change their dead zone, in the project's Input Map.
-			</description>
-		</method>
-		<method name="get_gamepad_family" qualifiers="static" experimental="">
-			<return type="String" />
-			<description>
-				The family of the gamepad used last: [code]"xbox"[/code], [code]"playstation"[/code], [code]"switch"[/code] or [code]"generic"[/code], from the pad's name and SDL GUID.
-			</description>
-		</method>
-		<method name="get_input_device" qualifiers="static" experimental="">
-			<return type="String" />
-			<description>
-				The device the player used last: [code]"keyboard"[/code] (keyboard and mouse), [code]"gamepad"[/code] or [code]"touch"[/code]. It follows the input events the views see: a key, mouse button, pad button or touch switches at once, a mouse after it has moved a dozen pixels in one burst, a stick or trigger when it is pushed past its threshold from rest (project settings [code]html_ui/input/device_switch/*[/code]), so a nudge or a drifting stick does not flip it. CSS reads it with [code]:-godot-device(gamepad)[/code] (also [code]keyboard[/code], [code]mouse[/code], [code]touch[/code] and, for the pad in use, [code]xbox[/code], [code]playstation[/code], [code]switch[/code] and [code]generic[/code]), [signal input_device_changed] tells scripts, and [code]&lt;godot-input&gt;[/code] prompts follow it.
-			</description>
-		</method>
-		<method name="get_virtual_cursor_position" qualifiers="const" experimental="">
-			<return type="Vector2" />
-			<description>
-				Where the virtual cursor is, in the view's coordinates.
-			</description>
-		</method>
-		<method name="haptic" experimental="">
-			<return type="void" />
-			<param index="0" name="preset" type="String" />
-			<param index="1" name="device" type="int" default="-1" />
-			<description>
-				Vibrates the gamepad [param device] (the one used last when [code]-1[/code]) with one of the presets [code]"tick"[/code], [code]"light"[/code], [code]"medium"[/code], [code]"heavy"[/code] or [code]"rumble"[/code], and emits [signal haptic_requested]. Activating an element whose [code]-godot-haptic[/code] names a preset calls this when the player is on a gamepad.
-			</description>
-		</method>
-		<method name="play_ui_sound" experimental="">
-			<return type="bool" />
-			<param index="0" name="sound" type="String" />
-			<param index="1" name="volume_db" type="float" default="0.0" />
-			<param index="2" name="pitch_scale" type="float" default="1.0" />
-			<description>
-				Plays a UI sound on the UI bus: [param sound] is a name in [member sound_theme] (or the project's default theme) or a [code]res://[/code], [code]uid://[/code] or [code]user://[/code] path to an [AudioStream]. It is announced by [signal ui_sound_requested] whether or not a sound is found. A call from a script ignores the theme's [member HtmlSoundTheme.min_interval], but not its [member HtmlSoundTheme.max_polyphony]. Returns [code]true[/code] when it was requested. Nothing plays while [member sounds_enabled] is [code]false[/code] or the view is outside the scene tree. A path is checked against [member allowed_roots] and [member sandbox] like every other file the view reads, and is refused (one warning) outside them; a theme name is not a path and is never refused. The preference [member reduced_sound] does not apply to a call from a script.
-			</description>
-		</method>
-		<method name="get_ui_sound_stream" experimental="">
-			<return type="AudioStream" />
-			<param index="0" name="sound" type="String" />
-			<description>
-				The stream a sound name or path plays in this view, or [code]null[/code] when the theme has no such name, the path is not an [AudioStream], or it is outside [member allowed_roots] (or refused by [member sandbox]). It is what a [code]-godot-sound-*[/code] value or [method play_ui_sound] would play.
-			</description>
-		</method>
-		<method name="is_sound_reduced" qualifiers="const" experimental="">
-			<return type="bool" />
-			<description>
-				Whether the reduced-sound preference is on for this view: [member reduced_sound], and for [constant SOUNDS_AUTO] the project setting [code]html_ui/accessibility/reduced_sound[/code].
-			</description>
-		</method>
-		<method name="get_ui_sound_bus" qualifiers="const" experimental="">
-			<return type="StringName" />
-			<description>
-				The audio bus the UI sounds play on: [member sound_bus] if the project has a bus of that name, else the theme's [member HtmlSoundTheme.bus], else the project setting [code]html_ui/audio/bus[/code] (default [code]"UI"[/code]), else [code]"Master"[/code]. Give the project a bus called UI and its volume is the players' UI volume.
-			</description>
-		</method>
-		<method name="request_cancel" experimental="">
-			<return type="bool" />
-			<description>
-				What Escape, [code]ui_cancel[/code] and the Android back button do. With a modal [code]&lt;dialog&gt;[/code] open it gets a cancelable [code]cancel[/code] event and closes unless that is prevented. With none, the document element gets [code]cancel[/code]. Returns [code]true[/code] when a dialog took it or a listener prevented it.
-			</description>
-		</method>
-		<method name="route_action" experimental="">
-			<return type="bool" />
-			<param index="0" name="action" type="StringName" />
-			<param index="1" name="pressed" type="bool" default="true" />
-			<param index="2" name="strength" type="float" default="1.0" />
-			<param index="3" name="echo" type="bool" default="false" />
-			<description>
-				Routes an [InputMap] action as if the player pressed or released it: an [code skip-lint]action[/code] (or [code]actionup[/code]) event is dispatched at the focused element, else the top modal dialog, else the body, and bubbles. Handlers can be listeners or [code]on:action.ui_accept="_method"[/code] attributes; [method HtmlEvent.stop_propagation] or [method HtmlEvent.prevent_default] marks it handled. What nothing handled runs the built-in behaviour: starting a hold for an element with [code]hold-action[/code], closing a modal dialog for [code]ui_cancel[/code], clicking for the virtual cursor. Returns [code]true[/code] when something handled it. Views route the actions of input events they receive on their own; call this to drive one from script.
-			</description>
-		</method>
-		<method name="set_input_device" qualifiers="static" experimental="">
-			<return type="void" />
-			<param index="0" name="device" type="String" />
-			<param index="1" name="gamepad_family" type="String" default="&quot;generic&quot;" />
-			<description>
-				Sets the device in use by hand, for a game that knows better than the events do (a controller that never reports a button until pressed) and for tests. The next input event can change it again; to keep it, see [method set_input_device_locked].
-			</description>
-		</method>
-		<method name="set_input_device_locked" qualifiers="static" experimental="">
-			<return type="void" />
-			<param index="0" name="locked" type="bool" />
-			<description>
-				While [code]true[/code], what the player presses and moves no longer changes the device in use, so [code]&lt;godot-input&gt;[/code] prompts and [code]:-godot-device()[/code] stay as [method set_input_device] left them: a console build that only ever shows its pad's glyphs, a tutorial that shows one family. [method set_input_device] itself still works.
-			</description>
-		</method>
-		<method name="set_virtual_cursor_position" experimental="">
-			<return type="void" />
-			<param index="0" name="position" type="Vector2" />
-			<description>
-				Puts the virtual cursor at [param position] in the view's coordinates.
-			</description>
-		</method>
-		<method name="notify_changed">
-			<return type="void" />
-			<param index="0" name="path" type="String" default="&quot;&quot;" />
-			<description>
-				Tells the data bindings that something in [member model] changed, so they re-read it before the next style pass. [param path] names what changed, like [code]"player.health"[/code] or [code]"inventory[3].name"[/code]: every binding whose expression reads that path, something under it or something above it (for a list, [code]"inventory"[/code] alone means its entries were added, removed or reordered) is re-evaluated, and no other. An empty path re-evaluates every binding, including those of component models. A binding whose result did not change writes nothing to the document. Expressions that call a method on the model, or use [code]self[/code], are re-evaluated on every call, as they could read anything.
-				Several calls in one frame cost one pass. Objects that emit [code]changed[/code] (every [Resource]) or [code]property_changed[/code] are watched without any call, and [member bind_poll] makes the call unnecessary.
-			</description>
-		</method>
-		<method name="get_binding_stats" qualifiers="const" experimental="">
-			<return type="Dictionary" />
-			<description>
-				Counters of the data bindings, for tests and profiling: [code]bindings[/code] (alive now), [code]evaluations[/code], [code]key_evaluations[/code], [code]dom_writes[/code] (results that differed from the last one), [code]rows_created[/code], [code]rows_removed[/code], [code]rows_moved[/code], [code]write_backs[/code] (form values written into the model), [code]errors[/code] and [code]flushes[/code]. They only count up.
-			</description>
-		</method>
 	</methods>
 	<members>
-		<member name="async_image_decode" type="bool" setter="set_async_image_decode" getter="get_async_image_decode" default="true" experimental="">
+		<member name="allowed_roots" type="PackedStringArray" setter="set_allowed_roots" getter="get_allowed_roots" default="PackedStringArray(&quot;res://&quot;, &quot;user://&quot;)" experimental="">
+			The folders [code]url()[/code], [code]&lt;img src&gt;[/code], [code]&lt;link href&gt;[/code], [code]@import[/code] and [code]@font-face[/code] may read from, as [code]res://[/code] paths or [code]user://[/code] ones ([code]"res://mods/frogs/"[/code]). A path outside every root, one with a [code]..[/code] that climbs out of it, and an absolute file system path are refused with one warning. The default is the project setting [code]html_ui/security/allowed_roots[/code]; with [member sandbox] on and no roots, nothing is read.
+		</member>
+		<member name="async_image_decode" type="bool" setter="set_async_image_decode" getter="get_async_image_decode" default="false" experimental="">
 			Whether the pictures of the page ([code]&lt;img&gt;[/code], [code]background-image[/code], [code]list-style-image[/code], [code]content: url()[/code], [code]border-image[/code], masks and the like) are decoded off the main thread. A picture that has not arrived is neither broken (no alt text, no broken image icon) nor sized: an [code]&lt;img&gt;[/code] takes the size its [code]width[/code] and [code]height[/code] attributes or its CSS give it, else nothing, and only what uses the picture is laid out and painted again when it arrives. [method update_now] is the synchronous update: it decodes what the page needs in place, so a script that asks for the page now gets it as it will look. The default is the project setting [code]html_ui/images/async_decode[/code] (on; off in the editor). The project setting [code]html_ui/debug/image_load_delay[/code] holds every picture back for that many seconds, to see the pending state on a machine that loads files at once. Where there are no threads (a web export without thread support) the main thread decodes the pictures in small slices of a frame instead.
 		</member>
 		<member name="auto_direction" type="bool" setter="set_auto_direction" getter="get_auto_direction" default="true">
@@ -775,69 +797,13 @@
 		<member name="auto_lang" type="bool" setter="set_auto_lang" getter="get_auto_lang" default="true">
 			When [code]true[/code], the root element's [code]lang[/code] is the locale ([code]fr-CA[/code] for [code]fr_CA[/code]) and follows it, which is what [code]:lang()[/code], the choice of CJK glyph forms and the fallback fonts read. Turn it off to keep the [code]lang[/code] the page was written with.
 		</member>
-		<member name="max_iframe_depth" type="int" setter="set_max_iframe_depth" getter="get_max_iframe_depth" default="3" experimental="">
-			How many [code]&lt;iframe&gt;[/code]s may sit inside one another. A frame past it stays empty and one warning is printed.
-		</member>
-		<member name="max_svg_cache_bytes" type="int" setter="set_max_svg_cache_bytes" getter="get_max_svg_cache_bytes" default="33554432" experimental="">
-			How many bytes of rasterised SVG the page may keep for reuse (width x height x 4 per picture; one cache is shared by all views). The least recently used go first when it is full, and a picture the page still draws is not freed by that.
-		</member>
-		<member name="title_tooltips" type="bool" setter="set_title_tooltips" getter="get_title_tooltips" default="true">
-			Whether an element with a [code]title[/code] attribute shows it as a tooltip when the pointer rests on it for [member tooltip_delay] seconds. The tooltip is an internal element of the root in the top layer, [code]::-godot-tooltip[/code] in a style sheet, anchored to the element (above it, flipping below or to the side when it does not fit) with a tail that points at it. Its default look reads the custom properties [code]--godot-tooltip-fill[/code], [code]--godot-tooltip-line[/code], [code]--godot-tooltip-ink[/code] and [code]--godot-tooltip-radius[/code] (set them on [code]:root[/code]), and a page can restyle the box and its [code]::after[/code] tail outright; [code]data-side[/code] on it is [code]top[/code], [code]bottom[/code], [code]left[/code] or [code]right[/code], the side of the element it ended up on. The nearest ancestor with a [code]title[/code] decides, and an empty one cancels it. A press, a key or the wheel dismisses the tooltip until the pointer moves to another element. The title is translated like any attribute.
-		</member>
-		<member name="tooltip_delay" type="float" setter="set_tooltip_delay" getter="get_tooltip_delay" default="0.5">
-			Seconds the pointer rests on an element with a [code]title[/code] before its tooltip shows. See [member title_tooltips].
-		</member>
-		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false" experimental="">
-			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalised or long translations.
-		</member>
-		<member name="max_dom_nodes" type="int" setter="set_max_dom_nodes" getter="get_max_dom_nodes" default="200000" experimental="">
-			The most live nodes (elements, text, comments) the page may hold. The parser stops at the cap, [method create_element] fails past it and bound lists and templates stop making rows; one warning says so. [code]0[/code] is no limit. The default is the project setting [code]html_ui/limits/max_dom_nodes[/code], as for every limit below.
-		</member>
-		<member name="max_dom_depth" type="int" setter="set_max_dom_depth" getter="get_max_dom_depth" default="256" experimental="">
-			The deepest element nesting. Parsed nodes below it are left out and an insertion that would pass it fails. This also keeps a hostile page from running layout out of stack.
-		</member>
-		<member name="max_stylesheet_bytes" type="int" setter="set_max_stylesheet_bytes" getter="get_max_stylesheet_bytes" default="4194304" experimental="">
-			The largest source text of one stylesheet ([code]&lt;style&gt;[/code], [code]&lt;link&gt;[/code], [code]@import[/code], [member stylesheets], [method add_stylesheet_string]). A bigger one is not parsed or used.
-		</member>
-		<member name="max_style_rules" type="int" setter="set_max_style_rules" getter="get_max_style_rules" default="50000" experimental="">
-			The most rules in one stylesheet, rules inside [code]@media[/code] and nested rules included. The rest are dropped and the sheet's errors say so.
-		</member>
-		<member name="max_selector_complexity" type="int" setter="set_max_selector_complexity" getter="get_max_selector_complexity" default="64" experimental="">
-			The most simple selectors in one selector, counting those inside [code]:is()[/code], [code]:not()[/code] and the like. A rule with a more complex selector is dropped. Applies to the sheets the view makes ([code]&lt;style&gt;[/code], [method add_stylesheet_string]); a [CssStyleSheet] resource is parsed with the project setting.
-		</member>
-		<member name="max_import_depth" type="int" setter="set_max_import_depth" getter="get_max_import_depth" default="8" experimental="">
-			How many [code]@import[/code] levels deep sheets are followed. [code]0[/code] turns [code]@import[/code] off. A sheet that imports itself, directly or through another, is loaded once.
-		</member>
-		<member name="max_image_dimension" type="int" setter="set_max_image_dimension" getter="get_max_image_dimension" default="8192" experimental="">
-			The longest side, in pixels, of an image the page may use. A bigger one is treated as missing.
-		</member>
-		<member name="max_image_pixels" type="int" setter="set_max_image_pixels" getter="get_max_image_pixels" default="33554432" experimental="">
-			The most pixels (width times height) an image the page may use can have. The default, 32 million (8192 x 4096), is 128 MB as RGBA8, so a single image cannot take a large share of video memory, as Chrome also refuses what it cannot hold. A bigger one is treated as missing, with one warning, and a PNG, JPEG, WebP, BMP, DDS, TGA, HDR, EXR or KTX one is refused from its header before any pixel is decoded. [code]0[/code] means no limit. [member max_image_dimension] still limits the longest side.
-		</member>
-		<member name="max_images" type="int" setter="set_max_images" getter="get_max_images" default="1024" experimental="">
-			How many different images the page may use. The same image used again costs nothing.
-		</member>
-		<member name="max_animations" type="int" setter="set_max_animations" getter="get_max_animations" default="2048" experimental="">
-			How many elements may run transitions or keyframe animations at once. A new one past the cap jumps to its end state.
-		</member>
-		<member name="update_budget_ms" type="int" setter="set_update_budget_ms" getter="get_update_budget_ms" default="1000" experimental="">
-			How long one update (style, layout, display list) may take, in milliseconds. When it runs over, the update stops, one warning is printed, the page stays on screen as it was last drawn (it is not interactive) and nothing runs again until the document, a stylesheet or the size changes. [code]0[/code] is no limit.
-		</member>
-		<member name="sandbox" type="bool" setter="set_sandbox" getter="get_sandbox" default="false" experimental="">
-			For pages the game did not write (mods, downloads). The page may read only inside [member allowed_roots]: a relative path with no document to be relative to is refused, and [code]-godot-stylebox[/code], [code]-godot-material[/code] and [code]shader()[/code], which load any resource of the class (shader code included), are off. Set [member allowed_roots] to the mod's own folder.
-		</member>
-		<member name="allowed_roots" type="PackedStringArray" setter="set_allowed_roots" getter="get_allowed_roots" default="PackedStringArray(&quot;res://&quot;, &quot;user://&quot;)" experimental="">
-			The folders [code]url()[/code], [code]&lt;img src&gt;[/code], [code]&lt;link href&gt;[/code], [code]@import[/code] and [code]@font-face[/code] may read from, as [code]res://[/code] paths or [code]user://[/code] ones ([code]"res://mods/frogs/"[/code]). A path outside every root, one with a [code]..[/code] that climbs out of it, and an absolute file system path are refused with one warning. The default is the project setting [code]html_ui/security/allowed_roots[/code]; with [member sandbox] on and no roots, nothing is read.
-		</member>
-		<member name="drag_ghost_opacity" type="float" setter="set_drag_ghost_opacity" getter="get_drag_ghost_opacity" default="0.7" experimental="">
-			How opaque the drag image is. The image is a snapshot of the dragged element, captured with [code]:-godot-drag-image[/code] set so a stylesheet can restyle it.
-		</member>
 		<member name="bind_poll" type="bool" setter="set_bind_poll" getter="get_bind_poll" default="false" experimental="">
 			When [code]true[/code], every data binding is evaluated every frame and compared with its last result, so the model can change without [method notify_changed]. Only differences are written, but the evaluations themselves cost a little per binding per frame; leave it off for large pages and announce changes instead.
 		</member>
 		<member name="bind_preview" type="bool" setter="set_bind_preview" getter="get_bind_preview" default="false" experimental="">
 			For tools that show a page without its game: while [member model] is [code]null[/code], bindings read the JSON of the document's [code]&lt;script type="application/json" id="html-sample-model"&gt;[/code] element as the model (when there is none, they leave the page's static content alone), and a binding that cannot be read is logged only with [code]--verbose[/code], never as a warning. The HTML UI editor's preview turns this on.
 		</member>
+		<member name="clip_contents" type="bool" setter="set_clip_contents" getter="is_clipping_contents" overrides="Control" default="true" />
 		<member name="color_scheme" type="int" setter="set_color_scheme" getter="get_color_scheme" enum="HtmlView.ColorScheme" default="0">
 			What [code]prefers-color-scheme[/code] answers for this page. [constant COLOR_SCHEME_AUTO] asks the project's theme variant first ([member ThemeDB.theme_variant]: [code]dark[/code] or [code]light[/code] in its name), then the project setting [code]html_ui/accessibility/color_scheme[/code], and when that is Auto too, the operating system's dark mode. Forced colours use the dark or the light palette to match.
 		</member>
@@ -857,26 +823,75 @@
 		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
 			The document to show. Parsed synchronously when set.
 		</member>
+		<member name="drag_ghost_opacity" type="float" setter="set_drag_ghost_opacity" getter="get_drag_ghost_opacity" default="0.7" experimental="">
+			How opaque the drag image is. The image is a snapshot of the dragged element, captured with [code]:-godot-drag-image[/code] set so a stylesheet can restyle it.
+		</member>
+		<member name="focus_mode" type="int" setter="set_focus_mode" getter="get_focus_mode" overrides="Control" enum="Control.FocusMode" default="2" />
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view.
+		</member>
+		<member name="font_load_delay" type="float" setter="set_font_load_delay" getter="get_font_load_delay" default="0.0" experimental="">
+			Seconds every [code]@font-face[/code] font is held back (a debug setting). Faces load off the main thread ([ResourceLoader] threaded loads, else a worker task) and the text that uses one is measured and drawn again when it arrives, and no other text is; at [code]0[/code] that is as soon as the file is read, which on a local disk is a frame or two, and [method update_now] waits for it. With a delay (a slow disk, or a test, or the project setting [code]html_ui/debug/font_load_delay[/code]) the periods run as in Chrome: text set in a face that is not there is invisible for [code]font-display: block[/code] (and [code]auto[/code]) for 3 s and for [code]fallback[/code] and [code]optional[/code] for 100 ms, in the fallback font after that and with [code]swap[/code] from the start; the font swaps in when it arrives, except for [code]fallback[/code] after 3 s and [code]optional[/code] after 100 ms.
 		</member>
 		<member name="forced_colors" type="int" setter="set_forced_colors" getter="get_forced_colors" enum="HtmlView.ForcedColors" default="0">
 			Forced colours mode ([code]forced-colors: active[/code]): the page's colours are replaced by a small system palette, as Windows High Contrast does (CSS Color Adjust Module Level 1). Text becomes [code]CanvasText[/code] ([code]LinkText[/code] on links, [code]GrayText[/code] when disabled, [code]ButtonText[/code] and [code]FieldText[/code] on controls), backgrounds become [code]Canvas[/code] ([code]ButtonFace[/code], [code]Field[/code]) keeping their alpha, borders and outlines take the text colour, shadows and gradients are removed and [code]url()[/code] images stay. An element with [code]forced-color-adjust: none[/code] keeps its own colours; [code]preserve-parent-color[/code] keeps only its text colour. The palette is black on white in a light colour scheme and white on black in a dark one. [constant FORCED_COLORS_AUTO] asks the project setting [code]html_ui/accessibility/forced_colors[/code] and means off when that is Auto. Native controls (the range track, the progress bar) keep their own look.
 		</member>
+		<member name="haptics_enabled" type="bool" setter="set_haptics_enabled" getter="get_haptics_enabled" default="true" experimental="">
+			When [code]false[/code], [code]-godot-haptic[/code] vibrates nothing (it still emits [signal haptic_requested] through [method haptic] calls).
+		</member>
+		<member name="inert" type="bool" setter="set_inert" getter="is_inert" default="false" experimental="">
+			Makes the whole view inert: it takes no input, nothing in it can be focused, and the document element matches [code]:-godot-inert[/code]. The focus it had is kept and comes back when it is not inert any more. [HtmlScreenStack] uses this for the screens below the top one.
+		</member>
+		<member name="max_animations" type="int" setter="set_max_animations" getter="get_max_animations" default="2048" experimental="">
+			How many elements may run transitions or keyframe animations at once. A new one past the cap jumps to its end state.
+		</member>
+		<member name="max_dom_depth" type="int" setter="set_max_dom_depth" getter="get_max_dom_depth" default="256" experimental="">
+			The deepest element nesting. Parsed nodes below it are left out and an insertion that would pass it fails. This also keeps a hostile page from running layout out of stack.
+		</member>
+		<member name="max_dom_nodes" type="int" setter="set_max_dom_nodes" getter="get_max_dom_nodes" default="200000" experimental="">
+			The most live nodes (elements, text, comments) the page may hold. The parser stops at the cap, [method create_element] fails past it and bound lists and templates stop making rows; one warning says so. [code]0[/code] is no limit. The default is the project setting [code]html_ui/limits/max_dom_nodes[/code], as for every limit below.
+		</member>
+		<member name="max_iframe_depth" type="int" setter="set_max_iframe_depth" getter="get_max_iframe_depth" default="3" experimental="">
+			How many [code]&lt;iframe&gt;[/code]s may sit inside one another. A frame past it stays empty and one warning is printed.
+		</member>
+		<member name="max_image_dimension" type="int" setter="set_max_image_dimension" getter="get_max_image_dimension" default="8192" experimental="">
+			The longest side, in pixels, of an image the page may use. A bigger one is treated as missing.
+		</member>
+		<member name="max_image_pixels" type="int" setter="set_max_image_pixels" getter="get_max_image_pixels" default="33554432" experimental="">
+			The most pixels (width times height) an image the page may use can have. The default, 32 million (8192 x 4096), is 128 MB as RGBA8, so a single image cannot take a large share of video memory, as Chrome also refuses what it cannot hold. A bigger one is treated as missing, with one warning, and a PNG, JPEG, WebP, BMP, DDS, TGA, HDR, EXR or KTX one is refused from its header before any pixel is decoded. [code]0[/code] means no limit. [member max_image_dimension] still limits the longest side.
+		</member>
+		<member name="max_images" type="int" setter="set_max_images" getter="get_max_images" default="1024" experimental="">
+			How many different images the page may use. The same image used again costs nothing.
+		</member>
+		<member name="max_import_depth" type="int" setter="set_max_import_depth" getter="get_max_import_depth" default="8" experimental="">
+			How many [code]@import[/code] levels deep sheets are followed. [code]0[/code] turns [code]@import[/code] off. A sheet that imports itself, directly or through another, is loaded once.
+		</member>
+		<member name="max_selector_complexity" type="int" setter="set_max_selector_complexity" getter="get_max_selector_complexity" default="64" experimental="">
+			The most simple selectors in one selector, counting those inside [code]:is()[/code], [code]:not()[/code] and the like. A rule with a more complex selector is dropped. Applies to the sheets the view makes ([code]&lt;style&gt;[/code], [method add_stylesheet_string]); a [CssStyleSheet] resource is parsed with the project setting.
+		</member>
+		<member name="max_style_rules" type="int" setter="set_max_style_rules" getter="get_max_style_rules" default="50000" experimental="">
+			The most rules in one stylesheet, rules inside [code]@media[/code] and nested rules included. The rest are dropped and the sheet's errors say so.
+		</member>
+		<member name="max_stylesheet_bytes" type="int" setter="set_max_stylesheet_bytes" getter="get_max_stylesheet_bytes" default="4194304" experimental="">
+			The largest source text of one stylesheet ([code]&lt;style&gt;[/code], [code]&lt;link&gt;[/code], [code]@import[/code], [member stylesheets], [method add_stylesheet_string]). A bigger one is not parsed or used.
+		</member>
+		<member name="max_svg_cache_bytes" type="int" setter="set_max_svg_cache_bytes" getter="get_max_svg_cache_bytes" default="33554432" experimental="">
+			How many bytes of rasterised SVG the page may keep for reuse (width x height x 4 per picture; one cache is shared by all views). The least recently used go first when it is full, and a picture the page still draws is not freed by that.
+		</member>
 		<member name="min_font_size" type="float" setter="set_min_font_size" getter="get_min_font_size" default="0.0" experimental="">
 			A computed font size under this many pixels is raised to it (0 is off). The larger of this and the project setting [code]html_ui/accessibility/min_font_size[/code] applies.
 		</member>
-		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
+		<member name="model" type="Variant" setter="set_model" getter="get_model">
 			The data the page's [code]bind:*[/code] attributes read: an [Object] (a [Resource] or any script object), a [Dictionary] or an [Array]. A bare name in a binding expression is a property of it ([code]bind:text="player.name"[/code]); methods can be called ([code]bind:text="player.describe()"[/code]). Elements inside a component read the component's script object instead, and an element's [member HtmlElement.model] takes over for its descendants. The bindings are read again when the model is set; after that, announce changes with [method notify_changed]. See "Data binding" in the HTML UI documentation for the attributes.
 		</member>
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
 		</member>
-		<member name="font_load_delay" type="float" setter="set_font_load_delay" getter="get_font_load_delay" default="0.0" experimental="">
-			Seconds every [code]@font-face[/code] font is held back (a debug setting). Faces load off the main thread ([ResourceLoader] threaded loads, else a worker task) and the text that uses one is measured and drawn again when it arrives, and no other text is; at [code]0[/code] that is as soon as the file is read, which on a local disk is a frame or two, and [method update_now] waits for it. With a delay (a slow disk, or a test, or the project setting [code]html_ui/debug/font_load_delay[/code]) the periods run as in Chrome: text set in a face that is not there is invisible for [code]font-display: block[/code] (and [code]auto[/code]) for 3 s and for [code]fallback[/code] and [code]optional[/code] for 100 ms, in the fallback font after that and with [code]swap[/code] from the start; the font swaps in when it arrives, except for [code]fallback[/code] after 3 s and [code]optional[/code] after 100 ms.
-		</member>
 		<member name="msdf_min_size" type="float" setter="set_msdf_min_size" getter="get_msdf_min_size" default="64.0" experimental="">
 			With [member text_rendering] set to [constant TEXT_RENDERING_AUTO], text whose size on screen (its [code]font-size[/code] times the scale of the transforms above it) is at least this many pixels is drawn from MSDF glyphs. The project setting [code]html_ui/text/msdf_min_size[/code] gives the default.
+		</member>
+		<member name="paper_white" type="float" setter="set_paper_white" getter="get_paper_white" default="0.0" experimental="">
+			The luminance in nits the page's white is shown at on an HDR display. [code]0[/code] uses the project setting [code]html_ui/hdr/paper_white_nits[/code], and when that is [code]0[/code] too the page's white is the window's reference white, which is what an SDR page's white is. The page is scaled by [member paper_white] over the window's reference luminance ([method get_hdr_multiplier]), so a bright HUD can stand out in a dim game, or a menu can be kept at a comfortable level. It does nothing on an SDR display. Controls hosted in the page's [code]&lt;godot-slot&gt;[/code] elements are Godot's own and are not scaled. For a page on a 3D surface see [member HtmlView3D.paper_white].
 		</member>
 		<member name="picture_in_picture_enabled" type="bool" setter="set_picture_in_picture_enabled" getter="is_picture_in_picture_enabled" default="false" experimental="">
 			Whether the overflow menu of a [code]&lt;video controls&gt;[/code] has [i]Picture-in-picture[/i], as [code]document.pictureInPictureEnabled[/code] is in a browser. Off, because a view has no second window to put the picture in, and Chrome leaves the entry out where it cannot do it too. Turn it on when the game provides its own picture-in-picture: choosing the entry sends an [code]enterpictureinpicture[/code] event to the video (it bubbles, and also reaches [signal html_event]), and the game does the rest. A video with [code]disablepictureinpicture[/code] never shows it.
@@ -888,41 +903,23 @@
 			With [constant SOUNDS_REDUCED] the cues that come with every move of the pointer, the focus or a value ([code]-godot-sound-hover[/code], [code]focus[/code], [code]change[/code], [code]drag[/code] and [code]drop[/code]) play nothing and are not announced by [signal ui_sound_requested]; [code]press[/code], [code]open[/code], [code]close[/code] and [code]error[/code], which answer something the player did, still do. [constant SOUNDS_AUTO] asks the project setting [code]html_ui/accessibility/reduced_sound[/code] (the operating system has no such preference to ask). [method play_ui_sound] is the game's own call and is not reduced.
 			Style sheets can read it as the media feature [code](-godot-prefers-reduced-sound: reduce)[/code] ([code]no-preference[/code] otherwise). No browser or CSS specification has a sound preference, so this one carries the vendor prefix; a page that asks for [code]prefers-reduced-sound[/code] gets nothing.
 		</member>
+		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false" experimental="">
+			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalised or long translations.
+		</member>
+		<member name="sandbox" type="bool" setter="set_sandbox" getter="get_sandbox" default="false" experimental="">
+			For pages the game did not write (mods, downloads). The page may read only inside [member allowed_roots]: a relative path with no document to be relative to is refused, and [code]-godot-stylebox[/code], [code]-godot-material[/code] and [code]shader()[/code], which load any resource of the class (shader code included), are off. Set [member allowed_roots] to the mod's own folder.
+		</member>
 		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
 			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
 		</member>
-		<member name="stylesheets" type="Array" setter="set_stylesheets" getter="get_stylesheets" default="[]">
-			Extra [CssStyleSheet]s, applied before the document's own.
-		</member>
-		<member name="paper_white" type="float" setter="set_paper_white" getter="get_paper_white" default="0.0" experimental="">
-			The luminance in nits the page's white is shown at on an HDR display. [code]0[/code] uses the project setting [code]html_ui/hdr/paper_white_nits[/code], and when that is [code]0[/code] too the page's white is the window's reference white, which is what an SDR page's white is. The page is scaled by [member paper_white] over the window's reference luminance ([method get_hdr_multiplier]), so a bright HUD can stand out in a dim game, or a menu can be kept at a comfortable level. It does nothing on an SDR display. Controls hosted in the page's [code]&lt;godot-slot&gt;[/code] elements are Godot's own and are not scaled. For a page on a 3D surface see [member HtmlView3D.paper_white].
-		</member>
-		<member name="text_rendering" type="int" setter="set_text_rendering" getter="get_text_rendering" enum="HtmlView.TextRendering" default="0" experimental="">
-			Which glyphs draw the text. Bitmap glyphs come from the text server's atlas at the size they are drawn: hinted and sharp at 1x, but blurry when a [code]transform[/code] scales them and a new atlas size for every size a [code]font-size[/code] animation passes through. MSDF glyphs (multichannel signed distance field) stay sharp at any scale from one small atlas entry per glyph, but small text is not as crisp as hinted bitmap. Layout is the same in every mode. The CSS property [code]-godot-text-rendering[/code] overrides this per element. The project setting [code]html_ui/text/rendering[/code] gives the default. Needs a text server with MSDF support (the advanced one has it); without it the text is always bitmap.
-		</member>
-		<member name="text_scale" type="float" setter="set_text_scale" getter="get_text_scale" default="1.0" experimental="">
-			Scales text page-wide, and the page reflows. Every font size the page sets in [code]px[/code] (or any absolute unit), the keyword sizes such as [code]large[/code] and the initial [code]medium[/code] of the root are multiplied by it; sizes in [code]em[/code], [code]rem[/code] and [code]%[/code] follow their parents, and lengths in [code]em[/code] elsewhere (padding, widths) grow with the text. It is multiplied with the project setting [code]html_ui/accessibility/text_scale[/code]. Clamped to 0.25 to 4.
-		</member>
-		<member name="theme_variant" type="String" setter="set_theme_variant" getter="get_theme_variant" default="&quot;&quot;">
-			The theme variant this page is in. Empty takes the variant of the nearest [Theme] up the tree that names one ([member Theme.stylesheet_variant], so a subtree of Controls and pages can be in another variant), and then the project's ([member ThemeDB.theme_variant]). A name is the [code]data-theme[/code] of the page's root element, so its [code][data-theme="name"][/code] rules apply, and the words [code]dark[/code], [code]light[/code], [code]high-contrast[/code] and [code]low-contrast[/code] in it answer [code]prefers-color-scheme[/code] and [code]prefers-contrast[/code] unless [member color_scheme] or [member contrast] say otherwise.
-		</member>
-		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
-			Whether the browser-like default style sheet is used.
-		</member>
-		<member name="haptics_enabled" type="bool" setter="set_haptics_enabled" getter="get_haptics_enabled" default="true" experimental="">
-			When [code]false[/code], [code]-godot-haptic[/code] vibrates nothing (it still emits [signal haptic_requested] through [method haptic] calls).
-		</member>
-		<member name="inert" type="bool" setter="set_inert" getter="is_inert" default="false" experimental="">
-			Makes the whole view inert: it takes no input, nothing in it can be focused, and the document element matches [code]:-godot-inert[/code]. The focus it had is kept and comes back when it is not inert any more. [HtmlScreenStack] uses this for the screens below the top one.
+		<member name="scrollbar_style" type="int" setter="set_scrollbar_style" getter="get_scrollbar_style" enum="HtmlView.ScrollbarStyle" default="0" experimental="">
+			Whether scrollbars take room beside the content ([constant SCROLLBAR_STYLE_CLASSIC]: a track and a thumb, 15 px wide, 10 px with [code]scrollbar-width: thin[/code]) or float over it ([constant SCROLLBAR_STYLE_OVERLAY]: a slim thumb, nothing else). [constant SCROLLBAR_STYLE_AUTO] follows the project setting [code]html_ui/scrollbars/style[/code], overlay by default. A scrollbar styled with [code]::-webkit-scrollbar[/code] takes room either way, and so does [code]scrollbar-gutter: stable[/code] where bars are classic. Changing it lays the page out again.
 		</member>
 		<member name="sound_bus" type="StringName" setter="set_sound_bus" getter="get_sound_bus" default="&amp;&quot;&quot;" experimental="">
 			The audio bus this view plays its UI sounds on, when the project has one of that name. Empty uses the theme's bus, then the project setting [code]html_ui/audio/bus[/code] (default [code]"UI"[/code]), then [code]Master[/code]; see [method get_ui_sound_bus].
 		</member>
 		<member name="sound_theme" type="HtmlSoundTheme" setter="set_sound_theme" getter="get_sound_theme" experimental="">
 			The [HtmlSoundTheme] that names the sounds [code]-godot-sound-*[/code] asks for. Without one the project's default (the setting [code]html_ui/audio/sound_theme[/code]) is used; a name found in neither plays nothing. A [code]url()[/code] needs no theme.
-		</member>
-		<member name="scrollbar_style" type="int" setter="set_scrollbar_style" getter="get_scrollbar_style" enum="HtmlView.ScrollbarStyle" default="0" experimental="">
-			Whether scrollbars take room beside the content ([constant SCROLLBAR_STYLE_CLASSIC]: a track and a thumb, 15 px wide, 10 px with [code]scrollbar-width: thin[/code]) or float over it ([constant SCROLLBAR_STYLE_OVERLAY]: a slim thumb, nothing else). [constant SCROLLBAR_STYLE_AUTO] follows the project setting [code]html_ui/scrollbars/style[/code], overlay by default. A scrollbar styled with [code]::-webkit-scrollbar[/code] takes room either way, and so does [code]scrollbar-gutter: stable[/code] where bars are classic. Changing it lays the page out again.
 		</member>
 		<member name="sounds_enabled" type="bool" setter="set_sounds_enabled" getter="get_sounds_enabled" default="true" experimental="">
 			When [code]false[/code], the [code]-godot-sound-*[/code] properties play nothing in this view; [signal ui_sound_requested] is still emitted, so a game can route the sounds to its own audio.
@@ -933,8 +930,32 @@
 		<member name="stick_scroll_speed" type="float" setter="set_stick_scroll_speed" getter="get_stick_scroll_speed" default="900.0" experimental="">
 			Pixels per second at full deflection for [member stick_scroll_enabled].
 		</member>
+		<member name="stylesheets" type="CssStyleSheet[]" setter="set_stylesheets" getter="get_stylesheets" default="[]">
+			Extra [CssStyleSheet]s, applied before the document's own.
+		</member>
+		<member name="text_rendering" type="int" setter="set_text_rendering" getter="get_text_rendering" enum="HtmlView.TextRendering" default="0" experimental="">
+			Which glyphs draw the text. Bitmap glyphs come from the text server's atlas at the size they are drawn: hinted and sharp at 1x, but blurry when a [code]transform[/code] scales them and a new atlas size for every size a [code]font-size[/code] animation passes through. MSDF glyphs (multichannel signed distance field) stay sharp at any scale from one small atlas entry per glyph, but small text is not as crisp as hinted bitmap. Layout is the same in every mode. The CSS property [code]-godot-text-rendering[/code] overrides this per element. The project setting [code]html_ui/text/rendering[/code] gives the default. Needs a text server with MSDF support (the advanced one has it); without it the text is always bitmap.
+		</member>
+		<member name="text_scale" type="float" setter="set_text_scale" getter="get_text_scale" default="1.0" experimental="">
+			Scales text page-wide, and the page reflows. Every font size the page sets in [code]px[/code] (or any absolute unit), the keyword sizes such as [code]large[/code] and the initial [code]medium[/code] of the root are multiplied by it; sizes in [code]em[/code], [code]rem[/code] and [code]%[/code] follow their parents, and lengths in [code]em[/code] elsewhere (padding, widths) grow with the text. It is multiplied with the project setting [code]html_ui/accessibility/text_scale[/code]. Clamped to 0.25 to 4.
+		</member>
+		<member name="theme_variant" type="String" setter="set_theme_variant" getter="get_theme_variant" default="&quot;&quot;">
+			The theme variant this page is in. Empty takes the variant of the nearest [Theme] up the tree that names one ([member Theme.stylesheet_variant], so a subtree of Controls and pages can be in another variant), and then the project's ([member ThemeDB.theme_variant]). A name is the [code]data-theme[/code] of the page's root element, so its [code][data-theme="name"][/code] rules apply, and the words [code]dark[/code], [code]light[/code], [code]high-contrast[/code] and [code]low-contrast[/code] in it answer [code]prefers-color-scheme[/code] and [code]prefers-contrast[/code] unless [member color_scheme] or [member contrast] say otherwise.
+		</member>
+		<member name="title_tooltips" type="bool" setter="set_title_tooltips" getter="get_title_tooltips" default="true">
+			Whether an element with a [code]title[/code] attribute shows it as a tooltip when the pointer rests on it for [member tooltip_delay] seconds. The tooltip is an internal element of the root in the top layer, [code]::-godot-tooltip[/code] in a style sheet, anchored to the element (above it, flipping below or to the side when it does not fit) with a tail that points at it. Its default look reads the custom properties [code]--godot-tooltip-fill[/code], [code]--godot-tooltip-line[/code], [code]--godot-tooltip-ink[/code] and [code]--godot-tooltip-radius[/code] (set them on [code]:root[/code]), and a page can restyle the box and its [code]::after[/code] tail outright; [code]data-side[/code] on it is [code]top[/code], [code]bottom[/code], [code]left[/code] or [code]right[/code], the side of the element it ended up on. The nearest ancestor with a [code]title[/code] decides, and an empty one cancels it. A press, a key or the wheel dismisses the tooltip until the pointer moves to another element. The title is translated like any attribute.
+		</member>
+		<member name="tooltip_delay" type="float" setter="set_tooltip_delay" getter="get_tooltip_delay" default="0.5">
+			Seconds the pointer rests on an element with a [code]title[/code] before its tooltip shows. See [member title_tooltips].
+		</member>
 		<member name="typewriter_accept" type="bool" setter="set_typewriter_accept" getter="get_typewriter_accept" default="true" experimental="">
 			When [code]true[/code], the accept action answers a typewriter that is still typing: [code]ui_accept[/code] (Enter, Space, a pad's bottom face button), or [code]ui_html_typewriter_accept[/code] when the project defines that action, does what [method advance_typewriters] does, and nothing else gets the press (the focused button is not also pressed). Once nothing is typing, accept is the page's again. A page that handles the [code]action[/code] event itself and stops or cancels it keeps the press. Set [code]false[/code] to call [method advance_typewriters] from your own input handling instead.
+		</member>
+		<member name="update_budget_ms" type="int" setter="set_update_budget_ms" getter="get_update_budget_ms" default="1000" experimental="">
+			How long one update (style, layout, display list) may take, in milliseconds. When it runs over, the update stops, one warning is printed, the page stays on screen as it was last drawn (it is not interactive) and nothing runs again until the document, a stylesheet or the size changes. [code]0[/code] is no limit.
+		</member>
+		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
+			Whether the browser-like default style sheet is used.
 		</member>
 		<member name="virtual_cursor_enabled" type="bool" setter="set_virtual_cursor_enabled" getter="get_virtual_cursor_enabled" default="false" experimental="">
 			When [code]true[/code], the left stick (the [code]html_ui_cursor_*[/code] actions) moves a cursor over the page while a gamepad is the device in use. The bottom face button and [code]ui_accept[/code] press where it is; it moves slower over elements that take focus and settles on their centre when the stick rests. The cursor is an element, [code]&lt;godot-virtual-cursor&gt;[/code], that the view adds to the document element: style it with [code]::-godot-virtual-cursor[/code] (the pseudo-element alone, as the whole selector's subject, for example [code]::-godot-virtual-cursor { width: 24px; background-color: orange }[/code]). The view moves it with an inline [code]transform[/code], so leave that property alone.
@@ -949,40 +970,6 @@
 			<param index="1" name="assertive" type="bool" />
 			<description>
 				Emitted with what a screen reader is told by a live region that changed ([code]aria-live[/code], [code]role="alert"[/code], [code]role="status"[/code], [code]aria-atomic[/code]) or by [method announce]. Only while a screen reader is active (and for [method announce] always), so a game can mirror it as a caption.
-			</description>
-		</signal>
-		<signal name="view_transition_started">
-			<param index="0" name="transition" type="HtmlViewTransition" />
-			<description>
-				Emitted when loading another page started a view transition (both pages have [code]@view-transition { navigation: auto }[/code], see [method load_html_string]), once its pseudo-elements exist. A transition made by [method start_view_transition] is returned by it and is not announced here.
-			</description>
-		</signal>
-		<signal name="html_event">
-			<param index="0" name="event" type="HtmlEvent" />
-			<description>
-				Emitted for every dispatched event after DOM dispatch, unless a listener stopped its propagation.
-			</description>
-		</signal>
-		<signal name="painted" experimental="">
-			<description>
-				Emitted at the end of an update that changed what the page draws (it touched at least one canvas item). Not emitted by an update that found the picture as it was. [HtmlView3D] redraws its viewport on it.
-			</description>
-		</signal>
-		<signal name="ui_sound_requested" experimental="">
-			<param index="0" name="sound" type="String" />
-			<param index="1" name="event" type="String" />
-			<param index="2" name="element" type="HtmlElement" />
-			<param index="3" name="volume_db" type="float" />
-			<param index="4" name="pitch_scale" type="float" />
-			<description>
-				Emitted for every UI sound that passed the rate limit (counted in the time of the view's frames, so a movie being written keeps it in step) and the reduced-sound preference, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code], [code]"error"[/code] or [code]"type"[/code] (a character the typewriter showed; [code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
-			</description>
-		</signal>
-		<signal name="input_device_changed" experimental="">
-			<param index="0" name="device" type="String" />
-			<param index="1" name="gamepad_family" type="String" />
-			<description>
-				Emitted, while the view updates, when the device in use ([method get_input_device]) or the family of the pad in use ([method get_gamepad_family]) changes: the player picked up the pad, or went back to the keyboard. Not emitted for what the view saw when it started.
 			</description>
 		</signal>
 		<signal name="file_dialog_requested" experimental="">
@@ -1007,56 +994,42 @@
 				Emitted when a haptic preset is played ([method haptic], or [code]-godot-haptic[/code] on an activated element), whether or not a gamepad is connected, so a game can route it to its own feedback.
 			</description>
 		</signal>
+		<signal name="html_event">
+			<param index="0" name="event" type="HtmlEvent" />
+			<description>
+				Emitted for every dispatched event after DOM dispatch, unless a listener stopped its propagation.
+			</description>
+		</signal>
+		<signal name="input_device_changed" experimental="">
+			<param index="0" name="device" type="String" />
+			<param index="1" name="gamepad_family" type="String" />
+			<description>
+				Emitted, while the view updates, when the device in use ([method get_input_device]) or the family of the pad in use ([method get_gamepad_family]) changes: the player picked up the pad, or went back to the keyboard. Not emitted for what the view saw when it started.
+			</description>
+		</signal>
+		<signal name="painted" experimental="">
+			<description>
+				Emitted at the end of an update that changed what the page draws (it touched at least one canvas item). Not emitted by an update that found the picture as it was. [HtmlView3D] redraws its viewport on it.
+			</description>
+		</signal>
+		<signal name="ui_sound_requested" experimental="">
+			<param index="0" name="sound" type="String" />
+			<param index="1" name="event" type="String" />
+			<param index="2" name="element" type="HtmlElement" />
+			<param index="3" name="volume_db" type="float" />
+			<param index="4" name="pitch_scale" type="float" />
+			<description>
+				Emitted for every UI sound that passed the rate limit (counted in the time of the view's frames, so a movie being written keeps it in step) and the reduced-sound preference, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code], [code]"error"[/code] or [code]"type"[/code] (a character the typewriter showed; [code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
+			</description>
+		</signal>
+		<signal name="view_transition_started">
+			<param index="0" name="transition" type="HtmlViewTransition" />
+			<description>
+				Emitted when loading another page started a view transition (both pages have [code]@view-transition { navigation: auto }[/code], see [method load_html_string]), once its pseudo-elements exist. A transition made by [method start_view_transition] is returned by it and is not announced here.
+			</description>
+		</signal>
 	</signals>
 	<constants>
-		<constant name="TEXT_RENDERING_AUTO" value="0" enum="TextRendering" experimental="">
-			MSDF glyphs for text that is scaled, rotated or skewed by a [code]transform[/code], text whose [code]font-size[/code] is being animated, and text at least [member msdf_min_size] pixels on screen; hinted bitmap glyphs for everything else.
-		</constant>
-		<constant name="TEXT_RENDERING_BITMAP" value="1" enum="TextRendering" experimental="">
-			Always bitmap glyphs.
-		</constant>
-		<constant name="TEXT_RENDERING_MSDF" value="2" enum="TextRendering" experimental="">
-			Always MSDF glyphs.
-		</constant>
-		<constant name="SCROLL_BEHAVIOR_AUTO" value="0" enum="ScrollBehavior" experimental="">
-			The container's [code]scroll-behavior[/code] decides: [code]smooth[/code] animates, [code]auto[/code] jumps. Snapping containers always ease to the snap position.
-		</constant>
-		<constant name="SCROLL_BEHAVIOR_INSTANT" value="1" enum="ScrollBehavior" experimental="">
-			Jumps.
-		</constant>
-		<constant name="SCROLL_BEHAVIOR_SMOOTH" value="2" enum="ScrollBehavior" experimental="">
-			Animates, whatever [code]scroll-behavior[/code] says.
-		</constant>
-		<constant name="SCROLLBAR_STYLE_AUTO" value="0" enum="ScrollbarStyle" experimental="">
-			Follow the project setting [code]html_ui/scrollbars/style[/code].
-		</constant>
-		<constant name="SCROLLBAR_STYLE_OVERLAY" value="1" enum="ScrollbarStyle" experimental="">
-			Scrollbars float over the content and take no room.
-		</constant>
-		<constant name="SCROLLBAR_STYLE_CLASSIC" value="2" enum="ScrollbarStyle" experimental="">
-			Scrollbars take room beside the content, as in a desktop browser.
-		</constant>
-		<constant name="DEBUG_DRAW_NONE" value="0" enum="DebugDraw" experimental="">
-			The page as it is.
-		</constant>
-		<constant name="DEBUG_DRAW_OVERDRAW" value="1" enum="DebugDraw" experimental="">
-			Every painted area is tinted by how many painted layers (backgrounds, borders, shadows, images, text) cover it: blue 1, green 2, yellow 3, orange 4, red 5 or more. Clips and transforms are honoured. The numbers are in [method get_update_stats].
-		</constant>
-		<constant name="DEBUG_DRAW_PAINT_FLASH" value="2" enum="DebugDraw" experimental="">
-			The regions an update recorded again flash red and fade out over about half a second. The first flash is the whole view, when the mode is turned on. The granularity is the painter's: a run of paint operations that changed is recorded again as a whole.
-		</constant>
-		<constant name="DIR_UP" value="0" enum="Direction">
-
-		</constant>
-		<constant name="DIR_DOWN" value="1" enum="Direction">
-
-		</constant>
-		<constant name="DIR_LEFT" value="2" enum="Direction">
-
-		</constant>
-		<constant name="DIR_RIGHT" value="3" enum="Direction">
-
-		</constant>
 		<constant name="COLOR_SCHEME_AUTO" value="0" enum="ColorScheme">
 			Ask the project setting, then the operating system.
 		</constant>
@@ -1074,15 +1047,6 @@
 		</constant>
 		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference">
 			[code]reduce[/code].
-		</constant>
-		<constant name="SOUNDS_AUTO" value="0" enum="SoundPreference" experimental="">
-			Ask the project setting.
-		</constant>
-		<constant name="SOUNDS_NORMAL" value="1" enum="SoundPreference" experimental="">
-			Every UI sound plays.
-		</constant>
-		<constant name="SOUNDS_REDUCED" value="2" enum="SoundPreference" experimental="">
-			Hover, focus, change, drag and drop sounds are left out.
 		</constant>
 		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference">
 			Ask the project setting, then the operating system.
@@ -1119,6 +1083,59 @@
 		</constant>
 		<constant name="COLOR_VISION_ACHROMATOPSIA" value="4" enum="ColorVision" experimental="">
 			No colour: luminance only.
+		</constant>
+		<constant name="SOUNDS_AUTO" value="0" enum="SoundPreference" experimental="">
+			Ask the project setting.
+		</constant>
+		<constant name="SOUNDS_NORMAL" value="1" enum="SoundPreference" experimental="">
+			Every UI sound plays.
+		</constant>
+		<constant name="SOUNDS_REDUCED" value="2" enum="SoundPreference" experimental="">
+			Hover, focus, change, drag and drop sounds are left out.
+		</constant>
+		<constant name="SCROLLBAR_STYLE_AUTO" value="0" enum="ScrollbarStyle" experimental="">
+			Follow the project setting [code]html_ui/scrollbars/style[/code].
+		</constant>
+		<constant name="SCROLLBAR_STYLE_OVERLAY" value="1" enum="ScrollbarStyle" experimental="">
+			Scrollbars float over the content and take no room.
+		</constant>
+		<constant name="SCROLLBAR_STYLE_CLASSIC" value="2" enum="ScrollbarStyle" experimental="">
+			Scrollbars take room beside the content, as in a desktop browser.
+		</constant>
+		<constant name="SCROLL_BEHAVIOR_AUTO" value="0" enum="ScrollBehavior" experimental="">
+			The container's [code]scroll-behavior[/code] decides: [code]smooth[/code] animates, [code]auto[/code] jumps. Snapping containers always ease to the snap position.
+		</constant>
+		<constant name="SCROLL_BEHAVIOR_INSTANT" value="1" enum="ScrollBehavior" experimental="">
+			Jumps.
+		</constant>
+		<constant name="SCROLL_BEHAVIOR_SMOOTH" value="2" enum="ScrollBehavior" experimental="">
+			Animates, whatever [code]scroll-behavior[/code] says.
+		</constant>
+		<constant name="TEXT_RENDERING_AUTO" value="0" enum="TextRendering" experimental="">
+			MSDF glyphs for text that is scaled, rotated or skewed by a [code]transform[/code], text whose [code]font-size[/code] is being animated, and text at least [member msdf_min_size] pixels on screen; hinted bitmap glyphs for everything else.
+		</constant>
+		<constant name="TEXT_RENDERING_BITMAP" value="1" enum="TextRendering" experimental="">
+			Always bitmap glyphs.
+		</constant>
+		<constant name="TEXT_RENDERING_MSDF" value="2" enum="TextRendering" experimental="">
+			Always MSDF glyphs.
+		</constant>
+		<constant name="DEBUG_DRAW_NONE" value="0" enum="DebugDraw" experimental="">
+			The page as it is.
+		</constant>
+		<constant name="DEBUG_DRAW_OVERDRAW" value="1" enum="DebugDraw" experimental="">
+			Every painted area is tinted by how many painted layers (backgrounds, borders, shadows, images, text) cover it: blue 1, green 2, yellow 3, orange 4, red 5 or more. Clips and transforms are honoured. The numbers are in [method get_update_stats].
+		</constant>
+		<constant name="DEBUG_DRAW_PAINT_FLASH" value="2" enum="DebugDraw" experimental="">
+			The regions an update recorded again flash red and fade out over about half a second. The first flash is the whole view, when the mode is turned on. The granularity is the painter's: a run of paint operations that changed is recorded again as a whole.
+		</constant>
+		<constant name="DIR_UP" value="0" enum="Direction">
+		</constant>
+		<constant name="DIR_DOWN" value="1" enum="Direction">
+		</constant>
+		<constant name="DIR_LEFT" value="2" enum="Direction">
+		</constant>
+		<constant name="DIR_RIGHT" value="3" enum="Direction">
 		</constant>
 	</constants>
 </class>

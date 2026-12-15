@@ -1408,6 +1408,9 @@ TEST_CASE("[HtmlUI][Scroll] a right-to-left container snaps to the right edges")
 }
 
 TEST_CASE("[HtmlUI][Scroll] a trackpad pan coasts on after it stops, and a snap container lands on a card") {
+	// Off by default on macOS, where the system sends its own momentum as more pan events.
+	const Variant momentum = ProjectSettings::get_singleton()->get_setting("html_ui/scrolling/trackpad_momentum");
+	ProjectSettings::get_singleton()->set_setting("html_ui/scrolling/trackpad_momentum", true);
 	HtmlView *view = make_view("<div id='s' style='overflow-y:auto;height:100px;width:200px'><div style='height:3000px'></div></div>");
 	Ref<HtmlElement> s = view->get_element_by_id("s");
 	const Vector2 inside = s->get_bounding_rect().get_center();
@@ -1451,6 +1454,7 @@ TEST_CASE("[HtmlUI][Scroll] a trackpad pan coasts on after it stops, and a snap 
 	CHECK(Math::fmod(landed, 100.0f) == doctest::Approx(0.0f).epsilon(0.001)); // on a card
 	CHECK(landed >= 100.0f);
 	memdelete(view);
+	ProjectSettings::get_singleton()->set_setting("html_ui/scrolling/trackpad_momentum", momentum);
 }
 
 // Task 287. The numbers are Chrome 159's (tests/scroll_probe holds the same pages and the probe that reads them from Chrome).

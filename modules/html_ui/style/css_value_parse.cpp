@@ -598,7 +598,7 @@ static bool _calc_function(const String &p_name, TokenReader &r_args, const Styl
 		} else {
 			double a0 = type == CalcValue::LENGTH_PERCENT ? (all_px ? args[0].px : args[0].pct) : args[0].number;
 			auto get = [&](const CalcValue &v) { return type == CalcValue::LENGTH_PERCENT ? (double)(all_px ? v.px : v.pct) : v.number; };
-			double res;
+			double res = 0.0;
 			if (name == "min") {
 				res = a0;
 				for (const CalcValue &a : args) {
@@ -657,7 +657,7 @@ static bool _calc_value(TokenReader &r, const StyleContext &p_ctx, CalcValue &r_
 		case CSS_TOKEN_DIMENSION: {
 			r.next();
 			r_out = CalcValue();
-			float px;
+			float px = 0.0f;
 			if (css_length_unit_to_px(k->value, k->number, p_ctx, px)) {
 				r_out.type = CalcValue::LENGTH_PERCENT;
 				r_out.px = px;
@@ -922,7 +922,7 @@ bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ct
 	r_out = Length();
 	switch (k->type) {
 		case CSS_TOKEN_DIMENSION: {
-			float px;
+			float px = 0.0f;
 			if (!css_length_unit_to_px(k->value, k->number, p_ctx, px)) {
 				return false;
 			}
@@ -1061,7 +1061,7 @@ bool css_parse_angle(TokenReader &r_reader, const StyleContext &p_ctx, double &r
 	}
 	if (k->type == CSS_TOKEN_DIMENSION) {
 		String u = k->value.to_lower();
-		double f;
+		double f = 0.0;
 		if (u == "deg") {
 			f = 1.0;
 		} else if (u == "grad") {
@@ -1392,7 +1392,7 @@ bool css_parse_easing(TokenReader &r_reader, const StyleContext &p_ctx, EasingFu
 	r_reader.enter_block(inner);
 	bool ok = false;
 	if (name == "cubic-bezier") {
-		double v[4];
+		double v[4] = {};
 		ok = true;
 		for (int i = 0; i < 4 && ok; i++) {
 			TokenReader part;
@@ -1407,7 +1407,7 @@ bool css_parse_easing(TokenReader &r_reader, const StyleContext &p_ctx, EasingFu
 		}
 	} else if (name == "steps") {
 		TokenReader part;
-		double n;
+		double n = 0.0;
 		ok = inner.split_comma(part) && css_parse_number(part, p_ctx, n) && part.at_end() && n >= 1 && n == Math::floor(n);
 		if (ok) {
 			r_out.kind = EasingFunction::STEPS;
@@ -1439,7 +1439,7 @@ bool css_parse_easing(TokenReader &r_reader, const StyleContext &p_ctx, EasingFu
 		while (ok && inner.split_comma(part)) {
 			Entry e;
 			ok = css_parse_number(part, p_ctx, e.y);
-			double pct;
+			double pct = 0.0;
 			if (ok && !part.at_end()) {
 				ok = css_parse_percentage_or_number(part, p_ctx, pct);
 				e.x0 = pct;
@@ -1667,7 +1667,7 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 		Shadow s;
 		s.color = p_ctx.current_color();
 		s.current_color = true;
-		float lengths[4];
+		float lengths[4] = {};
 		int nl = 0;
 		bool have_color = false;
 		bool have_inset = false;
@@ -1686,7 +1686,7 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 				continue;
 			}
 			part = save;
-			float l;
+			float l = 0.0f;
 			if (nl < (p_box ? 4 : 3) && css_parse_length(part, p_ctx, l)) {
 				lengths[nl++] = l;
 				continue;
@@ -1845,7 +1845,7 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 			// a b c d e f: columns 0 and 1 and the translation of the 4x4.
 			static const int slot[6] = { 0, 1, 4, 5, 12, 13 };
 			for (int i = 0; i < 6 && ok; i++) {
-				double v;
+				double v = 0.0;
 				ok = num(i, v);
 				f.matrix[slot[i]] = (float)v;
 			}
@@ -1853,7 +1853,7 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 			f.kind = TransformFunction::MATRIX3D;
 			ok = true;
 			for (int i = 0; i < 16 && ok; i++) {
-				double v;
+				double v = 0.0;
 				ok = num(i, v);
 				f.matrix[i] = (float)v;
 			}
@@ -1918,7 +1918,7 @@ bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vec
 		} else if (name == "drop-shadow") {
 			f.kind = FilterFunction::DROP_SHADOW;
 			f.color = p_ctx.current_color();
-			float lengths[3];
+			float lengths[3] = {};
 			int nl = 0;
 			bool have_color = false;
 			while (ok && !inner.at_end()) {
@@ -1930,7 +1930,7 @@ bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vec
 					continue;
 				}
 				inner = save;
-				float l;
+				float l = 0.0f;
 				if (nl < 3 && css_parse_length(inner, p_ctx, l)) {
 					lengths[nl++] = l;
 					continue;

@@ -319,7 +319,7 @@ bool motion_parse_svg_path(const String &p_data, const Vector2 &p_origin, Motion
 		}
 		const bool rel = cmd >= 'a';
 		const char32_t u = rel ? cmd - 32 : cmd;
-		double v[7];
+		double v[7] = {};
 		auto take = [&](int n) {
 			for (int k = 0; k < n; k++) {
 				if (!r.number(v[k])) {
@@ -532,7 +532,7 @@ bool motion_build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p
 		case BasicShape::ELLIPSE: {
 			const Vector2 c = p_ref.position + Vector2(s.center[0].resolve(size.x), s.center[1].resolve(size.y));
 			const float to_l = c.x - p_ref.position.x, to_r = p_ref.position.x + size.x - c.x, to_t = c.y - p_ref.position.y, to_b = p_ref.position.y + size.y - c.y;
-			double rad[2];
+			double rad[2] = {};
 			for (int a = 0; a < (s.kind == BasicShape::CIRCLE ? 1 : 2); a++) {
 				const bool horizontal = a == 0;
 				if (s.radius_keyword[a] == BasicShape::RADIUS_LENGTH) {
@@ -679,7 +679,7 @@ MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, c
 		case MotionStyle::PATH_SHAPE:
 		case MotionStyle::PATH_BOX: {
 			MotionOutline o;
-			bool ok;
+			bool ok = false;
 			if (m.path == MotionStyle::PATH_URL) {
 				// A reference to another document (url(a.svg#p)) moves nothing, as in Chrome; a fragment of this one is measured
 				// as a path() of that element's geometry, and one that names nothing is an empty path: a point at its origin.
@@ -754,7 +754,7 @@ String css_svg_path_canonical(const String &p_data) {
 		}
 		const bool rel = cmd >= 'a';
 		const char32_t u = rel ? cmd - 32 : cmd;
-		double v[7];
+		double v[7] = {};
 		auto take = [&](int n) {
 			for (int k = 0; k < n; k++) {
 				if (!r.number(v[k])) {

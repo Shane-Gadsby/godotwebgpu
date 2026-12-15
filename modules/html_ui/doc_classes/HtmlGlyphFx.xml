@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="HtmlGlyphFx" inherits="RefCounted" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+<class name="HtmlGlyphFx" inherits="RefCounted" api_type="core" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
 		One glyph of a text, as an [HtmlTextEffect] sees it.
 	</brief_description>
@@ -9,28 +9,28 @@
 	<tutorials>
 	</tutorials>
 	<members>
-		<member name="age" type="float" setter="" getter="get_age">
+		<member name="age" type="float" setter="" getter="get_age" default="0.0">
 			Seconds since the glyph was shown: the same as [member elapsed] without a typewriter, and since the typewriter showed it with one.
 		</member>
-		<member name="args" type="Array" setter="" getter="get_args">
+		<member name="args" type="Array" setter="" getter="get_args" default="[]">
 			The numbers after the effect's name in the style sheet: for [code]-godot-text-effect: shimmer(4, 0.5)[/code], [code][4.0, 0.5][/code]. Lengths are in px and times in seconds.
 		</member>
 		<member name="color" type="Color" setter="set_color" getter="get_color" default="Color(1, 1, 1, 1)">
 			Multiplies the glyph's colour, or replaces it with [member replace_color]. Its alpha always multiplies.
 		</member>
-		<member name="count" type="int" setter="" getter="get_count">
+		<member name="count" type="int" setter="" getter="get_count" default="1">
 			How many glyphs the element's text has.
 		</member>
-		<member name="elapsed" type="float" setter="" getter="get_elapsed">
+		<member name="elapsed" type="float" setter="" getter="get_elapsed" default="0.0">
 			Seconds since the element's text appeared (or [method HtmlElement.typewriter_restart] was called).
 		</member>
-		<member name="index" type="int" setter="" getter="get_index">
+		<member name="index" type="int" setter="" getter="get_index" default="0">
 			The glyph's place in the element's text, from 0.
 		</member>
 		<member name="offset" type="Vector2" setter="set_offset" getter="get_offset" default="Vector2(0, 0)">
 			Moves the glyph, in px.
 		</member>
-		<member name="reduced_motion" type="bool" setter="" getter="is_reduced_motion">
+		<member name="reduced_motion" type="bool" setter="" getter="is_reduced_motion" default="false">
 			[code]true[/code] under reduced motion, for an effect whose [member HtmlTextEffect.motion] is [code]false[/code].
 		</member>
 		<member name="replace_color" type="bool" setter="set_replace_color" getter="is_replace_color" default="false">
@@ -45,10 +45,10 @@
 		<member name="visible" type="bool" setter="set_visible" getter="is_visible" default="true">
 			[code]false[/code] does not draw the glyph. It keeps its room.
 		</member>
-		<member name="word_count" type="int" setter="" getter="get_word_count">
+		<member name="word_count" type="int" setter="" getter="get_word_count" default="1">
 			How many words the element's text has.
 		</member>
-		<member name="word_index" type="int" setter="" getter="get_word_index">
+		<member name="word_index" type="int" setter="" getter="get_word_index" default="0">
 			The word the glyph is in, from 0.
 		</member>
 	</members>

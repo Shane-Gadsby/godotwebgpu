@@ -66,7 +66,7 @@ String TextureFormatExportPlugin::_convert(const String &p_source) {
 	if (f.is_null()) {
 		return String();
 	}
-	uint8_t header[36];
+	uint8_t header[36] = {};
 	if (f->get_buffer(header, 36) != 36 || header[0] != 'G' || header[1] != 'S' || header[2] != 'T') {
 		return String();
 	}

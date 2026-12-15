@@ -110,7 +110,7 @@ Vector3 AtmosphereSunAttenuation::transmittance(const Vector3 &p_direction_to_li
 	// horizontal, and the disc is cut by a straight line there, so this is the area of a circular segment.
 	const float horizon_mu = -Math::sqrt(MAX(0.0f, 1.0f - (bottom_radius * bottom_radius) / (r * r)));
 	const float distance = Math::asin(mu) - Math::asin(horizon_mu); // The centre's angle above the horizon, radians.
-	float lit;
+	float lit = 0.0f;
 	if (distance >= radius) {
 		lit = 1.0f;
 	} else if (distance <= -radius) {

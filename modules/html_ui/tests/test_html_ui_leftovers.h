@@ -198,6 +198,9 @@ TEST_CASE("[HtmlUI][Leftovers] a right-to-left range input has its minimum at th
 	memdelete(view);
 }
 
+// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 // line-break: where the lines of Japanese text start for each value, as Chrome 159 breaks the same strings (lang=ja, one em per
 // character, so the offsets do not depend on the font).
 static String line_starts(HtmlView *p_view, const String &p_id) {
@@ -252,6 +255,7 @@ TEST_CASE("[HtmlUI][Leftovers] line-break: strict, loose and anywhere move the b
 	CHECK(line_starts(view, "span") == "0,4,8,12,16,20,24"); // from the span; the div around it does not mind
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Leftovers] line-break: anywhere counts in the min-content width") {
 	HtmlView *view = make_view("<div id='a' style='display:inline-block;width:min-content;font:16px sans-serif;line-break:anywhere'>unbreakableword</div><div id='b' style='display:inline-block;width:min-content;font:16px sans-serif'>unbreakableword</div>");

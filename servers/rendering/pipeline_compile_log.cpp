@@ -51,7 +51,14 @@ void PipelineCompileLog::_init() {
 	}
 	String path = OS::get_singleton()->get_environment("GODOT_PIPELINE_LOG");
 	if (!path.is_empty()) {
+#ifdef _MSC_VER
+		// MSVC's runtime deprecates fopen (an error under werror); clang-cl uses the same runtime.
+		if (fopen_s(&file, path.utf8().get_data(), "w") != 0) {
+			file = nullptr;
+		}
+#else
 		file = fopen(path.utf8().get_data(), "w");
+#endif
 		if (file) {
 			enabled = true;
 			start_usec = OS::get_singleton()->get_ticks_usec();

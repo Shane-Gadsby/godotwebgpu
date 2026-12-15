@@ -97,7 +97,7 @@ EffectResult css_effect_compute(const EffectTiming &p_timing, bool p_has_local, 
 		r.overall_progress = r.active_time / p_timing.duration;
 	}
 	r.overall_progress += p_timing.iteration_start;
-	double simple;
+	double simple = 0.0;
 	if (Math::is_inf(r.overall_progress)) {
 		simple = Math::fmod(p_timing.iteration_start, 1.0);
 	} else {

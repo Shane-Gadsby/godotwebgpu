@@ -202,7 +202,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	Box &bxr = b(p_box);
 
 	// ---- Width (CSS 2 section 10.3.7).
-	float border_w;
+	float border_w = 0.0f;
 	bool w_specified = false;
 	if (replaced) {
 		border_w = bxr.border_rect.size.x;
@@ -296,7 +296,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	resolve_edges(p_box, cb_w);
 	Box &bxf = b(p_box);
 
-	float y_border;
+	float y_border = 0.0f;
 	if (!t_auto && !b_auto) {
 		float free_space = cb_h - top - bottom - border_h - mt - mb;
 		if (mt_auto && mb_auto) {

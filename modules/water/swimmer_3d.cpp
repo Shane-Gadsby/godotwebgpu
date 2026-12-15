@@ -151,7 +151,7 @@ Vector3 Swimmer3D::compute_swim_velocity(const Vector3 &p_velocity, const Vector
 		float vy = v.y;
 		if (wish.y < -0.1f) {
 			// Diving: the input sets the sinking speed, the spring lets go.
-			vy = Math::move_toward(vy, wish.y * dive_speed, acceleration * p_delta);
+			vy = Math::move_toward(vy, (float)(wish.y * dive_speed), (float)(acceleration * p_delta));
 		} else {
 			const float target_y = surface - float_height;
 			const float k = surface_stiffness;

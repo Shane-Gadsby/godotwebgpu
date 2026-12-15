@@ -887,6 +887,15 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_classes_max", 1, "0,5,1")
 	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_between_variables_max", 1, "0,5,1")
 	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_code_max", 1, "0,5,1")
+	// Reformat Code for .html and .css (modules/html_ui), Rider's defaults; a project's .editorconfig overrides them. Set here rather than
+	// when the HTML editor first starts, so --doctool (and the class reference) sees them.
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/html_max_line_length", 120, "0,400,1,or_greater")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/html_blank_lines_max", 2, "0,5,1")
+	_initial_set("text_editor/behavior/formatting/html_do_not_indent_children_of", "html, body, thead, tbody, tfoot");
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/css_blank_lines_max", 2, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/css_blank_lines_between_rules_min", 1, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_ENUM, "text_editor/behavior/formatting/css_hex_color_case", 0, "Keep,Lower Case,Upper Case")
+	_initial_set("text_editor/behavior/html/emmet_expand_with_tab", true);
 	_initial_set("text_editor/behavior/formatting/gdscript_space_around_eq_in_parameter", false);
 	_initial_set("text_editor/behavior/formatting/gdscript_spaces_in_braces", false);
 	_initial_set("text_editor/behavior/formatting/gdscript_space_within_brackets", false);

@@ -60,8 +60,8 @@ bool css_parse_shader_value(TokenReader &part, const StyleContext &ctx, Variant 
 				nums.push_back(t->number / 100.0);
 				part.next();
 			} else {
-				float px;
-				double n;
+				float px = 0.0f;
+				double n = 0.0;
 				TokenReader probe = part;
 				if (css_parse_length(probe, ctx, px)) {
 					part = probe;

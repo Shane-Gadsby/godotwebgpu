@@ -392,7 +392,7 @@ void AudioHRTFVoice::process(const AudioFrame *p_in, AudioFrame *p_out, int p_fr
 		}
 
 		for (int i = 0; i < n; i++) {
-			float wet[2];
+			float wet[2] = {};
 			for (int e = 0; e < 2; e++) {
 				const float *x = delayed[e] + history + i;
 				const float y_cur = _dot(cur.taps[e], x - (cur.tap_count - 1), cur.tap_count);

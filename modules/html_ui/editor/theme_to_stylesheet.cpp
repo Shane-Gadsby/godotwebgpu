@@ -825,7 +825,7 @@ public:
 		}
 		static const Side sides[4] = { SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM, SIDE_LEFT };
 		static const Corner corners[4] = { CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_RIGHT, CORNER_BOTTOM_LEFT };
-		int border[4];
+		int border[4] = {};
 		String border_text[4];
 		String padding_text[4];
 		String radius_text[4];

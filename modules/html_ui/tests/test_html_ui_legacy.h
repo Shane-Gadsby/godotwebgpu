@@ -432,6 +432,9 @@ TEST_CASE("[HtmlUI][Legacy][Quirks] rows share a table's height as Chrome shares
 	memdelete(view);
 }
 
+// The expected sizes are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Legacy][Quirks] a line holding only images is as tall as they are") {
 	const String content = "<style>body{margin:0;font:16px/20px sans-serif} img{width:15px;height:15px}</style>"
 						   "<div id='a'><img></div><div id='b'><span><img></span></div><div id='c'><span style='font-size:40px;line-height:50px'></span><img></div>"
@@ -454,6 +457,7 @@ TEST_CASE("[HtmlUI][Legacy][Quirks] a line holding only images is as tall as the
 		memdelete(view);
 	}
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Legacy][Quirks] a table does not inherit the font, and a form keeps its bottom margin") {
 	const String content = "<style>body{margin:0}</style><div id='o' style='font:italic bold 20px/30px sans-serif;text-align:center;white-space:nowrap;text-indent:6px;color:#333;letter-spacing:1px'>"

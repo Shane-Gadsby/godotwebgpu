@@ -915,7 +915,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 			continue;
 		}
 		const bool *exists = s.system_family_exists.getptr(lower);
-		bool found;
+		bool found = false;
 		if (exists) {
 			found = *exists;
 		} else {

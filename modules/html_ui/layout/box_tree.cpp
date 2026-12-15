@@ -935,7 +935,7 @@ static void auto_quotes(const StringName &p_lang, Vector<String> &r_marks) {
 // open-quote takes the pair of its depth, the last one for any deeper, and deepens; a close-quote lessens first, and at depth 0 shows nothing).
 String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, const StringName &p_lang, ContentItem::Kind p_kind) {
 	const bool opens = p_kind == ContentItem::OPEN_QUOTE || p_kind == ContentItem::NO_OPEN_QUOTE;
-	int level;
+	int level = 0;
 	if (opens) {
 		level = p_ctx.quote_depth++;
 	} else {

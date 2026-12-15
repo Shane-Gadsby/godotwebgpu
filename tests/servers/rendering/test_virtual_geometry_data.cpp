@@ -716,7 +716,7 @@ TEST_CASE("[VirtualGeometry] The leaf clusters make the index data again") {
 			for (uint32_t index : indices) {
 				uint32_t got = 0;
 				if (is_16) {
-					uint16_t v;
+					uint16_t v = 0;
 					memcpy(&v, out.ptr() + at * 2, 2);
 					got = v;
 				} else {

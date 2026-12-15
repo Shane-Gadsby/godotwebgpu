@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_audio_occlusion)
 
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "servers/audio/acoustic_material.h"
 #include "servers/audio/audio_occlusion.h"
@@ -272,34 +273,34 @@ TEST_SUITE("[AudioOcclusion]") {
 		if (!path.is_empty()) {
 			const String write = OS::get_singleton()->get_environment("GODOT_OCCLUSION_REFERENCE_WRITE");
 			if (write == "1") {
-				FILE *f = fopen(path.utf8().get_data(), "wb");
-				REQUIRE(f != nullptr);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+				REQUIRE(f.is_valid());
 				const int32_t header[3] = { RATE, Scenario::BLOCKS, BLOCK };
-				fwrite(header, sizeof(int32_t), 3, f);
+				f->store_buffer((const uint8_t *)(header), sizeof(int32_t) * (3));
 				for (int b = 0; b < Scenario::BLOCKS; b++) {
 					const float step[2] = { scenario.steps[b].gain, scenario.steps[b].cutoff };
-					fwrite(step, sizeof(float), 2, f);
+					f->store_buffer((const uint8_t *)(step), sizeof(float) * (2));
 				}
-				fwrite(in.ptr(), sizeof(AudioFrame), TOTAL, f);
-				fwrite(out.ptr(), sizeof(AudioFrame), TOTAL, f);
-				fclose(f);
+				f->store_buffer((const uint8_t *)(in.ptr()), sizeof(AudioFrame) * (TOTAL));
+				f->store_buffer((const uint8_t *)(out.ptr()), sizeof(AudioFrame) * (TOTAL));
+				f->close();
 			} else {
-				FILE *f = fopen(path.utf8().get_data(), "rb");
-				REQUIRE(f != nullptr);
-				int32_t header[3];
-				REQUIRE(fread(header, sizeof(int32_t), 3, f) == 3);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+				REQUIRE(f.is_valid());
+				int32_t header[3] = {};
+				REQUIRE(f->get_buffer((uint8_t *)(header), sizeof(int32_t) * (3)) == sizeof(int32_t) * (uint64_t)(3));
 				REQUIRE(header[1] == Scenario::BLOCKS);
-				fseek(f, sizeof(int32_t) * 3 + sizeof(float) * 2 * Scenario::BLOCKS + sizeof(AudioFrame) * TOTAL, SEEK_SET);
+				f->seek(sizeof(int32_t) * 3 + sizeof(float) * 2 * Scenario::BLOCKS + sizeof(AudioFrame) * TOTAL);
 				LocalVector<AudioFrame> stored;
 				stored.resize(TOTAL);
-				REQUIRE(fread(stored.ptr(), sizeof(AudioFrame), TOTAL, f) == (size_t)TOTAL);
+				REQUIRE(f->get_buffer((uint8_t *)(stored.ptr()), sizeof(AudioFrame) * (TOTAL)) == sizeof(AudioFrame) * (uint64_t)(TOTAL));
 				float worst = 0;
 				for (int i = 0; i < TOTAL; i++) {
 					worst = MAX(worst, MAX(Math::abs(out[i].left - stored[i].left), Math::abs(out[i].right - stored[i].right)));
 				}
 				// The stored run came from another build: the same to float rounding.
 				CHECK(worst < 1e-5f);
-				fclose(f);
+				f->close();
 			}
 		}
 		// And the run does something: block 4 is much quieter and duller than its input.

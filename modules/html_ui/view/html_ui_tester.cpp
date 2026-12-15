@@ -347,7 +347,7 @@ void HtmlUITester::_send_key(Key p_key, char32_t p_unicode, bool p_pressed, bool
 	k->set_unicode(p_pressed ? p_unicode : 0);
 	k->set_pressed(p_pressed);
 	k->set_shift_pressed(p_shift);
-	k->set_ctrl_pressed(p_ctrl);
+	k->set_command_or_control_autoremap(p_ctrl); // Ctrl, or Command where the platform prefers it (macOS), as shortcuts read it
 	k->set_alt_pressed(p_alt);
 	_view()->gui_input(k);
 }

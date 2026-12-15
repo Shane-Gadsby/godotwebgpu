@@ -407,7 +407,7 @@ TEST_CASE("[HtmlUI][Parse] Dom: the dirty list holds every node with a dirty bit
 	const NodeId body = dom.create_element("body");
 	dom.append_child(0, html);
 	dom.append_child(html, body);
-	NodeId kids[40];
+	NodeId kids[40] = {};
 	for (int i = 0; i < 40; i++) {
 		kids[i] = dom.create_element("div");
 		dom.append_child(body, kids[i]);

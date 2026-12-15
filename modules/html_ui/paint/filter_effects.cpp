@@ -164,7 +164,7 @@ bool html_ui_compile_filters(const Vector<FilterFunction> &p_list, FilterSpec &r
 				}
 				break;
 			default: {
-				float stage[20];
+				float stage[20] = {};
 				if (!html_ui_filter_color_matrix(f, stage)) {
 					break;
 				}
@@ -393,8 +393,8 @@ vec4 gauss(vec2 uv0, vec2 suv0, vec2 px, vec2 p, float s, int first, int count, 
 	}
 	int n = clamp(int(ceil(sl * 1.5)), 1, 6); // pairs of texels each side of the centre: radius 3 sl
 	float inv2 = 0.5 / (sl * sl);
-	float tw[7];
-	float tp[7];
+	float tw[7] = {};
+	float tp[7] = {};
 	tw[0] = 1.0;
 	tp[0] = 0.0;
 	float zsum = 1.0;

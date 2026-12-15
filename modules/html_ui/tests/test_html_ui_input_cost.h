@@ -93,7 +93,7 @@ TEST_CASE("[HtmlUI][Perf][Input] a click reaches the page's handler") {
 	for (int i = 0; i < 5; i++) {
 		one_click();
 	}
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 	if (OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE") == "input_click") {
 		TestHtmlUIPerf::profile_fn([&](int) { one_click(); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
 		memdelete(view);

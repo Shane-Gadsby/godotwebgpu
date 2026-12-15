@@ -79,8 +79,8 @@ TEST_CASE("[HtmlUI][Tables] a percentage width is truncated to 1/64 px and the c
 	const Rect2 a = border_rect_of(view, "a");
 	const Rect2 b = border_rect_of(view, "b");
 	const Rect2 c = border_rect_of(view, "c");
-	CHECK(Math::fmod(a.size.x * 64.0f, 1.0f) == 0.0f);
-	CHECK(Math::fmod(b.size.x * 64.0f, 1.0f) == 0.0f);
+	CHECK(Math::fmod(a.size.x * 64, (real_t)1.0) == 0.0f);
+	CHECK(Math::fmod(b.size.x * 64, (real_t)1.0) == 0.0f);
 	CHECK(c.position.x + c.size.x == doctest::Approx(389.1875f).epsilon(0.00001));
 	memdelete(view);
 }

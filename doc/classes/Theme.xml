@@ -94,7 +94,7 @@
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
-			Removes the value [method set_stylesheet_variable_override] gave [param name]. The style sheet's own value, or the project-wide one from [method ThemeDB.set_style_variable], is read again.
+				Removes the value [method set_stylesheet_variable_override] gave [param name]. The style sheet's own value, or the project-wide one from [method ThemeDB.set_style_variable], is read again.
 			</description>
 		</method>
 		<method name="clear_theme_item">
@@ -275,19 +275,19 @@
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
-			Returns the value of the custom property [param name] (written with its dashes, [code]"--accent"[/code]) of the [member stylesheet], as a [Color] for a colour, a [float] for a number or a length (in pixels) and a [String] of CSS text for anything else. Returns [code]null[/code] when the style sheet has no such property.
+				Returns the value of the custom property [param name] (written with its dashes, [code]"--accent"[/code]) of the [member stylesheet], as a [Color] for a colour, a [float] for a number or a length (in pixels) and a [String] of CSS text for anything else. Returns [code]null[/code] when the style sheet has no such property.
 			</description>
 		</method>
 		<method name="get_stylesheet_variable_names" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>
-			Returns the names of the custom properties of the [member stylesheet], with their dashes, sorted.
+				Returns the names of the custom properties of the [member stylesheet], with their dashes, sorted.
 			</description>
 		</method>
 		<method name="get_stylesheet_variable_overrides" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-			Returns the values set with [method set_stylesheet_variable_override], as a dictionary of name to value.
+				Returns the values set with [method set_stylesheet_variable_override], as a dictionary of name to value.
 			</description>
 		</method>
 		<method name="get_stylesheet_variants" qualifiers="const">
@@ -299,7 +299,7 @@
 		<method name="get_stylesheet_warnings" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>
-			Returns what the style sheet could not be mapped to theme items, one [code]"path:line: message"[/code] string each: declarations with no theme item equivalent, values that are not what the item needs, and the style sheet's own parse errors. The same lines are printed as warnings in debug builds.
+				Returns what the style sheet could not be mapped to theme items, one [code]"path:line: message"[/code] string each: declarations with no theme item equivalent, values that are not what the item needs, and the style sheet's own parse errors. The same lines are printed as warnings in debug builds.
 			</description>
 		</method>
 		<method name="get_theme_item" qualifiers="const">
@@ -319,7 +319,7 @@
 			<param index="1" name="name" type="StringName" />
 			<param index="2" name="theme_type" type="StringName" />
 			<description>
-			Returns where the item comes from when the [member stylesheet] decides it: a [Dictionary] with [code]path[/code] (the style sheet), [code]line[/code], [code]selector[/code] (the rule's selector) and [code]declaration[/code] (the declaration that decided it). Empty when the item is not linked.
+				Returns where the item comes from when the [member stylesheet] decides it: a [Dictionary] with [code]path[/code] (the style sheet), [code]line[/code], [code]selector[/code] (the rule's selector) and [code]declaration[/code] (the declaration that decided it). Empty when the item is not linked.
 			</description>
 		</method>
 		<method name="get_theme_item_list" qualifiers="const">
@@ -447,14 +447,14 @@
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
-			Returns [code]true[/code] if the [member stylesheet] has a custom property called [param name] (with its dashes, [code]"--accent"[/code]).
+				Returns [code]true[/code] if the [member stylesheet] has a custom property called [param name] (with its dashes, [code]"--accent"[/code]).
 			</description>
 		</method>
 		<method name="has_stylesheet_variable_override" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
-			Returns [code]true[/code] if [method set_stylesheet_variable_override] gave [param name] a value.
+				Returns [code]true[/code] if [method set_stylesheet_variable_override] gave [param name] a value.
 			</description>
 		</method>
 		<method name="has_theme_item" qualifiers="const">
@@ -474,7 +474,7 @@
 			<param index="1" name="name" type="StringName" />
 			<param index="2" name="theme_type" type="StringName" />
 			<description>
-			Returns [code]true[/code] if the item is decided by the [member stylesheet]. A linked item is not saved with the theme, is made again whenever the style sheet changes, and becomes an ordinary item as soon as it is set, renamed or cleared by hand, or when [method unlink_theme_item] is called.
+				Returns [code]true[/code] if the item is decided by the [member stylesheet]. A linked item is not saved with the theme, is made again whenever the style sheet changes, and becomes an ordinary item as soon as it is set, renamed or cleared by hand, or when [method unlink_theme_item] is called.
 			</description>
 		</method>
 		<method name="is_type_variation" qualifiers="const">
@@ -489,7 +489,7 @@
 			<return type="bool" />
 			<param index="0" name="theme_type" type="StringName" />
 			<description>
-			Returns [code]true[/code] if the [member stylesheet] made the type variation [param theme_type] (a rule such as [code]button.danger[/code]).
+				Returns [code]true[/code] if the [member stylesheet] made the type variation [param theme_type] (a rule such as [code]button.danger[/code]).
 			</description>
 		</method>
 		<method name="merge_with">
@@ -506,13 +506,13 @@
 			<param index="1" name="name" type="StringName" />
 			<param index="2" name="theme_type" type="StringName" />
 			<description>
-			Drops the item and lets the [member stylesheet] make it again. Nothing is left when no rule gives the item. Does nothing without a style sheet.
+				Drops the item and lets the [member stylesheet] make it again. Nothing is left when no rule gives the item. Does nothing without a style sheet.
 			</description>
 		</method>
 		<method name="reload_stylesheet">
 			<return type="void" />
 			<description>
-			Reads the [member stylesheet] again. The theme does it by itself when the style sheet emits [signal Resource.changed].
+				Reads the [member stylesheet] again. The theme does it by itself when the style sheet emits [signal Resource.changed].
 			</description>
 		</method>
 		<method name="remove_type">
@@ -681,7 +681,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-			Gives the custom property [param name] (with its dashes, [code]"--accent"[/code]) a value of this theme's own, over the [member stylesheet]'s and over the project-wide value of [method ThemeDB.set_style_variable]. [param value] is a [Color], an [int], a [float] or CSS text, as in [method ThemeDB.set_style_variable]. It is not saved and it stays over a reload of the style sheet. The theme's items and variables that use the property follow it, and so do the properties linked to it ([method ThemeDB.link_property]) and the [HtmlView] pages styled by this theme. [method get_stylesheet_variable] returns the new value.
+				Gives the custom property [param name] (with its dashes, [code]"--accent"[/code]) a value of this theme's own, over the [member stylesheet]'s and over the project-wide value of [method ThemeDB.set_style_variable]. [param value] is a [Color], an [int], a [float] or CSS text, as in [method ThemeDB.set_style_variable]. It is not saved and it stays over a reload of the style sheet. The theme's items and variables that use the property follow it, and so do the properties linked to it ([method ThemeDB.link_property]) and the [HtmlView] pages styled by this theme. [method get_stylesheet_variable] returns the new value.
 			</description>
 		</method>
 		<method name="set_theme_item">
@@ -712,7 +712,7 @@
 			<param index="1" name="name" type="StringName" />
 			<param index="2" name="theme_type" type="StringName" />
 			<description>
-			Keeps the item as it is and stops the [member stylesheet] from deciding it, so it can be edited like any other. See [method relink_theme_item].
+				Keeps the item as it is and stops the [member stylesheet] from deciding it, so it can be edited like any other. See [method relink_theme_item].
 			</description>
 		</method>
 	</methods>

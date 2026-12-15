@@ -275,7 +275,7 @@ void Weather3D::_update_camera(double p_delta) {
 	}
 	last_camera_position = position;
 	have_last_camera = true;
-	camera_speed_smooth = Math::lerp(camera_speed_smooth, camera_velocity.length(), 1.0f - Math::exp(-float(p_delta) * 4.0f));
+	camera_speed_smooth = Math::lerp(camera_speed_smooth, (float)camera_velocity.length(), 1.0f - Math::exp(-float(p_delta) * 4.0f));
 }
 
 void Weather3D::_update_rain() {

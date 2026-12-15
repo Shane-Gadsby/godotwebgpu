@@ -86,6 +86,9 @@ static String chr(int p_code) {
 	return String::chr(p_code);
 }
 
+// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Scripts] every script falls back to a face that has its letters, and a different one each") {
 	Page p(
 			"<p id='lat'>" + chr(0x41) + "</p><p id='he'>" + chr(0x5D0) + "</p><p id='ar'>" + chr(0x627) + "</p><p id='th'>" + chr(0xE01) + "</p>"
@@ -112,7 +115,10 @@ TEST_CASE("[HtmlUI][Scripts] every script falls back to a face that has its lett
 	// Arabic, Thai, Devanagari, Bengali, Georgian, Tamil and the CJK fallback are the faces the page's own font hands over to.
 	CHECK(seen.size() >= 7);
 }
+#endif // LINUXBSD_ENABLED
 
+// The built-in Japanese and CJK faces are the editor's fonts (font_resolver.cpp, make_builtin_fallbacks()): not in an export template.
+#ifdef TOOLS_ENABLED
 TEST_CASE("[HtmlUI][Scripts] lang picks the face for a Han character: Japanese and Chinese forms differ") {
 	const String han = chr(0x76F4);
 	Page p("<p id='ja' lang='ja'>" + han + "</p><p id='hans' lang='zh-Hans'>" + han + "</p><p id='hant' lang='zh_TW'>" + han + "</p><div lang='ja-JP'><p><span id='inh'>" + han + "</span></p></div><p id='none'>" + han + "</p>");
@@ -125,6 +131,7 @@ TEST_CASE("[HtmlUI][Scripts] lang picks the face for a Han character: Japanese a
 	CHECK(p.font_of("hant") == hans); // no Traditional face of its own: the general CJK one
 	CHECK(p.font_of("none") == hans);
 }
+#endif // TOOLS_ENABLED
 
 TEST_CASE("[HtmlUI][Scripts] a project fallback list for a language comes before the built-in faces") {
 	const String han = chr(0x76F4);

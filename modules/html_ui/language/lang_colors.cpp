@@ -570,7 +570,7 @@ String lang_format_color(const Color &p_color, const String &p_previous_text) {
 		return name + "(" + parts + alpha_part + ")";
 	}
 	if (w.function == "hsl" || w.function == "hsla" || w.function == "hwb") {
-		double v[3];
+		double v[3] = {};
 		css_color_components(p_color, w.function == "hwb" ? "hwb" : "hsl", v);
 		const String hue = itos((int)Math::round(v[0]) % 360) + (w.hue_degrees ? "deg" : "");
 		String name = w.function;
@@ -580,7 +580,7 @@ String lang_format_color(const Color &p_color, const String &p_previous_text) {
 		return name + "(" + hue + sep + itos((int)Math::round(v[1] * 100.0)) + "%" + sep + itos((int)Math::round(v[2] * 100.0)) + "%" + alpha_part + ")";
 	}
 	if (w.function == "lab" || w.function == "lch" || w.function == "oklab" || w.function == "oklch") {
-		double v[3];
+		double v[3] = {};
 		css_color_components(p_color, w.function, v);
 		const bool ok = w.function.begins_with("ok");
 		const bool polar = w.function.ends_with("ch");

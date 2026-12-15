@@ -292,7 +292,7 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 			break;
 		case BOX_REPLACED: {
 			const Box &bx = b(p_box);
-			float content;
+			float content = 0.0f;
 			float ratio = used_aspect_ratio(p_box);
 			if (bx.intrinsic_size.x >= 0.0f) {
 				content = bx.intrinsic_size.x;
@@ -361,7 +361,7 @@ float FlowCtx::intrinsic_contribution(BoxId p_box, IntrinsicMode p_mode, float p
 	const ComputedStyle &s = st(p_box);
 	float ml = s.margin[3].kind == Length::FIXED ? resolve_len(s.margin[3], p_cb_width) : 0.0f;
 	float mr = s.margin[1].kind == Length::FIXED ? resolve_len(s.margin[1], p_cb_width) : 0.0f;
-	float bw;
+	float bw = 0.0f;
 	if (s.width.kind == Length::FIXED && !s.width.has_percent()) {
 		float bp = horizontal_bp(s, p_cb_width);
 		float w = s.width.resolve(0.0f);
@@ -384,7 +384,7 @@ float LayoutEngine::max_content_width(BoxId p_box) {
 }
 
 float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
-	uint32_t width_bits;
+	uint32_t width_bits = 0;
 	memcpy(&width_bits, &p_border_box_width, sizeof(width_bits));
 	const uint64_t memo_key = ((uint64_t)p_box << 32) | width_bits;
 	if (const float *memo = height_memo.getptr(memo_key)) {
@@ -394,7 +394,7 @@ float LayoutEngine::height_for_width(BoxId p_box, float p_border_box_width) {
 		// An incremental layout over a box that did not change: the height it had at this width.
 		const Box &hb = tree->boxes[p_box];
 		if (cache_enabled && hb.hfw_valid) {
-			uint32_t cached_bits;
+			uint32_t cached_bits = 0;
 			memcpy(&cached_bits, &hb.hfw_width, sizeof(cached_bits));
 			if (cached_bits == width_bits) {
 				height_memo[memo_key] = hb.hfw_height;

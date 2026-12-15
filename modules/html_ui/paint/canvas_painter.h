@@ -189,7 +189,6 @@ private:
 	bool cuts_off = false; // too many ops changing: no cuts (_track_ops())
 	HashSet<const ComputedStyle *> msdf_resolved; // the styles whose MSDF fonts this replay has resolved already
 	bool rows_only = false; // _rewrite_rows(): the draw functions write their rows and add no canvas command
-	LocalVector<uint64_t> op_hashes;
 	LocalVector<Level> stack;
 	RID parent_item;
 	RID parent_viewport; // the viewport the page is drawn into: the layers' viewports are rendered before it

@@ -847,7 +847,14 @@ Error Main::test_setup() {
 		Ref<TextServer> ts = TextServerManager::get_singleton()->get_interface(text_driver_idx);
 		TextServerManager::get_singleton()->set_primary_interface(ts);
 		if (ts->has_feature(TextServer::FEATURE_USE_SUPPORT_DATA)) {
-			ts->load_support_data("res://" + ts->get_support_data_filename());
+			// An editor build has the data built in; an export template reads it from a file. Tests run from the source root, where the
+			// thirdparty copy is: without it, a template's tests break no lines (CJK, Thai) and find no emoji.
+			String data_path = "res://" + ts->get_support_data_filename();
+			const String source_copy = "thirdparty/icu4c/" + ts->get_support_data_filename();
+			if (!FileAccess::exists(data_path) && FileAccess::exists(source_copy)) {
+				data_path = source_copy;
+			}
+			ts->load_support_data(data_path);
 		}
 	} else {
 		ERR_FAIL_V_MSG(ERR_CANT_CREATE, "TextServer: Unable to create TextServer interface.");

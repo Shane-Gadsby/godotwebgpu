@@ -1875,6 +1875,18 @@
 		<member name="text_editor/theme/highlighting/gdscript/string_name_color" type="Color" setter="" getter="">
 			The GDScript syntax highlighter text color for [StringName] literals (e.g. [code]&amp;"example"[/code]).
 		</member>
+		<member name="text_editor/theme/highlighting/html/binding_color" type="Color" setter="" getter="">
+		</member>
+		<member name="text_editor/theme/highlighting/html/class_color" type="Color" setter="" getter="">
+		</member>
+		<member name="text_editor/theme/highlighting/html/custom_property_color" type="Color" setter="" getter="">
+		</member>
+		<member name="text_editor/theme/highlighting/html/id_color" type="Color" setter="" getter="">
+		</member>
+		<member name="text_editor/theme/highlighting/html/property_color" type="Color" setter="" getter="">
+		</member>
+		<member name="text_editor/theme/highlighting/html/pseudo_color" type="Color" setter="" getter="">
+		</member>
 		<member name="text_editor/theme/highlighting/keyword_color" type="Color" setter="" getter="">
 			The script editor's non-control flow keyword color (used for keywords like [code]var[/code], [code]func[/code], [code]extends[/code], ...).
 		</member>

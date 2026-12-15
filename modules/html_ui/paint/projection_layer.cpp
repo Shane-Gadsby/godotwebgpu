@@ -36,7 +36,7 @@ namespace HtmlUI {
 
 ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect, const Vector<Vector3> *p_piece) {
 	ProjectedQuad out;
-	double h[9];
+	double h[9] = {};
 	p_matrix.plane_homography(h);
 	const double a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7], i = h[8];
 	const double det = a * (e * i - f * hh) - b * (d * i - f * g) + c * (d * hh - e * g);

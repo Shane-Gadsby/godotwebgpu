@@ -901,7 +901,7 @@ struct MulticolState {
 			return arrange_in_rows(p_style, p_cands, p_y0, p_end, p_trailing, r_fill);
 		}
 		if (height < 0.0f) {
-			float hcol;
+			float hcol = 0.0f;
 			if (balance) {
 				hcol = mc_balance(p_cands, p_y0, p_end, p_trailing, count, p_avail, r_fill, 0.0f, &bands);
 			} else {
@@ -2428,8 +2428,8 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 
 	const float W = MAX(0.0f, p_content_width);
 	float gap = s.column_gap.kind == Length::FIXED ? MAX(0.0f, s.column_gap.resolve(W)) : s.font_size;
-	int n;
-	float cw;
+	int n = 0;
+	float cw = 0.0f;
 	if (s.column_width.kind == Length::AUTO) {
 		n = MAX(1, s.column_count);
 		cw = MAX(0.0f, (W - gap * (float)(n - 1)) / (float)n);
@@ -2851,7 +2851,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 					const int row = (int)k / so.wrap_n;
 					// The last row's rule is as tall as the set is under the rows before it (a set that is the last one in the container
 					// is as tall as its column-height, whatever its columns were balanced to).
-					float row_off;
+					float row_off = 0.0f;
 					if (!so.row_top_v.is_empty()) {
 						row_off = so.row_top_v[MIN((uint32_t)row, so.row_top_v.size() - 1)];
 						height = (int)k >= so.last_row_first ? so.height - row_off : so.row_h_v[MIN((uint32_t)row, so.row_h_v.size() - 1)];
@@ -2861,7 +2861,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 					}
 					top += row_off;
 				}
-				float cx;
+				float cx = 0.0f;
 				if (mc.rtl) {
 					cx = p_content_left + mc.dx(col) + mc.col_width + gap * 0.5f;
 				} else {
