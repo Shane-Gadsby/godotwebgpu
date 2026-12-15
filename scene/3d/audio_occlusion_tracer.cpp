@@ -53,7 +53,7 @@ constexpr float RAY_ADVANCE = 0.01f;
 // Fewer rays than this in a frame are not worth waking the pool for.
 constexpr int MIN_RAYS_FOR_THREADS = 48;
 // The flat part of the native scaling curve (webgpu_tests/audio_rays), and above the web's default pool of 4.
-constexpr int MAX_TRACE_THREADS = 8;
+constexpr int OCCLUSION_MAX_TRACE_THREADS = 8;
 #endif
 } // namespace
 
@@ -323,7 +323,7 @@ void AudioOcclusionTracer::_update() {
 		bool threaded = false;
 #ifdef THREADS_ENABLED
 		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-		const int threads = MIN(pool ? pool->get_thread_count() : 0, MAX_TRACE_THREADS);
+		const int threads = MIN(pool ? pool->get_thread_count() : 0, OCCLUSION_MAX_TRACE_THREADS);
 		// GodotPhysics3D loses hits under concurrent queries (webgpu_tests/audio_rays).
 		if (threads > 1 && total_rays >= MIN_RAYS_FOR_THREADS && !jobs[0].space->is_class("GodotPhysicsDirectSpaceState3D")) {
 			// High priority: a low-priority group task runs on a third of the pool, one thread on the web's default.
