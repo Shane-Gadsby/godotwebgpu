@@ -45,8 +45,8 @@ namespace FramePresenterVulkan {
 /**** PRESENTER ****/
 /*******************/
 
-namespace {
-
+// Not in an anonymous namespace: FramePresenter holds these, and FramePresenter has to be visible to the header's
+// declaration (GCC's -Wsubobject-linkage, an error once scu_build makes this file part of a larger unit).
 struct PresenterJob {
 	PFN_vkQueuePresentKHR present_function = nullptr;
 	VkQueue queue = VK_NULL_HANDLE;
@@ -64,8 +64,6 @@ struct PresenterJob {
 	PFN_vkSetLatencyMarkerNV latency_marker_function = nullptr;
 	bool present = true; // false: only note when the GPU finished (the baseline log).
 };
-
-} // namespace
 
 struct FramePresenter {
 	static constexpr uint32_t SLOT_COUNT = 6;
