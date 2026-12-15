@@ -32,12 +32,12 @@
 
 TEST_FORCE_LINK(test_audio_reverb)
 
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "servers/audio/audio_reverb.h"
 
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 
 namespace TestAudioReverb {
 
@@ -238,7 +238,7 @@ static AudioReverb::Accumulator estimate(Scene &p_scene, const Vector3 &p_listen
 	return acc;
 }
 
-static double band_energy(const AudioReverb::Accumulator &p_acc, int p_band) {
+[[maybe_unused]] static double band_energy(const AudioReverb::Accumulator &p_acc, int p_band) {
 	// The estimate's own totals: what the synthesis would put in the impulse response.
 	AudioReverb::Impulse impulse;
 	AudioReverb::synthesize(p_acc, RATE, 3.5f, 0, impulse);
@@ -455,7 +455,6 @@ TEST_SUITE("[AudioReverb]") {
 		CHECK(energy == doctest::Approx((float)expected).epsilon(0.3));
 		CHECK(impulse.length_seconds > 0.2f);
 		CHECK(impulse.length_seconds < 1.5f);
-		(void)band_energy;
 	}
 
 	TEST_CASE("[AudioReverb] A room with an opening decays faster than the same room closed") {
@@ -676,36 +675,36 @@ TEST_SUITE("[AudioReverb]") {
 			const String write = OS::get_singleton()->get_environment("GODOT_REVERB_REFERENCE_WRITE");
 			const uint32_t total = BLOCKS * BLOCK;
 			if (write == "1") {
-				FILE *f = fopen(path.utf8().get_data(), "wb");
-				REQUIRE(f != nullptr);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+				REQUIRE(f.is_valid());
 				const int32_t header[6] = { RATE, BLOCKS, BLOCK, IR_A, IR_B, SWITCH_BLOCK };
-				fwrite(header, sizeof(int32_t), 6, f);
-				fwrite(&level, sizeof(float), 1, f);
-				fwrite(send_gain.ptr(), sizeof(float), BLOCKS, f);
-				fwrite(a->get_channel(0), sizeof(float), IR_A, f);
-				fwrite(a->get_channel(1), sizeof(float), IR_A, f);
-				fwrite(b->get_channel(0), sizeof(float), IR_B, f);
-				fwrite(b->get_channel(1), sizeof(float), IR_B, f);
-				fwrite(input.ptr(), sizeof(AudioFrame), total, f);
-				fwrite(out.ptr(), sizeof(AudioFrame), total, f);
-				fclose(f);
+				f->store_buffer((const uint8_t *)(header), sizeof(int32_t) * (6));
+				f->store_buffer((const uint8_t *)(&level), sizeof(float) * (1));
+				f->store_buffer((const uint8_t *)(send_gain.ptr()), sizeof(float) * (BLOCKS));
+				f->store_buffer((const uint8_t *)(a->get_channel(0)), sizeof(float) * (IR_A));
+				f->store_buffer((const uint8_t *)(a->get_channel(1)), sizeof(float) * (IR_A));
+				f->store_buffer((const uint8_t *)(b->get_channel(0)), sizeof(float) * (IR_B));
+				f->store_buffer((const uint8_t *)(b->get_channel(1)), sizeof(float) * (IR_B));
+				f->store_buffer((const uint8_t *)(input.ptr()), sizeof(AudioFrame) * (total));
+				f->store_buffer((const uint8_t *)(out.ptr()), sizeof(AudioFrame) * (total));
+				f->close();
 			} else {
-				FILE *f = fopen(path.utf8().get_data(), "rb");
-				REQUIRE(f != nullptr);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+				REQUIRE(f.is_valid());
 				int32_t header[6];
-				REQUIRE(fread(header, sizeof(int32_t), 6, f) == 6);
+				REQUIRE(f->get_buffer((uint8_t *)(header), sizeof(int32_t) * (6)) == sizeof(int32_t) * (uint64_t)(6));
 				REQUIRE(header[1] == BLOCKS);
-				fseek(f, sizeof(int32_t) * 6 + sizeof(float) * (1 + BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total, SEEK_SET);
+				f->seek(sizeof(int32_t) * 6 + sizeof(float) * (1 + BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total);
 				LocalVector<AudioFrame> stored;
 				stored.resize(total);
-				REQUIRE(fread(stored.ptr(), sizeof(AudioFrame), total, f) == (size_t)total);
+				REQUIRE(f->get_buffer((uint8_t *)(stored.ptr()), sizeof(AudioFrame) * (total)) == sizeof(AudioFrame) * (uint64_t)(total));
 				float worst = 0;
 				for (uint32_t i = 0; i < total; i++) {
 					worst = MAX(worst, MAX(Math::abs(out[i].left - stored[i].left), Math::abs(out[i].right - stored[i].right)));
 				}
 				// The stored run came from another build: the same to float rounding.
 				CHECK(worst < 1e-4f);
-				fclose(f);
+				f->close();
 			}
 		}
 		// And the run does something: the tail rings after the sound stops, and ends with the impulse response.
@@ -1010,38 +1009,38 @@ TEST_SUITE("[AudioReverb]") {
 			const String write = OS::get_singleton()->get_environment("GODOT_REVERB_REFERENCE_WRITE");
 			const int64_t before = sizeof(int32_t) * 6 + sizeof(float) * (1 + 3 * BLOCKS + 2 * IR_A + 2 * IR_B) + sizeof(AudioFrame) * total * 2;
 			if (write == "1") {
-				FILE *f = fopen(path.utf8().get_data(), "wb");
-				REQUIRE(f != nullptr);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+				REQUIRE(f.is_valid());
 				const int32_t header[6] = { RATE, BLOCKS, BLOCK, IR_A, IR_B, MOVE_BLOCK };
-				fwrite(header, sizeof(int32_t), 6, f);
-				fwrite(&level, sizeof(float), 1, f);
-				fwrite(send_gain[0].ptr(), sizeof(float), BLOCKS, f);
-				fwrite(send_gain[1].ptr(), sizeof(float), BLOCKS, f);
-				fwrite(listen_gain.ptr(), sizeof(float), BLOCKS, f);
-				fwrite(a->get_channel(0), sizeof(float), IR_A, f);
-				fwrite(a->get_channel(1), sizeof(float), IR_A, f);
-				fwrite(b->get_channel(0), sizeof(float), IR_B, f);
-				fwrite(b->get_channel(1), sizeof(float), IR_B, f);
-				fwrite(input[0].ptr(), sizeof(AudioFrame), total, f);
-				fwrite(input[1].ptr(), sizeof(AudioFrame), total, f);
-				fwrite(out.ptr(), sizeof(AudioFrame), total, f);
-				fclose(f);
+				f->store_buffer((const uint8_t *)(header), sizeof(int32_t) * (6));
+				f->store_buffer((const uint8_t *)(&level), sizeof(float) * (1));
+				f->store_buffer((const uint8_t *)(send_gain[0].ptr()), sizeof(float) * (BLOCKS));
+				f->store_buffer((const uint8_t *)(send_gain[1].ptr()), sizeof(float) * (BLOCKS));
+				f->store_buffer((const uint8_t *)(listen_gain.ptr()), sizeof(float) * (BLOCKS));
+				f->store_buffer((const uint8_t *)(a->get_channel(0)), sizeof(float) * (IR_A));
+				f->store_buffer((const uint8_t *)(a->get_channel(1)), sizeof(float) * (IR_A));
+				f->store_buffer((const uint8_t *)(b->get_channel(0)), sizeof(float) * (IR_B));
+				f->store_buffer((const uint8_t *)(b->get_channel(1)), sizeof(float) * (IR_B));
+				f->store_buffer((const uint8_t *)(input[0].ptr()), sizeof(AudioFrame) * (total));
+				f->store_buffer((const uint8_t *)(input[1].ptr()), sizeof(AudioFrame) * (total));
+				f->store_buffer((const uint8_t *)(out.ptr()), sizeof(AudioFrame) * (total));
+				f->close();
 			} else {
-				FILE *f = fopen(path.utf8().get_data(), "rb");
-				REQUIRE(f != nullptr);
+				Ref<FileAccess> f = FileAccess::open(path, FileAccess::READ);
+				REQUIRE(f.is_valid());
 				int32_t header[6];
-				REQUIRE(fread(header, sizeof(int32_t), 6, f) == 6);
+				REQUIRE(f->get_buffer((uint8_t *)(header), sizeof(int32_t) * (6)) == sizeof(int32_t) * (uint64_t)(6));
 				REQUIRE(header[1] == BLOCKS);
-				fseek(f, before, SEEK_SET);
+				f->seek(before);
 				LocalVector<AudioFrame> stored;
 				stored.resize(total);
-				REQUIRE(fread(stored.ptr(), sizeof(AudioFrame), total, f) == (size_t)total);
+				REQUIRE(f->get_buffer((uint8_t *)(stored.ptr()), sizeof(AudioFrame) * (total)) == sizeof(AudioFrame) * (uint64_t)(total));
 				float worst = 0;
 				for (uint32_t i = 0; i < total; i++) {
 					worst = MAX(worst, MAX(Math::abs(out[i].left - stored[i].left), Math::abs(out[i].right - stored[i].right)));
 				}
 				CHECK(worst < 1e-4f);
-				fclose(f);
+				f->close();
 			}
 		}
 		// The run does something: the moved sound's tail rings in zone 1 after it stops sending there.
