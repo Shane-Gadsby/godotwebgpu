@@ -704,8 +704,33 @@ class Builder {
 	LocalVector<uint8_t> &sc_memo; // is_stacking_context() of each box, once asked
 	static constexpr float CULL_MAX_INK = 128.0f; // shadows and outlines that reach further than this are not trusted to stay in the margin
 
-	bool culled(BoxId p_id) const {
-		return cull_on && visible.valid && p_id != root_box && cull_plain[p_id] && !visible.rect.grow(VISIBLE_MARGIN).intersects(cull_extent[p_id]);
+	bool check_culled(BoxId p_id) {
+		if (!(cull_on && visible.valid && p_id != root_box && cull_plain[p_id])) {
+			return false;
+		}
+		const bool is_desc = cur_chunk && cur_chunk->box != p_id;
+		if (is_desc) {
+			cur_chunk->can_cull_desc = true;
+		}
+		if (!visible.rect.grow(VISIBLE_MARGIN).intersects(cull_extent[p_id])) {
+			if (is_desc) {
+				cur_chunk->had_culled_desc = true;
+			}
+			return true;
+		}
+		if (is_desc) {
+			if (cur_chunk->has_cull_bounds) {
+				cur_chunk->cull_bounds = cur_chunk->cull_bounds.merge(cull_extent[p_id]);
+			} else {
+				cur_chunk->cull_bounds = cull_extent[p_id];
+				cur_chunk->has_cull_bounds = true;
+			}
+		}
+		return false;
+	}
+
+	bool culled(BoxId p_id) {
+		return check_culled(p_id);
 	}
 
 	bool cull_own_plain(const Box &p_box) const {
@@ -787,14 +812,17 @@ class Builder {
 			Frame f = stack[stack.size() - 1];
 			stack.resize(stack.size() - 1);
 			const Box &b = box(f.id);
+			const bool skip_children = b.contents_skipped || (b.style && b.style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN);
 			if (!f.visited) {
 				stack.push_back({ f.id, true });
-				for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-					stack.push_back({ c, false });
+				if (!skip_children) {
+					for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+						stack.push_back({ c, false });
+					}
 				}
 				continue;
 			}
-			bool plain = f.id == 0 ? false : cull_own_plain(b);
+			bool plain = (f.id == 0 || skip_children) ? false : cull_own_plain(b);
 			Rect2 ext = b.border_rect;
 			bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
 			auto merge = [&](const Rect2 &p_r) {
@@ -805,17 +833,19 @@ class Builder {
 					has_ext = true;
 				}
 			};
-			for (const TextFragment &tf : b.text_fragments) {
-				merge(tf.rect);
-			}
-			for (const InlineFragment &fr : b.inline_fragments) {
-				merge(fr.border_rect);
-			}
-			for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-				if (!cull_plain[c]) {
-					plain = false;
-				} else if (cull_extent[c].size.x > 0.0f || cull_extent[c].size.y > 0.0f) {
-					merge(cull_extent[c]);
+			if (!skip_children) {
+				for (const TextFragment &tf : b.text_fragments) {
+					merge(tf.rect);
+				}
+				for (const InlineFragment &fr : b.inline_fragments) {
+					merge(fr.border_rect);
+				}
+				for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+					if (!cull_plain[c]) {
+						plain = false;
+					} else if (cull_extent[c].size.x > 0.0f || cull_extent[c].size.y > 0.0f) {
+						merge(cull_extent[c]);
+					}
 				}
 			}
 			cull_plain[f.id] = plain ? 1 : 0;
@@ -831,6 +861,10 @@ class Builder {
 
 	const Box &box(BoxId p_id) const { return tree.boxes[p_id]; }
 	const ComputedStyle *style(BoxId p_id) const { return tree.boxes[p_id].style; }
+	BoxId box_of(NodeId p_nid) const {
+		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_nid);
+		return it ? it->value : INVALID_BOX;
+	}
 
 	// A text run shares its parent's ComputedStyle, so the parent's position, opacity, transform and overflow must never
 	// make the run itself positioned, a stacking context or a clip: it would then be painted as its own (empty) atomic and
@@ -947,7 +981,51 @@ class Builder {
 
 	// ---- Emission primitives ----
 
-	void emit(const PaintOp &p_op) { out.ops.push_back(p_op); }
+	DisplayChunk *cur_chunk = nullptr;
+	uint32_t cur_op_cursor = 0;
+	bool incremental_mode = false;
+	bool incremental_abort = false;
+	bool force_subtree_rebuild = false;
+	bool root_collected_fixed = false;
+	HashSet<BoxId> escaped_ancestors;
+	HashSet<BoxId> fixed_ancestors;
+	HashSet<BoxId> dirty_subtree;
+	HashSet<BoxId> dirty_self;
+	HashSet<BoxId> follow_up_dirty_self;
+	uint32_t stats_chunks_rebuilt = 0;
+	uint32_t stats_chunks_kept = 0;
+	uint32_t stats_ops_rebuilt = 0;
+	uint32_t stats_copied_ops = 0;
+
+	Vector<PolygonSpec> &cur_polygons() { return cur_chunk->ensure_tables().polygons; }
+	Vector<MaskSpec> &cur_masks() { return cur_chunk->ensure_tables().masks; }
+	Vector<Gradient> &cur_gradients() { return cur_chunk->ensure_tables().gradients; }
+	Vector<Ref<StyleBox>> &cur_styleboxes() {
+		cur_chunk->has_styleboxes = true;
+		return cur_chunk->ensure_tables().styleboxes;
+	}
+	Vector<MaterialSpec> &cur_materials() { return cur_chunk->ensure_tables().materials; }
+	Vector<Ref<Texture2D>> &cur_textures() { return cur_chunk->ensure_tables().textures; }
+	Vector<FilterSpec> &cur_filters() { return cur_chunk->ensure_tables().filters; }
+	Vector<ViewportSpec> &cur_viewports() { return cur_chunk->ensure_tables().viewports; }
+	Vector<GlyphFx> &cur_glyph_fx() { return cur_chunk->ensure_tables().glyph_fx; }
+	Vector<Ref<Shader>> &cur_shaders() {
+		cur_chunk->has_shaders = true;
+		return cur_chunk->ensure_tables().shaders;
+	}
+
+	void flush_cur_ops() {
+		if (cur_chunk && cur_chunk->ops.size() > cur_op_cursor) {
+			ChunkItem item;
+			item.kind = ChunkItem::OPS;
+			item.begin = cur_op_cursor;
+			item.end = cur_chunk->ops.size();
+			cur_chunk->items.push_back(item);
+			cur_op_cursor = cur_chunk->ops.size();
+		}
+	}
+
+	void emit(const PaintOp &p_op) { cur_chunk->ops.push_back(p_op); }
 
 	void emit_simple(PaintOpType p_type, BoxId p_box = INVALID_BOX) {
 		if (p_type == PAINT_POP_LAYER && !layer_stack.is_empty()) {
@@ -1013,8 +1091,8 @@ class Builder {
 				}
 				poly.evenodd = p_clip.evenodd;
 				poly.bounds = p_clip.bounds;
-				op.polygon_index = out.polygons.size();
-				out.polygons.push_back(poly);
+				op.polygon_index = cur_polygons().size();
+				cur_polygons().push_back(poly);
 				group = true;
 			}
 		}
@@ -1162,12 +1240,17 @@ class Builder {
 	// video): a projected plane whose painting leaves it as it was is static (ViewportSpec::is_static).
 	int dynamic_marks = 0;
 	void note_shader(const CssShader *p_shader) {
-		out.uses_time = out.uses_time || p_shader->uses_time;
+		if (p_shader->uses_time) {
+			cur_chunk->uses_time = true;
+		}
 		if (p_shader->uses_time || p_shader->wants_pointer) {
 			dynamic_marks++;
 		}
-		if (p_shader->shader.is_valid() && !out.shaders.has(p_shader->shader)) {
-			out.shaders.push_back(p_shader->shader);
+		if (p_shader->shader.is_valid()) {
+			Vector<Ref<Shader>> &sh = cur_shaders();
+			if (!sh.has(p_shader->shader)) {
+				sh.push_back(p_shader->shader);
+			}
 		}
 	}
 
@@ -1179,7 +1262,7 @@ class Builder {
 		if (!p_shader.wants_pointer) {
 			return;
 		}
-		out.uses_pointer = true;
+		cur_chunk->uses_pointer = true;
 		dynamic_marks++;
 		if (!ctx.pointer_valid || p_area.size.x <= 0.0f || p_area.size.y <= 0.0f) {
 			return;
@@ -1265,10 +1348,15 @@ class Builder {
 		const MaterialSpec spec = make_shader_spec(*css_shader, p_layer, *p_style, p_size, p_area);
 		// The picture is rasterised at the device scale and the scale of the layers it is drawn under.
 		const float scale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
+		if (incremental_mode) {
+			incremental_abort = true;
+			return Ref<Texture2D>();
+		}
+		cur_chunk->has_shader_pictures = true;
 		const uint64_t slot = (uint64_t)(++picture_ordinal);
 		Ref<Texture2D> picture = html_ui_shader_picture(ctx.picture_slot, slot, p_size, scale, spec, css_shader->uses_time, ctx.parent_viewport);
 		if (picture.is_valid()) {
-			out.textures.push_back(picture); // the display list keeps it alive
+			cur_textures().push_back(picture); // the display list keeps it alive
 		}
 		return picture;
 	}
@@ -1293,6 +1381,7 @@ class Builder {
 		if (p_rep_y) {
 			y0 = p_pos.y - Math::ceil((p_pos.y - area.position.y) / p_tile.y) * p_tile.y;
 		}
+		cur_chunk->has_shader_image_vis = true;
 		Vector<Rect2> tiles;
 		for (float y = y0; y < area.position.y + area.size.y; y += p_tile.y) {
 			for (float x = x0; x < area.position.x + area.size.x; x += p_tile.x) {
@@ -1321,9 +1410,9 @@ class Builder {
 		}
 		const bool per_tile = css_shader->wants_pointer && tiles.size() > 1 && tiles.size() <= 256;
 		if (!per_tile) {
-			out.materials.push_back(make_spec(Rect2(p_pos, p_tile)));
+			cur_materials().push_back(make_spec(Rect2(p_pos, p_tile)));
 		}
-		const int shared_index = out.materials.size() - 1;
+		const int shared_index = cur_materials().size() - 1;
 		if (clipped) {
 			push_clip(p_clip, INVALID_BOX);
 		}
@@ -1332,8 +1421,8 @@ class Builder {
 			op.type = PAINT_SHADER_IMAGE;
 			op.shape.rect = t;
 			if (per_tile) {
-				out.materials.push_back(make_spec(t));
-				op.resource_index = out.materials.size() - 1;
+				cur_materials().push_back(make_spec(t));
+				op.resource_index = cur_materials().size() - 1;
 			} else {
 				op.resource_index = shared_index;
 			}
@@ -1438,8 +1527,8 @@ class Builder {
 			op.shape = clip;
 			op.src_rect = Rect2(pos, tile);
 			op.repeat_flags = (rep_x ? 1 : 0) | (rep_y ? 2 : 0);
-			op.gradient_index = out.gradients.size();
-			out.gradients.push_back(p_layer.gradient);
+			op.gradient_index = cur_gradients().size();
+			cur_gradients().push_back(p_layer.gradient);
 			if (p_underlay) {
 				op.color = *p_underlay;
 				underlay_used = true;
@@ -1578,8 +1667,8 @@ class Builder {
 		op.type = PAINT_GRADIENT;
 		op.shape.rect = clip;
 		op.src_rect = Rect2(p_dest.position - p_src.position * k, p_image_size * k);
-		op.gradient_index = out.gradients.size();
-		out.gradients.push_back(p_source.gradient);
+		op.gradient_index = cur_gradients().size();
+		cur_gradients().push_back(p_source.gradient);
 		emit(op);
 	}
 
@@ -1937,7 +2026,7 @@ class Builder {
 					real_depth++;
 				}
 				if (bg_viewport >= 0) {
-					push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[bg_viewport].rect, -1, bg_viewport);
+					push_layer(p_id, 1.0f, Transform2D(), -1, cur_viewports()[bg_viewport].rect, -1, bg_viewport);
 				}
 				// The colour goes under the bottom layer, inside that layer's own coverage, when both clip to the rounded border box.
 				const Color fold_colour = st->background_color;
@@ -1953,7 +2042,7 @@ class Builder {
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
 						const int blend_viewport = bg_viewport >= 0 && st->background_layers[i].blend_mode != BLEND_NORMAL ? add_rect_viewport(border.rect, st->background_layers[i].blend_mode) : -1;
 						if (blend_viewport >= 0) {
-							push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[blend_viewport].rect, -1, blend_viewport);
+							push_layer(p_id, 1.0f, Transform2D(), -1, cur_viewports()[blend_viewport].rect, -1, blend_viewport);
 						}
 						const bool fold = fold_underlay && i == st->background_layers.size() - 1;
 						underlay_used = false;
@@ -1979,8 +2068,8 @@ class Builder {
 					op.type = PAINT_STYLEBOX;
 					op.box = p_id;
 					op.shape.rect = border.rect;
-					op.resource_index = out.styleboxes.size();
-					out.styleboxes.push_back(stylebox);
+					op.resource_index = cur_styleboxes().size();
+					cur_styleboxes().push_back(stylebox);
 					emit(op);
 				}
 				if (has_inset) {
@@ -2127,7 +2216,7 @@ class Builder {
 		const int64_t budget = limits ? limits->max_svg_cache_bytes : 32 * 1024 * 1024;
 		Ref<Texture2D> tex = svg_raster_texture(p_source, px, p_view_box_size, max_dim, budget);
 		if (tex.is_valid()) {
-			out.textures.push_back(tex);
+			cur_textures().push_back(tex);
 		}
 		return tex;
 	}
@@ -2195,7 +2284,7 @@ class Builder {
 			return;
 		}
 		dynamic_marks++;
-		out.textures.push_back(tex);
+		cur_textures().push_back(tex);
 		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
 		if (overflows || p_content.is_rounded()) {
 			push_clip(p_content, p_id);
@@ -2557,9 +2646,9 @@ class Builder {
 				if (const TextFxBox *info = ctx.text_fx->boxes.getptr(p_id)) {
 					Vector<GlyphFx> states;
 					if (text_fx_glyph_states(*ctx.text_fx, b, *info, b.text_fragments[i], states)) {
-						op.fx_begin = out.glyph_fx.size();
+						op.fx_begin = cur_glyph_fx().size();
 						op.fx_count = states.size();
-						out.glyph_fx.append_array(states);
+						cur_glyph_fx().append_array(states);
 						for (const GlyphFx &fx : states) {
 							facts.glyph_transforms = facts.glyph_transforms || fx.has_linear_transform();
 						}
@@ -3028,6 +3117,15 @@ class Builder {
 				if (st && st->position == POSITION_FIXED) {
 					if (p_owner == root_box) {
 						fixed_list.push_back(c);
+						for (BoxId a = box(c).parent; a != INVALID_BOX && a != p_owner; a = box(a).parent) {
+							if (fixed_ancestors.has(a)) {
+								break;
+							}
+							fixed_ancestors.insert(a);
+							if (a < out.chunks.size() && out.chunks[a]) {
+								out.chunks[a]->had_fixed_descendant = true;
+							}
+						}
 					}
 					continue;
 				}
@@ -3041,6 +3139,15 @@ class Builder {
 					col.z = z_of(c);
 					col.seq = r_lists.seq++;
 					(col.z < 0 ? r_lists.neg : (col.z == 0 ? r_lists.zero : r_lists.pos)).push_back(col);
+					for (BoxId a = box(c).parent; a != INVALID_BOX && a != p_owner; a = box(a).parent) {
+						if (escaped_ancestors.has(a)) {
+							break;
+						}
+						escaped_ancestors.insert(a);
+						if (a < out.chunks.size() && out.chunks[a]) {
+							out.chunks[a]->had_escaped_children = true;
+						}
+					}
 				}
 				if (!is_stacking_context(c)) {
 					// A positioned box with z-index auto paints as a unit but is no stacking context (CSS 2 Appendix E
@@ -3219,8 +3326,8 @@ class Builder {
 		html_ui_css_shader_params(*css_shader, p_style, over, implicit, ctx.base_path, ctx.gate, spec.params);
 		spec.params_hash = html_ui_css_shader_hash(spec.params);
 		note_shader(css_shader);
-		out.materials.push_back(spec);
-		return out.materials.size() - 1;
+		cur_materials().push_back(spec);
+		return cur_materials().size() - 1;
 	}
 
 	// Whether a box below p_id has a backdrop-filter (what is not a text or an anonymous box; a very large subtree counts as having none,
@@ -3478,7 +3585,7 @@ class Builder {
 					continue; // does not load: left out (said once)
 				}
 				stage.material = m;
-				stage.hash = out.materials[m].params_hash;
+				stage.hash = cur_materials()[m].params_hash;
 				stage.rect = p_box.border_rect.grow(MAX(p_style.godot_material_margin, 0.0f));
 			} else {
 				Vector<FilterFunction> run;
@@ -3503,8 +3610,8 @@ class Builder {
 				const Vector2 to(Math::ceil(rect.position.x + rect.size.x + margin[2]) + 1.0f, Math::ceil(rect.position.y + rect.size.y + margin[3]) + 1.0f);
 				spec.rect = Rect2(from, to - from);
 				spec.hash = html_ui_hash_filter_spec(spec);
-				out.filters.push_back(spec);
-				stage.filter = out.filters.size() - 1;
+				cur_filters().push_back(spec);
+				stage.filter = cur_filters().size() - 1;
 				stage.hash = spec.hash;
 				stage.rect = spec.rect;
 			}
@@ -3538,8 +3645,8 @@ class Builder {
 			}
 		}
 		spec.hash = html_ui_hash_filter_spec(spec);
-		out.filters.push_back(spec);
-		return out.filters.size() - 1;
+		cur_filters().push_back(spec);
+		return cur_filters().size() - 1;
 	}
 
 	// mask-image and the other mask-* lists: the MaskSpec of the element's layer, or -1 when nothing masks it. The layers are placed
@@ -3598,8 +3705,8 @@ class Builder {
 		if (p_source.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
 			if (whole) {
 				r_layer.kind = MaskLayerSpec::GRADIENT;
-				r_layer.gradient_index = out.gradients.size();
-				out.gradients.push_back(p_source.gradient);
+				r_layer.gradient_index = cur_gradients().size();
+				cur_gradients().push_back(p_source.gradient);
 				return true;
 			}
 			// A sliced gradient: the gradient is the picture of the whole border image area, rasterised on the CPU at the page's pixel
@@ -3650,7 +3757,7 @@ class Builder {
 				}
 				gcache.insert(gkey, gtex);
 			}
-			out.textures.push_back(gtex);
+			cur_textures().push_back(gtex);
 			img = html_ui_resolve_image(gtex);
 			isz = area.size;
 			img.css_size = area.size;
@@ -3752,7 +3859,7 @@ class Builder {
 			}
 			cache.insert(key, tex);
 		}
-		out.textures.push_back(tex);
+		cur_textures().push_back(tex);
 		r_layer.kind = MaskLayerSpec::IMAGE;
 		r_layer.texture = tex->get_rid();
 		r_layer.image_size = Vector2(px);
@@ -3885,7 +3992,7 @@ class Builder {
 			}
 			cache.insert(key, tex);
 		}
-		out.textures.push_back(tex);
+		cur_textures().push_back(tex);
 		for (uint32_t k = 0; k < r_spec.layers.size(); k++) {
 			if (slot_of[k] >= 0) {
 				MaskLayerSpec &l = r_spec.layers.write[k];
@@ -4021,8 +4128,8 @@ class Builder {
 			}
 			if (src.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
 				ml.kind = MaskLayerSpec::GRADIENT;
-				ml.gradient_index = out.gradients.size();
-				out.gradients.push_back(src.gradient);
+				ml.gradient_index = cur_gradients().size();
+				cur_gradients().push_back(src.gradient);
 			} else {
 				if (src.image_kind == BackgroundLayer::IMAGE_SHADER) {
 					// A shader() layer is drawn into a picture the size of its tile, which the mask samples like an image.
@@ -4104,8 +4211,8 @@ class Builder {
 				}
 				poly.evenodd = p_clip->evenodd;
 				poly.bounds = p_clip->bounds;
-				cl.polygon_index = out.polygons.size();
-				out.polygons.push_back(poly);
+				cl.polygon_index = cur_polygons().size();
+				cur_polygons().push_back(poly);
 			}
 			cl.clip.rect = have_reach ? p_clip->bounds.intersection(reach) : p_clip->bounds;
 			reach = cl.clip.rect;
@@ -4149,7 +4256,7 @@ class Builder {
 				mixf(l.clip.radii[i].y);
 			}
 			if (l.polygon_index >= 0) {
-				const PolygonSpec &poly = out.polygons[l.polygon_index];
+				const PolygonSpec &poly = cur_polygons()[l.polygon_index];
 				mix(poly.evenodd ? 1 : 0);
 				for (const Vector2 &v : poly.points) {
 					mixf(v.x);
@@ -4157,7 +4264,7 @@ class Builder {
 				}
 			}
 			if (l.gradient_index >= 0) {
-				const Gradient &g = out.gradients[l.gradient_index];
+				const Gradient &g = cur_gradients()[l.gradient_index];
 				mix(g.kind);
 				mix(g.repeating ? 1 : 0);
 				mixf(g.angle_deg);
@@ -4182,8 +4289,8 @@ class Builder {
 			}
 		}
 		spec.hash = h;
-		out.masks.push_back(spec);
-		return out.masks.size() - 1;
+		cur_masks().push_back(spec);
+		return cur_masks().size() - 1;
 	}
 
 	// -webkit-box-reflect: the MaskSpec of a reflection's fade (the box-reflect's mask image over the border box), or -1.
@@ -4209,7 +4316,7 @@ class Builder {
 			mixf(f);
 		}
 		if (ml.gradient_index >= 0) {
-			const Gradient &g = out.gradients[ml.gradient_index];
+			const Gradient &g = cur_gradients()[ml.gradient_index];
 			mix(g.kind);
 			mixf(g.angle_deg);
 			mix(g.to_corner);
@@ -4223,8 +4330,8 @@ class Builder {
 			}
 		}
 		spec.hash = h;
-		out.masks.push_back(spec);
-		return out.masks.size() - 1;
+		cur_masks().push_back(spec);
+		return cur_masks().size() - 1;
 	}
 
 	// -webkit-box-reflect: the element painted a second time, mirrored beside itself (below, above, left or right, p_offset px away) and
@@ -4261,7 +4368,7 @@ class Builder {
 		if (mask_index >= 0 && real_depth > 0) {
 			viewport = add_rect_viewport(flip.xform(ink_rect(p_id)).grow(2.0f), BLEND_NORMAL);
 			if (viewport >= 0) {
-				push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[viewport].rect, -1, viewport);
+				push_layer(p_id, 1.0f, Transform2D(), -1, cur_viewports()[viewport].rect, -1, viewport);
 			} else {
 				reflect_depth--;
 				return;
@@ -4298,13 +4405,13 @@ class Builder {
 		vs.inherited = inherited_alpha;
 		vs.blend = p_blend;
 		vs.hash = html_ui_hash_viewport_spec(vs);
-		out.viewports.push_back(vs);
-		return out.viewports.size() - 1;
+		cur_viewports().push_back(vs);
+		return cur_viewports().size() - 1;
 	}
 
 	// Grows a viewport layer's rectangle to cover p_rect too (whole pixels).
 	void merge_viewport_rect(int p_viewport, const Rect2 &p_rect) {
-		ViewportSpec &vs = out.viewports.write[p_viewport];
+		ViewportSpec &vs = cur_viewports().write[p_viewport];
 		const Rect2 r = vs.rect.merge(p_rect);
 		const Vector2 from(Math::floor(r.position.x), Math::floor(r.position.y));
 		const Vector2 to(Math::ceil(r.position.x + r.size.x), Math::ceil(r.position.y + r.size.y));
@@ -4315,7 +4422,7 @@ class Builder {
 	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter, const Transform2D &p_transform, const Matrix4 *p_projection = nullptr, const TransformPlane *p_piece = nullptr) {
 		Rect2 r = ink_rect(p_id);
 		if (p_filter >= 0) {
-			r = r.merge(out.filters[p_filter].rect);
+			r = r.merge(cur_filters()[p_filter].rect);
 		}
 		const Vector2 from(Math::floor(r.position.x), Math::floor(r.position.y));
 		const Vector2 to(Math::ceil(r.position.x + r.size.x), Math::ceil(r.position.y + r.size.y));
@@ -4348,13 +4455,13 @@ class Builder {
 			}
 			if (shares) {
 				vs.share_id = (uint64_t)p_id + 1;
-				share_owner_index = out.viewports.size();
+				share_owner_index = cur_viewports().size();
 			}
 			vs.resolution = projection_resolution(*p_projection, vs.rect);
 		}
 		vs.hash = html_ui_hash_viewport_spec(vs);
-		out.viewports.push_back(vs);
-		return out.viewports.size() - 1;
+		cur_viewports().push_back(vs);
+		return cur_viewports().size() - 1;
 	}
 
 	// The box whose first piece is being painted, and where its picture's spec ended up (-1: it could not share).
@@ -4363,7 +4470,7 @@ class Builder {
 
 	// A further piece of a plane whose first piece has the content: a layer of the same picture, cut to this piece's polygon.
 	void paint_shared_piece(const TransformPlane &p_piece, int p_owner) {
-		ViewportSpec vs = out.viewports[p_owner];
+		ViewportSpec vs = cur_viewports()[p_owner];
 		vs.share_user = true;
 		vs.piece.clear();
 		cut_plane_piece(vs, p_piece, false);
@@ -4371,8 +4478,8 @@ class Builder {
 			return;
 		}
 		vs.hash = html_ui_hash_viewport_spec(vs);
-		out.viewports.push_back(vs);
-		push_layer(p_piece.box, 1.0f, Transform2D(), -1, vs.rect, -1, out.viewports.size() - 1);
+		cur_viewports().push_back(vs);
+		push_layer(p_piece.box, 1.0f, Transform2D(), -1, vs.rect, -1, cur_viewports().size() - 1);
 		emit_simple(PAINT_POP_LAYER, p_piece.box);
 	}
 
@@ -4461,8 +4568,8 @@ class Builder {
 		}
 		spec.strength = CLAMP(p_style.opacity, 0.0f, 1.0f);
 		spec.hash = html_ui_hash_filter_spec(spec);
-		out.filters.push_back(spec);
-		return out.filters.size() - 1;
+		cur_filters().push_back(spec);
+		return cur_filters().size() - 1;
 	}
 
 	// Whether the logical parent gives its children a perspective (the element's matrix then is not the identity whatever it has itself).
@@ -4508,233 +4615,385 @@ class Builder {
 		}
 	}
 
-	// ---- The paint cache (PaintCache in display_list_builder.h) ----
-	PaintCache *pc = nullptr; // set when this build may take subtrees from the last list
-	LocalVector<PaintCache::Entry> next_entries; // what the next build may take, by box
-	Vector<PaintOp> prev_ops; // the last list
+	// ---- Retained chunked display list (task 397) ----
+	PaintCache *pc = nullptr;
 	uint64_t cache_epoch = 0;
-	LocalVector<BoxId> sig_stack;
-	static constexpr int CACHE_MAX_BOXES = 48; // a subtree larger than this is never kept whole: its parts are
 
 	static _FORCE_INLINE_ uint64_t sig_mix(uint64_t p_h, uint64_t p_v) {
-		return (p_h ^ p_v) * 0x9E3779B97F4A7C15ULL; // each step is a bijection of the hash, so two different lists of values meet only by chance
+		return (p_h ^ p_v) * 0x9E3779B97F4A7C15ULL;
 	}
 	static _FORCE_INLINE_ uint64_t sig_float(float p_f) {
 		uint32_t u = 0;
 		memcpy(&u, &p_f, sizeof(u));
 		return u;
 	}
-	static _FORCE_INLINE_ uint64_t sig_rect(uint64_t p_h, const Rect2 &p_r) {
-		p_h = sig_mix(p_h, sig_float(p_r.position.x) | (sig_float(p_r.position.y) << 32));
-		return sig_mix(p_h, sig_float(p_r.size.x) | (sig_float(p_r.size.y) << 32));
-	}
-	static _FORCE_INLINE_ uint64_t sig_edges(uint64_t p_h, const EdgeSizes &p_e) {
-		p_h = sig_mix(p_h, sig_float(p_e.top) | (sig_float(p_e.right) << 32));
-		return sig_mix(p_h, sig_float(p_e.bottom) | (sig_float(p_e.left) << 32));
-	}
 
-	// Everything of one box that its paint reads from the layout: identity, place in the tree, geometry, text. (What it reads from the
-	// style and the DOM is covered by the dirty bits of the node, which a change sets.)
-	uint64_t sig_box(uint64_t p_h, BoxId p_id, const Box &p_b) const {
-		p_h = sig_mix(p_h, (uint64_t)p_id | ((uint64_t)p_b.node << 32));
-		p_h = sig_mix(p_h, (uint64_t)p_b.type | ((uint64_t)p_b.pseudo << 8) | (p_b.anonymous ? 1ULL << 16 : 0) | (p_b.inline_level ? 1ULL << 17 : 0) | (p_b.contents_skipped ? 1ULL << 18 : 0) | (p_b.position_hidden ? 1ULL << 19 : 0) | (p_b.top_layer ? 1ULL << 20 : 0) | (p_b.has_border_override ? 1ULL << 21 : 0) | (p_b.no_start_edge ? 1ULL << 22 : 0) | (p_b.no_end_edge ? 1ULL << 23 : 0) | ((uint64_t)p_b.marker_shape << 24) | ((uint64_t)p_b.frame << 32) | ((uint64_t)p_b.view_frame << 40) | (p_b.orthogonal ? 1ULL << 48 : 0));
-		p_h = sig_mix(p_h, (uint64_t)(uintptr_t)p_b.style);
-		p_h = sig_mix(p_h, (uint64_t)(uintptr_t)p_b.first_line_style);
-		p_h = sig_mix(p_h, (uint64_t)p_b.parent | ((uint64_t)p_b.first_child << 32));
-		p_h = sig_mix(p_h, (uint64_t)p_b.next_sibling | ((uint64_t)p_b.containing_block << 32));
-		p_h = sig_rect(p_h, p_b.border_rect);
-		p_h = sig_edges(p_h, p_b.border);
-		p_h = sig_edges(p_h, p_b.padding);
-		p_h = sig_edges(p_h, p_b.scrollbar);
-		p_h = sig_mix(p_h, sig_float(p_b.scroll_offset.x) | (sig_float(p_b.scroll_offset.y) << 32));
-		p_h = sig_mix(p_h, sig_float(p_b.scroll_min.x) | (sig_float(p_b.scroll_min.y) << 32));
-		p_h = sig_mix(p_h, sig_float(p_b.scroll_size.x) | (sig_float(p_b.scroll_size.y) << 32));
-		p_h = sig_mix(p_h, sig_float(p_b.first_baseline) | (sig_float(p_b.marker_start_shift) << 32));
-		p_h = sig_mix(p_h, (uint64_t)(uint32_t)p_b.marker_ascent | ((uint64_t)(uint32_t)p_b.raw_begin << 32));
-		p_h = sig_mix(p_h, (uint64_t)(uint32_t)p_b.raw_end | ((uint64_t)p_b.text_fragments.size() << 32));
-		for (const TextFragment &tf : p_b.text_fragments) {
-			p_h = sig_rect(p_h, tf.rect);
-			p_h = sig_mix(p_h, sig_float(tf.baseline) | (sig_float(tf.inset) << 32));
-			p_h = sig_mix(p_h, tf.shaped.get_id());
-			p_h = sig_mix(p_h, (uint64_t)(uintptr_t)tf.style);
-			p_h = sig_mix(p_h, (uint64_t)tf.flow | (tf.ellipsis ? 1ULL << 8 : 0) | (tf.ellipsis_leading ? 1ULL << 9 : 0) | (tf.clamped ? 1ULL << 10 : 0) | (tf.central ? 1ULL << 11 : 0) | (tf.baseline_x ? 1ULL << 12 : 0) | (tf.combined ? 1ULL << 13 : 0) | ((uint64_t)tf.orientation << 16) | ((uint64_t)(uint32_t)tf.text_start << 24));
-			p_h = sig_mix(p_h, sig_float(tf.alpha_baseline) | (sig_float(tf.combine_scale) << 32));
+	static bool outline_op_equal(const PaintOp &p_a, const PaintOp &p_b) {
+		if (p_a.type != p_b.type || p_a.box != p_b.box || p_a.shape.rect != p_b.shape.rect || p_a.color != p_b.color || p_a.opacity != p_b.opacity) {
+			return false;
 		}
-		p_h = sig_mix(p_h, (uint64_t)p_b.inline_fragments.size() | ((uint64_t)p_b.block_fragments.size() << 32));
-		for (const InlineFragment &fr : p_b.inline_fragments) {
-			p_h = sig_rect(p_h, fr.border_rect);
-			p_h = sig_mix(p_h, (fr.first ? 1 : 0) | (fr.last ? 2 : 0));
-		}
-		return p_h;
-	}
-
-	// The signature of the boxes below p_id (itself included), or 0 when there are more than CACHE_MAX_BOXES of them.
-	uint64_t subtree_sig(BoxId p_id) {
-		sig_stack.clear();
-		sig_stack.push_back(p_id);
-		uint64_t h = 0x5167B0A5ULL;
-		int count = 0;
-		while (!sig_stack.is_empty()) {
-			const BoxId id = sig_stack[sig_stack.size() - 1];
-			sig_stack.resize(sig_stack.size() - 1);
-			if (++count > CACHE_MAX_BOXES) {
-				return 0;
-			}
-			const Box &b = box(id);
-			h = sig_box(h, id, b);
-			for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-				sig_stack.push_back(c);
-			}
-		}
-		h ^= h >> 31;
-		return h ? h : 1;
-	}
-
-	// Where and how the box is painted: what the builder carries down the tree that changes what a box emits.
-	uint64_t cache_context(BoxId p_id) const {
-		uint64_t h = sig_mix(cache_epoch, (uint64_t)group_depth | ((uint64_t)real_depth << 16) | ((uint64_t)reflect_depth << 32) | ((uint64_t)proj_stack.size() << 40) | (visible.valid ? 1ULL << 48 : 0));
-		h = sig_mix(h, sig_float(inherited_alpha) | ((uint64_t)(propagated_bg_box == p_id ? 1 : 0) << 32));
-		h = sig_mix(h, sig_float(layer_transform.columns[0].x) | (sig_float(layer_transform.columns[0].y) << 32));
-		h = sig_mix(h, sig_float(layer_transform.columns[1].x) | (sig_float(layer_transform.columns[1].y) << 32));
-		h = sig_mix(h, sig_float(layer_transform.columns[2].x) | (sig_float(layer_transform.columns[2].y) << 32));
-		if (visible.valid) {
-			h = sig_rect(h, visible.rect);
-		}
-		const BoxId parent = box(p_id).parent;
-		return sig_mix(h, parent != INVALID_BOX ? (uint64_t)box(parent).type + 1 : 0);
-	}
-
-	bool node_flagged(NodeId p_node) const {
-		return p_node == INVALID_NODE || !dom->is_alive(p_node) || dom->get(p_node).dirty != 0;
-	}
-
-	// Whether the boxes below p_id paint nothing that changes without a flag on their node: no images (they load later), form controls,
-	// scroll containers (their bars follow the pointer), outlines or the like. cull_own_plain() has the style side of that.
-	bool subtree_cacheable(BoxId p_id) const {
-		LocalVector<BoxId> todo;
-		todo.push_back(p_id);
-		while (!todo.is_empty()) {
-			const BoxId id = todo[todo.size() - 1];
-			todo.resize(todo.size() - 1);
-			const Box &b = box(id);
-			if (!cull_own_plain(b) || b.content_image || b.marker_shape != 0 || b.first_line_style || b.top_layer) {
+		for (int i = 0; i < 4; i++) {
+			if (p_a.shape.radii[i] != p_b.shape.radii[i] || p_a.border_widths[i] != p_b.border_widths[i] || p_a.border_colors[i] != p_b.border_colors[i] || p_a.border_styles[i] != p_b.border_styles[i]) {
 				return false;
 			}
-			if (const ComputedStyle *st = b.style) {
-				if (st->is_scroll_container() || st->position == POSITION_ABSOLUTE || st->float_side != 0 || (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) || !st->godot_stylebox.is_empty() || st->edge_color.a > 0.0f || st->visibility != VISIBILITY_VISIBLE) {
-					return false;
+		}
+		return true;
+	}
+
+	static bool outline_lists_equal(const Vector<PaintOp> &p_a, const Vector<PaintOp> &p_b) {
+		if (p_a.size() != p_b.size()) {
+			return false;
+		}
+		for (int i = 0; i < p_a.size(); i++) {
+			if (!outline_op_equal(p_a[i], p_b[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool has_at_least_children(BoxId p_parent, int p_min) const {
+		int n = 0;
+		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			if (++n >= p_min) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool wants_chunk(BoxId p_id, const Matrix4 *p_plane, const TransformPlane *p_piece) const {
+		if (p_plane || p_piece || reflect_depth > 0 || !proj_stack.is_empty()) {
+			return false;
+		}
+		if (p_id == root_box) {
+			return true;
+		}
+		const Box &b = box(p_id);
+		if (b.anonymous || b.type == BOX_TEXT || !b.style) {
+			return false;
+		}
+		if (transform_is_participant(tree, p_id)) {
+			return false;
+		}
+		if (transform_is_context_root(tree, p_id)) {
+			return true;
+		}
+		if (is_stacking_context(p_id) || is_positioned(p_id) || clips(p_id)) {
+			return true;
+		}
+		if (b.type == BOX_FLEX || b.type == BOX_GRID) {
+			return true;
+		}
+		const BoxId p = b.parent;
+		if (p != INVALID_BOX && has_at_least_children(p, 4)) {
+			return true;
+		}
+		return false;
+	}
+
+	ChunkEnv capture_env(BoxId p_id) const {
+		ChunkEnv env;
+		env.layer_transform = layer_transform;
+		env.visible_rect = visible.rect;
+		env.visible_valid = visible.valid;
+		env.inherited_alpha = inherited_alpha;
+		env.group_depth = group_depth;
+		env.real_depth = real_depth;
+		const BoxId parent = box(p_id).parent;
+		env.parent_box_type = parent != INVALID_BOX ? (uint8_t)box(parent).type : 0;
+		env.propagated_bg = (propagated_bg_box == p_id);
+		env.isolated = !isolate_needed.is_empty() && p_id < isolate_needed.size() && isolate_needed[p_id] != 0;
+		return env;
+	}
+
+	bool can_reuse_chunk(const DisplayChunk *p_c, const ChunkEnv &p_env) const {
+		if (p_c->env.exact_equal(p_env)) {
+			return true;
+		}
+		// Leaf chunks without pointer shaders or visible-dependent content stay valid across a pure scroll translation.
+		if (p_c->child_chunk_count == 0 && !p_c->uses_pointer && !p_c->has_shader_image_vis && !p_c->has_cv_auto_desc && !p_c->had_culled_desc && p_c->env.same_non_scroll(p_env)) {
+			if (!p_c->can_cull_desc) {
+				return true;
+			}
+			if (p_env.visible_valid && p_c->has_cull_bounds) {
+				// A clipping chunk intersects visible.rect with its padding box, so it must stay inside the ungrown visible rect
+				// for its inner visible.rect to remain non-empty and keep all plain descendants unculled.
+				const Rect2 guard = p_c->was_clips ? p_env.visible_rect : p_env.visible_rect.grow(VISIBLE_MARGIN);
+				if (guard.encloses(p_c->cull_bounds)) {
+					return true;
 				}
-				for (const BackgroundLayer &l : st->background_layers) {
-					if (l.image_kind != BackgroundLayer::IMAGE_NONE) {
-						return false;
+			}
+		}
+		return false;
+	}
+
+	void account_chunk_add(const DisplayChunk *p_c) {
+		out.chunks_total++;
+		if (p_c->uses_time) {
+			out.chunks_using_time++;
+		}
+		if (p_c->uses_pointer) {
+			out.chunks_using_pointer++;
+		}
+		if (p_c->has_shaders) {
+			out.chunks_with_shaders++;
+		}
+		if (p_c->has_styleboxes) {
+			out.chunks_with_styleboxes++;
+		}
+		if (p_c->has_shader_pictures) {
+			out.has_shader_pictures = true;
+		}
+	}
+
+	void account_chunk_remove(const DisplayChunk *p_c) {
+		if (out.chunks_total > 0) {
+			out.chunks_total--;
+		}
+		if (p_c->uses_time && out.chunks_using_time > 0) {
+			out.chunks_using_time--;
+		}
+		if (p_c->uses_pointer && out.chunks_using_pointer > 0) {
+			out.chunks_using_pointer--;
+		}
+		if (p_c->has_shaders && out.chunks_with_shaders > 0) {
+			out.chunks_with_shaders--;
+		}
+		if (p_c->has_styleboxes && out.chunks_with_styleboxes > 0) {
+			out.chunks_with_styleboxes--;
+		}
+	}
+
+	void unmount_chunk_subtree(BoxId p_root) {
+		LocalVector<BoxId> stack;
+		stack.push_back(p_root);
+		while (!stack.is_empty()) {
+			const BoxId id = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			if (id >= out.chunks.size() || !out.chunks[id]) {
+				continue;
+			}
+			DisplayChunk *ch = out.chunks[id];
+			for (const ChunkItem &it : ch->items) {
+				if (it.kind == ChunkItem::CHILD) {
+					const BoxId cid = it.begin;
+					if (cid < out.chunks.size() && out.chunks[cid] && out.chunks[cid]->parent_chunk == id) {
+						stack.push_back(cid);
 					}
 				}
 			}
-			for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-				todo.push_back(c);
-			}
+			account_chunk_remove(ch);
+			memdelete(ch);
+			out.chunks[id] = nullptr;
 		}
-		return true;
 	}
 
-	// The ops [p_from, end) hold nothing a copy could not carry: no image, gradient, outline or anything that points into the list's
-	// tables.
-	bool ops_cacheable(int p_from) const {
-		for (int i = p_from; i < out.ops.size(); i++) {
-			const PaintOp &op = out.ops[i];
-			switch (op.type) {
-				case PAINT_BOX:
-				case PAINT_SHADOW:
-				case PAINT_TEXT:
-				case PAINT_PUSH_CLIP:
-				case PAINT_POP_CLIP:
-				case PAINT_PUSH_LAYER:
-				case PAINT_POP_LAYER:
-					break;
-				default:
-					return false;
-			}
-			if (op.gradient_index >= 0 || op.resource_index >= 0 || op.filter_index >= 0 || op.viewport_index >= 0 || op.polygon_index >= 0 || op.mask_index >= 0 || op.fx_begin >= 0 || op.texture.is_valid()) {
-				return false;
-			}
+	static void propagate_child_flags_to_parent(const DisplayChunk *p_child, DisplayChunk *p_parent) {
+		if (p_child->had_backdrop_desc) {
+			p_parent->had_backdrop_desc = true;
 		}
-		return true;
 	}
 
-	struct TableSizes {
-		int polygons, masks, gradients, styleboxes, materials, textures, filters, viewports, glyph_fx, shaders;
-	};
-	TableSizes table_sizes() const {
-		return { (int)out.polygons.size(), (int)out.masks.size(), (int)out.gradients.size(), (int)out.styleboxes.size(), (int)out.materials.size(), (int)out.textures.size(), (int)out.filters.size(), (int)out.viewports.size(), (int)out.glyph_fx.size(), (int)out.shaders.size() };
-	}
-	bool same_tables(const TableSizes &p_a) const {
-		const TableSizes b = table_sizes();
-		return p_a.polygons == b.polygons && p_a.masks == b.masks && p_a.gradients == b.gradients && p_a.styleboxes == b.styleboxes && p_a.materials == b.materials && p_a.textures == b.textures && p_a.filters == b.filters && p_a.viewports == b.viewports && p_a.glyph_fx == b.glyph_fx && p_a.shaders == b.shaders;
-	}
-
-	// Paints p_id as a unit, taking what the last build made of it when it and everything it was painted in are as they were.
-	void paint_atomic(BoxId p_id, const Matrix4 *p_plane = nullptr, const TransformPlane *p_piece = nullptr) {
-		if (!pc || p_plane || p_piece || p_id >= next_entries.size()) {
-			paint_atomic_body(p_id, p_plane, p_piece);
-			return;
+	DisplayChunk *build_chunk_for_box(BoxId p_id, BoxId p_parent_chunk, const ChunkEnv &p_env) {
+		if (p_id >= out.chunks.size()) {
+			const uint32_t old_sz = out.chunks.size();
+			out.chunks.resize(tree.boxes.size());
+			for (uint32_t i = old_sz; i < out.chunks.size(); i++) {
+				out.chunks[i] = nullptr;
+			}
 		}
-		const Box &b = box(p_id);
-		if (b.position_hidden || b.node == INVALID_NODE || b.anonymous || b.type == BOX_TEXT || b.type == BOX_REPLACED || (!b.style) || culled(p_id) || transform_is_participant(tree, p_id) || transform_is_context_root(tree, p_id) || parent_has_perspective(p_id)) {
-			paint_atomic_body(p_id, p_plane, p_piece);
-			return;
-		}
-		const uint64_t sig = subtree_sig(p_id);
-		if (sig == 0) {
-			paint_atomic_body(p_id, p_plane, p_piece);
-			return;
-		}
-		const uint64_t key = cache_context(p_id);
-		if (p_id < pc->entries.size() && (pc->test_ignore_dirty || !node_flagged(b.node))) {
-			const PaintCache::Entry &e = pc->entries[p_id];
-			if (e.valid && (pc->test_ignore_sig || e.sig == sig) && e.ctx == key && e.end <= (uint32_t)prev_ops.size()) {
-				const uint32_t begin = out.ops.size();
-				const uint32_t count = e.end - e.begin;
-				out.ops.resize(begin + count);
-				PaintOp *dst = out.ops.ptrw() + begin;
-				const PaintOp *src = prev_ops.ptr() + e.begin;
-				for (uint32_t i = 0; i < count; i++) {
-					dst[i] = src[i];
+		DisplayChunk *ch = out.chunks[p_id];
+		LocalVector<BoxId> prev_children;
+		if (ch) {
+			for (const ChunkItem &it : ch->items) {
+				if (it.kind == ChunkItem::CHILD) {
+					prev_children.push_back(it.begin);
+					if (it.begin < out.chunks.size() && out.chunks[it.begin] && out.chunks[it.begin]->parent_chunk == p_id) {
+						out.chunks[it.begin]->mounted = false;
+					}
 				}
-				PaintCache::Entry &n = next_entries[p_id];
-				n.sig = sig;
-				n.ctx = key;
-				n.begin = begin;
-				n.end = out.ops.size();
-				n.valid = true;
-				pc->reused++;
-				pc->copied_ops += e.end - e.begin;
+			}
+			account_chunk_remove(ch);
+			ch->reset_content();
+		} else {
+			ch = memnew(DisplayChunk);
+			out.chunks[p_id] = ch;
+			out.structure_changed = true;
+		}
+		ch->box = p_id;
+		ch->parent_chunk = p_parent_chunk;
+		ch->env = p_env;
+		ch->mounted = true;
+
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		ch->was_sc = is_stacking_context(p_id);
+		ch->was_positioned = is_positioned(p_id);
+		ch->was_clips = clips(p_id);
+		ch->was_z = z_of(p_id);
+		ch->was_fixed = st && st->position == POSITION_FIXED && p_id != root_box && !b.anonymous && b.type != BOX_TEXT;
+		ch->was_top_layer = b.top_layer;
+		ch->was_3d_context = st && transform_is_context_root(tree, p_id);
+		ch->was_3d_participant = st && transform_is_participant(tree, p_id);
+		ch->own_outlines = ch->was_sc || (st && b.type != BOX_TEXT && !b.anonymous && st->position != POSITION_STATIC);
+		ch->had_escaped_children = escaped_ancestors.has(p_id);
+		ch->had_fixed_descendant = fixed_ancestors.has(p_id);
+
+		if (b.node != INVALID_NODE && box_of(b.node) != p_id) {
+			LocalVector<BoxId> &vec = out.extra_node_chunks[b.node];
+			if (!vec.has(p_id)) {
+				vec.push_back(p_id);
+			}
+		}
+
+		DisplayChunk *saved_chunk = cur_chunk;
+		const uint32_t saved_cursor = cur_op_cursor;
+		Vector<PaintOp> saved_outlines;
+		if (!ch->own_outlines) {
+			saved_outlines = outline_ops;
+			outline_ops.clear();
+		}
+		cur_chunk = ch;
+		cur_op_cursor = 0;
+
+		paint_atomic_body(p_id, nullptr, nullptr);
+		flush_cur_ops();
+
+		ch->subtree_ops += ch->ops.size();
+		if (!ch->own_outlines) {
+			ch->escaped_outlines = outline_ops;
+			outline_ops = saved_outlines;
+		}
+		cur_chunk = saved_chunk;
+		cur_op_cursor = saved_cursor;
+
+		if (!prev_children.is_empty()) {
+			bool child_order_same = (ch->child_chunk_count == prev_children.size());
+			uint32_t ci = 0;
+			if (child_order_same) {
+				for (const ChunkItem &it : ch->items) {
+					if (it.kind == ChunkItem::CHILD) {
+						if (it.begin != prev_children[ci++]) {
+							child_order_same = false;
+							break;
+						}
+					}
+				}
+			}
+			if (!child_order_same) {
+				out.structure_changed = true;
+			}
+			for (BoxId cid : prev_children) {
+				if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == p_id) {
+					unmount_chunk_subtree(cid);
+					out.structure_changed = true;
+				}
+			}
+		} else if (ch->child_chunk_count > 0) {
+			out.structure_changed = true;
+		}
+
+		const uint64_t ver = out.next_chunk_version++;
+		ch->version = ver;
+		ch->subtree_version = ver;
+		account_chunk_add(ch);
+		out.changed_chunks.push_back(p_id);
+		stats_chunks_rebuilt++;
+		stats_ops_rebuilt += ch->ops.size();
+		return ch;
+	}
+
+	// Paints p_id as a unit, mounting or reusing its DisplayChunk when p_id is a chunk boundary.
+	void paint_atomic(BoxId p_id, const Matrix4 *p_plane = nullptr, const TransformPlane *p_piece = nullptr) {
+		if (UpdateBudget::exceeded() || incremental_abort) {
+			return;
+		}
+		if (!p_plane && !p_piece) {
+			const Box &b = box(p_id);
+			if (b.position_hidden) {
+				return;
+			}
+			if (check_culled(p_id)) {
+				return;
+			}
+			const ComputedStyle *st = b.style;
+			if (st && st->used_content_visibility() == CONTENT_VISIBILITY_AUTO) {
+				if (cur_chunk && cur_chunk->box != p_id) {
+					cur_chunk->has_cv_auto_desc = true;
+				}
+				if (visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
+					if (cur_chunk && cur_chunk->box != p_id) {
+						cur_chunk->had_culled_desc = true;
+					}
+					return;
+				}
+			}
+			if (st && transform_is_participant(tree, p_id)) {
 				return;
 			}
 		}
-		const int ops_begin = out.ops.size();
-		const int outlines_before = outline_ops.size();
-		const int marks_before = dynamic_marks;
-		const bool time_before = out.uses_time;
-		const bool pointer_before = out.uses_pointer;
-		const TableSizes tables = table_sizes();
-		paint_atomic_body(p_id, p_plane, p_piece);
-		if (UpdateBudget::exceeded() || outline_ops.size() != outlines_before || dynamic_marks != marks_before || out.uses_time != time_before || out.uses_pointer != pointer_before || !same_tables(tables) || !ops_cacheable(ops_begin) || !subtree_cacheable(p_id)) {
+		if (!wants_chunk(p_id, p_plane, p_piece)) {
+			paint_atomic_body(p_id, p_plane, p_piece);
 			return;
 		}
-		PaintCache::Entry &n = next_entries[p_id];
-		n.sig = sig;
-		n.ctx = key;
-		n.begin = ops_begin;
-		n.end = out.ops.size();
-		n.valid = true;
-		pc->recorded++;
+		DisplayChunk *parent = cur_chunk;
+		flush_cur_ops();
+		ChunkItem child_item;
+		child_item.kind = ChunkItem::CHILD;
+		child_item.begin = p_id;
+		child_item.end = 0;
+		parent->items.push_back(child_item);
+		parent->child_chunk_count++;
+
+		const ChunkEnv env = capture_env(p_id);
+		DisplayChunk *existing = p_id < out.chunks.size() ? out.chunks[p_id] : nullptr;
+		const bool dirty_here = force_subtree_rebuild || dirty_subtree.has(p_id) || dirty_self.has(p_id);
+		bool pseudo_dirty = false;
+		if (existing && !dirty_here && incremental_mode && dom && !(pc && pc->test_ignore_dirty)) {
+			const Box &b = box(p_id);
+			if (b.pseudo != PSEUDO_ELEMENT_NONE && b.node != INVALID_NODE && dom->is_alive(b.node)) {
+				const Node &n = dom->get(b.node);
+				if ((n.dirty & DIRTY_PAINT) && n.dirty_paint_self) {
+					pseudo_dirty = true;
+				}
+			}
+		}
+		if (incremental_mode && existing && !dirty_here && !pseudo_dirty && existing->parent_chunk == parent->box && can_reuse_chunk(existing, env)) {
+			existing->mounted = true;
+			existing->env = env;
+			parent->subtree_ops += existing->subtree_ops;
+			if (!existing->escaped_outlines.is_empty()) {
+				outline_ops.append_array(existing->escaped_outlines);
+			}
+			propagate_child_flags_to_parent(existing, parent);
+			stats_chunks_kept++;
+			stats_copied_ops += existing->subtree_ops;
+			return;
+		}
+
+		const bool saved_force = force_subtree_rebuild;
+		if (dirty_subtree.has(p_id)) {
+			force_subtree_rebuild = true;
+		}
+		dirty_subtree.erase(p_id);
+		dirty_self.erase(p_id);
+		DisplayChunk *ch = build_chunk_for_box(p_id, parent->box, env);
+		force_subtree_rebuild = saved_force;
+		if (ch) {
+			parent->subtree_ops += ch->subtree_ops;
+			if (!ch->escaped_outlines.is_empty()) {
+				outline_ops.append_array(ch->escaped_outlines);
+			}
+			propagate_child_flags_to_parent(ch, parent);
+		}
 	}
 
 	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context"). p_plane: the box is a plane of a 3D rendering
 	// context and this is its whole matrix (paint_context()); without it, such a box is skipped here (its context draws it) and the
 	// root of a context draws the whole context.
 	void paint_atomic_body(BoxId p_id, const Matrix4 *p_plane, const TransformPlane *p_piece) {
-		if (UpdateBudget::exceeded()) {
+		if (UpdateBudget::exceeded() || incremental_abort) {
 			return; // Over time (dom/html_limits.h): the view drops this list and keeps the last frame.
 		}
 		const Box &b = box(p_id);
@@ -4750,6 +5009,9 @@ class Builder {
 				return;
 			}
 			if (transform_is_context_root(tree, p_id)) {
+				if (cur_chunk) {
+					cur_chunk->sensitive_to_desc_geometry = true;
+				}
 				paint_context(p_id);
 				return;
 			}
@@ -4780,10 +5042,21 @@ class Builder {
 		}
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
-		if (st && st->used_content_visibility() == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
-			return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
+		if (st && st->used_content_visibility() == CONTENT_VISIBILITY_AUTO) {
+			if (cur_chunk && cur_chunk->box != p_id) {
+				cur_chunk->has_cv_auto_desc = true;
+			}
+			if (visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
+				if (cur_chunk && cur_chunk->box != p_id) {
+					cur_chunk->had_culled_desc = true;
+				}
+				return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
+			}
 		}
 		if (st && !st->box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
+			if (cur_chunk) {
+				cur_chunk->sensitive_to_desc_geometry = true;
+			}
 			paint_reflection(p_id, b, *st);
 		}
 		// mask-image, clip-path, filter and -godot-material are each a canvas group, and the engine's groups do not nest. Inside one
@@ -4835,7 +5108,7 @@ class Builder {
 				if (material >= 0 || outer_material >= 0) {
 					merge_viewport_rect(vi, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)));
 				}
-				push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[vi].rect, -1, vi);
+				push_layer(p_id, 1.0f, Transform2D(), -1, cur_viewports()[vi].rect, -1, vi);
 				early_layers++;
 				taken = true;
 				has_xf2d = false;
@@ -4849,7 +5122,7 @@ class Builder {
 			has_xf2d = false;
 			const int vi = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D());
 			if (vi >= 0) {
-				ViewportSpec &vs = out.viewports.write[vi];
+				ViewportSpec &vs = cur_viewports().write[vi];
 				vs.opacity = inherited_alpha; // the group above faded it
 				if (outer_material >= 0) {
 					merge_viewport_rect(vi, material_rect);
@@ -4862,15 +5135,15 @@ class Builder {
 		const float own_opacity = taken ? 1.0f : (st ? st->opacity : 1.0f);
 		auto fix_opacity = [&](int p_vi) {
 			if (taken && p_vi >= 0) {
-				ViewportSpec &vs = out.viewports.write[p_vi];
+				ViewportSpec &vs = cur_viewports().write[p_vi];
 				vs.opacity = inherited_alpha;
 				vs.hash = html_ui_hash_viewport_spec(vs);
 			}
 		};
 		// A projected layer, and mix-blend-mode and isolation: a viewport layer takes the element's opacity and transform (they apply
 		// to its picture as it is composited); a filter or material stays inside it.
-		const int ops_before = out.ops.size();
-		const int viewports_before = out.viewports.size();
+		const uint32_t ops_before = cur_chunk->ops.size();
+		const int viewports_before = cur_chunk->tables ? cur_chunk->tables->viewports.size() : 0;
 		const int dynamic_before = dynamic_marks;
 		int viewport_index = -1;
 		bool opacity_group = false;
@@ -4888,7 +5161,7 @@ class Builder {
 			} else if (chain) {
 				viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, -1, has_xf2d ? xf2d : Transform2D());
 				if (viewport_index >= 0) {
-					ViewportSpec &vs = out.viewports.write[viewport_index];
+					ViewportSpec &vs = cur_viewports().write[viewport_index];
 					vs.stages = chain_stages;
 					vs.inherited = inherited_alpha;
 					vs.hash = html_ui_hash_viewport_spec(vs);
@@ -4901,10 +5174,10 @@ class Builder {
 				if (scan.nesting || has_path_clip) {
 					viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, -1, has_xf2d ? xf2d : Transform2D());
 					if (viewport_index >= 0) {
-						FilterSpec &fs = out.filters.write[filter_index];
+						FilterSpec &fs = cur_filters().write[filter_index];
 						fs.clip_rect[2] = 0.0f; // the clip inside the viewport is a real one
 						fs.hash = html_ui_hash_filter_spec(fs);
-						ViewportSpec &vs = out.viewports.write[viewport_index];
+						ViewportSpec &vs = cur_viewports().write[viewport_index];
 						vs.filter = filter_index;
 						vs.filter_hash = fs.hash;
 						vs.inherited = inherited_alpha;
@@ -4933,6 +5206,9 @@ class Builder {
 		const int inner_filter = filter_in_viewport ? -1 : filter_index;
 		const bool layer = st && (inner_opacity < 1.0f || inner_transform || material >= 0 || inner_filter >= 0 || mask_index >= 0);
 		const bool layer_is_group = st && (inner_opacity < 1.0f || material >= 0 || filter_index >= 0 || mask_index >= 0);
+		if (cur_chunk && (own_opacity < 1.0f || material >= 0 || outer_material >= 0 || filter_index >= 0 || mask_index >= 0 || outer_mask >= 0 || chain || wrap || viewport_layer || projected)) {
+			cur_chunk->sensitive_to_desc_geometry = true;
+		}
 		// Outlines (and focus rings) are painted in Blink's outline phase of the paint layer the box belongs to: after the in-flow content of
 		// the layer, before the layers above it (positioned boxes), not at the very end as CSS 2 has it. A stacking context and a positioned
 		// box are layers; the outlines of what is not a layer go with the nearest one's.
@@ -4946,9 +5222,14 @@ class Builder {
 		// outside its group when it has one (a group has no back buffer to read).
 		int backdrop_index = -1;
 		RoundedRect border_shape;
-		if (st && !st->backdrop_filter.is_empty() && group_depth == 0 && b.type != BOX_TEXT && !b.anonymous && !projected) {
-			border_shape = make_border_shape(b, *st);
-			backdrop_index = add_backdrop_filter(b, *st, border_shape);
+		if (st && !st->backdrop_filter.is_empty() && b.type != BOX_TEXT && !b.anonymous) {
+			if (cur_chunk) {
+				cur_chunk->had_backdrop_desc = true;
+			}
+			if (group_depth == 0 && !projected) {
+				border_shape = make_border_shape(b, *st);
+				backdrop_index = add_backdrop_filter(b, *st, border_shape);
+			}
 		}
 		const Transform2D layer_xform = has_xf2d ? xf2d : Transform2D();
 		auto emit_backdrop = [&]() {
@@ -4966,12 +5247,12 @@ class Builder {
 		}
 		if (viewport_layer) {
 			// the layer's own transform and rect are the ViewportSpec's, applied where its picture is drawn
-			push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[viewport_index].rect, -1, viewport_index);
+			push_layer(p_id, 1.0f, Transform2D(), -1, cur_viewports()[viewport_index].rect, -1, viewport_index);
 			if (projected) {
 				// What is inside is seen through the projection: the page's rectangles are no longer where they were, and text is
 				// drawn at the picture's resolution.
 				visible.valid = false;
-				const float res = out.viewports[viewport_index].resolution;
+				const float res = cur_viewports()[viewport_index].resolution;
 				ProjectionLevel level;
 				level.outer = layer_transform;
 				if (res > 1.0f) {
@@ -5000,6 +5281,10 @@ class Builder {
 		Lists lists;
 		const bool contents_skipped = b.contents_skipped || (st && st->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN); // content-visibility
 		if ((sc || clip) && !contents_skipped) {
+			if (p_id == root_box) {
+				fixed_list.clear();
+				root_collected_fixed = true;
+			}
 			collect(p_id, sc, lists);
 			lists.neg.sort_custom<ByZ>();
 			lists.pos.sort_custom<ByZ>();
@@ -5014,6 +5299,9 @@ class Builder {
 			push_clip(padding, p_id);
 			rounded_clip = padding.is_rounded() && real_depth == 0;
 			if (rounded_clip) {
+				if (cur_chunk) {
+					cur_chunk->sensitive_to_desc_backdrop = true;
+				}
 				group_depth++; // a rounded clip is a canvas group too, and groups do not nest: what is inside is one level deeper
 				real_depth++;
 				if (!contents_skipped && subtree_has_backdrop(p_id)) {
@@ -5029,8 +5317,8 @@ class Builder {
 						vs.opacity = inherited_alpha;
 						vs.inherited = inherited_alpha;
 						vs.hash = html_ui_hash_viewport_spec(vs);
-						out.viewports.push_back(vs);
-						push_layer(p_id, 1.0f, Transform2D(), -1, vs.rect, -1, out.viewports.size() - 1);
+						cur_viewports().push_back(vs);
+						push_layer(p_id, 1.0f, Transform2D(), -1, vs.rect, -1, cur_viewports().size() - 1);
 						clip_viewport = true;
 					}
 				}
@@ -5096,7 +5384,7 @@ class Builder {
 			}
 		}
 		if (projected && viewport_index >= 0 && dynamic_marks == dynamic_before) {
-			ViewportSpec &vs = out.viewports.write[viewport_index];
+			ViewportSpec &vs = cur_viewports().write[viewport_index];
 			vs.is_static = true;
 			vs.hash = html_ui_hash_viewport_spec(vs);
 		}
@@ -5113,13 +5401,15 @@ class Builder {
 			// A plane that drew nothing (the card of a flip that only holds its faces, a 3D wrapper with no look of its own) costs no
 			// picture: its layers come out again.
 			bool empty = true;
-			for (int i = ops_before; i < out.ops.size() && empty; i++) {
-				const PaintOpType t = out.ops[i].type;
+			for (uint32_t i = ops_before; i < cur_chunk->ops.size() && empty; i++) {
+				const PaintOpType t = cur_chunk->ops[i].type;
 				empty = t == PAINT_PUSH_LAYER || t == PAINT_POP_LAYER || t == PAINT_PUSH_CLIP || t == PAINT_POP_CLIP;
 			}
 			if (empty) {
-				out.ops.resize(ops_before);
-				out.viewports.resize(viewports_before);
+				cur_chunk->ops.resize(ops_before);
+				if (cur_chunk->tables) {
+					cur_chunk->tables->viewports.resize(viewports_before);
+				}
 			}
 		}
 	}
@@ -5169,6 +5459,9 @@ class Builder {
 	// isolated, or the box would blend with the page behind the context instead of with the context's own content.
 	void find_isolated_contexts() {
 		isolate_needed.clear();
+		if (ctx.styles && !ctx.styles->may_have_blend) {
+			return;
+		}
 		for (uint32_t i = 0; i < tree.boxes.size(); i++) {
 			const Box &b = tree.boxes[i];
 			if (!b.style || (BoxId)i == root_box || b.type == BOX_TEXT || b.anonymous || b.style->mix_blend_mode == BLEND_NORMAL) {
@@ -5192,62 +5485,195 @@ class Builder {
 		}
 	}
 
-public:
-	Builder(const LayoutTree &p_tree, const DisplayListContext &p_ctx, DisplayList &r_out) :
-			tree(p_tree), ctx(p_ctx), out(r_out), dom(p_ctx.dom), cull_cache_was_valid(p_ctx.cull_cache && p_ctx.cull_cache->valid), cull_extent(p_ctx.cull_cache ? p_ctx.cull_cache->extent : own_cull_extent), cull_plain(p_ctx.cull_cache ? p_ctx.cull_cache->plain : own_cull_plain), sc_memo(p_ctx.cull_cache ? p_ctx.cull_cache->stacking : own_sc_memo) {}
+	bool cull_should_run() const {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find) {
+			return false;
+		}
+		const float view_w = tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x;
+		const float view_h = tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y;
+		if (tree.scroll_containers.is_empty() && tree.document_scroll_size.x <= view_w + VISIBLE_MARGIN && tree.document_scroll_size.y <= view_h + VISIBLE_MARGIN) {
+			return false;
+		}
+		return true;
+	}
 
-	void build() {
-		// The paint cache: the last list stays readable (it shares its buffer) while this one is made.
-		pc = nullptr;
-		if (ctx.paint_cache && ctx.paint_cache->enabled && dom && !ctx.find && !ctx.text_fx && !(ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
-			pc = ctx.paint_cache;
-			uint64_t e = sig_mix(0xC0FFEE11ULL, (uint64_t)ctx.text_rendering.mode | ((uint64_t)(uint32_t)ctx.text_rendering.msdf_min_size << 8));
-			e = sig_mix(e, sig_float(ctx.raster_scale) | (sig_float(ctx.viewport_size.x) << 32));
-			e = sig_mix(e, sig_float(ctx.viewport_size.y) | ((uint64_t)tree.full_layouts << 32));
-			e = sig_mix(e, ctx.focus_key);
-			e = sig_mix(e, ctx.base_path.hash());
-			e = sig_mix(e, ctx.forms ? 1 : 0);
-			cache_epoch = e;
-			if (pc->epoch != e) {
-				pc->entries.clear();
-				pc->ops.clear();
+	// Recomputes cull_plain and cull_extent for one box from its own properties and direct children.
+	bool update_cull_box(BoxId p_id) {
+		const Box &b = box(p_id);
+		const bool skip_children = b.contents_skipped || (b.style && b.style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN);
+		bool plain = (p_id == 0 || skip_children) ? false : cull_own_plain(b);
+		Rect2 ext = b.border_rect;
+		bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
+		auto merge = [&](const Rect2 &p_r) {
+			if (has_ext) {
+				ext = ext.merge(p_r);
+			} else {
+				ext = p_r;
+				has_ext = true;
 			}
-			pc->epoch = e;
-			pc->reused = 0;
-			pc->recorded = 0;
-			pc->copied_ops = 0;
-			prev_ops = pc->ops;
-			next_entries.resize(tree.boxes.size());
-			for (uint32_t i = 0; i < next_entries.size(); i++) {
-				next_entries[i] = PaintCache::Entry();
+		};
+		if (!skip_children) {
+			for (const TextFragment &tf : b.text_fragments) {
+				merge(tf.rect);
 			}
-		}
-		// The list is made again every frame at about the size of the last: take its room at once rather than doubling up to it
-		// (each step copies every 352 B op made so far; 7.7% of an inventory update).
-		const int last_ops = MAX(out.ops.size(), prev_ops.size());
-		out.clear();
-		if (last_ops > 0) {
-			out.ops.reserve(last_ops + (last_ops >> 4) + 16);
-		}
-		if (tree.boxes.size() < 2) {
-			if (pc) {
-				pc->invalidate();
-				pc = nullptr;
+			for (const InlineFragment &fr : b.inline_fragments) {
+				merge(fr.border_rect);
 			}
-			return;
-		}
-		root_box = tree.root();
-		if (!(ctx.cull_cache && ctx.cull_cache->stacking_valid && sc_memo.size() == tree.boxes.size())) {
-			sc_memo.resize(tree.boxes.size());
-			for (uint32_t i = 0; i < sc_memo.size(); i++) {
-				sc_memo[i] = 0;
+			for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				if (!cull_plain[c]) {
+					plain = false;
+				} else if (cull_extent[c].size.x > 0.0f || cull_extent[c].size.y > 0.0f) {
+					merge(cull_extent[c]);
+				}
 			}
 		}
-		if (ctx.cull_cache) {
-			ctx.cull_cache->stacking_valid = true;
+		const uint8_t new_plain = plain ? 1 : 0;
+		const bool changed = (cull_plain[p_id] != new_plain) || (new_plain != 0 && cull_extent[p_id] != ext);
+		cull_plain[p_id] = new_plain;
+		cull_extent[p_id] = ext;
+		return changed;
+	}
+
+	// Recomputes cull_plain and cull_extent bottom-up for a rebuilt subtree p_root (skipping contents_skipped children).
+	void update_cull_subtree(BoxId p_root) {
+		struct Frame {
+			BoxId id;
+			bool visited;
+		};
+		LocalVector<Frame> stack;
+		stack.push_back({ p_root, false });
+		while (!stack.is_empty()) {
+			Frame f = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const Box &b = box(f.id);
+			const bool skip_children = b.contents_skipped || (b.style && b.style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN);
+			if (!f.visited) {
+				stack.push_back({ f.id, true });
+				if (!skip_children) {
+					for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+						stack.push_back({ c, false });
+					}
+				}
+				continue;
+			}
+			update_cull_box(f.id);
 		}
-		find_isolated_contexts();
-		prepare_cull();
+	}
+
+	void bubble_cull_ancestors(BoxId p_start) {
+		for (BoxId a = box(p_start).parent; a != INVALID_BOX; a = box(a).parent) {
+			if (!update_cull_box(a)) {
+				break;
+			}
+		}
+	}
+
+	BoxId owning_chunk(BoxId p_box) const {
+		for (BoxId x = p_box; x != INVALID_BOX; x = box(x).parent) {
+			if (x < out.chunks.size() && out.chunks[x] && out.chunks[x]->mounted) {
+				return x;
+			}
+			if (x == 0) {
+				return 0;
+			}
+		}
+		return INVALID_BOX;
+	}
+
+	BoxId enclosing_sc_or_clip_chunk(BoxId p_box) const {
+		for (BoxId x = box(p_box).parent; x != INVALID_BOX; x = box(x).parent) {
+			if (x == root_box || is_stacking_context(x) || clips(x)) {
+				const BoxId oc = owning_chunk(x);
+				if (oc != INVALID_BOX) {
+					return oc;
+				}
+			}
+		}
+		return owning_chunk(root_box);
+	}
+
+	// Checks whether a non-SC subtree contains any positioned/SC/fixed descendant (stopping at child SCs).
+	enum DescendantSpecial {
+		DESC_NONE,
+		DESC_ESCAPED,
+		DESC_FIXED,
+	};
+	DescendantSpecial scan_non_sc_descendants(BoxId p_root) {
+		LocalVector<BoxId> stack;
+		for (BoxId c = box(p_root).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			stack.push_back(c);
+		}
+		int budget = 512;
+		DescendantSpecial result = DESC_NONE;
+		while (!stack.is_empty()) {
+			if (--budget <= 0) {
+				return DESC_ESCAPED; // conservative: mark enclosing SC dirty
+			}
+			const BoxId id = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const Box &b = box(id);
+			if (b.top_layer) {
+				return DESC_FIXED;
+			}
+			if (is_positioned(id) || is_stacking_context(id)) {
+				if (b.style && b.style->position == POSITION_FIXED) {
+					return DESC_FIXED;
+				}
+				result = DESC_ESCAPED;
+				if (is_stacking_context(id)) {
+					continue;
+				}
+			}
+			for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				stack.push_back(c);
+			}
+		}
+		return result;
+	}
+
+	void build_root_chunk() {
+		if (out.chunks.is_empty()) {
+			out.chunks.resize(tree.boxes.size());
+			for (uint32_t i = 0; i < out.chunks.size(); i++) {
+				out.chunks[i] = nullptr;
+			}
+		}
+		DisplayChunk *ch = out.chunks[0];
+		LocalVector<BoxId> prev_children;
+		if (ch) {
+			for (const ChunkItem &it : ch->items) {
+				if (it.kind == ChunkItem::CHILD) {
+					prev_children.push_back(it.begin);
+					if (it.begin < out.chunks.size() && out.chunks[it.begin] && out.chunks[it.begin]->parent_chunk == 0) {
+						out.chunks[it.begin]->mounted = false;
+					}
+				}
+			}
+			account_chunk_remove(ch);
+			ch->reset_content();
+		} else {
+			ch = memnew(DisplayChunk);
+			out.chunks[0] = ch;
+			out.structure_changed = true;
+		}
+		ch->box = 0;
+		ch->parent_chunk = INVALID_BOX;
+		ch->mounted = true;
+		ch->own_outlines = true;
+
+		cur_chunk = ch;
+		cur_op_cursor = 0;
+		layer_transform = Transform2D();
+		layer_stack.clear();
+		visible_stack.clear();
+		proj_stack.clear();
+		outline_ops.clear();
+		group_depth = 0;
+		real_depth = 0;
+		inherited_alpha = 1.0f;
+		reflect_depth = 0;
+		root_collected_fixed = false;
+
 		const Box &icb = tree.boxes[0];
 		const Vector2 viewport(tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x, tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y);
 		const Vector2 canvas_size(MAX(viewport.x, tree.document_scroll_size.x), MAX(viewport.y, tree.document_scroll_size.y));
@@ -5258,14 +5684,36 @@ public:
 		if (scrolled) {
 			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_position()));
 		}
+		const BoxId old_prop = out.prev_propagated_bg_box;
+		propagated_bg_box = INVALID_BOX;
 		emit_canvas_background(Rect2(Vector2(), canvas_size));
+		if (incremental_mode && propagated_bg_box != old_prop) {
+			if (old_prop != INVALID_BOX) {
+				const BoxId oc = owning_chunk(old_prop);
+				if (oc != INVALID_BOX) {
+					dirty_self.insert(oc);
+				}
+			}
+			if (propagated_bg_box != INVALID_BOX) {
+				const BoxId oc = owning_chunk(propagated_bg_box);
+				if (oc != INVALID_BOX) {
+					dirty_self.insert(oc);
+				}
+			}
+		}
+		out.prev_propagated_bg_box = propagated_bg_box;
+
 		paint_atomic(root_box);
 		if (scrolled) {
 			emit_simple(PAINT_POP_LAYER, 0);
 		}
 		// position: fixed boxes do not move with the document.
-		for (uint32_t i = 0; i < fixed_list.size(); i++) {
-			paint_atomic(fixed_list[i]);
+		const LocalVector<BoxId> &active_fixed = root_collected_fixed ? fixed_list : out.prev_fixed_list;
+		if (root_collected_fixed) {
+			out.prev_fixed_list = fixed_list;
+		}
+		for (uint32_t i = 0; i < active_fixed.size(); i++) {
+			paint_atomic(active_fixed[i]);
 		}
 		// The top layer, back to front, above everything: an element and its ::backdrop box behind it. Each is its own
 		// stacking context, outside its ancestors' clips, transforms and opacity.
@@ -5291,22 +5739,1191 @@ public:
 		if (root_style && viewport_style->specified_overflow_y() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_y() != OVERFLOW_CLIP && !emit_scrollbars(0)) {
 			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, viewport_style->specified_overflow_x() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_x() != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
 		}
-		if (pc) {
-			if (UpdateBudget::exceeded()) {
-				pc->invalidate();
-			} else {
-				pc->entries = next_entries;
-				pc->ops = out.ops;
+		flush_cur_ops();
+		ch->subtree_ops += ch->ops.size();
+		cur_chunk = nullptr;
+		cur_op_cursor = 0;
+
+		if (!prev_children.is_empty()) {
+			bool child_order_same = (ch->child_chunk_count == prev_children.size());
+			uint32_t ci = 0;
+			if (child_order_same) {
+				for (const ChunkItem &it : ch->items) {
+					if (it.kind == ChunkItem::CHILD) {
+						if (it.begin != prev_children[ci++]) {
+							child_order_same = false;
+							break;
+						}
+					}
+				}
+			}
+			if (!child_order_same) {
+				out.structure_changed = true;
+			}
+			for (BoxId cid : prev_children) {
+				if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == 0) {
+					unmount_chunk_subtree(cid);
+					out.structure_changed = true;
+				}
+			}
+		} else if (ch->child_chunk_count > 0) {
+			out.structure_changed = true;
+		}
+
+		const uint64_t ver = out.next_chunk_version++;
+		ch->version = ver;
+		ch->subtree_version = ver;
+		account_chunk_add(ch);
+		out.changed_chunks.push_back(0);
+		stats_chunks_rebuilt++;
+		stats_ops_rebuilt += ch->ops.size();
+	}
+
+	uint32_t chunk_depth(BoxId p_id) const {
+		uint32_t d = 0;
+		for (BoxId a = p_id; a != INVALID_BOX && a != 0;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				break;
+			}
+			a = out.chunks[a]->parent_chunk;
+			if (++d > 4096) {
+				break;
+			}
+		}
+		return d;
+	}
+
+	void bubble_ops_and_version(BoxId p_from, int64_t p_ops_delta, uint64_t p_ver) {
+		for (BoxId a = p_from; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				break;
+			}
+			DisplayChunk *ac = out.chunks[a];
+			ac->subtree_ops = (uint32_t)((int64_t)ac->subtree_ops + p_ops_delta);
+			ac->subtree_version = p_ver;
+			if (a == 0) {
+				break;
+			}
+			a = ac->parent_chunk;
+		}
+	}
+
+	void rebuild_chunk_in_place(BoxId p_id) {
+		if (p_id == 0) {
+			dirty_subtree.erase(0);
+			dirty_self.erase(0);
+			build_root_chunk();
+			return;
+		}
+		if (p_id >= out.chunks.size() || !out.chunks[p_id] || !out.chunks[p_id]->mounted) {
+			dirty_subtree.erase(p_id);
+			dirty_self.erase(p_id);
+			return;
+		}
+		DisplayChunk *ch = out.chunks[p_id];
+		const BoxId parent_id = ch->parent_chunk;
+		const ChunkEnv env = ch->env;
+		const uint32_t old_subtree_ops = ch->subtree_ops;
+		const Vector<PaintOp> old_escaped_outlines = ch->escaped_outlines;
+		const bool old_had_backdrop = ch->had_backdrop_desc;
+
+		layer_transform = env.layer_transform;
+		visible.rect = env.visible_rect;
+		visible.valid = env.visible_valid;
+		inherited_alpha = env.inherited_alpha;
+		group_depth = env.group_depth;
+		real_depth = env.real_depth;
+		layer_stack.clear();
+		visible_stack.clear();
+		proj_stack.clear();
+		outline_ops.clear();
+		reflect_depth = 0;
+		root_collected_fixed = false;
+
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		const bool skip_now = b.position_hidden ||
+				(cull_on && visible.valid && p_id != root_box && cull_plain[p_id] && !visible.rect.grow(VISIBLE_MARGIN).intersects(cull_extent[p_id])) ||
+				(st && st->used_content_visibility() == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) ||
+				(st && transform_is_participant(tree, p_id));
+
+		const bool saved_force = force_subtree_rebuild;
+		if (dirty_subtree.has(p_id)) {
+			force_subtree_rebuild = true;
+		}
+		dirty_subtree.erase(p_id);
+		dirty_self.erase(p_id);
+
+		if (skip_now) {
+			LocalVector<BoxId> prev_children;
+			for (const ChunkItem &it : ch->items) {
+				if (it.kind == ChunkItem::CHILD) {
+					prev_children.push_back(it.begin);
+				}
+			}
+			account_chunk_remove(ch);
+			ch->reset_content();
+			ch->box = p_id;
+			ch->parent_chunk = parent_id;
+			ch->env = env;
+			ch->mounted = true;
+			for (BoxId cid : prev_children) {
+				if (cid < out.chunks.size() && out.chunks[cid] && out.chunks[cid]->parent_chunk == p_id) {
+					unmount_chunk_subtree(cid);
+					out.structure_changed = true;
+				}
+			}
+			const uint64_t ver = out.next_chunk_version++;
+			ch->version = ver;
+			ch->subtree_version = ver;
+			account_chunk_add(ch);
+			out.changed_chunks.push_back(p_id);
+			stats_chunks_rebuilt++;
+		} else {
+			build_chunk_for_box(p_id, parent_id, env);
+		}
+		force_subtree_rebuild = saved_force;
+
+		const int64_t ops_delta = (int64_t)ch->subtree_ops - (int64_t)old_subtree_ops;
+		bubble_ops_and_version(parent_id, ops_delta, ch->subtree_version);
+
+		if (!ch->own_outlines && !outline_lists_equal(old_escaped_outlines, ch->escaped_outlines)) {
+			for (BoxId a = parent_id; a != INVALID_BOX;) {
+				if (a >= out.chunks.size() || !out.chunks[a]) {
+					break;
+				}
+				follow_up_dirty_self.insert(a);
+				if (out.chunks[a]->own_outlines || a == 0) {
+					break;
+				}
+				a = out.chunks[a]->parent_chunk;
+			}
+		}
+		if (ch->had_backdrop_desc != old_had_backdrop) {
+			for (BoxId a = parent_id; a != INVALID_BOX;) {
+				if (a >= out.chunks.size() || !out.chunks[a]) {
+					break;
+				}
+				if (out.chunks[a]->sensitive_to_desc_backdrop) {
+					follow_up_dirty_self.insert(a);
+				}
+				if (a == 0) {
+					break;
+				}
+				a = out.chunks[a]->parent_chunk;
+			}
+		}
+		if (p_id == root_box && root_collected_fixed) {
+			bool same_fixed = (fixed_list.size() == out.prev_fixed_list.size());
+			for (uint32_t i = 0; same_fixed && i < fixed_list.size(); i++) {
+				if (fixed_list[i] != out.prev_fixed_list[i]) {
+					same_fixed = false;
+				}
+			}
+			if (!same_fixed) {
+				out.prev_fixed_list = fixed_list;
+				follow_up_dirty_self.insert(0);
 			}
 		}
 	}
+
+	bool same_top_layer() const {
+		if (out.prev_top_layer.size() != tree.top_layer.size() * 2) {
+			return false;
+		}
+		for (uint32_t i = 0; i < tree.top_layer.size(); i++) {
+			if (out.prev_top_layer[i * 2] != tree.top_layer[i].backdrop || out.prev_top_layer[i * 2 + 1] != tree.top_layer[i].box) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void record_top_layer() {
+		out.prev_top_layer.clear();
+		out.prev_top_layer.reserve(tree.top_layer.size() * 2);
+		for (const LayoutTree::TopLayerEntry &e : tree.top_layer) {
+			out.prev_top_layer.push_back(e.backdrop);
+			out.prev_top_layer.push_back(e.box);
+		}
+	}
+
+	bool try_incremental_build() {
+		if (!out.chunks_valid || out.chunks.is_empty() || !out.chunks[0]) {
+			return false;
+		}
+		if (!pc || !pc->enabled || !dom || tree.boxes.size() < 2) {
+			return false;
+		}
+		if (tree.damage.full || pc->epoch != cache_epoch) {
+			return false;
+		}
+		if (ctx.find || ctx.text_fx || (ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
+			return false;
+		}
+		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer()) {
+			return false;
+		}
+		if (out.uses_pointer && (ctx.pointer_valid != pc->prev_pointer_valid || ctx.pointer != pc->prev_pointer)) {
+			return false;
+		}
+		const bool want_cull = cull_should_run();
+		if (want_cull != out.prev_cull_on) {
+			return false;
+		}
+		const bool cur_has_blend = ctx.styles && ctx.styles->may_have_blend;
+		const bool has_non_scroll_changes = !tree.damage.is_empty() || !dom->get_dirty_nodes().is_empty() || ctx.focus_key != pc->prev_focus_key;
+		if ((out.prev_had_blend || cur_has_blend) && has_non_scroll_changes) {
+			return false;
+		}
+
+		// Sync chunks[] and sc_memo[] sizes if incremental layout added boxes.
+		if (out.chunks.size() < tree.boxes.size()) {
+			const uint32_t old_sz = out.chunks.size();
+			out.chunks.resize(tree.boxes.size());
+			for (uint32_t i = old_sz; i < out.chunks.size(); i++) {
+				out.chunks[i] = nullptr;
+			}
+		} else if (out.chunks.size() > tree.boxes.size()) {
+			for (uint32_t i = tree.boxes.size(); i < out.chunks.size(); i++) {
+				if (out.chunks[i]) {
+					account_chunk_remove(out.chunks[i]);
+					memdelete(out.chunks[i]);
+				}
+			}
+			out.chunks.resize(tree.boxes.size());
+		}
+		if (sc_memo.size() < tree.boxes.size()) {
+			const uint32_t old_sz = sc_memo.size();
+			sc_memo.resize(tree.boxes.size());
+			for (uint32_t i = old_sz; i < sc_memo.size(); i++) {
+				sc_memo[i] = 0;
+			}
+		} else if (sc_memo.size() > tree.boxes.size()) {
+			sc_memo.resize(tree.boxes.size());
+		}
+
+		dirty_subtree.clear();
+		dirty_self.clear();
+		follow_up_dirty_self.clear();
+		escaped_ancestors.clear();
+		fixed_ancestors.clear();
+		LocalVector<BoxId> touched_boxes;
+		HashSet<BoxId> touched_set;
+		auto note_touched = [&](BoxId p_b) {
+			if (p_b != INVALID_BOX && p_b < tree.boxes.size() && !touched_set.has(p_b)) {
+				touched_set.insert(p_b);
+				touched_boxes.push_back(p_b);
+				sc_memo[p_b] = 0;
+			}
+		};
+
+		// 1. LayoutTree::damage (skipped when test_ignore_sig is set, so geometry test checks can fail).
+		if (!pc->test_ignore_sig) {
+			if (tree.damage.document_scroll_changed) {
+				dirty_self.insert(0);
+			}
+			for (BoxId b : tree.damage.subtree_boxes) {
+				if (b >= tree.boxes.size()) {
+					continue;
+				}
+				if (b == 0) {
+					return false;
+				}
+				// Reset sc_memo for boxes in this rebuilt subtree (bounded; huge subtrees fall back cleanly).
+				{
+					LocalVector<BoxId> st;
+					st.push_back(b);
+					int limit = 2048;
+					while (!st.is_empty()) {
+						if (--limit <= 0) {
+							return false;
+						}
+						const BoxId id = st[st.size() - 1];
+						st.resize(st.size() - 1);
+						sc_memo[id] = 0;
+						for (BoxId c = box(id).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+							st.push_back(c);
+						}
+					}
+				}
+				note_touched(b);
+				if (b < out.chunks.size() && out.chunks[b] && out.chunks[b]->mounted) {
+					dirty_subtree.insert(b);
+				} else {
+					const BoxId oc = owning_chunk(b);
+					if (oc != INVALID_BOX) {
+						if (out.chunks[oc]->child_chunk_count == 0) {
+							dirty_subtree.insert(oc);
+						} else {
+							dirty_self.insert(oc);
+							LocalVector<BoxId> st;
+							for (BoxId c = box(b).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+								st.push_back(c);
+							}
+							while (!st.is_empty()) {
+								const BoxId id = st[st.size() - 1];
+								st.resize(st.size() - 1);
+								if (id < out.chunks.size() && out.chunks[id] && out.chunks[id]->mounted) {
+									dirty_subtree.insert(id);
+									continue;
+								}
+								for (BoxId c = box(id).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+									st.push_back(c);
+								}
+							}
+						}
+					}
+				}
+			}
+			for (BoxId b : tree.damage.self_boxes) {
+				if (b >= tree.boxes.size()) {
+					continue;
+				}
+				if (b == 0) {
+					dirty_self.insert(0);
+					continue;
+				}
+				note_touched(b);
+				const BoxId oc = owning_chunk(b);
+				if (oc != INVALID_BOX) {
+					dirty_self.insert(oc);
+				}
+			}
+		}
+
+		// 2. DOM paint-self dirty nodes (skipped when test_ignore_dirty is set, so dirty-bit test checks can fail).
+		auto mark_paint_box = [&](BoxId p_b) {
+			if (p_b == INVALID_BOX || p_b >= tree.boxes.size()) {
+				return;
+			}
+			note_touched(p_b);
+			if (p_b == root_box || box(p_b).parent == root_box) {
+				dirty_self.insert(0);
+			}
+			const BoxId oc = owning_chunk(p_b);
+			if (oc != INVALID_BOX) {
+				dirty_self.insert(oc);
+			}
+			if (box(p_b).style && box(p_b).style->border_collapse) {
+				BoxId a = box(p_b).parent;
+				for (int step = 0; step < 4 && a != INVALID_BOX; step++, a = box(a).parent) {
+					if (box(a).has_border_override) {
+						const BoxId toc = owning_chunk(a);
+						if (toc != INVALID_BOX) {
+							dirty_self.insert(toc);
+						}
+						break;
+					}
+				}
+			}
+		};
+
+		if (!pc->test_ignore_dirty) {
+			static const StringName svg_tag = StringName("svg");
+			static const StringName select_tag = StringName("select");
+			static const StringName textarea_tag = StringName("textarea");
+			for (NodeId nid : dom->get_dirty_nodes()) {
+				if (!dom->is_alive(nid)) {
+					continue;
+				}
+				const Node &n = dom->get(nid);
+				if (!((n.dirty & DIRTY_PAINT) && n.dirty_paint_self)) {
+					continue;
+				}
+				const BoxId primary = box_of(nid);
+				if (primary != INVALID_BOX) {
+					mark_paint_box(primary);
+					for (BoxId c = box(primary).first_child; c != INVALID_BOX && box(c).node == nid; c = box(c).next_sibling) {
+						mark_paint_box(c);
+					}
+				} else {
+					for (NodeId p = n.parent; p != INVALID_NODE && dom->is_alive(p); p = dom->get(p).parent) {
+						const BoxId pb = box_of(p);
+						if (pb != INVALID_BOX) {
+							const StringName &ptag = dom->get(p).tag;
+							if (box(pb).type == BOX_REPLACED || ptag == svg_tag || ptag == select_tag || ptag == textarea_tag) {
+								mark_paint_box(pb);
+							}
+							break;
+						}
+					}
+				}
+				if (const LocalVector<BoxId> *extras = out.extra_node_chunks.getptr(nid)) {
+					for (BoxId eb : *extras) {
+						mark_paint_box(eb);
+					}
+				}
+			}
+		}
+
+		// 3. Targeted scroll / scrollbar invalidation.
+		if (ctx.scrolled_boxes) {
+			for (BoxId sb : *ctx.scrolled_boxes) {
+				if (sb >= tree.boxes.size()) {
+					continue;
+				}
+				if (sb == 0) {
+					dirty_self.insert(0);
+				} else {
+					const BoxId oc = owning_chunk(sb);
+					if (oc != INVALID_BOX) {
+						dirty_self.insert(oc);
+					}
+				}
+			}
+		}
+
+		// 4. Focus change (only old and new focused chunks).
+		const NodeId cur_focus_node = ctx.focus_key ? (NodeId)((ctx.focus_key & 0xFFFFFFFFULL) - 1) : INVALID_NODE;
+		if (ctx.focus_key != pc->prev_focus_key) {
+			const NodeId focus_nodes[2] = { pc->prev_focus_node, cur_focus_node };
+			for (NodeId fn : focus_nodes) {
+				if (fn != INVALID_NODE && dom->is_alive(fn)) {
+					const BoxId fb = box_of(fn);
+					if (fb != INVALID_BOX) {
+						mark_paint_box(fb);
+					}
+					if (const LocalVector<BoxId> *extras = out.extra_node_chunks.getptr(fn)) {
+						for (BoxId eb : *extras) {
+							mark_paint_box(eb);
+						}
+					}
+				}
+			}
+		}
+
+		// 5. Incremental culling cache update (when culling is active).
+		cull_on = false;
+		if (want_cull) {
+			if (ctx.cull_cache && cull_cache_was_valid && cull_extent.size() == tree.boxes.size() && cull_plain.size() == tree.boxes.size()) {
+				cull_on = true;
+				ctx.cull_cache->valid = true;
+				ctx.cull_cache->reused = true;
+			} else if (ctx.cull_cache && !cull_extent.is_empty() && touched_boxes.size() <= 256) {
+				const uint32_t old_cull_sz = cull_extent.size();
+				if (old_cull_sz < tree.boxes.size()) {
+					cull_extent.resize(tree.boxes.size());
+					cull_plain.resize(tree.boxes.size());
+					for (uint32_t i = old_cull_sz; i < tree.boxes.size(); i++) {
+						cull_extent[i] = Rect2();
+						cull_plain[i] = 0;
+					}
+				} else if (old_cull_sz > tree.boxes.size()) {
+					cull_extent.resize(tree.boxes.size());
+					cull_plain.resize(tree.boxes.size());
+				}
+				if (!pc->test_ignore_sig) {
+					for (BoxId b : tree.damage.subtree_boxes) {
+						if (b < tree.boxes.size()) {
+							update_cull_subtree(b);
+							bubble_cull_ancestors(b);
+						}
+					}
+				}
+				for (BoxId b : touched_boxes) {
+					update_cull_box(b);
+					bubble_cull_ancestors(b);
+				}
+				cull_on = true;
+				ctx.cull_cache->valid = true;
+				ctx.cull_cache->reused = false;
+			} else {
+				prepare_cull();
+			}
+		} else if (ctx.cull_cache) {
+			ctx.cull_cache->valid = false;
+			ctx.cull_cache->reused = false;
+		}
+		if (ctx.cull_cache) {
+			ctx.cull_cache->stacking_valid = true;
+		}
+
+		// 6. Structural classification, 3D context, escaped descendants and ancestor sensitivity propagation.
+		for (BoxId b : touched_boxes) {
+			const Box &bx = box(b);
+			const ComputedStyle *st = bx.style;
+			const bool now_sc = is_stacking_context(b);
+			const bool now_pos = is_positioned(b);
+			const bool now_clips = clips(b);
+			const int now_z = z_of(b);
+			const bool now_fixed = st && st->position == POSITION_FIXED && b != root_box && !bx.anonymous && bx.type != BOX_TEXT;
+			const bool now_tl = bx.top_layer;
+			const bool now_3d_ctx = st && transform_is_context_root(tree, b);
+			const bool now_3d_part = st && transform_is_participant(tree, b);
+
+			DisplayChunk *ch = (b < out.chunks.size() && out.chunks[b] && out.chunks[b]->mounted) ? out.chunks[b] : nullptr;
+			if (now_3d_ctx || now_3d_part || (ch && (ch->was_3d_context || ch->was_3d_participant))) {
+				if (ch && (now_3d_ctx != ch->was_3d_context || now_3d_part != ch->was_3d_participant)) {
+					return false;
+				}
+				BoxId cr = b;
+				while (cr != INVALID_BOX && transform_is_participant(tree, cr)) {
+					cr = transform_logical_parent(tree, cr);
+				}
+				if (cr != INVALID_BOX && cr < out.chunks.size() && out.chunks[cr] && out.chunks[cr]->mounted) {
+					dirty_subtree.insert(cr);
+				} else {
+					return false;
+				}
+			}
+			if (ch) {
+				if (now_fixed != ch->was_fixed || now_tl != ch->was_top_layer) {
+					return false;
+				}
+				if (now_sc != ch->was_sc || now_pos != ch->was_positioned || now_clips != ch->was_clips || now_z != ch->was_z) {
+					if (ch->parent_chunk != INVALID_BOX) {
+						dirty_self.insert(ch->parent_chunk);
+					}
+					if (bx.parent != INVALID_BOX) {
+						const BoxId loc = owning_chunk(bx.parent);
+						if (loc != INVALID_BOX) {
+							dirty_self.insert(loc);
+						}
+					}
+					const BoxId esc = enclosing_sc_or_clip_chunk(b);
+					if (esc != INVALID_BOX) {
+						dirty_self.insert(esc);
+					}
+					dirty_self.insert(b);
+				}
+			} else {
+				if (now_fixed || now_tl) {
+					return false;
+				}
+				if (now_sc || now_pos || now_clips) {
+					if (bx.parent != INVALID_BOX) {
+						const BoxId loc = owning_chunk(bx.parent);
+						if (loc != INVALID_BOX) {
+							dirty_self.insert(loc);
+						}
+					}
+					const BoxId esc = enclosing_sc_or_clip_chunk(b);
+					if (esc != INVALID_BOX) {
+						dirty_self.insert(esc);
+					}
+				}
+			}
+		}
+
+		// Non-SC dirty_subtree chunks that had or gained escaped/fixed descendants must refresh their enclosing SC/clip.
+		{
+			LocalVector<BoxId> sub_list;
+			for (BoxId c : dirty_subtree) {
+				sub_list.push_back(c);
+			}
+			for (BoxId c : sub_list) {
+				if (c >= out.chunks.size() || !out.chunks[c]) {
+					continue;
+				}
+				const DisplayChunk *ch = out.chunks[c];
+				if (ch->had_fixed_descendant) {
+					return false;
+				}
+				if (!ch->was_sc) {
+					const DescendantSpecial sp = scan_non_sc_descendants(c);
+					if (sp == DESC_FIXED) {
+						return false;
+					}
+					if (ch->had_escaped_children || sp == DESC_ESCAPED) {
+						const BoxId esc = enclosing_sc_or_clip_chunk(c);
+						if (esc != INVALID_BOX) {
+							dirty_self.insert(esc);
+						}
+					}
+				}
+			}
+		}
+
+		// Propagate ancestor sensitivity (opacity<1, filter, mask, material, blend, reflect, rounded clip with backdrop).
+		{
+			LocalVector<BoxId> all_dirty;
+			for (BoxId c : dirty_subtree) {
+				all_dirty.push_back(c);
+			}
+			for (BoxId c : dirty_self) {
+				if (!dirty_subtree.has(c)) {
+					all_dirty.push_back(c);
+				}
+			}
+			for (BoxId c : all_dirty) {
+				if (c >= out.chunks.size() || !out.chunks[c]) {
+					continue;
+				}
+				const DisplayChunk *ch = out.chunks[c];
+				const bool has_bd = ch->had_backdrop_desc || (c < tree.boxes.size() && box(c).style && !box(c).style->backdrop_filter.is_empty());
+				for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
+					if (a >= out.chunks.size() || !out.chunks[a]) {
+						break;
+					}
+					if (out.chunks[a]->sensitive_to_desc_geometry) {
+						dirty_self.insert(a);
+					}
+					if (has_bd && out.chunks[a]->sensitive_to_desc_backdrop) {
+						dirty_self.insert(a);
+					}
+					if (a == 0) {
+						break;
+					}
+					a = out.chunks[a]->parent_chunk;
+				}
+			}
+		}
+
+		// 7. Prune redundant entries covered by a dirty_subtree ancestor, then rebuild top-down by chunk depth.
+		struct WorkItem {
+			BoxId id;
+			uint32_t depth;
+			bool operator<(const WorkItem &p_o) const { return depth < p_o.depth; }
+		};
+		auto collect_sorted = [&](LocalVector<WorkItem> &r_items) {
+			r_items.clear();
+			auto has_dirty_subtree_ancestor = [&](BoxId p_c) {
+				if (p_c == 0 || p_c >= out.chunks.size() || !out.chunks[p_c]) {
+					return false;
+				}
+				for (BoxId a = out.chunks[p_c]->parent_chunk; a != INVALID_BOX;) {
+					if (dirty_subtree.has(a)) {
+						return true;
+					}
+					if (a == 0 || a >= out.chunks.size() || !out.chunks[a]) {
+						break;
+					}
+					a = out.chunks[a]->parent_chunk;
+				}
+				return false;
+			};
+			for (BoxId c : dirty_subtree) {
+				dirty_self.erase(c);
+				if (!has_dirty_subtree_ancestor(c)) {
+					r_items.push_back({ c, chunk_depth(c) });
+				}
+			}
+			for (BoxId c : dirty_self) {
+				if (!has_dirty_subtree_ancestor(c)) {
+					r_items.push_back({ c, chunk_depth(c) });
+				}
+			}
+			r_items.sort();
+		};
+
+		incremental_mode = true;
+		incremental_abort = false;
+		out.structure_changed = false;
+		out.changed_chunks.clear();
+		propagated_bg_box = out.prev_propagated_bg_box;
+		stats_chunks_rebuilt = 0;
+		stats_chunks_kept = 0;
+		stats_ops_rebuilt = 0;
+		stats_copied_ops = 0;
+
+		LocalVector<WorkItem> work;
+		collect_sorted(work);
+		for (const WorkItem &w : work) {
+			if (UpdateBudget::exceeded() || incremental_abort) {
+				break;
+			}
+			if (!dirty_subtree.has(w.id) && !dirty_self.has(w.id)) {
+				continue; // already rebuilt when an ancestor chunk ran
+			}
+			rebuild_chunk_in_place(w.id);
+		}
+		// Follow-up pass (e.g. escaped outlines changed, backdrop-filter entered rounded clip, or fixed list changed).
+		for (int round = 0; round < 3 && !follow_up_dirty_self.is_empty() && !UpdateBudget::exceeded() && !incremental_abort; round++) {
+			dirty_subtree.clear();
+			dirty_self.clear();
+			for (BoxId c : follow_up_dirty_self) {
+				dirty_self.insert(c);
+			}
+			follow_up_dirty_self.clear();
+			collect_sorted(work);
+			for (const WorkItem &w : work) {
+				if (UpdateBudget::exceeded() || incremental_abort) {
+					break;
+				}
+				if (!dirty_self.has(w.id)) {
+					continue;
+				}
+				rebuild_chunk_in_place(w.id);
+			}
+		}
+
+		incremental_mode = false;
+		if (incremental_abort) {
+			return false;
+		}
+		if (UpdateBudget::exceeded()) {
+			out.clear();
+			pc->invalidate();
+			return true;
+		}
+
+		out.total_ops = (out.chunks.size() > 0 && out.chunks[0]) ? out.chunks[0]->subtree_ops : 0;
+		out.uses_time = out.chunks_using_time > 0;
+		out.uses_pointer = out.chunks_using_pointer > 0;
+		out.flat_dirty = true;
+		if (!ctx.retain_chunks) {
+			out.ensure_flat();
+		}
+
+		pc->prev_focus_key = ctx.focus_key;
+		pc->prev_focus_node = cur_focus_node;
+		pc->prev_pointer_valid = ctx.pointer_valid;
+		pc->prev_pointer = ctx.pointer;
+		pc->chunks_total = out.chunks_total;
+		pc->chunks_rebuilt = stats_chunks_rebuilt;
+		pc->chunks_kept = out.chunks_total > stats_chunks_rebuilt ? out.chunks_total - stats_chunks_rebuilt : 0;
+		pc->ops_rebuilt = stats_ops_rebuilt;
+		pc->recorded = out.chunks_total;
+		pc->reused = pc->chunks_kept;
+		pc->copied_ops = out.total_ops > stats_ops_rebuilt ? out.total_ops - stats_ops_rebuilt : 0;
+		pc->full_rebuild = false;
+		return true;
+	}
+
+	void build_full_chunks() {
+		html_ui_shader_pictures_begin();
+		out.clear();
+		if (tree.boxes.size() < 2) {
+			if (pc) {
+				pc->invalidate();
+				pc = nullptr;
+			}
+			html_ui_shader_pictures_end(ctx.picture_slot);
+			return;
+		}
+		root_box = tree.root();
+		if (!(ctx.cull_cache && ctx.cull_cache->stacking_valid && sc_memo.size() == tree.boxes.size())) {
+			sc_memo.resize(tree.boxes.size());
+			for (uint32_t i = 0; i < sc_memo.size(); i++) {
+				sc_memo[i] = 0;
+			}
+		}
+		if (ctx.cull_cache) {
+			ctx.cull_cache->stacking_valid = true;
+		}
+		find_isolated_contexts();
+		prepare_cull();
+
+		incremental_mode = false;
+		incremental_abort = false;
+		force_subtree_rebuild = false;
+		dirty_subtree.clear();
+		dirty_self.clear();
+		follow_up_dirty_self.clear();
+		escaped_ancestors.clear();
+		fixed_ancestors.clear();
+		fixed_list.clear();
+		stats_chunks_rebuilt = 0;
+		stats_chunks_kept = 0;
+		stats_ops_rebuilt = 0;
+		stats_copied_ops = 0;
+
+		out.chunks.resize(tree.boxes.size());
+		for (uint32_t i = 0; i < out.chunks.size(); i++) {
+			out.chunks[i] = nullptr;
+		}
+		out.structure_changed = true;
+		out.changed_chunks.clear();
+		out.prev_root_box = root_box;
+		out.prev_cull_on = cull_on;
+		out.prev_had_blend = (ctx.styles && ctx.styles->may_have_blend) || !isolate_needed.is_empty();
+		record_top_layer();
+
+		build_root_chunk();
+		html_ui_shader_pictures_end(ctx.picture_slot);
+
+		if (UpdateBudget::exceeded()) {
+			out.clear();
+			if (pc) {
+				pc->invalidate();
+			}
+			return;
+		}
+		out.chunks_valid = true;
+		out.total_ops = (out.chunks.size() > 0 && out.chunks[0]) ? out.chunks[0]->subtree_ops : 0;
+		out.uses_time = out.chunks_using_time > 0;
+		out.uses_pointer = out.chunks_using_pointer > 0;
+		out.flat_dirty = true;
+		if (!ctx.retain_chunks) {
+			out.ensure_flat();
+		}
+		if (pc) {
+			pc->epoch = cache_epoch;
+			pc->prev_focus_key = ctx.focus_key;
+			pc->prev_focus_node = ctx.focus_key ? (NodeId)((ctx.focus_key & 0xFFFFFFFFULL) - 1) : INVALID_NODE;
+			pc->prev_pointer_valid = ctx.pointer_valid;
+			pc->prev_pointer = ctx.pointer;
+			pc->chunks_total = out.chunks_total;
+			pc->chunks_rebuilt = stats_chunks_rebuilt;
+			pc->chunks_kept = 0;
+			pc->ops_rebuilt = out.total_ops;
+			pc->recorded = out.chunks_total;
+			pc->reused = 0;
+			pc->copied_ops = 0;
+			pc->full_rebuild = true;
+		}
+	}
+
+public:
+	Builder(const LayoutTree &p_tree, const DisplayListContext &p_ctx, DisplayList &r_out) :
+			tree(p_tree), ctx(p_ctx), out(r_out), dom(p_ctx.dom), cull_cache_was_valid(p_ctx.cull_cache && p_ctx.cull_cache->valid), cull_extent(p_ctx.cull_cache ? p_ctx.cull_cache->extent : own_cull_extent), cull_plain(p_ctx.cull_cache ? p_ctx.cull_cache->plain : own_cull_plain), sc_memo(p_ctx.cull_cache ? p_ctx.cull_cache->stacking : own_sc_memo) {}
+
+	void build() {
+		pc = nullptr;
+		if (ctx.paint_cache && ctx.paint_cache->enabled && dom) {
+			pc = ctx.paint_cache;
+			uint64_t e = sig_mix(0xC0FFEE11ULL, (uint64_t)ctx.text_rendering.mode | ((uint64_t)(uint32_t)ctx.text_rendering.msdf_min_size << 8));
+			e = sig_mix(e, sig_float(ctx.raster_scale) | (sig_float(ctx.viewport_size.x) << 32));
+			e = sig_mix(e, sig_float(ctx.viewport_size.y) | ((uint64_t)tree.full_layouts << 32));
+			e = sig_mix(e, ctx.base_path.hash());
+			e = sig_mix(e, (ctx.forms ? 1ULL : 0ULL) | ((uint64_t)ctx.cull_min_boxes << 8));
+			e = sig_mix(e, html_ui_stylebox_serial());
+			cache_epoch = e ? e : 1;
+		}
+		if (tree.boxes.size() < 2) {
+			out.clear();
+			if (pc) {
+				pc->invalidate();
+				pc = nullptr;
+			}
+			return;
+		}
+		root_box = tree.root();
+		if (try_incremental_build()) {
+			out.build_serial++;
+			return;
+		}
+		build_full_chunks();
+		out.build_serial++;
+	}
 };
 
+DisplayList &DisplayList::operator=(const DisplayList &p_other) {
+	if (this == &p_other) {
+		return *this;
+	}
+	clear_chunks();
+	ops = p_other.ops;
+	polygons = p_other.polygons;
+	masks = p_other.masks;
+	gradients = p_other.gradients;
+	styleboxes = p_other.styleboxes;
+	materials = p_other.materials;
+	textures = p_other.textures;
+	filters = p_other.filters;
+	viewports = p_other.viewports;
+	glyph_fx = p_other.glyph_fx;
+	shaders = p_other.shaders;
+	uses_time = p_other.uses_time;
+	uses_pointer = p_other.uses_pointer;
+
+	chunks_valid = p_other.chunks_valid;
+	structure_changed = p_other.structure_changed;
+	changed_chunks = p_other.changed_chunks;
+	next_chunk_version = p_other.next_chunk_version;
+	build_serial = p_other.build_serial;
+	total_ops = p_other.total_ops;
+	chunks_total = p_other.chunks_total;
+	chunks_using_time = p_other.chunks_using_time;
+	chunks_using_pointer = p_other.chunks_using_pointer;
+	chunks_with_shaders = p_other.chunks_with_shaders;
+	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	has_shader_pictures = p_other.has_shader_pictures;
+	prev_had_blend = p_other.prev_had_blend;
+	prev_cull_on = p_other.prev_cull_on;
+	prev_root_box = p_other.prev_root_box;
+	prev_propagated_bg_box = p_other.prev_propagated_bg_box;
+	prev_fixed_list = p_other.prev_fixed_list;
+	prev_top_layer = p_other.prev_top_layer;
+	extra_node_chunks = p_other.extra_node_chunks;
+	flat_dirty = p_other.flat_dirty;
+	chunks.resize(p_other.chunks.size());
+	for (uint32_t i = 0; i < p_other.chunks.size(); i++) {
+		chunks[i] = p_other.chunks[i] ? memnew(DisplayChunk(*p_other.chunks[i])) : nullptr;
+	}
+	return *this;
+}
+
+DisplayList::DisplayList(DisplayList &&p_other) noexcept {
+	*this = std::move(p_other);
+}
+
+DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
+	if (this == &p_other) {
+		return *this;
+	}
+	clear_chunks();
+	ops = std::move(p_other.ops);
+	polygons = std::move(p_other.polygons);
+	masks = std::move(p_other.masks);
+	gradients = std::move(p_other.gradients);
+	styleboxes = std::move(p_other.styleboxes);
+	materials = std::move(p_other.materials);
+	textures = std::move(p_other.textures);
+	filters = std::move(p_other.filters);
+	viewports = std::move(p_other.viewports);
+	glyph_fx = std::move(p_other.glyph_fx);
+	shaders = std::move(p_other.shaders);
+	uses_time = p_other.uses_time;
+	uses_pointer = p_other.uses_pointer;
+
+	chunks = std::move(p_other.chunks);
+	p_other.chunks.clear();
+	chunks_valid = p_other.chunks_valid;
+	structure_changed = p_other.structure_changed;
+	changed_chunks = std::move(p_other.changed_chunks);
+	next_chunk_version = p_other.next_chunk_version;
+	build_serial = p_other.build_serial;
+	total_ops = p_other.total_ops;
+	chunks_total = p_other.chunks_total;
+	chunks_using_time = p_other.chunks_using_time;
+	chunks_using_pointer = p_other.chunks_using_pointer;
+	chunks_with_shaders = p_other.chunks_with_shaders;
+	chunks_with_styleboxes = p_other.chunks_with_styleboxes;
+	has_shader_pictures = p_other.has_shader_pictures;
+	prev_had_blend = p_other.prev_had_blend;
+	prev_cull_on = p_other.prev_cull_on;
+	prev_root_box = p_other.prev_root_box;
+	prev_propagated_bg_box = p_other.prev_propagated_bg_box;
+	prev_fixed_list = std::move(p_other.prev_fixed_list);
+	prev_top_layer = std::move(p_other.prev_top_layer);
+	extra_node_chunks = std::move(p_other.extra_node_chunks);
+	flat_dirty = p_other.flat_dirty;
+
+	p_other.chunks_valid = false;
+	p_other.flat_dirty = false;
+	p_other.total_ops = 0;
+	p_other.chunks_total = 0;
+	p_other.chunks_using_time = 0;
+	p_other.chunks_using_pointer = 0;
+	p_other.chunks_with_shaders = 0;
+	p_other.chunks_with_styleboxes = 0;
+	return *this;
+}
+
+void DisplayList::ensure_flat() const {
+	if (!flat_dirty || !chunks_valid) {
+		return;
+	}
+	const_cast<DisplayList *>(this)->_materialize_flat();
+}
+
+void DisplayList::_materialize_flat() {
+	clear_flat();
+	if (chunks.is_empty() || !chunks[0]) {
+		flat_dirty = false;
+		return;
+	}
+	if (total_ops > 0) {
+		ops.reserve(total_ops);
+	}
+	struct Frame {
+		const DisplayChunk *chunk;
+		uint32_t item_idx;
+		int poly_off;
+		int mask_off;
+		int grad_off;
+		int stylebox_off;
+		int mat_off;
+		int filter_off;
+		int vp_off;
+		int fx_off;
+	};
+	auto push_chunk = [&](const DisplayChunk *p_c, LocalVector<Frame> &p_stack) {
+		Frame f;
+		f.chunk = p_c;
+		f.item_idx = 0;
+		f.poly_off = polygons.size();
+		f.mask_off = masks.size();
+		f.grad_off = gradients.size();
+		f.stylebox_off = styleboxes.size();
+		f.mat_off = materials.size();
+		f.filter_off = filters.size();
+		f.vp_off = viewports.size();
+		f.fx_off = glyph_fx.size();
+		if (p_c->tables) {
+			const ChunkTables &t = *p_c->tables;
+			if (!t.polygons.is_empty()) {
+				polygons.append_array(t.polygons);
+			}
+			if (!t.gradients.is_empty()) {
+				gradients.append_array(t.gradients);
+			}
+			if (!t.styleboxes.is_empty()) {
+				styleboxes.append_array(t.styleboxes);
+			}
+			if (!t.materials.is_empty()) {
+				materials.append_array(t.materials);
+			}
+			if (!t.textures.is_empty()) {
+				textures.append_array(t.textures);
+			}
+			if (!t.filters.is_empty()) {
+				filters.append_array(t.filters);
+			}
+			if (!t.glyph_fx.is_empty()) {
+				glyph_fx.append_array(t.glyph_fx);
+			}
+			for (const Ref<Shader> &sh : t.shaders) {
+				if (sh.is_valid() && !shaders.has(sh)) {
+					shaders.push_back(sh);
+				}
+			}
+			for (int i = 0; i < t.masks.size(); i++) {
+				MaskSpec ms = t.masks[i];
+				if (f.grad_off != 0 || f.poly_off != 0) {
+					for (int k = 0; k < ms.layers.size(); k++) {
+						MaskLayerSpec &ml = ms.layers.write[k];
+						if (ml.gradient_index >= 0) {
+							ml.gradient_index += f.grad_off;
+						}
+						if (ml.polygon_index >= 0) {
+							ml.polygon_index += f.poly_off;
+						}
+					}
+				}
+				masks.push_back(ms);
+			}
+			for (int i = 0; i < t.viewports.size(); i++) {
+				ViewportSpec vs = t.viewports[i];
+				if (vs.filter >= 0) {
+					vs.filter += f.filter_off;
+				}
+				if (!vs.stages.is_empty() && (f.filter_off != 0 || f.mat_off != 0)) {
+					for (int k = 0; k < vs.stages.size(); k++) {
+						ViewportStage &st = vs.stages.write[k];
+						if (st.filter >= 0) {
+							st.filter += f.filter_off;
+						}
+						if (st.material >= 0) {
+							st.material += f.mat_off;
+						}
+					}
+				}
+				viewports.push_back(vs);
+			}
+		}
+		p_stack.push_back(f);
+	};
+	LocalVector<Frame> stack;
+	push_chunk(chunks[0], stack);
+	while (!stack.is_empty()) {
+		Frame &f = stack[stack.size() - 1];
+		if (f.item_idx >= f.chunk->items.size()) {
+			stack.resize(stack.size() - 1);
+			continue;
+		}
+		const ChunkItem item = f.chunk->items[f.item_idx++];
+		if (item.kind == ChunkItem::OPS) {
+			const uint32_t count = item.end - item.begin;
+			const uint32_t dst_start = ops.size();
+			ops.resize(dst_start + count);
+			PaintOp *dst = ops.ptrw() + dst_start;
+			const PaintOp *src = f.chunk->ops.ptr() + item.begin;
+			const bool has_tables = f.chunk->tables != nullptr;
+			for (uint32_t i = 0; i < count; i++) {
+				dst[i] = src[i];
+				if (has_tables) {
+					PaintOp &op = dst[i];
+					if (op.gradient_index >= 0) {
+						op.gradient_index += f.grad_off;
+					}
+					if (op.resource_index >= 0) {
+						if (op.type == PAINT_STYLEBOX) {
+							op.resource_index += f.stylebox_off;
+						} else if (op.type == PAINT_PUSH_LAYER || op.type == PAINT_SHADER_IMAGE) {
+							op.resource_index += f.mat_off;
+						}
+					}
+					if (op.filter_index >= 0) {
+						op.filter_index += f.filter_off;
+					}
+					if (op.viewport_index >= 0) {
+						op.viewport_index += f.vp_off;
+					}
+					if (op.polygon_index >= 0) {
+						op.polygon_index += f.poly_off;
+					}
+					if (op.mask_index >= 0) {
+						op.mask_index += f.mask_off;
+					}
+					if (op.fx_begin >= 0) {
+						op.fx_begin += f.fx_off;
+					}
+				}
+			}
+		} else {
+			const BoxId child_id = item.begin;
+			if (child_id < chunks.size() && chunks[child_id]) {
+				push_chunk(chunks[child_id], stack);
+			}
+		}
+	}
+	flat_dirty = false;
+}
+
+void DisplayList::collect_shaders(Vector<Ref<Shader>> &r_out) const {
+	r_out.clear();
+	if (!chunks_valid) {
+		r_out = shaders;
+		return;
+	}
+	if (chunks_with_shaders == 0 || chunks.is_empty() || !chunks[0]) {
+		return;
+	}
+	LocalVector<const DisplayChunk *> stack;
+	stack.push_back(chunks[0]);
+	while (!stack.is_empty()) {
+		const DisplayChunk *c = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		if (c->has_shaders && c->tables) {
+			for (const Ref<Shader> &sh : c->tables->shaders) {
+				if (sh.is_valid() && !r_out.has(sh)) {
+					r_out.push_back(sh);
+				}
+			}
+		}
+		for (const ChunkItem &it : c->items) {
+			if (it.kind == ChunkItem::CHILD && it.begin < chunks.size() && chunks[it.begin]) {
+				stack.push_back(chunks[it.begin]);
+			}
+		}
+	}
+}
+
+void DisplayList::collect_styleboxes(Vector<Ref<StyleBox>> &r_out) const {
+	r_out.clear();
+	if (!chunks_valid) {
+		r_out = styleboxes;
+		return;
+	}
+	if (chunks_with_styleboxes == 0 || chunks.is_empty() || !chunks[0]) {
+		return;
+	}
+	LocalVector<const DisplayChunk *> stack;
+	stack.push_back(chunks[0]);
+	while (!stack.is_empty()) {
+		const DisplayChunk *c = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		if (c->has_styleboxes && c->tables) {
+			for (const Ref<StyleBox> &sb : c->tables->styleboxes) {
+				if (sb.is_valid() && !r_out.has(sb)) {
+					r_out.push_back(sb);
+				}
+			}
+		}
+		for (const ChunkItem &it : c->items) {
+			if (it.kind == ChunkItem::CHILD && it.begin < chunks.size() && chunks[it.begin]) {
+				stack.push_back(chunks[it.begin]);
+			}
+		}
+	}
+}
+
 void build_display_list(const LayoutTree &p_tree, const DisplayListContext &p_context, DisplayList &r_list) {
-	html_ui_shader_pictures_begin();
 	Builder builder(p_tree, p_context, r_list);
 	builder.build();
-	html_ui_shader_pictures_end(p_context.picture_slot);
 }
 
 void build_display_list(const LayoutTree &p_tree, DisplayList &r_list) {

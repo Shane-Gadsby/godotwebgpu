@@ -2624,3 +2624,46 @@ down to 0.82).
   layout/display-list/computed-style equivalence across nested hidden subtrees, inheritance, custom properties, `:has()`,
   siblings, counters, `allow-discrete` transitions and `@starting-style`, CSS animation cancellation and restart, Web
   Animations and `commit_styles()`, and every on-demand reader.
+
+### Changed-only display list and chunk-aware painter (task 203, wave 3, W-A, task 397)
+
+Stages 2 and 3 of the Control study model (L1): both `build_display_list()` and `CanvasPainter::replay()` now do work proportional
+to what changed rather than walking the whole page.
+
+- **Layout damage and paint-self dirty bits (step a).** `LayoutTree::damage` (`LayoutDamage`: `full`, `document_scroll_changed`,
+  `subtree_boxes`, `self_boxes`, capped at 256 entries per list before promoting to `full`) records which boxes were rebuilt,
+  resized, moved or had their scroll state updated during `LayoutEngine::layout_incremental()`, sticky adjustments,
+  `apply_scroll_offsets()` and `HtmlView::_mark_scrolled_box()`. `Node::dirty_paint_self` separates elements whose own paint style
+  changed from ancestor `DIRTY_PAINT` bubbles so paint-only edits do not invalidate ancestor boxes. `StyleResult::may_have_blend`
+  lets `find_isolated_contexts()` short-circuit when no box uses `mix-blend-mode`. `LayoutTree::damage_tracking = false` disables
+  recording for tests.
+- **Chunked retained display list (step b).** `DisplayList` keeps a retained tree of `DisplayChunk` entries indexed by `BoxId`
+  (`chunks[0]` is the document root wrapper; each chunk owns its `PaintOp` list, optional `ChunkTables` side tables, interleaved
+  `ChunkItem` (`OPS` and `CHILD`) sequence, `ChunkEnv` snapshot, structural flags and `build_serial`). `DisplayList::ensure_flat()`
+  materialises the flat `ops` array lazily only when a caller asks for it (`get_display_list()`, inspector paint flashing or
+  `CanvasPainter::set_chunk_replay(false)`). `build_display_list()` (`paint/display_list_builder.cpp`) collects dirty chunks in
+  O(changed) from `LayoutTree::damage`, `Node::dirty_paint_self`, `scrolled_boxes` and focus changes, propagates stacking-context,
+  clip, 3D-context, escaped-descendant, outline and ancestor-sensitivity (`sensitive_to_desc_geometry`, `sensitive_to_desc_backdrop`)
+  transitions, and rebuilds only the affected chunks top-down. `prepare_cull()` skips descending into `content-visibility` skipped
+  subtrees, and offscreen `content-visibility: auto` boxes allocate no chunk and emit no ops. Scroll and scrollbar changes use
+  targeted `HtmlView::_mark_scrolled_box()` invalidation instead of forcing a full display list rebuild. `PaintCache::enabled = false`
+  forces a from-scratch build for comparison tests.
+- **Chunk-aware painter (step c).** `CanvasPainter::replay()` reads retained chunks directly through `ChunkOpRef` and per-chunk
+  `ChunkTables` without calling `ensure_flat()` (the flat path is kept for `track_repaints` paint flashing and
+  `set_chunk_replay(false)`). `_build_specs_chunks()` groups consecutive plain single-slice chunks (up to `BUCKET_MAX_CHUNKS = 8`
+  slices or `BUCKET_MAX_OPS = 32` ops) and self-contained single-layer leaf chunks (`[PUSH_LAYER, plain ops..., POP_LAYER]`, such as
+  faded inventory slots or small 3D viewports) into deterministic `ChunkBucket`s mapped 1-to-1 by `chunk_to_bucket[BoxId]`, and
+  stores an own-ops hash for non-bucket container chunks in `non_bucket_chunk_hash`. On incremental frames with
+  `structure_changed == false`, `_try_replay_changed_chunks()` visits only `DisplayList::changed_chunks`: container chunks whose
+  own ops did not change are verified by hash in O(1), and touched buckets are re-hashed and either rewritten in place
+  (`_rewrite_rows()`, zero canvas items recorded) or re-recorded into their recycled canvas item (`_recycle_run()`), after which
+  `_invalidate_ancestors_and_viewports()` clears ancestor `content` hashes and triggers `VIEWPORT_UPDATE_ONCE` on any enclosing static
+  `Node::VIEWPORT`. Replaying an unchanged `DisplayList` returns in O(1) via `build_serial`. Structural transitions, shader or batch
+  kind changes, hoisted-interior transitions, geometry edits inside a rounded clip (`inside_rounded_clip`) or ops-texture growth
+  (`alloc_failed`) fall back cleanly to `_build_specs_chunks()` and `_reconcile()`.
+- **Tests.** `[HtmlUI][Perf][Damage]` (step a); `[HtmlUI][Paint][Chunks]` (step b: field-for-field `DisplayList` equivalence and
+  chunk/op counts against `PaintCache::enabled = false` across a 500-slot inventory grid, escaping tooltips, z-index transitions,
+  `content-visibility` scrolling, 2D/3D transforms, clips, filters, opacity, fixed/sticky, collapsed tables and container scrolling);
+  `[HtmlUI][Paint][ChunkPainter]` (step c: `recorded_digest`, `check_integrity`, unflattened `flat_dirty` check and work counting on
+  the 500-slot inventory grid, `display: grid` slots with locked `opacity` items, rounded-clip `square_clips` transitions, 3D
+  viewport inner edits, `content-visibility: auto` scrolling and ops-texture row growth).

@@ -280,6 +280,12 @@ private:
 	void _layout_main(const Size2 &p_size);
 	bool picture_in_picture_enabled = false;
 	bool paint_forced = true;
+	LocalVector<HtmlUI::BoxId> scrolled_boxes; // scroll containers whose scroll offset or scrollbar visual changed since the last build
+	void _mark_scrolled_box(HtmlUI::BoxId p_box) {
+		if (p_box != HtmlUI::INVALID_BOX && !scrolled_boxes.has(p_box)) {
+			scrolled_boxes.push_back(p_box);
+		}
+	}
 	HtmlUI::FindState find; // find in page
 	void _find_rebuild(bool p_keep_current); // the matches again, from the page as it is now; sets the highlights (the view repaints them)
 	void _find_set_highlights();
@@ -1214,7 +1220,12 @@ public:
 	// ---- Native API (HtmlElement, tests, other packages) ----
 	HtmlUI::Dom &get_dom() { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
-	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
+	const HtmlUI::DisplayList &get_display_list() const {
+		display_list.ensure_flat();
+		return display_list;
+	}
+	const HtmlUI::DisplayList &get_display_list_raw() const { return display_list; } // tests: inspect retained chunks without triggering ensure_flat()
+	bool display_list_uses_time() const { return display_list.uses_time; }
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
 	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests

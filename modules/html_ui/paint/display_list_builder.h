@@ -152,36 +152,36 @@ struct DisplayListContext {
 	// a scroll container: only the rows around the scrollport are painted, as the list scrolls the display list follows). 0: never.
 	uint32_t cull_min_boxes = 1500;
 	PaintCache *paint_cache = nullptr; // the last build's list and what it was made of (see PaintCache); null: every build works out everything
-	uint64_t focus_key = 0; // the node that shows a focus ring and its focus state: a change takes every kept subtree back
+	uint64_t focus_key = 0; // the node that shows a focus ring and its focus state: a change invalidates the old and new focused chunks
 	CullCache *cull_cache = nullptr; // where what a build works out per box is kept for the next one (while nothing invalidates it); null: worked out each time
+	bool retain_chunks = false; // keep the display list in DisplayList::chunks and flatten lazily via DisplayList::ensure_flat()
+	const LocalVector<BoxId> *scrolled_boxes = nullptr; // scroll containers whose scroll offset or scrollbar state changed since the last build
 };
 
-// What the display list keeps of the last build so that the next one can take the paint of an unchanged small subtree as it was (task 203).
-// A box that paints as a unit (paint_atomic()) and holds only a few plain boxes, with nothing flagged dirty in the DOM at or under it and
-// the same geometry and context as when it was last painted, gets its ops copied from the last list instead of worked out again: an
-// inventory of 500 slots that changes five counts a frame builds seven slots. Only ops that point at nothing outside themselves are kept
-// (no images, gradients, layers with materials, outlines), so nothing in a list's tables has to be carried along.
+// Retained display-list cache state and statistics across builds (task 397).
+// The display list itself keeps the chunk tree in DisplayList::chunks; PaintCache holds the build epoch, focus/pointer
+// state, test switches and per-build statistics.
 struct PaintCache {
-	struct Entry {
-		uint64_t sig = 0; // the geometry and identity of the subtree's boxes (Builder::subtree_sig())
-		uint64_t ctx = 0; // the layers, clips and visible part the box was painted in
-		uint32_t begin = 0; // the ops [begin, end) of `ops`
-		uint32_t end = 0;
-		bool valid = false;
-	};
-	LocalVector<Entry> entries; // by BoxId, as the last build left them
-	Vector<PaintOp> ops; // the last build's list (it shares the list's buffer, so it costs a reference, not a copy)
-	uint64_t epoch = 0; // what the build as a whole depended on (text mode, scale, focus, the tree's full layouts)
-	uint32_t reused = 0; // statistics of the last build: subtrees taken from the last list / recorded for the next / ops copied
-	uint32_t recorded = 0;
-	uint32_t copied_ops = 0;
-	bool enabled = true; // the tests turn it off to compare
-	bool test_ignore_sig = false; // tests only: a build that does not compare the geometry of the boxes
-	bool test_ignore_dirty = false; // tests only: a build that does not look at the dirty bits of the DOM, to show that the checks of the tests can fail
+	uint64_t epoch = 0; // what the build as a whole depended on (text mode, scale, viewport, full layouts, stylebox serial)
+	uint64_t prev_focus_key = 0;
+	NodeId prev_focus_node = INVALID_NODE;
+	bool prev_pointer_valid = false;
+	Vector2 prev_pointer;
+	uint32_t reused = 0; // chunks kept unchanged from the last build
+	uint32_t recorded = 0; // chunks built (full rebuild) or total mounted chunks
+	uint32_t copied_ops = 0; // ops inside kept chunks
+	uint32_t chunks_total = 0; // total mounted chunks after the last build
+	uint32_t chunks_rebuilt = 0; // chunks rebuilt on the last build
+	uint32_t chunks_kept = 0; // chunks kept without rebuilding on the last build
+	uint32_t ops_rebuilt = 0; // PaintOps emitted by rebuilt chunks on the last build
+	bool full_rebuild = true; // whether the last build took the full chunk-tree path
+	bool enabled = true; // the tests turn it off to compare against a fresh build
+	bool test_ignore_sig = false; // tests only: skip LayoutTree::damage invalidation to show tests can fail
+	bool test_ignore_dirty = false; // tests only: skip DOM dirty_paint_self invalidation to show tests can fail
 	void invalidate() {
-		entries.clear();
-		ops.clear();
 		epoch = 0;
+		prev_focus_key = 0;
+		prev_focus_node = INVALID_NODE;
 	}
 };
 

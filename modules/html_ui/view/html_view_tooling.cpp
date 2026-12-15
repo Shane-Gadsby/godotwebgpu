@@ -233,7 +233,7 @@ Dictionary HtmlView::get_update_stats() const {
 	// The slot list holds the boxes an incremental rebuild dropped until a full layout compacts it: they are not boxes.
 	const int boxes = (int)(layout_tree.boxes.size() > 0 ? layout_tree.boxes.size() - 1 : 0) - (int)layout_tree.dead_boxes;
 	d["boxes"] = MAX(boxes, 0);
-	d["display_ops"] = (int)display_list.ops.size();
+	d["display_ops"] = (int)display_list.get_op_count();
 	d["canvas_items"] = painter.count_items();
 	d["recorded_items"] = painter.get_stats().created;
 	d["kept_items"] = painter.get_stats().kept;

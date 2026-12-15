@@ -2786,6 +2786,21 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	if (focused) {
 		st.want_scroll = false;
 	}
+	const bool prev_ell = st.ell_active;
+	struct PrevFrag {
+		Rect2 rect;
+		float baseline = 0.0f;
+		RID shaped;
+		bool ellipsis = false;
+	};
+	LocalVector<PrevFrag> prev_frags;
+	if (!rebuild) {
+		prev_frags.resize(box.text_fragments.size());
+		for (int i = 0; i < box.text_fragments.size(); i++) {
+			const TextFragment &f = box.text_fragments[i];
+			prev_frags[i] = { f.rect, f.baseline, f.shaped, f.ellipsis };
+		}
+	}
 	for (int i = 0; i < st.lines.size() && i < box.text_fragments.size(); i++) {
 		const Line &l = st.lines[i];
 		TextFragment &f = box.text_fragments.write[i];
@@ -2825,6 +2840,15 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 				f.orientation = style->text_orientation;
 			}
 		}
+	}
+	bool frags_changed = rebuild || st.ell_active != prev_ell || (int)prev_frags.size() != box.text_fragments.size();
+	for (int i = 0; !frags_changed && i < box.text_fragments.size(); i++) {
+		const TextFragment &f = box.text_fragments[i];
+		const PrevFrag &pf = prev_frags[i];
+		frags_changed = f.rect != pf.rect || f.baseline != pf.baseline || f.shaped != pf.shaped || f.ellipsis != pf.ellipsis;
+	}
+	if (frags_changed) {
+		p_tree.damage.mark_subtree(p_box);
 	}
 
 	// Caret, selection and the IME underline.

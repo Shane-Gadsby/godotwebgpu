@@ -124,6 +124,7 @@ Rect2 map_through_stack(const DisplayList &p_list, const Vector<DebugStackEntry>
 } // namespace
 
 void paint_map_to_view(const DisplayList &p_list, const Vector<int> &p_ops, const Vector<Rect2> &p_rects, const Rect2 &p_view, Vector<Rect2> &r_mapped) {
+	p_list.ensure_flat();
 	const int count = MIN(p_ops.size(), p_rects.size());
 	Vector<int> order;
 	order.resize(count);
@@ -172,6 +173,7 @@ void paint_map_to_view(const DisplayList &p_list, const Vector<int> &p_ops, cons
 }
 
 void compute_overdraw(const LayoutTree &p_tree, const DisplayList &p_list, const Size2 &p_size, int p_cell, OverdrawResult &r_result) {
+	p_list.ensure_flat();
 	r_result = OverdrawResult();
 	p_cell = MAX(1, p_cell);
 	const int cols = MAX(1, (int)Math::ceil(p_size.x / p_cell));

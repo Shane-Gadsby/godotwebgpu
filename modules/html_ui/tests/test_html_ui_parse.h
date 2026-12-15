@@ -544,6 +544,26 @@ TEST_CASE("[HtmlUI][Parse] Dom: mutation marks dirty bits and bumps the version"
 	dom.mark_all_dirty(DIRTY_PAINT);
 	CHECK((dom.get(0).dirty & DIRTY_PAINT));
 	CHECK((dom.get(added).dirty & DIRTY_PAINT));
+	CHECK(dom.get(0).dirty_paint_self);
+	CHECK(dom.get(added).dirty_paint_self);
+
+	// dirty_paint_self marks only the node itself, not its ancestors (task 397).
+	for (uint32_t i = 0; i < dom.size(); i++) {
+		dom.get_mut(i).dirty = 0;
+		dom.get_mut(i).dirty_paint_self = false;
+	}
+	dom.compact_dirty_nodes();
+	dom.mark_dirty(div, DIRTY_PAINT);
+	CHECK((dom.get(div).dirty & DIRTY_PAINT));
+	CHECK(dom.get(div).dirty_paint_self);
+	CHECK((dom.get(body).dirty & DIRTY_PAINT));
+	CHECK_FALSE(dom.get(body).dirty_paint_self);
+	CHECK((dom.get(html).dirty & DIRTY_PAINT));
+	CHECK_FALSE(dom.get(html).dirty_paint_self);
+	CHECK_FALSE(dom.get(0).dirty_paint_self);
+	dom.get_mut(div).dirty &= ~DIRTY_PAINT;
+	dom.compact_dirty_nodes();
+	CHECK_FALSE(dom.get(div).dirty_paint_self);
 }
 
 // ---- Serialisation ----
