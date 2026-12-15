@@ -230,6 +230,22 @@ public:
 	// Transitions and animations: advance to p_time (seconds since the view started). Marks the animated nodes dirty and
 	// writes animated values into r_result. Returns true while anything is still running.
 	bool animate(Dom &p_dom, StyleResult &r_result, double p_time);
+	// What animate() has done since the last reset, for tests and tools: elements ticked in place (only their animated fields written and
+	// compared) and on the whole-style path (the style copied, rebuilt and compared whole), and how many whole styles were built, copied and
+	// compared on the way. Counts only.
+	struct AnimationTickStats {
+		uint64_t ticks_in_place = 0;
+		uint64_t ticks_whole_style = 0;
+		uint64_t style_constructions = 0; // A ComputedStyle default-constructed.
+		uint64_t style_copies = 0; // A whole ComputedStyle assigned from another.
+		uint64_t style_diffs = 0; // css_diff_styles() calls.
+		uint64_t property_writes = 0; // Single longhands saved and reset in place.
+		uint64_t property_diffs = 0; // Single longhands compared in place.
+	};
+	AnimationTickStats get_animation_tick_stats() const;
+	void reset_animation_tick_stats();
+	// Off, every element takes the whole-style path (the behaviour before animating in place existed); tests compare the two.
+	void set_animate_in_place(bool p_enabled);
 	// Whether any element has a transition or animation in progress. A restyle whose displayed values do not change yet (a transition that
 	// has only just started) reports no change, so the view asks this to know it must keep ticking.
 	bool has_active_animations() const;
