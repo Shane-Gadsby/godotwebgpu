@@ -170,12 +170,20 @@ struct Hasher {
 		add((uint64_t)p_s.hash());
 		add((uint64_t)p_s.length());
 	}
-	void add(double p_v) { add((uint64_t)(int64_t)Math::round(p_v * 100.0)); }
+	// An infinite, NaN or huge value fits no int64_t, and converting it would be undefined (a range value can be -inf).
+	static uint64_t quantise(double p_v) {
+		const double r = Math::round(p_v);
+		if (r > -9.2e18 && r < 9.2e18) {
+			return (uint64_t)(int64_t)r;
+		}
+		return r > 0.0 ? 1ull : (r < 0.0 ? 2ull : 3ull);
+	}
+	void add(double p_v) { add(quantise(p_v * 100.0)); }
 	void add(const Rect2 &p_r) {
-		add((uint64_t)(int64_t)Math::round(p_r.position.x * 2.0));
-		add((uint64_t)(int64_t)Math::round(p_r.position.y * 2.0));
-		add((uint64_t)(int64_t)Math::round(p_r.size.x * 2.0));
-		add((uint64_t)(int64_t)Math::round(p_r.size.y * 2.0));
+		add(quantise(p_r.position.x * 2.0));
+		add(quantise(p_r.position.y * 2.0));
+		add(quantise(p_r.size.x * 2.0));
+		add(quantise(p_r.size.y * 2.0));
 	}
 };
 
