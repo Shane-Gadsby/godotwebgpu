@@ -1221,6 +1221,7 @@ public:
 		display_list.ensure_flat();
 		return display_list;
 	}
+	const HtmlUI::DisplayList &get_display_list_raw() const { return display_list; } // tests: inspect retained chunks without triggering ensure_flat()
 	bool display_list_uses_time() const { return display_list.uses_time; }
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests

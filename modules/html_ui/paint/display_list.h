@@ -474,6 +474,7 @@ struct DisplayList {
 	bool structure_changed = false; // chunk hierarchy or order changed on the last build
 	LocalVector<BoxId> changed_chunks; // chunks rebuilt on the last build
 	uint64_t next_chunk_version = 1;
+	uint64_t build_serial = 0; // incremented on every build_display_list() so CanvasPainter can skip unchanged lists in O(1)
 	uint32_t total_ops = 0;
 	uint32_t chunks_total = 0;
 	uint32_t chunks_using_time = 0;
@@ -547,6 +548,7 @@ struct DisplayList {
 		uses_time = false;
 		clear_flat();
 		clear_chunks();
+		build_serial++;
 	}
 };
 

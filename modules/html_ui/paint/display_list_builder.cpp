@@ -6591,9 +6591,11 @@ public:
 		}
 		root_box = tree.root();
 		if (try_incremental_build()) {
+			out.build_serial++;
 			return;
 		}
 		build_full_chunks();
+		out.build_serial++;
 	}
 };
 
@@ -6620,6 +6622,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 	structure_changed = p_other.structure_changed;
 	changed_chunks = p_other.changed_chunks;
 	next_chunk_version = p_other.next_chunk_version;
+	build_serial = p_other.build_serial;
 	total_ops = p_other.total_ops;
 	chunks_total = p_other.chunks_total;
 	chunks_using_time = p_other.chunks_using_time;
@@ -6671,6 +6674,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	structure_changed = p_other.structure_changed;
 	changed_chunks = std::move(p_other.changed_chunks);
 	next_chunk_version = p_other.next_chunk_version;
+	build_serial = p_other.build_serial;
 	total_ops = p_other.total_ops;
 	chunks_total = p_other.chunks_total;
 	chunks_using_time = p_other.chunks_using_time;

@@ -701,4 +701,335 @@ TEST_CASE("[HtmlUI][Paint][Chunks] equivalence comparator catches stale chunks w
 	memdelete(inc);
 }
 
+// ---- Chunk-aware CanvasPainter equivalence and work-counting tests (task 397 part c) ----
+
+static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_expect_unflattened = true) {
+	String error;
+	CHECK_MESSAGE(p_view->get_painter().check_integrity(error), p_label, " (inc integrity): ", error);
+	if (p_expect_unflattened) {
+		CHECK_MESSAGE(p_view->get_display_list_raw().flat_dirty, p_label, ": chunk replay must not flatten DisplayList");
+	}
+	CanvasPainter fresh;
+	fresh.set_record_digest(true);
+	fresh.set_hot_cuts(false);
+	RID fresh_item = RenderingServer::get_singleton()->canvas_item_create();
+	fresh.replay(p_view->get_layout_tree(), p_view->get_display_list_raw(), fresh_item);
+	CHECK_MESSAGE(fresh.check_integrity(error), p_label, " (fresh integrity): ", error);
+	if (p_expect_unflattened) {
+		CHECK_MESSAGE(p_view->get_display_list_raw().flat_dirty, p_label, ": fresh chunk replay must not flatten DisplayList");
+	}
+	CHECK_MESSAGE(p_view->get_painter().get_recorded_digest() == fresh.get_recorded_digest(), p_label, ": incremental chunk painter digest differs from fresh chunk replay");
+	fresh.clear();
+	RenderingServer::get_singleton()->free_rid(fresh_item);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path, never flattens and matches fresh replay") {
+	const String html = inventory_html(500);
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(700, 600));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "inventory initial");
+
+	// 1. No-op replay touches nothing and takes the chunk fast path.
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list_raw(), view->get_canvas_item());
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.untouched);
+		CHECK(st.chunk_fast_path);
+		CHECK(st.created == 0);
+		CHECK_FALSE(st.uploaded);
+		CHECK(view->get_display_list_raw().flat_dirty);
+	}
+
+	// 2. Single count edit: exactly 1 bucket patched, 1 recycled item, 0 freed, DisplayList never flattened.
+	view->get_element_by_id("c42")->set_text_content("9");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK_MESSAGE(st.chunks_patched == 1, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.created == 1, "created=", st.created);
+		CHECK_MESSAGE(st.recycled == 1, "recycled=", st.recycled);
+		CHECK(st.freed == 0);
+	}
+	check_painter_equiv(view, "inventory single count edit");
+
+	// 3. Five counts + moving highlight: only the touched buckets patch (a handful, not the page).
+	view->get_element_by_id("c5")->set_text_content("4");
+	view->get_element_by_id("c19")->set_text_content("7");
+	view->get_element_by_id("c108")->set_text_content("3");
+	view->get_element_by_id("c250")->set_text_content("6");
+	view->get_element_by_id("c499")->set_text_content("8");
+	view->get_element_by_id("s10")->add_class("on");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK_MESSAGE(st.chunks_patched >= 1, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.chunks_patched <= 6, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.created <= 12, "created=", st.created);
+		CHECK(st.freed == 0);
+	}
+	check_painter_equiv(view, "inventory five counts + highlight");
+
+	// 4. Border-colour-only edit on a slot: row rewritten in place on the chunk fast path, 0 items recorded.
+	view->get_element_by_id("s10")->set_style("border-color", "#0ff");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK_MESSAGE(st.chunks_patched == 1, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.rows_rewritten >= 1, "rows_rewritten=", st.rows_rewritten);
+		CHECK_MESSAGE(st.created == 0, "created=", st.created);
+		CHECK(st.freed == 0);
+		CHECK(st.uploaded);
+	}
+	check_painter_equiv(view, "inventory border-color row rewrite");
+
+	// 5. Stacking-context transition (opacity < 1 added and removed): falls back cleanly and still matches fresh replay.
+	view->get_element_by_id("s20")->add_class("lo");
+	view->update_now();
+	check_painter_equiv(view, "inventory opacity SC added");
+
+	view->get_element_by_id("s20")->remove_class("lo");
+	view->update_now();
+	check_painter_equiv(view, "inventory opacity SC removed");
+
+	// 6. Background-colour-only edit with split_boxes off: row rewritten in place, 0 items recorded.
+	view->get_painter().set_split_boxes(false);
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list_raw(), view->get_canvas_item(), true);
+	view->get_element_by_id("s15")->set_style("background-color", "#a46");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK(st.chunks_patched == 1);
+		CHECK(st.rows_rewritten >= 1);
+		CHECK(st.created == 0);
+		CHECK(st.freed == 0);
+		CHECK(st.uploaded);
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		CanvasPainter fresh;
+		fresh.set_record_digest(true);
+		fresh.set_split_boxes(false);
+		fresh.set_hot_cuts(false);
+		RID fresh_item = RenderingServer::get_singleton()->canvas_item_create();
+		fresh.replay(view->get_layout_tree(), view->get_display_list_raw(), fresh_item);
+		CHECK(view->get_painter().get_recorded_digest() == fresh.get_recorded_digest());
+		fresh.clear();
+		RenderingServer::get_singleton()->free_rid(fresh_item);
+	}
+
+	memdelete(view);
+
+	// 7. Real inventory.gd structure: display:grid slots with child grid-item chunks (.icon, .count) and every 17th slot locked (opacity: 0.4).
+	{
+		String grid_html = "<style>body{margin:0}#grid{display:grid;grid-template-columns:repeat(25,48px);grid-auto-rows:48px;gap:4px}"
+						   ".slot{display:grid;width:48px;height:48px;background:#2b3243;border:2px solid transparent;border-radius:6px}"
+						   ".slot.rare{border-color:#4a7bd0}.slot.locked{opacity:0.4}.slot.sel{background:#4a5578;border-color:#ffffff}"
+						   ".icon{grid-area:1/1;margin:4px;width:36px;height:36px;background:#68a}"
+						   ".count{grid-area:1/1;margin:22px 0 0 22px;font-size:11px;color:#eee}</style><div id='grid'>";
+		for (int i = 0; i < 200; i++) {
+			grid_html += vformat("<div class='slot%s%s' id='gs%d'><div class='icon'></div><span class='count' id='gn%d'>%d</span></div>", (i % 5 == 1) ? " rare" : "", (i % 17 == 0) ? " locked" : "", i, i, (i % 99) + 1);
+		}
+		grid_html += "</div>";
+		HtmlView *gv = memnew(HtmlView);
+		gv->set_content_minimum_size(false);
+		gv->set_size(Size2(1280, 600));
+		gv->get_painter().set_record_digest(true);
+		gv->get_painter().set_hot_cuts(false);
+		gv->load_html_string(grid_html);
+		gv->update_now();
+		check_painter_equiv(gv, "grid inventory initial");
+
+		// Five counts (including one inside a locked opacity:0.4 slot #gs0!) + moving .sel highlight on a non-leaf .slot chunk (#gs10).
+		gv->get_element_by_id("gn0")->set_text_content("88");
+		gv->get_element_by_id("gn12")->set_text_content("44");
+		gv->get_element_by_id("gn55")->set_text_content("33");
+		gv->get_element_by_id("gn101")->set_text_content("22");
+		gv->get_element_by_id("gn199")->set_text_content("11");
+		gv->get_element_by_id("gs10")->add_class("sel");
+		gv->update_now();
+		{
+			const CanvasPainter::Stats &st = gv->get_painter().get_stats();
+			CHECK(st.chunk_fast_path);
+			CHECK_MESSAGE(st.chunks_patched >= 1, "chunks_patched=", st.chunks_patched);
+			CHECK_MESSAGE(st.chunks_patched <= 7, "chunks_patched=", st.chunks_patched);
+			CHECK(st.freed == 0);
+		}
+		check_painter_equiv(gv, "grid inventory 5 counts + sel highlight");
+
+		// Move .sel highlight from gs10 to gs11 (two non-leaf .slot chunks changing in place).
+		gv->get_element_by_id("gs10")->remove_class("sel");
+		gv->get_element_by_id("gs11")->add_class("sel");
+		gv->update_now();
+		{
+			const CanvasPainter::Stats &st = gv->get_painter().get_stats();
+			CHECK(st.chunk_fast_path);
+			CHECK_MESSAGE(st.chunks_patched >= 1, "chunks_patched=", st.chunks_patched);
+			CHECK_MESSAGE(st.chunks_patched <= 2, "chunks_patched=", st.chunks_patched);
+			CHECK(st.freed == 0);
+		}
+		check_painter_equiv(gv, "grid inventory move sel highlight");
+		memdelete(gv);
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] rounded clip corner transition inside chunked container re-evaluates square_clips") {
+	const String html =
+			"<style>body{margin:0}"
+			"#clip{width:200px;height:120px;overflow:hidden;border-radius:16px;background:#123;padding:24px;box-sizing:border-box}"
+			"#flex{display:flex;gap:8px}"
+			".card{width:60px;height:40px;background:#246;border:2px solid #8ac;border-radius:4px}</style>"
+			"<div id='clip'><div id='flex'><div class='card' id='a'>A</div><div class='card' id='b'>B</div></div></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(300, 200));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	CHECK(view->get_painter().get_stats().square_clips == 1);
+	check_painter_equiv(view, "rounded clip initial");
+
+	// 1. Colour-only edit inside the rounded clip stays on the chunk fast path (geometry did not enter any corner).
+	view->get_element_by_id("a")->set_style("border-color", "#f80");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK(st.rows_rewritten >= 1);
+		CHECK(st.created == 0);
+	}
+	check_painter_equiv(view, "rounded clip border-color edit");
+
+	// 2. Grow card #a into the top-left rounded corner: must fall back and drop square_clips to 0.
+	view->get_element_by_id("a")->set_style("margin-top", "-24px");
+	view->get_element_by_id("a")->set_style("margin-left", "-24px");
+	view->update_now();
+	CHECK_FALSE(view->get_painter().get_stats().chunk_fast_path);
+	CHECK(view->get_painter().get_stats().square_clips == 0);
+	check_painter_equiv(view, "rounded clip card enters corner");
+
+	// 3. Move card #a back inside the safe inset: square_clips returns to 1.
+	view->get_element_by_id("a")->set_style("margin-top", "0");
+	view->get_element_by_id("a")->set_style("margin-left", "0");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().square_clips == 1);
+	check_painter_equiv(view, "rounded clip card leaves corner");
+
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] 3D viewport, tooltips, content-visibility scroll and row growth match fresh replay") {
+	// 1. Static 3D projected plane containing a flex grid of chunked leaf cards.
+	{
+		String html = "<style>body{margin:0}#stage{perspective:400px;width:300px;height:200px}"
+					  "#plane{width:240px;height:160px;transform:rotateY(20deg);background:#122;display:grid;grid-template-columns:repeat(4,50px);gap:4px;padding:8px}"
+					  ".tile{width:50px;height:30px;background:#346;border:1px solid #68a;border-radius:3px;color:#eee}</style>"
+					  "<div id='stage'><div id='plane'>";
+		for (int i = 0; i < 12; i++) {
+			html += vformat("<div class='tile' id='t%d'>%d</div>", i, i);
+		}
+		html += "</div></div>";
+		HtmlView *view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(320, 220));
+		view->get_painter().set_record_digest(true);
+		view->get_painter().set_hot_cuts(false);
+		view->load_html_string(html);
+		view->update_now();
+		check_painter_equiv(view, "3d plane initial");
+
+		view->get_element_by_id("t5")->set_text_content("99");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().chunks_patched == 1);
+		check_painter_equiv(view, "3d plane inner tile text edit");
+
+		view->get_element_by_id("t5")->set_style("border-color", "#ff0");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().rows_rewritten >= 1);
+		check_painter_equiv(view, "3d plane inner tile border edit");
+
+		memdelete(view);
+	}
+
+	// 2. Content-visibility list (flex rows with 4 cells so each cell is its own chunk): scrolling and editing a visible cell stays on the chunk fast path.
+	{
+		String html = "<style>body{margin:0}#sc{height:240px;overflow-y:auto}"
+					  ".row{display:flex;align-items:center;gap:6px;height:24px;content-visibility:auto;contain-intrinsic-size:auto 24px;background:#234;color:#eee;border-bottom:1px solid #456}"
+					  ".c{width:60px}</style>"
+					  "<div id='sc'>";
+		for (int i = 0; i < 400; i++) {
+			html += vformat("<div class='row' id='r%d'><div class='c'>%d</div><div class='c' id='rt%d'>Row %d</div><div class='c'>A</div><div class='c'>B</div></div>", i, i, i, i);
+		}
+		html += "</div>";
+		HtmlView *view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(320, 260));
+		view->get_painter().set_record_digest(true);
+		view->get_painter().set_hot_cuts(false);
+		view->load_html_string(html);
+		view->update_now();
+		check_painter_equiv(view, "cv painter initial");
+
+		view->get_element_by_id("rt3")->set_text_content("Changed");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().chunks_patched == 1);
+		check_painter_equiv(view, "cv painter visible row edit");
+
+		view->get_element_by_id("sc")->scroll_to(Vector2(0, 2400));
+		view->update_now();
+		check_painter_equiv(view, "cv painter scrolled");
+
+		view->get_element_by_id("rt100")->set_text_content("Scrolled edit");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().chunks_patched == 1);
+		check_painter_equiv(view, "cv painter visible row edit after scroll");
+
+		memdelete(view);
+	}
+
+	// 3. Op-row texture growth during a chunk fast-path update (alloc_failed fallback).
+	{
+		String html = "<style>body{margin:0}#g{display:grid;grid-template-columns:repeat(20,16px);gap:1px}"
+					  ".c{width:16px;height:16px;background:#234;border:1px solid #567;border-radius:3px}</style><div id='g'>";
+		// ~120 boxes fills a single 128-row page nearly to capacity; adding many box-shadows forces page growth.
+		for (int i = 0; i < 124; i++) {
+			html += vformat("<div class='c' id='c%d'></div>", i);
+		}
+		html += "</div>";
+		HtmlView *view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(400, 200));
+		view->get_painter().set_record_digest(true);
+		view->get_painter().set_hot_cuts(false);
+		view->load_html_string(html);
+		view->update_now();
+		check_painter_equiv(view, "row growth initial");
+
+		view->get_element_by_id("c10")->set_style("box-shadow", "1px 1px 2px #f00, 2px 2px 2px #0f0, 3px 3px 2px #00f, 4px 4px 2px #ff0, 5px 5px 2px #0ff, 6px 6px 2px #f0f, 7px 7px 2px #fff, 8px 8px 2px #888");
+		view->update_now();
+		check_painter_equiv(view, "row growth shadow burst");
+
+		// Subsequent simple edit after growth works on the chunk fast path again.
+		view->get_element_by_id("c20")->set_style("border-color", "#0f0");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().rows_rewritten >= 1);
+		check_painter_equiv(view, "row growth follow-up edit");
+
+		memdelete(view);
+	}
+}
+
 } // namespace TestHtmlUIPaintChunks
