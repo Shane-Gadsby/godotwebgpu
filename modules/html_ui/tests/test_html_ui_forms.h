@@ -76,7 +76,7 @@ static Ref<InputEventKey> make_key(Key p_key, char32_t p_unicode = 0, bool p_shi
 	k->set_unicode(p_unicode);
 	k->set_pressed(true);
 	k->set_shift_pressed(p_shift);
-	k->set_ctrl_pressed(p_ctrl);
+	k->set_command_or_control_autoremap(p_ctrl); // Cmd on macOS, as the text controls read their shortcuts
 	return k;
 }
 

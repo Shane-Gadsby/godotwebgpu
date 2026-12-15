@@ -519,6 +519,12 @@ static void poll_frame(double p_seconds) {
 	SceneTree::get_singleton()->process(0.0);
 }
 
+// Whether less real time than the poll interval has passed since p_start_usec (taken before following began). The sleeps
+// are real, and a busy CI machine (macOS runners) can oversleep past the interval, when a poll is then due.
+static bool before_first_poll(uint64_t p_start_usec) {
+	return (double)(OS::get_singleton()->get_ticks_usec() - p_start_usec) * 1e-6 < ThemeDB::os_poll_interval;
+}
+
 TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] following the system reads it on a timer where the display server does not call back") {
 	Ref<Theme> theme = make_theme(SHEET);
 	Scope scope(theme);
@@ -532,12 +538,15 @@ TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] following the system reads it on a
 	Listener listener;
 	db->connect("theme_variant_changed", callable_mp(&listener, &Listener::on_variant));
 
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	db->set_follow_os_color_scheme(true);
 	CHECK(db->get_effective_theme_variant() == "light");
 	// The system changes with no call to os_color_scheme_changed(): only time passes.
 	g_os_dark = true;
 	poll_frame(0.08);
-	CHECK(db->get_effective_theme_variant() == "light");
+	if (before_first_poll(start)) {
+		CHECK(db->get_effective_theme_variant() == "light");
+	}
 	poll_frame(0.15);
 	CHECK(db->get_effective_theme_variant() == "dark");
 	CHECK(near_color(theme->get_stylesheet_variable("--bg"), Color::html("#101010")));
@@ -577,13 +586,16 @@ TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] the system poll keeps reading whil
 	ThemeDB::os_dark_mode_reader = &read_os_dark;
 	g_os_dark = false;
 
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	db->set_follow_os_color_scheme(true);
 	CHECK(db->get_effective_theme_variant() == "light");
 	// Engine.time_scale = 0: the scene tree is stepped by 0 s a frame while real time passes.
 	Engine::get_singleton()->set_time_scale(0.0);
 	g_os_dark = true;
 	poll_frame(0.08);
-	CHECK(db->get_effective_theme_variant() == "light");
+	if (before_first_poll(start)) {
+		CHECK(db->get_effective_theme_variant() == "light");
+	}
 	poll_frame(0.15);
 	CHECK(db->get_effective_theme_variant() == "dark");
 	g_os_dark = false;

@@ -210,6 +210,9 @@ static const Box &box_of(HtmlView *p_view, const char *p_id) {
 	return box_of(p_view, String(p_id));
 }
 
+// The expected sizes are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][FirstLine] a ::first-line background is one rectangle behind the first line, in the first line's own font") {
 	HtmlView *view = make("<p id='a'>First line with a background and then more words so that the paragraph wraps onto a second line.</p><p id='b'>Plain paragraph that wraps over several lines, with no first line background at all in it.</p>",
 			"#a::first-line{background:#ff0000} #a{background:#0000ff} #a::first-line{font-size:30px}");
@@ -231,6 +234,7 @@ TEST_CASE("[HtmlUI][FirstLine] a ::first-line background is one rectangle behind
 	CHECK(box_of(view, "a").first_line_style == nullptr);
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][FirstLine] a ::first-line background paints before the text, once, and not on the other lines") {
 	HtmlView *view = make("<p id='a'>First line with a background and then more words so that the paragraph wraps onto a second line.</p>", "#a::first-line{background:#ff0000;background-image:linear-gradient(red,blue)}");

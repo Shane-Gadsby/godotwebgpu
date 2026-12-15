@@ -359,6 +359,9 @@ TEST_CASE("[HtmlUI][Vertical] absolutely positioned boxes and insets follow the 
 	memdelete(view);
 }
 
+// The expected sizes are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Vertical] text-combine-upright takes one cell along the line, and digits N the runs of up to N digits") {
 	const String t = "<style>body{margin:0}div{position:absolute;writing-mode:vertical-rl;width:40px;font-size:20px;line-height:20px;height:auto}</style>";
 	HtmlView *view = make_view(t +
@@ -377,6 +380,7 @@ TEST_CASE("[HtmlUI][Vertical] text-combine-upright takes one cell along the line
 	CHECK(rect_of(view, "e").size.y > 20.0f);
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Vertical] hit testing finds the box under a point in a turned frame") {
 	HtmlView *view = make_view(
@@ -557,6 +561,9 @@ TEST_CASE("[HtmlUI][Ruby] ruby-position: under puts the annotation below, and th
 	memdelete(view);
 }
 
+// The expected sizes are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Ruby] several columns of one ruby break between columns, and a ruby column does not break inside") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "width:70px}</style>"
@@ -576,6 +583,7 @@ TEST_CASE("[HtmlUI][Ruby] several columns of one ruby break between columns, and
 	CHECK(lowest > highest + 10.0f);
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Ruby] in vertical text the annotation is to the right of the base, to the left for under") {
 	HtmlView *view = make_view(

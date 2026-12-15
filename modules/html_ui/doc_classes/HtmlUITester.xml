@@ -366,7 +366,7 @@
 			<param index="2" name="ctrl" type="bool" default="false" />
 			<param index="3" name="alt" type="bool" default="false" />
 			<description>
-				Presses and releases a key, with the modifiers given.
+				Presses and releases a key, with the modifiers given. [param ctrl] is the platform's command modifier, as shortcuts read it: Ctrl, or Cmd on macOS, so [code]press_key(KEY_A, false, true)[/code] selects all everywhere.
 			</description>
 		</method>
 		<method name="put_down">
