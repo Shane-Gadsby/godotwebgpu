@@ -218,6 +218,9 @@ static String line_starts(HtmlView *p_view, const String &p_id) {
 	return String();
 }
 
+// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Leftovers] line-break: strict, loose and anywhere move the break opportunities of Japanese text") {
 	const String small_kana = String::utf8("きゃきゅきょっぁぃぅぇぉゃゅょゎァィゥェォッャュョヮヵヶ日本語ラーメンカレーライスサーバー");
 	const String iter = String::utf8("日々日々々日ゝ日ゞ日ヽ日ヾ日〻日々日々日ゝゞヽヾ日々日日");
@@ -252,6 +255,7 @@ TEST_CASE("[HtmlUI][Leftovers] line-break: strict, loose and anywhere move the b
 	CHECK(line_starts(view, "span") == "0,4,8,12,16,20,24"); // from the span; the div around it does not mind
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Leftovers] line-break: anywhere counts in the min-content width") {
 	HtmlView *view = make_view("<div id='a' style='display:inline-block;width:min-content;font:16px sans-serif;line-break:anywhere'>unbreakableword</div><div id='b' style='display:inline-block;width:min-content;font:16px sans-serif'>unbreakableword</div>");

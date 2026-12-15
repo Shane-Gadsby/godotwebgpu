@@ -86,6 +86,9 @@ static String chr(int p_code) {
 	return String::chr(p_code);
 }
 
+// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Scripts] every script falls back to a face that has its letters, and a different one each") {
 	Page p(
 			"<p id='lat'>" + chr(0x41) + "</p><p id='he'>" + chr(0x5D0) + "</p><p id='ar'>" + chr(0x627) + "</p><p id='th'>" + chr(0xE01) + "</p>"
@@ -112,6 +115,7 @@ TEST_CASE("[HtmlUI][Scripts] every script falls back to a face that has its lett
 	// Arabic, Thai, Devanagari, Bengali, Georgian, Tamil and the CJK fallback are the faces the page's own font hands over to.
 	CHECK(seen.size() >= 7);
 }
+#endif // LINUXBSD_ENABLED
 
 // The built-in Japanese and CJK faces are the editor's fonts (font_resolver.cpp, make_builtin_fallbacks()): not in an export template.
 #ifdef TOOLS_ENABLED

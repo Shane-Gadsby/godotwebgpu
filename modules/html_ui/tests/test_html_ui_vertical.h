@@ -510,6 +510,9 @@ TEST_CASE("[HtmlUI][Ruby] ruby, rt and rp: display, annotation size and the colu
 	memdelete(view);
 }
 
+// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Ruby] a column is as wide as the wider of base and annotation, with the other in its middle or spread") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "}</style>"
@@ -535,6 +538,7 @@ TEST_CASE("[HtmlUI][Ruby] a column is as wide as the wider of base and annotatio
 	CHECK(fragments_of(view, "t3")[0].inset > 0.0f);
 	memdelete(view);
 }
+#endif // LINUXBSD_ENABLED
 
 TEST_CASE("[HtmlUI][Ruby] ruby-position: under puts the annotation below, and the line box grows by what it needs") {
 	HtmlView *view = make_view(
