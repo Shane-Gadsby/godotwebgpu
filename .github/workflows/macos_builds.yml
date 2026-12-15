@@ -12,7 +12,8 @@ env:
 jobs:
   build-macos:
     # From https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job#choosing-github-hosted-runners
-    runs-on: macos-26
+    # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC; switch back once it does.
+    runs-on: macos-15
     name: ${{ matrix.name }}
     timeout-minutes: 120
     strategy:
@@ -127,7 +128,7 @@ jobs:
           cache-name: ${{ matrix.cache-name }}
         continue-on-error: true
 
-      # Runs against the raw per-arch arm64 binary (macos-26 runners are
+      # Runs against the raw per-arch arm64 binary (macos-15 runners are
       # Apple Silicon, so this runs natively -- no Rosetta needed), before
       # the bundle step below consumes/removes it. Bundling produces a real
       # .app (whose binary is at a version-derived path) or, for templates,

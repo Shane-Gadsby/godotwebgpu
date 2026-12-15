@@ -26,7 +26,8 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26
+    # macos-26 (upstream's image) had no arm64 runners to give from 2026-12-14 22:28 UTC; switch back once it does.
+    runs-on: macos-15
     name: Editor (target=editor)
     timeout-minutes: 120
     steps:
