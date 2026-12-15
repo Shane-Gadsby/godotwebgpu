@@ -601,7 +601,10 @@ public:
 	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
 	bool retained = false;
-	const ComputedStyle *retained_styles = nullptr; // StyleResult::styles.ptr() at the time
+	uint64_t retained_epoch = 0; // StylePool::epoch() at the time: the boxes' style pointers are good while it is the same
+	// Which of StyleResult::moves this tree has re-pointed its boxes for (absolute numbers), and the pool epoch they were counted in.
+	uint64_t style_move_cursor = 0;
+	uint64_t style_sync_epoch = 0;
 	Vector2 retained_viewport;
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
@@ -617,6 +620,10 @@ public:
 	bool counters_exotic = false;
 
 	BoxId root() const { return boxes.size() > 1 ? 1 : INVALID_BOX; }
+	// Re-points the boxes of the elements whose style moved to another slot since the last call (StyleResult::moves): a box holds its
+	// style's address, and an element that left a slot it shared does not keep it. Cheap when nothing moved. A tree that missed moves
+	// (the log was dropped) cannot say what changed: it is made to lay out in full.
+	void sync_styles(const Dom &p_dom, const struct StyleResult &p_styles);
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() { clear(); }
 

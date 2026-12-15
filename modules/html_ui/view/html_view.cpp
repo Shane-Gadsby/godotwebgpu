@@ -451,7 +451,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	cv_signature = 0;
 	display_list.clear();
 	scrolled_boxes.clear();
-	style_result.styles.clear();
+	style_result.clear_styles();
 	style_result.pseudo_styles.clear();
 	dom.clear();
 	listeners.clear();
@@ -812,6 +812,7 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	// 4. Layout, if style or the tree marked it dirty.
+	layout_tree.sync_styles(dom, style_result); // the boxes of the elements whose style moved to another slot: what reads them from here on sees the new one
 	uint8_t flags = 0;
 	_scan_and_clear_dirty(flags, false);
 	const Size2 size = get_size();
@@ -969,6 +970,7 @@ void HtmlView::_update(bool p_force) {
 		if (_alive(focused)) {
 			ctx.focus_key = ((uint64_t)focused.id + 1) | ((uint64_t)(dom.get(focused.id).state & (STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_FOCUS_WITHIN)) << 32);
 		}
+		layout_tree.sync_styles(dom, style_result); // (a paint with no layout before it: the boxes of an element whose style moved)
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();
@@ -1006,6 +1008,9 @@ void HtmlView::_update(bool p_force) {
 		_update_min_size(true);
 	}
 	_scan_and_clear_dirty(flags, true);
+	layout_tree.sync_styles(dom, style_result); // every tree that holds style pointers has seen the moves before they are dropped
+	measure_tree.sync_styles(dom, style_result);
+	style_result.end_frame(); // the layout and paint have used the styles that moved: what was let go of this frame can be freed
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;

@@ -1629,13 +1629,101 @@ struct ComputedStyle {
 
 class StyleEngine;
 
+// The computed styles of one document, in slots (task 400 part B, DESIGN.md "Pooled styles"). A slot is a separately allocated
+// ComputedStyle with a fixed address for as long as it lives, and any number of elements may point at one (Node::style_index) when
+// their styles are equal: `refs` counts the elements. A slot with one element is that element's alone, and is written in place (the
+// layout boxes hold its address and see the change); a shared one is copied before it is written (StyleResult::writable()).
+// Pseudo-element styles are slots nobody shares. A slot the style sharing table hands out (a donor) is never written: an element that
+// has to change it takes a copy, so the table's entry stays true. A slot nobody uses any more is parked, not freed (a donor stays,
+// with no element on it, for as long as the table keeps it): boxes that have not been re-pointed yet still hold its address (until
+// StyleResult::end_frame()). Per slot the engine keeps what it needs to share and to inherit: the class (equal class, equal style),
+// the font-size keyword and whether the cascade read custom properties.
+class StylePool {
+public:
+	struct Entry {
+		ComputedStyle *style = nullptr;
+		uint32_t refs = 0; // elements that point at it
+		uint32_t klass = 0;
+		uint8_t keyword = 3;
+		uint8_t uses_customs = 0;
+		bool donor = false; // the style sharing table hands it out under share_key: it is not written, and it lives while the table keeps it
+		uint64_t share_key = 0;
+		bool parked = false; // released, freed when the frame ends
+	};
+
+private:
+	LocalVector<Entry> entries;
+	LocalVector<int32_t> free_ids;
+	LocalVector<int32_t> parked_ids;
+	uint64_t epoch_value = 1;
+
+	int32_t _take_id();
+
+public:
+	StylePool() {}
+	StylePool(const StylePool &) = delete;
+	StylePool &operator=(const StylePool &) = delete;
+	~StylePool() { clear(); }
+
+	// The number of slot ids (live, parked and free ones): what a slot index must be below.
+	int32_t size() const { return entries.size(); }
+	// Slots in use: live and parked.
+	int32_t used_count() const { return entries.size() - free_ids.size(); }
+	// Styles alive now: what the memory is made of (a parked one is about to go).
+	int32_t live_count() const { return entries.size() - free_ids.size() - parked_ids.size(); }
+	// Of those, the donors no element is on.
+	int32_t orphan_count() const;
+	bool has_slot(int32_t p_slot) const { return p_slot >= 0 && p_slot < (int32_t)entries.size() && entries[p_slot].style != nullptr; }
+	const ComputedStyle &operator[](int32_t p_slot) const { return *entries[p_slot].style; }
+	const ComputedStyle *get_or_null(int32_t p_slot) const { return has_slot(p_slot) ? entries[p_slot].style : nullptr; }
+	const Entry &entry(int32_t p_slot) const { return entries[p_slot]; }
+	uint32_t refs(int32_t p_slot) const { return entries[p_slot].refs; }
+	// Whether the slot is the donor the sharing table hands out under p_key.
+	bool is_donor_for(int32_t p_slot, uint64_t p_key) const {
+		return has_slot(p_slot) && !entries[p_slot].parked && entries[p_slot].donor && entries[p_slot].share_key == p_key;
+	}
+	bool is_donor(int32_t p_slot) const { return has_slot(p_slot) && entries[p_slot].donor; }
+	// Per-slot facts the engine keeps (valid until the next add).
+	uint32_t &klass(int32_t p_slot) { return entries[p_slot].klass; }
+	uint8_t &keyword(int32_t p_slot) { return entries[p_slot].keyword; }
+	uint8_t &uses_customs(int32_t p_slot) { return entries[p_slot].uses_customs; }
+
+	// A new slot holding p_style, with one element on it (the caller points one at it). Returns the slot.
+	int32_t add(const ComputedStyle &p_style);
+	int32_t add(ComputedStyle &&p_style);
+	int32_t push_back(const ComputedStyle &p_style) { return add(p_style); }
+	// A donor with no element on it: the sharing table keeps it to hand out under p_key.
+	int32_t add_donor(const ComputedStyle &p_style, uint64_t p_key);
+	// Makes the slot (which an element is on) the donor for p_key.
+	void make_donor(int32_t p_slot, uint64_t p_key);
+	// The table lets go of the slot: it is freed when no element is on it (at the frame's end).
+	void drop_donor(int32_t p_slot);
+	// One more element on the slot.
+	void retain(int32_t p_slot);
+	// One element less. At none the slot is parked (a donor stays).
+	void release(int32_t p_slot);
+	// For writing: only a slot with at most one element that is not a donor (StyleResult::writable() makes sure).
+	ComputedStyle &write(int32_t p_slot);
+	// Frees the parked slots.
+	void end_frame();
+	// Frees everything at once (nothing may hold a slot's address any more: the layout tree is cleared first, or goes full).
+	void clear();
+	// Changes only in clear(): what retained pointers into the pool were made against.
+	uint64_t epoch() const { return epoch_value; }
+};
+
+struct StyleMove {
+	NodeId node = INVALID_NODE;
+	const ComputedStyle *from = nullptr; // the slot the node had (an address to compare with, never read)
+};
+
 // The style engine's result for one document: one ComputedStyle per element (Node::style_index), plus pseudo-element
 // styles. Text nodes use their parent's style.
 struct StyleResult {
 	// Non-owning link to the engine that produced this result: readers that need a style inside a display: none subtree
 	// (which update() does not store) ask engine->compute_on_demand() through it.
 	const StyleEngine *engine = nullptr;
-	Vector<ComputedStyle> styles;
+	StylePool styles;
 	struct PseudoStyle {
 		NodeId element = INVALID_NODE;
 		PseudoElement which = PSEUDO_ELEMENT_NONE;
@@ -1679,6 +1767,23 @@ struct StyleResult {
 			may_have_blend = true;
 		}
 	}
+	// The elements whose slot changed since end_frame(), oldest first: a layout tree re-points the boxes it holds (LayoutTree::sync_styles()).
+	// Absolute numbers: entry i of the list is number moves_base + i.
+	LocalVector<StyleMove> moves;
+	uint64_t moves_base = 0;
+	uint64_t move_end() const { return moves_base + moves.size(); }
+	// For writing the style of an element in place: its own slot (a style shared with other elements is copied first, the element
+	// moves to the copy and the move is logged). Null when it has no style. Every in-place write goes through here.
+	ComputedStyle *writable(Dom &p_dom, NodeId p_node);
+	// Points the element at another slot (a move is logged when it had one). The slot's elements count is the caller's to do for the
+	// new one (retain() or add()); the old one is released here.
+	void move_to_slot(Dom &p_dom, NodeId p_node, int32_t p_slot);
+	// Takes the style away from the element (display: none subtrees): the slot is released.
+	void drop_style(Dom &p_dom, NodeId p_node);
+	// The frame is over: layout and paint have used the log and the parked slots.
+	void end_frame();
+	// Every style goes at once (a full restyle, a new document): nothing may hold a slot's address any more, or it goes through a full layout.
+	void clear_styles();
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 	// The style whose overflow (and scrollbar properties) the viewport uses: the root's, or the body's when it passed its own up

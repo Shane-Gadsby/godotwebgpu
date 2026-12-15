@@ -42,6 +42,105 @@
 
 namespace HtmlUI {
 
+void LayoutTree::sync_styles(const Dom &p_dom, const StyleResult &p_styles) {
+	const uint64_t end = p_styles.move_end();
+	if (style_sync_epoch != p_styles.styles.epoch()) {
+		// Another pool (a full restyle): nothing of the old pointers is good, and the layout that follows is in full (retained_epoch).
+		style_sync_epoch = p_styles.styles.epoch();
+		style_move_cursor = end;
+		return;
+	}
+	if (style_move_cursor == end) {
+		return;
+	}
+	if (style_move_cursor < p_styles.moves_base) {
+		style_move_cursor = end;
+		if (boxes.size() > 1) {
+			retained = false;
+			retained_epoch = 0; // lay out in full
+		}
+		return;
+	}
+	LocalVector<BoxId> stack;
+	for (uint64_t i = style_move_cursor; i < end; i++) {
+		const StyleMove &m = p_styles.moves[(uint32_t)(i - p_styles.moves_base)];
+		const NodeId node = m.node;
+		if (!p_dom.is_alive(node)) {
+			continue;
+		}
+		const ComputedStyle *current = p_styles.get(p_dom, node);
+		if (!current) {
+			continue; // no style: its boxes are made again
+		}
+		// A box reads the style of its element, and a text box that of its parent element.
+		auto repoint = [&](Box &b) {
+			if (b.style == m.from) {
+				b.style = current;
+			}
+			if (b.pstyle == m.from) {
+				b.pstyle = current;
+			}
+			if (b.cache_cur.key.style == m.from) {
+				b.cache_cur.key.style = current;
+			}
+			if (b.cache_prev.key.style == m.from) {
+				b.cache_prev.key.style = current;
+			}
+		};
+		auto is_own = [&](const Box &b) {
+			if (b.node == node) {
+				return true;
+			}
+			if (b.node != INVALID_NODE && p_dom.is_alive(b.node)) {
+				const Node &bn = p_dom.get(b.node);
+				return bn.type == NODE_TEXT && bn.parent == node;
+			}
+			return false;
+		};
+		const BoxId *principal = node_to_box.getptr(node);
+		if (!split_groups.is_empty()) {
+			// An inline split around a block is several boxes of the element, in its parent's place: look at them all.
+			for (uint32_t k = 1; k < boxes.size(); k++) {
+				if (is_own(boxes[k])) {
+					repoint(boxes[k]);
+				}
+			}
+		} else if (!principal || *principal >= boxes.size() || boxes[*principal].node != node) {
+			// No box of its own (display: contents): its text children are what reads its style.
+			for (NodeId c = p_dom.get(node).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+				if (p_dom.get(c).type != NODE_TEXT) {
+					continue;
+				}
+				if (const BoxId *tb = node_to_box.getptr(c)) {
+					if (*tb < boxes.size() && boxes[*tb].node == c) {
+						repoint(boxes[*tb]);
+					}
+				}
+			}
+		} else {
+			// Its box and what is inside it, without the boxes of other elements (which may be on the same slot).
+			stack.clear();
+			stack.push_back(*principal);
+			while (!stack.is_empty()) {
+				const BoxId id = stack[stack.size() - 1];
+				stack.resize(stack.size() - 1);
+				Box &b = boxes[id];
+				if (is_own(b)) {
+					repoint(b);
+				}
+				for (BoxId c = b.first_child; c != INVALID_BOX; c = boxes[c].next_sibling) {
+					const Box &cb = boxes[c];
+					if (cb.node != INVALID_NODE && cb.node != node && p_dom.is_alive(cb.node) && p_dom.get(cb.node).type == NODE_ELEMENT) {
+						continue;
+					}
+					stack.push_back(c);
+				}
+			}
+		}
+	}
+	style_move_cursor = end;
+}
+
 void LayoutTree::clear() {
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
 	if (ts) {
@@ -90,7 +189,9 @@ void LayoutTree::clear() {
 	viewport_height = 0.0f;
 	document_scroll_size = Vector2();
 	retained = false;
-	retained_styles = nullptr;
+	retained_epoch = 0;
+	style_move_cursor = 0;
+	style_sync_epoch = 0;
 	retained_viewport = Vector2();
 	dead_boxes = 0;
 	counters_author = false;

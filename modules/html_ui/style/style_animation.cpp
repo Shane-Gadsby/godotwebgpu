@@ -1560,7 +1560,11 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	if (!anim_collect_props(ea, anim_props)) {
 		return false;
 	}
-	ComputedStyle &style = r_result.styles.write[p_slot];
+	ComputedStyle *writing = r_result.writable(p_dom, p_node); // its own slot (a shared one is copied first: the others do not animate)
+	if (!writing) {
+		return false;
+	}
+	ComputedStyle &style = *writing;
 	bool containing_block = false;
 	for (uint16_t prop : anim_props) {
 		if (css_property_may_make_containing_block((CssProp)prop)) {
@@ -1586,9 +1590,7 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	}
 	if (diff) {
 		// (No note_style(): it looks at fields none of these longhands is.)
-		if (p_slot < style_class.size()) {
-			style_class.write[p_slot] = next_style_class++; // No longer what its cascade alone gives.
-		}
+		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 		} else if (diff & STYLE_DIFF_PAINT) {
@@ -1600,7 +1602,7 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 
 bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea, LocalVector<NodeId> *r_deferred_anim_erase) {
 	int32_t slot = p_dom.is_alive(p_node) ? p_dom.get(p_node).style_index : -1;
-	if (slot < 0 || slot >= r_result.styles.size()) {
+	if (!r_result.styles.has_slot(slot)) {
 		// Hidden descendants hold no style slot, but script Web Animations still advance and finish (Web Animations 1).
 		if (!ea.scripts.is_empty()) {
 			script_tick(ea);
@@ -1661,10 +1663,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	if (diff) {
 		r_result.note_style(displayed);
 		anim_stats.style_copies++;
-		r_result.styles.write[slot] = displayed;
-		if (slot < style_class.size()) {
-			style_class.write[slot] = next_style_class++; // No longer what its cascade alone gives.
-		}
+		*r_result.writable(p_dom, p_node) = displayed;
+		slot = p_dom.get(p_node).style_index; // a shared style was copied first
+		r_result.styles.klass(slot) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 		} else if (diff & STYLE_DIFF_PAINT) {

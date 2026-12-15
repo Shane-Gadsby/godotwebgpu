@@ -545,22 +545,20 @@ struct StyleEngine::Impl {
 	// so a style-sharing hit). Emptied with the rule index: winners point into it.
 	HashMap<String, DeclSet> hint_cache;
 
-	// Per computed style slot: font-size keyword (0..7, 8 none), for the monospace rule.
-	Vector<uint8_t> font_keyword;
-
 	// Style sharing (perf): elements whose cascade picked the same declarations and whose parents have the same computed
 	// style get the same computed style, so it is computed once. A style's class id names what it was computed from (the
 	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (inline
-	// style, animation, the root) get an id of their own. Per computed style slot, parallel to the slot array.
+	// style, animation, the root) get an id of their own. The class, the font-size keyword and whether the cascade read custom
+	// properties are kept per slot of the pool (StylePool::Entry), where the donor is: an element that finds an entry takes that slot.
 	struct SharedStyle {
-		ComputedStyle style;
-		uint8_t keyword = 3;
-		uint32_t class_id = 0;
-		bool uses_customs = false;
+		int32_t slot = -1; // a donor of the result's pool (StylePool::is_donor_for(slot, key))
+		uint64_t epoch = 0; // of that pool
 	};
 	HashMap<uint64_t, SharedStyle> shared_styles;
-	Vector<uint32_t> style_class;
-	Vector<uint8_t> style_uses_customs; // The cascade had var() or custom property declarations: custom property changes above recompute it.
+	// The table was emptied outside update(): its donors are let go of at the next update() (when the pool is still of that epoch).
+	LocalVector<SharedStyle> pending_donor_drops;
+	bool pooling_enabled = true; // false: every element has a slot of its own (the tests compare)
+	void forget_shared_styles(); // empties the table; its donors are let go of at the next update()
 	uint32_t next_style_class = 1;
 	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
 	bool has_any_pseudo_rules() const {

@@ -345,6 +345,22 @@ public:
 	};
 	void set_style_sharing_enabled(bool p_enabled);
 	bool is_style_sharing_enabled() const;
+	// Pooled styles (DESIGN.md "Pooled styles"; never changes a result): elements the sharing above finds equal are on one slot of the
+	// result's pool. Off, every element has a slot of its own and the sharing table keeps a copy per style, as before. The tests compare.
+	void set_style_pooling_enabled(bool p_enabled);
+	bool is_style_pooling_enabled() const;
+	// Counting, not timing (task 400 part B): the ComputedStyle instances this engine and `p_result` hold now. `result_slots` are the
+	// ones in the result's slot table, `table_copies` the copies the style sharing table keeps of a style to hand out, `animation_bases`
+	// the copies an animated element keeps of its cascade result. Each is sizeof(ComputedStyle) bytes.
+	struct StyleCounts {
+		int64_t result_slots = 0;
+		int64_t table_copies = 0;
+		int64_t animation_bases = 0;
+		int64_t styled_nodes = 0; // elements whose Node::style_index names a style
+		int64_t unique_styles = 0; // distinct style instances elements point at
+		int64_t total() const { return result_slots + table_copies + animation_bases; }
+	};
+	StyleCounts count_styles(const Dom &p_dom, const StyleResult &p_result) const;
 	// Whether anything styled so far was computed from the viewport's height (a vh unit, a media query on the height); once true it stays true.
 	bool is_viewport_height_dependent() const;
 	SharingStats get_sharing_stats() const;
