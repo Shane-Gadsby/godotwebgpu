@@ -431,9 +431,9 @@ int32_t Dom::get_subtree_height(NodeId p_node) const {
 
 NodeId Dom::create_element(const StringName &p_tag) {
 	// Copied before _alloc_node(): the argument may be another node's (a template being cloned), and the node array can grow.
-	const StringName tag = _lower_name(p_tag);
+	const StringName lowered = _lower_name(p_tag);
 	const NodeId id = _alloc_node(NODE_ELEMENT);
-	nodes[id].tag = tag;
+	nodes[id].tag = lowered;
 	static const StringName prompt_tag("godot-input");
 	if (nodes[id].tag == prompt_tag) {
 		input_prompt_seen = true;
