@@ -198,6 +198,9 @@ TEST_CASE("[HtmlUI][Leftovers] a right-to-left range input has its minimum at th
 	memdelete(view);
 }
 
+// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
+// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
+#ifdef LINUXBSD_ENABLED
 // line-break: where the lines of Japanese text start for each value, as Chrome 159 breaks the same strings (lang=ja, one em per
 // character, so the offsets do not depend on the font).
 static String line_starts(HtmlView *p_view, const String &p_id) {
@@ -218,9 +221,6 @@ static String line_starts(HtmlView *p_view, const String &p_id) {
 	return String();
 }
 
-// The expected widths and faces are those of the Linux test fonts (Noto CJK and the other Noto faces CI installs, as
-// Chrome's Linux layout tests use); other systems fall back to faces with other metrics.
-#ifdef LINUXBSD_ENABLED
 TEST_CASE("[HtmlUI][Leftovers] line-break: strict, loose and anywhere move the break opportunities of Japanese text") {
 	const String small_kana = String::utf8("きゃきゅきょっぁぃぅぇぉゃゅょゎァィゥェォッャュョヮヵヶ日本語ラーメンカレーライスサーバー");
 	const String iter = String::utf8("日々日々々日ゝ日ゞ日ヽ日ヾ日〻日々日々日ゝゞヽヾ日々日日");
