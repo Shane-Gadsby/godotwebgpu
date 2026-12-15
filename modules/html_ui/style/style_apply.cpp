@@ -5161,6 +5161,177 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	return d;
 }
 
+// ---- Animating in place ----
+
+namespace {
+
+enum InPlaceKind : uint8_t {
+	IN_PLACE_NO,
+	IN_PLACE_COLOR,
+	IN_PLACE_LENGTH,
+	IN_PLACE_FLOAT,
+	IN_PLACE_RADIUS,
+	IN_PLACE_TRANSFORM,
+	IN_PLACE_TRANSLATE,
+	IN_PLACE_ROTATE,
+	IN_PLACE_SCALE,
+	IN_PLACE_FILTER,
+	IN_PLACE_BACKDROP_FILTER,
+	IN_PLACE_BOX_SHADOW,
+	IN_PLACE_TEXT_SHADOW,
+};
+
+struct InPlaceEntry {
+	uint8_t kind = IN_PLACE_NO;
+	uint8_t diff = 0; // What css_diff_styles() says of a change to the field.
+};
+
+// One entry per longhand, built once by asking css_diff_styles() itself what a change of each field is, so that the two cannot
+// drift apart. A field the diff does not look at (diff 0) is left out: its change is not "no change" for the animation code to guess.
+const InPlaceEntry *in_place_table() {
+	static InPlaceEntry table[CSS_PROP_LONGHAND_COUNT];
+	static bool built = false;
+	if (built) {
+		return table;
+	}
+	ComputedStyle *a = memnew(ComputedStyle);
+	ComputedStyle *b = memnew(ComputedStyle);
+	for (int i = 0; i < CSS_PROP_LONGHAND_COUNT; i++) {
+		const CssProp p = (CssProp)i;
+		InPlaceEntry &e = table[i];
+		const uint8_t anim = css_property_table[p].anim;
+		uint8_t kind = IN_PLACE_NO;
+		// The longhands css_interpolate_property() gives a branch of its own before its plain field (they write more than one field, or
+		// change a second value with it), and the font size, which other styles are computed from, stay on the whole-style path.
+		const bool special = p == CSS_PROP_LINE_HEIGHT || p == CSS_PROP_VERTICAL_ALIGN || p == CSS_PROP_TRANSFORM_ORIGIN || p == CSS_PROP_PERSPECTIVE_ORIGIN || p == CSS_PROP_PERSPECTIVE || p == CSS_PROP_OBJECT_POSITION || p == CSS_PROP_TAB_SIZE || p == CSS_PROP_ASPECT_RATIO || p == CSS_PROP_FONT_SIZE;
+		if (p == CSS_PROP_TRANSFORM) {
+			kind = IN_PLACE_TRANSFORM;
+		} else if (p == CSS_PROP_TRANSLATE) {
+			kind = IN_PLACE_TRANSLATE;
+		} else if (p == CSS_PROP_ROTATE) {
+			kind = IN_PLACE_ROTATE;
+		} else if (p == CSS_PROP_SCALE) {
+			kind = IN_PLACE_SCALE;
+		} else if (p == CSS_PROP_FILTER) {
+			kind = IN_PLACE_FILTER;
+		} else if (p == CSS_PROP_BACKDROP_FILTER) {
+			kind = IN_PLACE_BACKDROP_FILTER;
+		} else if (p == CSS_PROP_BOX_SHADOW) {
+			kind = IN_PLACE_BOX_SHADOW;
+		} else if (p == CSS_PROP_TEXT_SHADOW) {
+			kind = IN_PLACE_TEXT_SHADOW;
+		} else if (anim == CSS_ANIM_RADIUS) {
+			kind = IN_PLACE_RADIUS;
+		} else if (!special && anim == CSS_ANIM_COLOR && css_color_field(p, *a)) {
+			kind = IN_PLACE_COLOR;
+		} else if (!special && (anim == CSS_ANIM_LENGTH || anim == CSS_ANIM_NUMBER) && css_length_field(p, *a)) {
+			kind = IN_PLACE_LENGTH;
+		} else if (!special && (anim == CSS_ANIM_LENGTH || anim == CSS_ANIM_NUMBER) && css_float_field(p, *a)) {
+			kind = IN_PLACE_FLOAT;
+		}
+		if (kind == IN_PLACE_NO) {
+			continue;
+		}
+		*a = ComputedStyle();
+		*b = ComputedStyle();
+		switch (kind) {
+			case IN_PLACE_COLOR:
+				*css_color_field(p, *a) = Color(0, 0, 0, 1);
+				*css_color_field(p, *b) = Color(1, 1, 1, 1);
+				break;
+			case IN_PLACE_LENGTH:
+				*css_length_field(p, *a) = Length::make_px(1);
+				*css_length_field(p, *b) = Length::make_px(2);
+				break;
+			case IN_PLACE_FLOAT:
+				*css_float_field(p, *a) = 1.0f;
+				*css_float_field(p, *b) = 2.0f;
+				break;
+			case IN_PLACE_RADIUS:
+				a->border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS].horizontal = Length::make_px(1);
+				b->border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS].horizontal = Length::make_px(2);
+				break;
+			default:
+				// The explicit ones are all paint-only (the containing block half is the caller's): checked against the diff by the tests.
+				break;
+		}
+		if (kind >= IN_PLACE_TRANSFORM) {
+			e.diff = STYLE_DIFF_PAINT;
+		} else {
+			e.diff = css_diff_styles(*a, *b);
+		}
+		if (e.diff != 0) {
+			e.kind = kind;
+		}
+	}
+	memdelete(a);
+	memdelete(b);
+	built = true;
+	return table;
+}
+
+} // namespace
+
+bool css_property_animates_in_place(CssProp p) {
+	return p < CSS_PROP_LONGHAND_COUNT && in_place_table()[p].kind != IN_PLACE_NO;
+}
+
+bool css_property_may_make_containing_block(CssProp p) {
+	return p == CSS_PROP_TRANSFORM || p == CSS_PROP_TRANSLATE || p == CSS_PROP_ROTATE || p == CSS_PROP_SCALE || p == CSS_PROP_FILTER || p == CSS_PROP_BACKDROP_FILTER;
+}
+
+uint8_t css_diff_animated_property(CssProp p, const ComputedStyle &a, const ComputedStyle &b) {
+	const InPlaceEntry &e = in_place_table()[p];
+	bool same = true;
+	switch (e.kind) {
+		case IN_PLACE_COLOR: {
+			ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+			ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+			same = eq(*css_color_field(p, ma), *css_color_field(p, mb));
+		} break;
+		case IN_PLACE_LENGTH: {
+			ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+			ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+			same = eq(*css_length_field(p, ma), *css_length_field(p, mb));
+		} break;
+		case IN_PLACE_FLOAT: {
+			ComputedStyle &ma = const_cast<ComputedStyle &>(a);
+			ComputedStyle &mb = const_cast<ComputedStyle &>(b);
+			same = eq(*css_float_field(p, ma), *css_float_field(p, mb));
+		} break;
+		case IN_PLACE_RADIUS:
+			same = eq(a.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS], b.border_radius[p - CSS_PROP_BORDER_TOP_LEFT_RADIUS]);
+			break;
+		case IN_PLACE_TRANSFORM:
+			same = eq(a.transform, b.transform);
+			break;
+		case IN_PLACE_TRANSLATE:
+			same = eq(a.translate_property, b.translate_property);
+			break;
+		case IN_PLACE_ROTATE:
+			same = eq(a.rotate_property, b.rotate_property);
+			break;
+		case IN_PLACE_SCALE:
+			same = eq(a.scale_property, b.scale_property);
+			break;
+		case IN_PLACE_FILTER:
+			same = eq(a.filter, b.filter);
+			break;
+		case IN_PLACE_BACKDROP_FILTER:
+			same = eq(a.backdrop_filter, b.backdrop_filter);
+			break;
+		case IN_PLACE_BOX_SHADOW:
+			same = eq(a.box_shadow, b.box_shadow);
+			break;
+		case IN_PLACE_TEXT_SHADOW:
+			same = eq(a.text_shadow, b.text_shadow);
+			break;
+		default:
+			ERR_FAIL_V_MSG(STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT, "css_diff_animated_property() on a longhand that does not animate in place.");
+	}
+	return same ? 0 : e.diff;
+}
+
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &a, const ComputedStyle &b) {
 	return css_serialize_property(p_prop, a) == css_serialize_property(p_prop, b);
 }

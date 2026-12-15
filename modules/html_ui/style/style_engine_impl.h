@@ -331,6 +331,11 @@ struct ElementAnim {
 	bool custom_restyle = false; // The next style change is only the animated custom properties moving: no transition starts from it.
 	Vector<RunningTransition> transitions;
 	Vector<RunningAnimation> animations;
+	// The longhands the last anim_apply_overlay() may have written (every property of a live animation or transition, applying or
+	// not), and whether all of them animate in place (css_property_animates_in_place(), no script animation, no custom property). The
+	// element's style holds the overlay of the base outside this list, so the next tick may rewrite just these fields.
+	LocalVector<uint16_t> applied_props;
+	bool applied_in_place = false;
 };
 
 struct StyleEngine::Impl {
@@ -623,6 +628,10 @@ struct StyleEngine::Impl {
 
 	// Animation.
 	HashMap<NodeId, ElementAnim> anims;
+	bool animate_in_place = true; // StyleEngine::set_animate_in_place()
+	StyleEngine::AnimationTickStats anim_stats;
+	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place()).
+	LocalVector<uint16_t> anim_props; // Scratch of anim_update_in_place().
 	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
 	bool warned_animations = false;
 	Vector<StyleEvent> events;
@@ -719,7 +728,14 @@ struct StyleEngine::Impl {
 
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
-	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	// p_in_place: r_out already holds the displayed style with the animated longhands reset to the base's (anim_update_in_place()).
+	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out, bool p_in_place = false);
+	// The longhands the animations and transitions of p_anim write into a style, appended to r_props without repeats. False when one of
+	// them cannot be written in place (a script animation, a custom property, a longhand that css_property_animates_in_place() refuses).
+	bool anim_collect_props(const ElementAnim &p_anim, LocalVector<uint16_t> &r_props) const;
+	// One tick of an element whose animations all animate in place: only the animated fields of its style are written and compared.
+	// False, with nothing done, when the element has to take the whole-style path.
+	bool anim_update_in_place(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, int32_t p_slot);
 	void anim_build_keyframe(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
 	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite);
 	// Script animations (style_script_animation.cpp).

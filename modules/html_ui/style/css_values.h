@@ -543,6 +543,16 @@ enum StyleDiff : uint8_t {
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
 };
 uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b);
+// Animating in place (style_animation.cpp, StyleEngine::animate()): the longhands whose animated value lives in one field that no
+// other longhand shares, and whose change css_diff_styles() reports through that field alone: colours, lengths and numbers with a
+// plain field, border radii, the transform family, filters and shadows. An element whose animations touch only these takes its
+// frame by writing those fields into its style, with no copy or diff of the whole style.
+bool css_property_animates_in_place(CssProp p_prop);
+// What css_diff_styles() reports for the one longhand p_prop (STYLE_DIFF_* bits), read from p_a and p_b's field for it only. Not the
+// "makes a containing block" part of the diff, which looks at several fields: ask css_property_may_make_containing_block().
+uint8_t css_diff_animated_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
+// Whether a change of this longhand can change ComputedStyle::makes_containing_block() (the diff then adds STYLE_DIFF_LAYOUT).
+bool css_property_may_make_containing_block(CssProp p_prop);
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
 
 // ---- Serialisation (getComputedStyle) ----
