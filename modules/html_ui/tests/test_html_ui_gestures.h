@@ -249,7 +249,7 @@ TEST_CASE("[HtmlUI][Gestures] swipe: direction and velocity, and what is too sho
 		CHECK(seen.joined() == "-godot-swipe@t");
 	}
 	{
-		SettingScope far("html_ui/gestures/swipe_distance", 300.0);
+		SettingScope distant("html_ui/gestures/swipe_distance", 300.0);
 		seen.clear();
 		swipe(Vector2(50, 100), Vector2(250, 100), 0.2);
 		CHECK(seen.joined() == "");
