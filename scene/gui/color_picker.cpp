@@ -102,14 +102,6 @@ void ColorPicker::_notification(int p_what) {
 			_update_color();
 		} break;
 
-#ifdef MACOS_ENABLED
-		case NOTIFICATION_VISIBILITY_CHANGED: {
-			if (is_visible_in_tree()) {
-				perm_hb->set_visible(sampler_visible && !OS::get_singleton()->get_granted_permissions().has("macos.permission.RECORD_SCREEN"));
-			}
-		} break;
-#endif
-
 		case NOTIFICATION_READY: {
 			if (DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_NATIVE_COLOR_PICKER)) {
 				btn_pick->set_tooltip_text(ETR("Pick a color from the screen."));
@@ -202,6 +194,9 @@ void ColorPicker::_notification(int p_what) {
 
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			if (is_visible_in_tree()) {
+#ifdef MACOS_ENABLED
+				perm_hb->set_visible(sampler_visible && !OS::get_singleton()->get_granted_permissions().has("macos.permission.RECORD_SCREEN"));
+#endif
 				_queue_named_colors_update();
 			}
 		} break;
