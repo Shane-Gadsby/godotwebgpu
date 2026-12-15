@@ -367,6 +367,7 @@ private:
 	};
 	void _ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec *p_specs, int p_count, LocalVector<NodeId> &r_ids);
 	void _set_part_style(HtmlView &p_view, NodeId p_part, const String &p_style);
+	void _set_part_number(HtmlView &p_view, NodeId p_part, const char *p_property, double p_value);
 	void _sync_input(HtmlView &p_view, NodeId p_node);
 	void _sync_range(HtmlView &p_view, NodeId p_node);
 	void _sync_progress(HtmlView &p_view, NodeId p_node);

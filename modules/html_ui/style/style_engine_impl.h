@@ -421,7 +421,18 @@ struct StyleEngine::Impl {
 	bool scoped_match(const Dom &p_dom, NodeId p_node, const Selector &p_selector, const DeclSet &p_set, uint32_t &r_distance) const;
 	HashSet<uint64_t> styled_once; // (generation << 32 | id) of the elements that were styled before: only the first style starts from @starting-style.
 	bool has_attr_function = false; // attr() in a declaration of an element (not pseudo-element) rule: its computed style reads the element's attributes.
-	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit: a child reads its parent's computed value.
+	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit, other than the ones below: a child reads its parent's computed value.
+	// ... on one of the few the user-agent sheet uses it on (table cells' vertical-align, a select's text-overflow, overflow, scrollbar-width):
+	// a child recomputes only when its parent's value of one of them changed (inherit_props_differ()), not whenever its parent's style did.
+	uint8_t inherit_known = 0;
+	enum : uint8_t {
+		INHERIT_VERTICAL_ALIGN = 1,
+		INHERIT_TEXT_OVERFLOW = 2,
+		INHERIT_OVERFLOW = 4,
+		INHERIT_SCROLLBAR_WIDTH = 8,
+		INHERIT_SCROLLBAR_COLOR = 16,
+	};
+	bool inherit_props_differ(const ComputedStyle &p_old, const ComputedStyle &p_new) const;
 
 	// Container queries. Rules inside @container carry their conditions (DeclSet::container_conds); a condition is evaluated
 	// against the size layout reported for the element's nearest ancestor query container (set_container_size()), so style
@@ -657,6 +668,7 @@ struct StyleEngine::Impl {
 		bool has_structural_from_end = false;
 		bool has_structural_nonsubject = false;
 		bool has_inherit_keyword = false;
+		uint8_t inherit_known = 0;
 		bool has_attr_function = false;
 		bool has_starting_rules = false;
 		bool has_cq_units = false;

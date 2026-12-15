@@ -161,6 +161,9 @@ omitted. Comparison: each element's border box within 0.5 px.
   `remove_attribute(name)`, `has_attribute(name)`, `add_class(c)`, `remove_class(c)`, `toggle_class(c, force = null)`,
   `has_class(c)`, properties `text_content`, `inner_html`, `outer_html` (read-only).
 - `set_style(property, value)`, `get_style(property) -> String` (inline style), `get_computed_style(property)`.
+  Writing what is already there marks nothing and queues no update (`StyleEngine::set_inline_property()` returns false): the same
+  declaration written last and once, text equal to the attribute, a property taken back that was never set. The same holds for
+  `text_content` with the text it has and for a range's `value` with the one it has.
 - `get_parent()`, `get_children() -> Array[HtmlElement]`, `get_first_child()`, `get_next_sibling()`, ...,
   `append_child(el)`, `insert_before(el, ref)`, `remove()`, `query_selector`, `query_selector_all`, `matches(selector)`,
   `closest(selector)`.
@@ -989,7 +992,7 @@ in-flow block, flex or grid box before and after, in a block, flex or grid owner
 inline content among its boxes; it can also appear (`display` from none) or go (to none) when every other child box of the owner is a
 plain element box in DOM order. Otherwise all the owner's children are rebuilt (appending or removing a DOM child still does). Kept
 siblings keep their layout cache, so only the chain from the change to the root is laid out again. Floats, sticky boxes and tables
-other than `border-collapse: collapse` no longer force a full layout: a box that is not its own BFC misses the cache while floats are
+other than `border-collapse: collapse` no longer force a full layout (an absolutely or fixed positioned box answers from the cache as any box does, task 398: `cache_apply()` puts its geometry back at its anchor and `layout_one_positioned()` moves it from its static position, so a page of positioned panels lays out the ones that changed, not all of them): a box that is not its own BFC misses the cache while floats are
 beside it, was laid out beside floats (`CacheEntry::float_dependent`) or contains floats; table cells always miss the cache; sticky
 offsets are taken off before an incremental layout (`LayoutEngine::undo_sticky_offsets`) and applied again after. Split inlines,
 author counters, the top layer, anchor positioning, vertical flows and collapsed-border tables still lay out in full.

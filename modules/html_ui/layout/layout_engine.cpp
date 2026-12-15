@@ -648,6 +648,7 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 				}
 				break;
 			}
+			tree->blocks_laid_out++;
 			if (bx.laid_pass != cache_pass) {
 				// The first time in this layout the container is laid out: its out-of-flow children have the rectangle a new box has
 				// (the algorithms leave it as it is when they have no static position to give, and a later call sees the earlier one's).
@@ -680,6 +681,7 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 			ctx.cache_store(p_box, p_space, p_cb_width, p_cb_height, nullptr);
 		} break;
 		case BOX_REPLACED:
+			tree->blocks_laid_out++;
 			if (cache_enabled) {
 				tree->damage.mark_subtree(p_box);
 			}
@@ -736,9 +738,9 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 		return CACHE_MISS;
 	}
 	const uint32_t plan = mc_plan_key(p_box);
-	if (bx.style && (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED)) {
-		return CACHE_MISS; // The flow overwrites the rectangle of an out-of-flow box with its static position, size included.
-	}
+	// (An out-of-flow box answers too, task 398: the flow overwrites its rectangle with the static position before it is placed, but
+	// cache_apply() puts the geometry back at its anchor with the size it had, and layout_one_positioned() reads the static position and
+	// moves the box from there as after a layout. Its key holds what its size depends on, as a box in flow's does.)
 	if (bx.style && bx.style->display == DISPLAY_TABLE_CELL) {
 		return CACHE_MISS; // The table moves a cell's content for its vertical alignment after the cell is laid out: kept geometry would be moved again.
 	}

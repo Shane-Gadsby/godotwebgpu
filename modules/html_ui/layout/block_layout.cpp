@@ -456,6 +456,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			return kept;
 		}
 	}
+	tree.blocks_laid_out++;
 	{
 		Box &bx = b(p_box);
 		bx.lazy_origin = false;

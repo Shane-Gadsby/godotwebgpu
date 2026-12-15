@@ -777,7 +777,27 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		}
 		for (const CssToken &t : d.value) {
 			if (t.type == CSS_TOKEN_IDENT && css_ascii_eq(t.value, "inherit")) {
-				has_inherit_keyword = true;
+				switch (d.prop) {
+					case CSS_PROP_VERTICAL_ALIGN:
+						inherit_known |= INHERIT_VERTICAL_ALIGN;
+						break;
+					case CSS_PROP_TEXT_OVERFLOW:
+						inherit_known |= INHERIT_TEXT_OVERFLOW;
+						break;
+					case CSS_PROP_OVERFLOW_X:
+					case CSS_PROP_OVERFLOW_Y:
+						inherit_known |= INHERIT_OVERFLOW;
+						break;
+					case CSS_PROP_SCROLLBAR_WIDTH:
+						inherit_known |= INHERIT_SCROLLBAR_WIDTH;
+						break;
+					case CSS_PROP_SCROLLBAR_COLOR:
+						inherit_known |= INHERIT_SCROLLBAR_COLOR;
+						break;
+					default:
+						has_inherit_keyword = true;
+						break;
+				}
 			}
 		}
 	}
@@ -1414,7 +1434,10 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 			// A table's border, a body's link colour and so on feed the presentational hints of the elements below.
 			// `dir` is inherited by the elements below it, and `:dir()` reads it from any ancestor.
 			static const StringName dir_name("dir");
-			return inv_attr_any | (f ? *f : 0) | ((p_entry.name == dir_name || css_presentational_hint_reaches_descendants(p_entry.name)) ? INV_DESCENDANTS : 0);
+			// The attributes the pseudo-classes are derived from (:checked, :disabled, :lang, :dir, :link ...) are not the style attribute, which
+			// a selector reads only by name (f): a script writing a parent's inline style does not restyle every element below it.
+			static const StringName style_name("style");
+			return (p_entry.name == style_name ? 0 : inv_attr_any) | (f ? *f : 0) | ((p_entry.name == dir_name || css_presentational_hint_reaches_descendants(p_entry.name)) ? INV_DESCENDANTS : 0);
 		}
 		case INVALIDATE_STATE:
 			return ((p_entry.state_bits & inv_state_descendants) ? INV_DESCENDANTS : 0) | ((p_entry.state_bits & inv_state_siblings) ? INV_SIBLINGS : 0);
@@ -1833,6 +1856,28 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	fp_nodes.push_back(made);
 	fp_head[h] = index;
 	return index;
+}
+
+// Whether one of the properties that a rule gives `inherit` (a non-inherited one the child reads from its parent) has another value.
+bool StyleEngine::Impl::inherit_props_differ(const ComputedStyle &p_old, const ComputedStyle &p_new) const {
+	if (inherit_known & INHERIT_VERTICAL_ALIGN) {
+		if (p_old.vertical_align.kind != p_new.vertical_align.kind || !(p_old.vertical_align.length == p_new.vertical_align.length)) {
+			return true;
+		}
+	}
+	if ((inherit_known & INHERIT_TEXT_OVERFLOW) && p_old.text_overflow != p_new.text_overflow) {
+		return true;
+	}
+	if ((inherit_known & INHERIT_OVERFLOW) && (p_old.overflow_x != p_new.overflow_x || p_old.overflow_y != p_new.overflow_y || p_old.overflow_propagated != p_new.overflow_propagated)) {
+		return true;
+	}
+	if ((inherit_known & INHERIT_SCROLLBAR_WIDTH) && p_old.scrollbar_width != p_new.scrollbar_width) {
+		return true;
+	}
+	if ((inherit_known & INHERIT_SCROLLBAR_COLOR) && (p_old.scrollbar_color_auto != p_new.scrollbar_color_auto || p_old.scrollbar_thumb_color != p_new.scrollbar_thumb_color || p_old.scrollbar_track_color != p_new.scrollbar_track_color)) {
+		return true;
+	}
+	return false;
 }
 
 // Whether a child inherits something different from p_new than from p_old. r_only_custom: the difference is in the custom
@@ -2287,6 +2332,7 @@ void StyleEngine::Impl::rebuild_index() {
 	has_structural_from_end = false;
 	has_structural_nonsubject = false;
 	has_inherit_keyword = false;
+	inherit_known = 0;
 	has_attr_function = false;
 	fp_reset();
 	container_conditions.clear();
@@ -2353,6 +2399,7 @@ void StyleEngine::Impl::adopt_ua_index(const UaIndex &p_index) {
 	has_structural_from_end = p_index.has_structural_from_end;
 	has_structural_nonsubject = p_index.has_structural_nonsubject;
 	has_inherit_keyword = p_index.has_inherit_keyword;
+	inherit_known = p_index.inherit_known;
 	has_attr_function = p_index.has_attr_function;
 	has_starting_rules = p_index.has_starting_rules;
 	has_cq_units = p_index.has_cq_units;
@@ -2412,6 +2459,7 @@ StyleEngine::Impl::UaIndex *StyleEngine::Impl::build_ua_index(bool p_quirks) {
 	u->has_structural_from_end = scratch->has_structural_from_end;
 	u->has_structural_nonsubject = scratch->has_structural_nonsubject;
 	u->has_inherit_keyword = scratch->has_inherit_keyword;
+	u->inherit_known = scratch->inherit_known;
 	u->has_attr_function = scratch->has_attr_function;
 	u->has_starting_rules = scratch->has_starting_rules;
 	u->has_cq_units = scratch->has_cq_units;
@@ -3849,8 +3897,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						const ComputedStyle &old_style = r_result.styles[slot];
 						diff = css_diff_styles(old_style, ds);
 						bool only_custom = false;
-						inherits_changed = diff != 0 && (I.has_inherit_keyword || old_style.display != ds.display || I.inherited_differs(old_style, ds, &only_custom));
-						customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
+						const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(old_style, ds)));
+						inherits_changed = diff != 0 && (inherit_keyword_differs || old_style.display != ds.display || I.inherited_differs(old_style, ds, &only_custom));
+						customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
 						r_result.styles.retain(adopt_slot);
 						r_result.move_to_slot(p_dom, child, adopt_slot);
 						slot = adopt_slot;
@@ -3922,8 +3971,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				if (had_old) {
 					diff = css_diff_styles(r_result.styles[slot], ns);
 					bool only_custom = false;
-					inherits_changed = diff != 0 && (I.has_inherit_keyword || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
-					customs_only = inherits_changed && only_custom && !I.has_inherit_keyword;
+					const bool inherit_keyword_differs = diff != 0 && (I.has_inherit_keyword || (I.inherit_known != 0 && I.inherit_props_differ(r_result.styles[slot], ns)));
+					inherits_changed = diff != 0 && (inherit_keyword_differs || r_result.styles[slot].display != ns.display || I.inherited_differs(r_result.styles[slot], ns, &only_custom));
+					customs_only = inherits_changed && only_custom && !inherit_keyword_differs;
 					r_result.note_style(ns);
 					if (adopt_possible_for_new && (r_result.styles.refs(slot) > 1 || r_result.styles.is_donor(slot))) {
 						// It becomes the donor, which is never written: a slot the element has to itself and that nobody hands out is
@@ -4152,9 +4202,23 @@ static String _declarations_to_text(const Vector<CssDeclaration> &p_decls) {
 	return s;
 }
 
-void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value) {
+// Two values as a script wrote them, token by token (where in the source they were is no part of what they say).
+static bool inline_tokens_equal(const CssTokenList &p_a, const CssTokenList &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.size(); i++) {
+		const CssToken &a = p_a[i], &b = p_b[i];
+		if (a.type != b.type || a.number != b.number || a.number_is_integer != b.number_is_integer || a.hash_is_id != b.hash_is_id || a.value != b.value) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value) {
 	if (!p_dom.is_alive(p_node) || p_dom.get(p_node).type != NODE_ELEMENT) {
-		return;
+		return false;
 	}
 	String name = p_property;
 	if (!name.begins_with("--")) {
@@ -4202,13 +4266,36 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 				important = true;
 			}
 		}
+		// The value the declaration already has, written last and once: nothing changes, so nothing is marked (a script that writes the
+		// same width every frame costs the comparison alone, and the page is not restyled).
+		{
+			int matches = 0, last_match = -1;
+			for (int i = 0; i < decls.size(); i++) {
+				if (String(decls[i].name) == name) {
+					matches++;
+					last_match = i;
+				}
+			}
+			if (matches == 1 && last_match == decls.size() - 1 && decls[last_match].important == important && inline_tokens_equal(decls[last_match].value, toks)) {
+				return false;
+			}
+		}
 		if (!css_declaration_is_valid(StringName(name), toks)) {
-			return; // Invalid values are ignored, like CSSStyleDeclaration.setProperty.
+			return false; // Invalid values are ignored, like CSSStyleDeclaration.setProperty.
 		}
 		nd.name = StringName(name);
 		nd.value = toks;
 		nd.important = important;
 		add = true;
+	}
+	if (!add) {
+		bool present = false;
+		for (const CssDeclaration &d : decls) {
+			present = present || String(d.name) == name;
+		}
+		if (!present) {
+			return false; // Taking back what was never set.
+		}
 	}
 	// Without the declarations of this name (all of them: the last one wins, so an earlier one is only dead text), then the new one.
 	const int old_count = decls.size();
@@ -4234,6 +4321,9 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 		I.inline_cache.erase(p_node);
 	} else {
 		const String text = _declarations_to_text(decls);
+		if (cur && *cur == text) {
+			return false; // The same declarations in the same order: the attribute and the cache already say it.
+		}
 		if (cache_matches) {
 			// The entry for the new text is made here from what is in hand, so the next style update does not serialise-and-parse it
 			// again (get_inline_set() finds the text unchanged and keeps this): the expanded declarations of the ones kept are renumbered,
@@ -4259,6 +4349,7 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 		p_dom.set_attribute(p_node, StringName("style"), text);
 	}
 	p_dom.mark_dirty(p_node, DIRTY_STYLE);
+	return true;
 }
 
 String StyleEngine::get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const {

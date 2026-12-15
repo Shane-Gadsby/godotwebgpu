@@ -216,6 +216,9 @@ void HtmlElement::set_text_content(const String &p_text) {
 	if (!p_text.is_empty() && view->dom.is_alive(node)) {
 		const NodeId first = view->dom.public_first_child(node);
 		if (first != INVALID_NODE && view->dom.get(first).type == NODE_TEXT && view->dom.public_next_sibling(first) == INVALID_NODE) {
+			if (view->dom.get(first).text == p_text) {
+				return; // the same text: nothing to mark, and no update to queue
+			}
 			view->dom.set_text(first, p_text);
 			view->note_node_changed(node);
 			return;
@@ -371,8 +374,9 @@ String HtmlElement::get_selected_text() const {
 
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()), p_value); // a custom property name is case-sensitive
-	view->queue_update();
+	if (view->style_engine.set_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()), p_value)) { // a custom property name is case-sensitive
+		view->queue_update();
+	}
 }
 
 // A uniform of the element's -godot-material set from script. It wins over -godot-shader-params; a null value takes it back.
