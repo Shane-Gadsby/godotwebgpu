@@ -255,6 +255,7 @@ Dictionary HtmlView::get_update_stats() const {
 	d["incremental_layouts"] = (int64_t)layout_tree.incremental_layouts;
 	d["full_layouts"] = (int64_t)layout_tree.full_layouts;
 	d["region_layouts"] = (int64_t)layout_tree.region_layouts;
+	d["blocks_laid_out_total"] = (int64_t)layout_tree.blocks_laid_out;
 	d["owner_rebuilds"] = (int64_t)layout_tree.owner_rebuilds;
 	d["child_rebuilds"] = (int64_t)layout_tree.child_rebuilds;
 	d["update_serial"] = (int64_t)tooling.update_serial;

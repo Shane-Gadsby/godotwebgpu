@@ -33,6 +33,7 @@
 #include "core/io/json.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/layout/paragraph_cache.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -46,10 +47,10 @@ namespace TestHtmlUIInlinePatch {
 
 using namespace HtmlUI;
 
-static HtmlView *make_page(const String &p_css, const String &p_body) {
+static HtmlView *make_page(const String &p_css, const String &p_body, const Size2 &p_size = Size2(1920, 1080)) {
 	HtmlView *view = memnew(HtmlView);
 	view->set_content_minimum_size(false);
-	view->set_size(Size2(1920, 1080));
+	view->set_size(p_size);
 	view->add_stylesheet_string("* { box-sizing: border-box; } body { margin: 0; font-size: 16px; } button, input, select { font-size: 16px; } " + p_css);
 	view->load_html_string(p_body);
 	view->update_now();
@@ -188,8 +189,10 @@ static String layout_difference(HtmlView *p_a, HtmlView *p_b) {
 struct FrameCounts {
 	int64_t restyled = 0, relaid = 0, incremental = 0, full = 0, regions = 0, owners = 0;
 	int frames = 0;
-	int64_t regions_before = 0, owners_before = 0;
+	int64_t regions_before = 0, owners_before = 0, blocks = 0, blocks_before = 0;
 	void add(const Dictionary &p_stats, int64_t &r_inc_before, int64_t &r_full_before) {
+		blocks += int64_t(p_stats["blocks_laid_out_total"]) - blocks_before;
+		blocks_before = int64_t(p_stats["blocks_laid_out_total"]);
 		regions += int64_t(p_stats["region_layouts"]) - regions_before;
 		owners += int64_t(p_stats["owner_rebuilds"]) - owners_before;
 		regions_before = int64_t(p_stats["region_layouts"]);
@@ -215,14 +218,18 @@ TEST_CASE("[HtmlUI][Perf][Counts] the benchmark's HUD frame: elements restyled a
 	int64_t inc = int64_t(view->get_update_stats()["incremental_layouts"]), full = int64_t(view->get_update_stats()["full_layouts"]);
 	FrameCounts c;
 	c.regions_before = int64_t(view->get_update_stats()["region_layouts"]);
+	c.blocks_before = int64_t(view->get_update_stats()["blocks_laid_out_total"]);
 	c.owners_before = int64_t(view->get_update_stats()["owner_rebuilds"]);
+	paragraph_cache_reset_stats();
 	for (int i = 0; i < 60; i++) {
 		state.step(100 + i);
 		state.apply(view);
 		view->update_now();
 		c.add(view->get_update_stats(), inc, full);
 	}
-	print_line(vformat("COUNTS hud: per frame %.2f restyled, %.2f boxes laid out, %.2f incremental layouts, %.2f full layouts, %.2f regions, %.2f owner rebuilds (%d boxes)", double(c.restyled) / c.frames, double(c.relaid) / c.frames, double(c.incremental) / c.frames, double(c.full) / c.frames, double(c.regions) / c.frames, double(c.owners) / c.frames, int(view->get_update_stats()["boxes"])));
+	print_line(vformat("COUNTS hud: per frame %.2f restyled, %.2f boxes laid out (relaid_boxes), %.2f block layouts run, %.2f incremental layouts, %.2f full layouts, %.2f regions, %.2f owner rebuilds (%d boxes)", double(c.restyled) / c.frames, double(c.relaid) / c.frames, double(c.blocks) / c.frames, double(c.incremental) / c.frames, double(c.full) / c.frames, double(c.regions) / c.frames, double(c.owners) / c.frames, int(view->get_update_stats()["boxes"])));
+	const ParagraphCacheStats ps = paragraph_cache_stats();
+	print_line(vformat("COUNTS hud: paragraphs per frame: %.1f cache hits, %.1f shaped (60 frames, 9 text writes and 3 width writes a frame)", ps.hits / 60.0, ps.misses / 60.0));
 	memdelete(view);
 }
 
@@ -265,6 +272,7 @@ TEST_CASE("[HtmlUI][Perf][Counts] the benchmark's settings frame: three sliders 
 	int64_t inc = int64_t(view->get_update_stats()["incremental_layouts"]), full = int64_t(view->get_update_stats()["full_layouts"]);
 	FrameCounts c;
 	c.regions_before = int64_t(view->get_update_stats()["region_layouts"]);
+	c.blocks_before = int64_t(view->get_update_stats()["blocks_laid_out_total"]);
 	c.owners_before = int64_t(view->get_update_stats()["owner_rebuilds"]);
 	for (int i = 0; i < 60; i++) {
 		settings_values(100 + i, v);
@@ -274,7 +282,7 @@ TEST_CASE("[HtmlUI][Perf][Counts] the benchmark's settings frame: three sliders 
 		view->update_now();
 		c.add(view->get_update_stats(), inc, full);
 	}
-	print_line(vformat("COUNTS settings: per frame %.2f restyled, %.2f boxes laid out, %.2f incremental layouts, %.2f full layouts, %.2f regions, %.2f owner rebuilds (%d boxes)", double(c.restyled) / c.frames, double(c.relaid) / c.frames, double(c.incremental) / c.frames, double(c.full) / c.frames, double(c.regions) / c.frames, double(c.owners) / c.frames, int(view->get_update_stats()["boxes"])));
+	print_line(vformat("COUNTS settings: per frame %.2f restyled, %.2f boxes laid out (relaid_boxes), %.2f block layouts run, %.2f incremental layouts, %.2f full layouts, %.2f regions, %.2f owner rebuilds (%d boxes)", double(c.restyled) / c.frames, double(c.relaid) / c.frames, double(c.blocks) / c.frames, double(c.incremental) / c.frames, double(c.full) / c.frames, double(c.regions) / c.frames, double(c.owners) / c.frames, int(view->get_update_stats()["boxes"])));
 	memdelete(view);
 }
 
@@ -367,6 +375,112 @@ TEST_CASE("[HtmlUI][InlineSetters] the settings page after moving sliders is the
 	HtmlView *fresh = make_page(SETTINGS_CSS, settings_html(v));
 	CHECK_MESSAGE(layout_difference(view, fresh).is_empty(), layout_difference(view, fresh));
 	memdelete(fresh);
+	memdelete(view);
+}
+
+// Boxes placed against the initial containing block by their insets, edited from a script: each is laid out again by itself (the page
+// around it kept), and the page is what a full layout of the same document gives. The boxes that are not placed by their insets
+// alone (an auto inset on one axis takes the flow's static position), whose containing block is another box, or that sit in a flex
+// container, are in the page as controls: they must still come out right whichever way they are laid out.
+struct PlacedState {
+	HashMap<String, String> t;
+	PlacedState() {
+		t["a"] = "bottom right";
+		t["bp"] = "paragraph";
+		t["bd"] = "inner";
+		t["c"] = "centred";
+		t["dd"] = "leaks to the page";
+		t["e"] = "static position";
+		t["f"] = "in the flow";
+		t["g"] = "scrolls";
+		t["hh"] = "in a relative";
+		t["x"] = "a flex item";
+		t["p"] = "one line";
+		t["s"] = "placed where the flow leaves it";
+		t["w"] = "half the page wide";
+	}
+	String html() const {
+		String h = vformat("<div id='a' style='position:absolute;right:20px;bottom:20px;width:200px'>%s</div>", t["a"]);
+		h += vformat("<div id='b' style='position:absolute;left:10px;top:10px;width:150px;padding:4px;border:2px solid #888'><p id='bp'>%s</p><div id='bd' style='position:absolute;right:0;top:0'>%s</div></div>", t["bp"], t["bd"]);
+		h += vformat("<div id='c' style='position:absolute;left:50%%;top:50%%;margin-left:-50px;width:100px'>%s</div>", t["c"]);
+		h += vformat("<div id='d' style='position:absolute;left:300px;top:300px'><div id='dd' style='position:absolute;left:5px;top:5px'>%s</div>text</div>", t["dd"]);
+		h += vformat("<div id='e' style='position:absolute;left:400px'>%s</div>", t["e"]);
+		h += vformat("<div style='margin:10px'><div id='f' style='position:absolute;top:5px;left:5px'>%s</div>flow</div>", t["f"]);
+		h += vformat("<div id='g' style='position:absolute;left:0;right:0;top:400px;margin:0 auto;width:300px;overflow:auto;height:60px'>%s</div>", t["g"]);
+		h += vformat("<div id='h' style='position:relative;left:7px;top:3px;width:200px'><div id='hh' style='position:absolute;left:0;top:0'>%s</div>relative</div>", t["hh"]);
+		h += vformat("<div style='display:flex;position:absolute;left:600px;top:200px;width:300px'><div id='x'>%s</div></div>", t["x"]);
+		h += vformat("<div style='position:absolute;left:700px;top:500px;width:120px'><p id='p'>%s</p><div id='s' style='position:absolute'>%s</div></div>", t["p"], t["s"]);
+		h += vformat("<div id='w' style='position:absolute;left:10px;right:10px;bottom:60px;width:50%%'>%s</div>", t["w"]);
+		return h;
+	}
+};
+
+TEST_CASE("[HtmlUI][InlineSetters] boxes placed by their insets, edited from a script, lay out as a full layout does") {
+	static const char *ids[] = { "a", "bp", "bd", "c", "dd", "e", "f", "g", "hh", "x", "p", "s", "w" };
+	static const char *texts[] = { "short", "a rather longer line of text that wraps in a narrow box more than once, perhaps even three times over", "x", "", "twelve chars" };
+	PlacedState state;
+	HtmlView *view = make_page("", state.html());
+	for (int round = 0; round < 40; round++) {
+		const char *id = ids[round % 13];
+		const String text = String(texts[(round * 3 + round / 10) % 5]);
+		state.t[id] = text;
+		view->get_element_by_id(id)->set_text_content(text);
+		view->update_now();
+		HtmlView *fresh = make_page("", state.html());
+		const String d = layout_difference(view, fresh);
+		CHECK_MESSAGE(d.is_empty(), vformat("round %d (%s <- '%s'): %s", round, id, text, d));
+		memdelete(fresh);
+	}
+	// A smaller page: the boxes that kept their cached layout are asked again with other inputs (a percentage width, a bottom inset).
+	view->set_size(Size2(1000, 700));
+	HtmlView *small = make_page("", state.html(), Size2(1000, 700));
+	const String d = layout_difference(view, small);
+	CHECK_MESSAGE(d.is_empty(), vformat("after the resize: %s", d));
+	memdelete(small);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][InlineSetters] an inset-placed box edited many times at once lays out as a full layout does") {
+	PlacedState state;
+	HtmlView *view = make_page("", state.html());
+	for (int round = 0; round < 8; round++) {
+		for (const char *id : { "a", "bp", "c", "dd", "g", "hh" }) {
+			state.t[id] = vformat("round %d of %s, with words enough to wrap sometimes", round, id);
+			view->get_element_by_id(id)->set_text_content(state.t[id]);
+		}
+		view->update_now();
+		HtmlView *fresh = make_page("", state.html());
+		const String d = layout_difference(view, fresh);
+		CHECK_MESSAGE(d.is_empty(), vformat("round %d: %s", round, d));
+		memdelete(fresh);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][InlineSetters] the HUD frame lays out the positioned boxes it changes, not all of them") {
+	HudState state;
+	HtmlView *view = make_page(HUD_CSS, state.html());
+	for (int i = 0; i < 20; i++) {
+		state.step(i);
+		state.apply(view);
+		view->update_now();
+	}
+	FrameCounts c;
+	int64_t inc = int64_t(view->get_update_stats()["incremental_layouts"]), full = int64_t(view->get_update_stats()["full_layouts"]);
+	c.regions_before = int64_t(view->get_update_stats()["region_layouts"]);
+	c.blocks_before = int64_t(view->get_update_stats()["blocks_laid_out_total"]);
+	for (int i = 0; i < 40; i++) {
+		state.step(100 + i);
+		state.apply(view);
+		view->update_now();
+		c.add(view->get_update_stats(), inc, full);
+	}
+	const double boxes = double(view->get_update_stats()["boxes"]);
+	CHECK(c.full <= 2);
+	// A frame used to run 28.2 block layouts on this page of 66 boxes: every positioned box was laid out again, changed or not.
+	const double per_frame = double(c.blocks) / c.frames;
+	CHECK_MESSAGE(per_frame <= 20.0, vformat("%.1f block layouts per frame", per_frame));
+	CHECK_MESSAGE(per_frame <= 0.3 * boxes, vformat("%.1f of %d boxes laid out per frame", per_frame, (int)boxes));
 	memdelete(view);
 }
 
