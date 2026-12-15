@@ -309,7 +309,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 				prefix = 2;
 				name = name.substr(4);
 			}
-			double fv;
+			double fv = 0.0;
 			FeatureValue::Kind fk;
 			if (numeric_feature(name, me, fv, fk)) {
 				if (!has_value) {
@@ -414,7 +414,7 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 		}
 		const Item &feat = a.is_name ? a : b;
 		const Item &val = a.is_name ? b : a;
-		double fv;
+		double fv = 0.0;
 		FeatureValue::Kind fk;
 		if (!numeric_feature(feat.name, me, fv, fk) || !compatible(fk, val.value)) {
 			return T_UNKNOWN;

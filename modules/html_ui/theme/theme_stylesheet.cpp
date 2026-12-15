@@ -1934,7 +1934,7 @@ public:
 		if (const CssTokenList *t = custom(p_style, "--godot-skew")) {
 			Vector<float> n;
 			for (const CssToken &tok : *t) {
-				float px;
+				float px = 0.0f;
 				if (tok.type != CSS_TOKEN_WHITESPACE && _length_px(tok, px)) {
 					n.push_back(px);
 				}
@@ -1948,7 +1948,7 @@ public:
 		if (const CssTokenList *t = custom(p_style, "--godot-expand-margin")) {
 			Vector<float> n;
 			for (const CssToken &tok : *t) {
-				float px;
+				float px = 0.0f;
 				if (tok.type != CSS_TOKEN_WHITESPACE && _length_px(tok, px)) {
 					n.push_back(px);
 				}

@@ -150,7 +150,7 @@ bool parse_additive(TokenReader &r, Vector<CounterStyleDef::Tuple> &r_out) {
 		CounterStyleDef::Tuple t;
 		bool has_weight = false, has_symbol = false;
 		while (!part.at_end()) {
-			int64_t w;
+			int64_t w = 0;
 			if (!has_weight && read_integer(part, w)) {
 				if (w < 0) {
 					return false;
@@ -215,7 +215,7 @@ bool parse_pad(TokenReader &r, int64_t &r_length, String &r_symbol) {
 	String sym;
 	bool has_sym = false;
 	while (!r.at_end()) {
-		int64_t n;
+		int64_t n = 0;
 		if (len < 0 && read_integer(r, n)) {
 			if (n < 0) {
 				return false;

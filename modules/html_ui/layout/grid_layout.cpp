@@ -581,7 +581,7 @@ Edge GridLayout::edge_of(const GridLine &p_line, bool p_start, int p_ax) {
 		case GridLine::NAMED: {
 			r.kind = Edge::LINE;
 			const StringName area = StringName(String(p_line.name) + (p_start ? "-start" : "-end"));
-			int l;
+			int l = 0;
 			if (lines_by_name[p_ax].has(area) && nth_named(p_ax, area, 1, l)) {
 				r.line = l;
 			} else {
@@ -1863,7 +1863,7 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 		}
 	}
 	if (any_flex) {
-		float fr;
+		float fr = 0.0f;
 		if (p_avail >= 0.0f) {
 			fr = find_fr(p_ax, 0, n, p_avail);
 		} else {

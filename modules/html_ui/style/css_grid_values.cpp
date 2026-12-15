@@ -68,8 +68,8 @@ static bool _parse_track_size(TokenReader &r, const StyleContext &p_ctx, GridTra
 			if (!inner.split_comma(a) || !inner.split_comma(b) || !inner.at_end()) {
 				return false;
 			}
-			float fr;
-			bool is_fr;
+			float fr = 0.0f;
+			bool is_fr = false;
 			Length min, max;
 			if (!_parse_breadth(a, p_ctx, min, false, fr, is_fr) || !a.at_end()) {
 				return false;

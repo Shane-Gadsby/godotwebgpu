@@ -1392,7 +1392,7 @@ bool css_parse_easing(TokenReader &r_reader, const StyleContext &p_ctx, EasingFu
 	r_reader.enter_block(inner);
 	bool ok = false;
 	if (name == "cubic-bezier") {
-		double v[4];
+		double v[4] = {};
 		ok = true;
 		for (int i = 0; i < 4 && ok; i++) {
 			TokenReader part;
@@ -1407,7 +1407,7 @@ bool css_parse_easing(TokenReader &r_reader, const StyleContext &p_ctx, EasingFu
 		}
 	} else if (name == "steps") {
 		TokenReader part;
-		double n;
+		double n = 0.0;
 		ok = inner.split_comma(part) && css_parse_number(part, p_ctx, n) && part.at_end() && n >= 1 && n == Math::floor(n);
 		if (ok) {
 			r_out.kind = EasingFunction::STEPS;
@@ -1686,7 +1686,7 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 				continue;
 			}
 			part = save;
-			float l;
+			float l = 0.0f;
 			if (nl < (p_box ? 4 : 3) && css_parse_length(part, p_ctx, l)) {
 				lengths[nl++] = l;
 				continue;
@@ -1930,7 +1930,7 @@ bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vec
 					continue;
 				}
 				inner = save;
-				float l;
+				float l = 0.0f;
 				if (nl < 3 && css_parse_length(inner, p_ctx, l)) {
 					lengths[nl++] = l;
 					continue;

@@ -208,7 +208,7 @@ uint64_t hash_node(const A11yNode &n) {
 	h.add((uint64_t)(int64_t)n.text_anchor);
 	h.add(n.text_signature);
 	h.add((uint64_t)(int64_t)n.orientation);
-	h.add((uint64_t)(n.disabled | (n.readonly << 1) | (n.required << 2) | (n.invalid << 3) | (n.busy << 4) | (n.modal << 5) | (n.multiselectable << 6) | (n.visited << 7) | (n.clips_children << 8) | (n.focusable << 9) | (n.live_atomic << 10) | (n.has_range << 11) | (n.range_has_value << 12)));
+	h.add((uint64_t)((int)n.disabled | (n.readonly << 1) | (n.required << 2) | (n.invalid << 3) | (n.busy << 4) | (n.modal << 5) | (n.multiselectable << 6) | (n.visited << 7) | (n.clips_children << 8) | (n.focusable << 9) | (n.live_atomic << 10) | (n.has_range << 11) | (n.range_has_value << 12)));
 	h.add((uint64_t)n.live);
 	h.add(n.range_min);
 	h.add(n.range_max);

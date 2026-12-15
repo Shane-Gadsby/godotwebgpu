@@ -1033,7 +1033,7 @@ bool PageFile::open(const View &p_view, uint64_t p_format, uint64_t p_vertex_has
 	}
 	// The sizes of the arrays (and of the LODs, by hopping over their data), for a surface that holds none of them.
 	f->seek(section_offset + header.arrays_offset);
-	uint64_t sizes[3];
+	uint64_t sizes[3] = {};
 	if (f->get_buffer(reinterpret_cast<uint8_t *>(sizes), sizeof(sizes)) != sizeof(sizes) || padded(sizes[0]) + padded(sizes[1]) + padded(sizes[2]) > section_size) {
 		return false;
 	}
@@ -1102,7 +1102,7 @@ bool PageFile::read_arrays(PageFileArrays &r_arrays) const {
 		return false;
 	}
 	f->seek(section_offset + header.arrays_offset);
-	uint64_t sizes[3];
+	uint64_t sizes[3] = {};
 	if (f->get_buffer(reinterpret_cast<uint8_t *>(sizes), sizeof(sizes)) != sizeof(sizes) || padded(sizes[0]) + padded(sizes[1]) + padded(sizes[2]) > section_size) {
 		return false;
 	}

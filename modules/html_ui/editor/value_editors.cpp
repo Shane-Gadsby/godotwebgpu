@@ -532,7 +532,7 @@ bool ValueEditors::parse_gradient(const String &p_text, Gradient &r_gradient) {
 			return false;
 		}
 		GradientStop stop;
-		float number;
+		float number = 0.0f;
 		String unit;
 		if (words.size() == 1 && _starts_like_number(words[0].text)) {
 			if (!_split_number(words[0].text, number, unit) || unit != "%" || i == first || i == args.size() - 1) {

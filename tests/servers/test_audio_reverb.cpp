@@ -636,7 +636,7 @@ TEST_SUITE("[AudioReverb]") {
 		LocalVector<AudioFrame> input;
 		input.resize(BLOCKS * BLOCK);
 		for (int i = 0; i < BLOCKS * BLOCK; i++) {
-			float pair[2];
+			float pair[2] = {};
 			fill_noise(pair, 2, 77u + i, 0.5f);
 			// Content that comes and goes, so the tails ring out: sound for 40 blocks, then 20 of silence, and again.
 			const int blk = i / BLOCK;
@@ -965,7 +965,7 @@ TEST_SUITE("[AudioReverb]") {
 			input[n].resize(BLOCKS * BLOCK);
 			send_gain[n].resize(BLOCKS);
 			for (int i = 0; i < BLOCKS * BLOCK; i++) {
-				float pair[2];
+				float pair[2] = {};
 				fill_noise(pair, 2, 1000u * (n + 1) + i, 0.5f);
 				const int blk = i / BLOCK;
 				// Sound that comes and goes, at a different time for each, so the tails ring out.

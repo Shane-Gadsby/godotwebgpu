@@ -753,7 +753,7 @@ bool parse_color_function(const String &p_name, TokenReader &p_args, const Style
 		if (!read_color_args(p_args, p_ctx, c, alpha)) {
 			return false;
 		}
-		double v[3];
+		double v[3] = {};
 		for (int i = 0; i < 3; i++) {
 			if (c[i].is_angle) {
 				return false;

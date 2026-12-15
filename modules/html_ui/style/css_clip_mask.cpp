@@ -842,7 +842,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			const bool composite = p == CSS_PROP_MASK_COMPOSITE;
 			Vector<uint8_t> items;
 			if (!parse_comma_list(r, items, [&](TokenReader &part, uint8_t &out) {
-					int v;
+					int v = 0;
 					if (!(composite ? mask_read_kw(part, kw_mask_composite, 8, v) : mask_read_kw(part, kw_mask_mode, 3, v))) {
 						return false;
 					}

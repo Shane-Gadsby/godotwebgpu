@@ -38,7 +38,7 @@ float Length::resolve(float p_basis) const {
 	if (kind != FIXED) {
 		return 0.0f;
 	}
-	float r;
+	float r = 0.0f;
 	if (calc.is_valid()) {
 		r = Object::cast_to<CalcNode>(calc.ptr())->eval(p_basis);
 	} else {

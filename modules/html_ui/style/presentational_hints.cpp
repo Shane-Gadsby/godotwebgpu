@@ -670,7 +670,7 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 				} else if (n == "marginwidth" || n == "leftmargin" || n == "marginheight" || n == "topmargin") {
 					// Each one that holds a number sets both margins of its axis, so the last in the document wins (rightmargin and
 					// bottommargin do nothing).
-					int px;
+					int px = 0;
 					if (body_margin_value(&v, px)) {
 						const bool horizontal = n == "marginwidth" || n == "leftmargin";
 						o.add(horizontal ? "margin-left" : "margin-top", itos(px) + "px");
