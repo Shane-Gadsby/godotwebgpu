@@ -2265,6 +2265,8 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	ctx.layout_everything(p_viewport);
 	r_tree.retained = incremental;
 	r_tree.retained_epoch = p_styles.styles.epoch();
+	r_tree.style_sync_epoch = p_styles.styles.epoch(); // the boxes were made from the styles as they are: the moves so far are in them
+	r_tree.style_move_cursor = p_styles.move_end();
 	r_tree.retained_viewport = p_viewport;
 }
 

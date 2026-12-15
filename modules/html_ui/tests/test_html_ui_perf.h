@@ -227,6 +227,7 @@ struct Page {
 		const uint64_t c0 = cpu_usec();
 		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		engine.update(dom, result, p_full);
+		tree.sync_styles(dom, result); // (what HtmlView::_update does: the boxes of an element whose style moved to another slot)
 		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
 		const uint64_t c1 = cpu_usec();
 		uint8_t flags = 0;
@@ -1232,13 +1233,20 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle: state on the 
 			StyleResult fresh;
 			fresh_engine.set_sheets(sheets);
 			fresh_engine.set_environment(env);
+			// The second engine styles the same DOM, which keeps the slot of each node in the one result it was styled by: the slots
+			// of the incremental result are put back afterwards.
+			LocalVector<int32_t> inc_slot;
+			inc_slot.resize(dom.size());
+			for (uint32_t i = 0; i < dom.size(); i++) {
+				inc_slot[i] = dom.is_alive(i) ? dom.get(i).style_index : -1;
+			}
 			fresh_engine.update(dom, fresh, true);
 			int bad = 0;
 			for (uint32_t i = 0; i < dom.size(); i++) {
 				if (!dom.is_alive(i) || dom.get(i).type != NODE_ELEMENT) {
 					continue;
 				}
-				const ComputedStyle *a = result.get(dom, i);
+				const ComputedStyle *a = result.styles.get_or_null(inc_slot[i]);
 				const ComputedStyle *b = fresh.get(dom, i);
 				REQUIRE(a != nullptr);
 				REQUIRE(b != nullptr);
@@ -1250,6 +1258,7 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle: state on the 
 			CHECK_MESSAGE(bad == 0, css, " | ", p_what);
 			for (uint32_t i = 0; i < dom.size(); i++) {
 				if (dom.is_alive(i)) {
+					dom.get_mut(i).style_index = inc_slot[i];
 					dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
 				}
 			}

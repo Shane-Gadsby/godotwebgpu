@@ -138,6 +138,7 @@ struct IncPage {
 	void update(bool p_full = false) {
 		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		engine.update(dom, result, p_full);
+		tree.sync_styles(dom, result); // (HtmlView::_update does too: the boxes of an element whose style moved to another slot)
 		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
 		uint8_t flags = 0;
 		for (uint32_t i = 0; i < dom.size(); i++) {
@@ -1326,8 +1327,15 @@ struct BoxPaintSnap {
 	bool top_layer = false;
 	uint64_t frags_hash = 0;
 
+	// An element whose style moved to another slot of the style pool (task 400 part B) has another address, with a style that may
+	// differ in what only paints: layout damage is about what layout reads. (The slot the snapshot saw is parked, not freed, until
+	// the frame ends.)
+	static bool same_style(const ComputedStyle *p_a, const ComputedStyle *p_b) {
+		return p_a == p_b || (p_a && p_b && (css_diff_styles(*p_a, *p_b) & STYLE_DIFF_LAYOUT) == 0);
+	}
+
 	bool operator==(const BoxPaintSnap &p_o) const {
-		return live == p_o.live && node == p_o.node && type == p_o.type && parent == p_o.parent && first_child == p_o.first_child && next_sibling == p_o.next_sibling && style == p_o.style && border_rect == p_o.border_rect && border.top == p_o.border.top && border.right == p_o.border.right && border.bottom == p_o.border.bottom && border.left == p_o.border.left && padding.top == p_o.padding.top && padding.right == p_o.padding.right && padding.bottom == p_o.padding.bottom && padding.left == p_o.padding.left && scrollbar.top == p_o.scrollbar.top && scrollbar.right == p_o.scrollbar.right && scrollbar.bottom == p_o.scrollbar.bottom && scrollbar.left == p_o.scrollbar.left && scroll_size == p_o.scroll_size && scroll_min == p_o.scroll_min && sticky_shift == p_o.sticky_shift && contents_skipped == p_o.contents_skipped && position_hidden == p_o.position_hidden && top_layer == p_o.top_layer && frags_hash == p_o.frags_hash;
+		return live == p_o.live && node == p_o.node && type == p_o.type && parent == p_o.parent && first_child == p_o.first_child && next_sibling == p_o.next_sibling && same_style(style, p_o.style) && border_rect == p_o.border_rect && border.top == p_o.border.top && border.right == p_o.border.right && border.bottom == p_o.border.bottom && border.left == p_o.border.left && padding.top == p_o.padding.top && padding.right == p_o.padding.right && padding.bottom == p_o.padding.bottom && padding.left == p_o.padding.left && scrollbar.top == p_o.scrollbar.top && scrollbar.right == p_o.scrollbar.right && scrollbar.bottom == p_o.scrollbar.bottom && scrollbar.left == p_o.scrollbar.left && scroll_size == p_o.scroll_size && scroll_min == p_o.scroll_min && sticky_shift == p_o.sticky_shift && contents_skipped == p_o.contents_skipped && position_hidden == p_o.position_hidden && top_layer == p_o.top_layer && frags_hash == p_o.frags_hash;
 	}
 };
 

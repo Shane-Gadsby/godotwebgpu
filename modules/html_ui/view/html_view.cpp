@@ -812,6 +812,7 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	// 4. Layout, if style or the tree marked it dirty.
+	layout_tree.sync_styles(dom, style_result); // the boxes of the elements whose style moved to another slot: what reads them from here on sees the new one
 	uint8_t flags = 0;
 	_scan_and_clear_dirty(flags, false);
 	const Size2 size = get_size();

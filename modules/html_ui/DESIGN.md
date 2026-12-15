@@ -36,7 +36,7 @@ Two layers, both exact (a shared style is always the one the cascade would have 
 random pages with sharing on and off and compares every computed value).
 
 1. **By cascade result:** elements whose winning declarations are the same, under the same parent style, share one
-   computed style (`shared_styles`).
+   computed style (`shared_styles`: a donor slot of the style pool, see "Pooled computed styles with copy on write").
 2. **By fingerprint, without matching:** an element every selector reads the same as an earlier one takes its style
    before any selector is matched. The fingerprint (`FpNode`, interned by exact comparison, chained through the ancestors, so
    cousins under alike parents share too) holds what the matcher can read: the tag, the id and the classes only when a
@@ -2624,6 +2624,68 @@ down to 0.82).
   layout/display-list/computed-style equivalence across nested hidden subtrees, inheritance, custom properties, `:has()`,
   siblings, counters, `allow-discrete` transitions and `@starting-style`, CSS animation cancellation and restart, Web
   Animations and `commit_styles()`, and every on-demand reader.
+
+### Pooled computed styles with copy on write (task 400, part B)
+
+`ComputedStyle` is 6,152 bytes, and `StyleResult::styles` used to hold one per element, plus a second copy of every style class in the
+sharing table (`shared_styles`). On the benchmark pages that was 27 to 74% of an `HtmlView`'s static memory. Now elements whose
+styles are equal are on one slot of a pool, and a style is copied only when an element has to change a shared one.
+
+- **`StylePool` (`style/computed_style.h`, `.cpp`).** `StyleResult::styles` is a table of slots, `{ComputedStyle *style, refs, klass,
+  keyword, uses_customs, donor, share_key, parked}`; `Node::style_index` (and `PseudoStyle::style_index`) are slot ids. Each style is its
+  own allocation, so **a slot's address never moves** (the old `Vector` reallocated: `update()` had to mark the root dirty when it did,
+  and `LayoutTree::retained_styles` compared `styles.ptr()`; both are gone, `retained_epoch` compares `StylePool::epoch()`, which changes
+  only in `clear()`). The facts the engine kept in three arrays beside the slots (style class, font-size keyword, "the cascade read
+  custom properties") are in the entry. `refs` counts elements; pseudo-element styles are never shared. A slot whose `refs` fall to 0
+  is **parked, not freed**: retained boxes hold its address until layout has re-pointed them, so `StyleResult::end_frame()` (called
+  at the end of `HtmlView::_update()`) frees what was parked. Destroyed elements (`Dom::take_released_styles()`) and `display: none`
+  subtrees let go of their slots now; they were leaked until a full restyle.
+- **Finding what is equal is what `shared_styles` already did** (cascade signature x parent style class x root font size, and the
+  fingerprint in front of it), so the style output cannot differ: `SharedStyle` now holds a donor slot id (`StylePool::is_donor_for()`
+  checks the entry is still true), not a style. An element whose cascade finds a donor **takes that slot** (`refs++`): no 6 KB copy,
+  and no field-by-field diff when it is already on it (an unchanged restyle used to copy, diff and write back a whole style). The
+  first element of a class computes its style into a slot of its own (in place, when it owned a slot that nobody hands out) and the
+  slot becomes the donor. Elements that cannot take a slot whole keep a private one and leave a donor copy for the siblings, as
+  before: those with an `ElementAnim`, declared `transition` or `animation`, and the body (its overflow goes to the viewport).
+  `StyleEngine::set_style_pooling_enabled(false)` gives every element its own slot again (the sharing tests compare pooled against
+  unpooled styles, with random pages and edits).
+- **Donors are never written; copy on write is `StyleResult::writable(dom, node)`.** It returns the element's slot to write in place
+  when it is the element's alone and not a donor (the address the boxes hold stays good, so hover on a unique element, the
+  animation tick and the custom property fast path cost what they did); otherwise it copies the slot, moves the element to the copy
+  and logs the move. Every in-place write in the engine goes through it, including the animation tick (`anim_update_element()` and
+  task 399's `anim_update_in_place()`): **a new in-place writer must call `writable()` once, then write**, and set
+  `styles.klass(slot)` to a new class if the style is no longer what its cascade alone gives.
+- **Boxes follow an element to its new slot.** `Box::style` is the style's address and a paint-only change keeps the boxes. Each
+  move is a `StyleMove{node, old address}` in `StyleResult::moves`; `LayoutTree::sync_styles()` (called by `HtmlView::_update()` right
+  after the style stage, so every reader of boxes after it, the text effects and the form controls included, sees the new style;
+  again first in `LayoutEngine::layout()` and `layout_incremental()`, before `build_display_list()`, and before `end_frame()` for the
+  main and the measure tree; a full layout, which makes every box from the styles as they are, sets the tree's cursor to the end of
+  the log) replays the log from the tree's own cursor and re-points `Box::style`, `pstyle` and the layout cache keys of the
+  element's boxes: those under its principal box (not into the boxes of other elements, which may be on the same slot), its text
+  children's, those of a `display: contents` element (no box: its text children), and, in a tree with inlines split around blocks,
+  every box of the element. The old address is only compared, never read. A tree that missed moves (the log is dropped at 65,536
+  entries) lays out in full.
+- **Cost.** Reads are what they were (`Box::style` is the same pointer; `StyleResult::get()` is one more load). An element that
+  moves costs one log entry and a walk over its own boxes; one that does not move costs nothing more. The sharing table can keep
+  donors no element is on (like the copies it kept before): at most 4,096, let go of together.
+- **Why whole styles and not groups.** Splitting `ComputedStyle` into inherited text, box, visual and rare groups, shared per group,
+  would also share between classes that differ in one group. But the 344 fields are read at over a thousand sites that would become
+  `style->group().field` (a mechanical rewrite the compiler cannot check for a field in the wrong group), every hot read gets a second
+  hop, and whole-style sharing already catches what repeats on the pages that matter (rows, slots, buttons, menu items: `list` 20,007
+  elements on 17 styles). `motion_box` is the same trick for one rare group (a `Ref` that is null when initial). Groups remain an
+  option if counting shows unique but alike styles dominating.
+- **Not shared, so what is left:** elements with an inline `style` attribute or `lang` (the sharing key cannot hold them), with an
+  animation entry or declared transitions/animations, the body, and any element in a page with container queries or `cq` units.
+  `ElementAnim::base` is still a whole copy per animated element.
+- **Numbers** (`HtmlView.get_update_stats()`: `style_instances`, `style_unique`, `style_bytes`; `static` is the benchmark's memory row,
+  `MEMORY_STATIC` delta): main menu 30 elements, 43 styles held on 30 unique slots (264 KB) to 17 held (105 KB), static 745 to 530 KiB;
+  HUD 47 elements 64 to 40 held (394 to 246 KB), 1,098 to 870 KiB; inventory 1,525 to 522 held, 18,428 to 11,868 KiB; list 20,023 to 18
+  held (123 MB to 111 KB of styles), 222,489 to 71,659 KiB; settings 199 to 85 held, 2,400 to 1,447 KiB; tooltips 609 to 7 held,
+  7,392 to 3,141 KiB; transitions 69 to 66 held, 1,395 to 1,218 KiB.
+- **Tests:** `[HtmlUI][StylePool]` (`tests/test_html_ui_style_pool.h`): siblings share one slot (with the unpooled control), a
+  change moves only its element and the boxes follow it (`stale_boxes()` compares every box's style pointer with its element's),
+  an animation on one row leaves the others alone, slots are let go of, and boxes follow `display: contents` and split inlines.
+  `[HtmlUI][StyleSharing]`, `[Cascade]` and `[Has]` compare pooled with unpooled styles over random pages and edits.
 
 ### Changed-only display list and chunk-aware painter (task 203, wave 3, W-A, task 397)
 

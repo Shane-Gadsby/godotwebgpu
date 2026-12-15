@@ -172,6 +172,28 @@ TEST_CASE("[HtmlUI][StylePool] a change moves only the element it is for") {
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][StylePool] a paint-only change right after a full layout moves the boxes too") {
+	// Author counters make every layout a full one (nothing of the tree is kept): the boxes are made again, and the next change
+	// of a style that moves has to find them in the state they are in. A background is paint only: the boxes stay.
+	HtmlView *view = make_view("<style>body { counter-reset: c; } li.bg { background: rgb(250, 200, 200); }</style>" + rows_html(10));
+	const int32_t shared = slot_of(view, "r0");
+	view->get_element_by_id("r1")->add_class("wide"); // layout, in full
+	view->update_now();
+	CHECK(view->get_layout_tree().full_layouts > 1);
+	CHECK(stale_boxes(view) == 0);
+	const uint32_t layouts = view->get_layout_tree().full_layouts + view->get_layout_tree().incremental_layouts;
+	view->get_element_by_id("r2")->add_class("bg"); // paint only
+	view->update_now();
+	CHECK(view->get_layout_tree().full_layouts + view->get_layout_tree().incremental_layouts == layouts); // (no layout ran)
+	CHECK(slot_of(view, "r2") != shared);
+	CHECK(stale_boxes(view) == 0);
+	view->get_element_by_id("r2")->remove_class("bg");
+	view->update_now();
+	CHECK(slot_of(view, "r2") == shared);
+	CHECK(stale_boxes(view) == 0);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][StylePool] boxes follow an element with no box of its own, and one split around a block") {
 	const String css = "<style>"
 					   ".dc { display: contents; color: rgb(10, 20, 30); }"
