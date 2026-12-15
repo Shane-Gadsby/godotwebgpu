@@ -37,6 +37,7 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
+#include "tests/test_tools.h"
 
 namespace TestTerrain {
 
@@ -195,6 +196,30 @@ static void _check_tiling(int p_block, int p_levels, const Vector2 &p_cam) {
 		}
 		CHECK_MESSAGE(gaps == 0, "gaps at level ", level, " camera ", p_cam);
 		CHECK_MESSAGE(overlaps == 0, "overlaps at level ", level, " camera ", p_cam);
+	}
+}
+
+// The shader is text inside the C++ source: a C++-only edit to it (an MSVC sweep once gave its arrays "= {}") compiles and passes every
+// other test while the terrain draws nothing. Each layer count changes the text, so check the plain one and one with layers.
+TEST_CASE("[HeightmapTerrain3D] The shader compiles") {
+	for (int layer_count = 0; layer_count <= 2; layer_count += 2) {
+		HeightmapTerrain3D *terrain = memnew(HeightmapTerrain3D);
+		TypedArray<TerrainLayer> layers;
+		for (int i = 0; i < layer_count; i++) {
+			Ref<TerrainLayer> layer;
+			layer.instantiate();
+			layers.push_back(layer);
+		}
+		terrain->set_layers(layers);
+		const String code = terrain->get_shader_code();
+		CHECK(code.contains("shader_type spatial;"));
+		ErrorDetector errors;
+		Ref<Shader> shader; // a Shader resource, as the terrain's material uses: it runs the preprocessor the text's #defines need
+		shader.instantiate();
+		shader->set_code(code);
+		shader->get_rid(); // made on the first ask
+		CHECK_MESSAGE(!errors.has_error, vformat("The terrain shader with %d layers does not compile.", layer_count));
+		memdelete(terrain);
 	}
 }
 

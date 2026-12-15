@@ -446,7 +446,7 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 	float q4 = quarter_len(c_tl);
 	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
 	vec2 p = v_pos;
-	float pos = 0.0f;
+	float pos;
 	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
 		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
 		pos = total - q4 + ell_share(ell_foot(c_tl.x, c_tl.y, vec2(q.x * c_tl.x, q.y * c_tl.y)), c_tl.y, c_tl.x) * q4;

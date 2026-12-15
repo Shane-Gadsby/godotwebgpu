@@ -168,6 +168,8 @@ protected:
 	static void _bind_methods();
 
 public:
+	String get_shader_code() const { return _build_shader_code(); } // the material's shader text, also on a renderer without terrain support (tests)
+
 	void set_heightmap(const Ref<Texture2D> &p_texture);
 	Ref<Texture2D> get_heightmap() const { return heightmap; }
 	void set_height_scale(float p_scale);

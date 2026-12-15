@@ -31,6 +31,7 @@
 #pragma once
 
 #include "tests/test_macros.h"
+#include "tests/test_tools.h"
 
 #ifdef TOOLS_ENABLED
 #include "modules/html_ui/editor/html_ui_export_plugin.h"
@@ -69,6 +70,22 @@ TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader is listed once, 
 	CHECK(spatial[0].second.contains("cull_back"));
 	CHECK(spatial[1].second.contains("cull_disabled"));
 	CHECK(spatial[3].second.contains("blend_premul_alpha"));
+}
+
+// Every shader HtmlView builds from code compiles. Their text sits in C++ strings, so a C++-only edit to it (an MSVC sweep once gave
+// the blur's arrays "= {}") builds, and every other test passes while the page draws nothing where that shader runs.
+TEST_CASE("[HtmlUI][EditorTools][BakeShaders] every code shader compiles") {
+	Vector<Pair<String, String>> canvas, spatial;
+	HtmlUIExportPlugin::get_bakeable_shader_codes(canvas, spatial);
+	Vector<Pair<String, String>> all = canvas;
+	all.append_array(spatial);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (const Pair<String, String> &entry : all) {
+		ErrorDetector errors;
+		const RID shader = rs->shader_create_from_code(entry.second, entry.first);
+		CHECK_MESSAGE(!errors.has_error, vformat("The shader %s does not compile.", entry.first));
+		rs->free_rid(shader);
+	}
 }
 #endif
 
