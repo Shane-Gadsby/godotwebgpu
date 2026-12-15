@@ -173,11 +173,27 @@ Dictionary Inspector::serialize_element(HtmlView *p_view, NodeId p_node) {
 	d["box"] = box;
 
 	Dictionary computed;
-	for (const StringName &prop : css_get_supported_properties()) {
-		const String value = p_view->get_style_engine().get_computed_value_text(dom, p_view->get_style_result(), p_node, prop);
-		if (!value.is_empty()) {
-			computed[String(prop)] = value;
+	const ComputedStyle *style = p_view->get_style_result().get(dom, p_node);
+	ComputedStyle *owned_style = nullptr;
+	if (!style) {
+		owned_style = memnew(ComputedStyle);
+		if (p_view->get_style_engine().compute_on_demand(dom, p_view->get_style_result(), p_node, *owned_style)) {
+			style = owned_style;
+		} else {
+			memdelete(owned_style);
+			owned_style = nullptr;
 		}
+	}
+	if (style) {
+		for (const StringName &prop : css_get_supported_properties()) {
+			const String value = StyleEngine::get_property_value_text(*style, prop);
+			if (!value.is_empty()) {
+				computed[String(prop)] = value;
+			}
+		}
+	}
+	if (owned_style) {
+		memdelete(owned_style);
 	}
 	d["computed"] = computed;
 	d["computed_default"] = p_view->get_default_computed_properties(p_view->get_element_handle(p_node));

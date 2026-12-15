@@ -599,11 +599,26 @@ void HtmlAnimation::commit_styles() {
 	const Vector<StringName> props = view->style_engine.get_animation_properties(node, uid);
 	view->update_now();
 	view->style_engine.animate(view->dom, view->style_result, view->anim_time);
+	const ComputedStyle *style = view->style_result.get(view->dom, node);
+	ComputedStyle *owned = nullptr;
+	if (!style) {
+		owned = memnew(ComputedStyle);
+		if (view->style_engine.compute_on_demand(view->dom, view->style_result, node, *owned)) {
+			style = owned;
+		} else {
+			memdelete(owned);
+			view->queue_update();
+			return;
+		}
+	}
 	for (const StringName &p : props) {
-		const String text = view->style_engine.get_computed_value_text(view->dom, view->style_result, node, p);
+		const String text = StyleEngine::get_property_value_text(*style, p);
 		if (!text.is_empty()) {
 			view->style_engine.set_inline_property(view->dom, node, p, text);
 		}
+	}
+	if (owned) {
+		memdelete(owned);
 	}
 	view->queue_update();
 }

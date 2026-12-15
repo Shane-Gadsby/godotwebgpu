@@ -150,6 +150,7 @@ struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
 	bool in_dirty_list = false; // Dom::dirty_nodes holds this node's slot (kept across a free: the slot's entry is still there); only Dom writes it
+	bool dirty_paint_self = false; // This node's own paint changed (set only on the node marked DIRTY_PAINT, not propagated to ancestors).
 	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
@@ -273,9 +274,12 @@ private:
 	// not the size of the page). A node may stay in the list after its bits were cleared (the style stage clears its own): compact_dirty_nodes()
 	// drops those. Entries are unique and in no particular order.
 	LocalVector<NodeId> dirty_nodes;
-	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags) {
+	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags, bool p_paint_self = false) {
 		Node &n = nodes[p_node];
 		n.dirty |= p_flags;
+		if (p_paint_self) {
+			n.dirty_paint_self = true;
+		}
 		if (n.dirty && !n.in_dirty_list) {
 			n.in_dirty_list = true;
 			dirty_nodes.push_back(p_node);
@@ -414,7 +418,7 @@ public:
 
 	void mark_dirty(NodeId p_node, uint8_t p_flags) { _mark_dirty_up(p_node, p_flags); }
 	// Sets bits on one node only (no ancestors learn of it): for the stages that mark nodes while they run.
-	void add_dirty_bits(NodeId p_node, uint8_t p_flags) { _set_dirty(p_node, p_flags); }
+	void add_dirty_bits(NodeId p_node, uint8_t p_flags) { _set_dirty(p_node, p_flags, (p_flags & DIRTY_PAINT) != 0); }
 	// The nodes that may have a dirty bit set: every one that has is in it, some that no longer have are too (see _set_dirty()).
 	const LocalVector<NodeId> &get_dirty_nodes() const { return dirty_nodes; }
 	// Drops the nodes whose dirty byte is zero (or that are gone) from get_dirty_nodes(). O(its length).

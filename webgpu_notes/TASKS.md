@@ -8356,6 +8356,12 @@ D1 to D5 (native C++, no Rust; fork-only; no GDScript parser changes) are in DES
   elements). Floats are done.
 - **Tests:** `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"`; the editor-tool tests are tagged
   `[EditorTools]` (trap 136).
+- **Optimisation pass (board task 203, "as fast as Control"), 2026-12-15:** waves 1 and 2 merged; wave 3's changed-only display
+  list and chunk-aware painter (task 397) and no computed styles inside `display: none` subtrees (task 400 part A: tooltips
+  static memory ratio to Control 1.75 -> 1.01) merged in `02826f3fa7c` and `809c7701793`. The click-to-handler "regression"
+  (task 396) was within 0.004 ms on every screen: none. Still to do: time 397 on an idle PC (it targets inventory's 0.73 ms gap
+  and list_cv's 7.7 ms display list), 400 part B (pooled immutable styles), one profiling pass. Design notes for every wave are
+  in `modules/html_ui/DESIGN.md`; the state, costs and ranked leads are the board doc `handover203`.
 
 **The plan's gates (Phase 0):**
 
@@ -9787,6 +9793,14 @@ the box and of everything above it up to the one that set it (`FlowCtx::cache_in
 `_sync_from_caret()` (`html_ui_live_preview.cpp`) follows the caret, so a reorder or move that patches the text left the caret
 over the neighbour and selected it. Designer commits put the caret on the moved element first
 (`HtmlUIDesigner::_show_selection_in_source()`); anything else that patches the source while something is selected must too.
+
+151. **A sweep over C++ source also edits the shaders written inside it** (2026-12-15). The MSVC sweep that gave every
+uninitialised local a value (`1e0e95ce9b6`) also changed `float tw[7];` to `float tw[7] = {};` inside raw string literals: the CSS
+blur filters' shader (`filter_effects.cpp`) and the terrain's (`heightmap_terrain_3d.cpp`). Godot's shader language has no `{}`
+initialiser, so both shaders stopped compiling while the build, the 3,678 unit tests and every CI platform stayed green, and it
+shipped on main: a shader error only prints. Before a mechanical edit, leave out lines inside `R"(...)"`. The tests
+`[BakeShaders] every code shader compiles` and `[HeightmapTerrain3D] The shader compiles` now catch it for those two modules; a new
+shader written as C++ text should get the same check (through a `Shader` resource when it uses `#define`).
 
 ## 4. Archive: completed work
 

@@ -1,0 +1,1035 @@
+/**************************************************************************/
+/*  test_html_ui_paint_chunks.h                                           */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/paint/display_list.h"
+#include "modules/html_ui/paint/display_list_builder.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+// Equivalence and work-counting tests for the chunked retained display list (task 397 part b).
+// Every incremental mutation is compared field-for-field against a from-scratch build (paint_cache.enabled = false).
+
+namespace TestHtmlUIPaintChunks {
+
+using namespace HtmlUI;
+
+static bool approx_eq(float p_a, float p_b, float p_eps = 1e-4f) {
+	return Math::abs(p_a - p_b) <= p_eps;
+}
+
+static bool vec2_eq(const Vector2 &p_a, const Vector2 &p_b) {
+	return approx_eq(p_a.x, p_b.x) && approx_eq(p_a.y, p_b.y);
+}
+
+static bool rect_eq(const Rect2 &p_a, const Rect2 &p_b) {
+	return vec2_eq(p_a.position, p_b.position) && vec2_eq(p_a.size, p_b.size);
+}
+
+static bool color_eq(const Color &p_a, const Color &p_b) {
+	return approx_eq(p_a.r, p_b.r) && approx_eq(p_a.g, p_b.g) && approx_eq(p_a.b, p_b.b) && approx_eq(p_a.a, p_b.a);
+}
+
+static bool rrect_eq(const RoundedRect &p_a, const RoundedRect &p_b) {
+	if (!rect_eq(p_a.rect, p_b.rect)) {
+		return false;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (!vec2_eq(p_a.radii[i], p_b.radii[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool xform_eq(const Transform2D &p_a, const Transform2D &p_b) {
+	return vec2_eq(p_a.columns[0], p_b.columns[0]) && vec2_eq(p_a.columns[1], p_b.columns[1]) && vec2_eq(p_a.columns[2], p_b.columns[2]);
+}
+
+static bool gradient_eq(const Gradient &p_a, const Gradient &p_b) {
+	if (p_a.kind != p_b.kind || p_a.repeating != p_b.repeating || !approx_eq(p_a.angle_deg, p_b.angle_deg) || p_a.to_corner != p_b.to_corner || p_a.radial_circle != p_b.radial_circle || p_a.radial_extent != p_b.radial_extent || p_a.stops.size() != p_b.stops.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.stops.size(); i++) {
+		if (!color_eq(p_a.stops[i].color, p_b.stops[i].color) || p_a.stops[i].position.kind != p_b.stops[i].position.kind || !approx_eq(p_a.stops[i].position.px, p_b.stops[i].position.px) || !approx_eq(p_a.stops[i].position.percent, p_b.stops[i].position.percent)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool polygon_eq(const PolygonSpec &p_a, const PolygonSpec &p_b) {
+	if (p_a.evenodd != p_b.evenodd || !rect_eq(p_a.bounds, p_b.bounds) || p_a.points.size() != p_b.points.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.points.size(); i++) {
+		if (!vec2_eq(p_a.points[i], p_b.points[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool filter_eq(const FilterSpec &p_a, const FilterSpec &p_b) {
+	if (p_a.hash != p_b.hash || !rect_eq(p_a.rect, p_b.rect) || p_a.backdrop != p_b.backdrop || !approx_eq(p_a.strength, p_b.strength) || !approx_eq(p_a.sigma, p_b.sigma) || p_a.pre_count != p_b.pre_count || p_a.post_count != p_b.post_count || p_a.shadow_count != p_b.shadow_count) {
+		return false;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (!approx_eq(p_a.clip_rect[i], p_b.clip_rect[i]) || !approx_eq(p_a.clip_radii[i], p_b.clip_radii[i]) || !approx_eq(p_a.radii[i], p_b.radii[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool viewport_eq(const DisplayList &p_la, const ViewportSpec &p_a, const DisplayList &p_lb, const ViewportSpec &p_b) {
+	if (p_a.hash != p_b.hash || !rect_eq(p_a.rect, p_b.rect) || !xform_eq(p_a.transform, p_b.transform) || !approx_eq(p_a.opacity, p_b.opacity) || p_a.blend != p_b.blend || p_a.projected != p_b.projected || p_a.share_id != p_b.share_id || p_a.share_user != p_b.share_user || p_a.is_static != p_b.is_static || p_a.stages.size() != p_b.stages.size() || (p_a.filter >= 0) != (p_b.filter >= 0)) {
+		return false;
+	}
+	if (p_a.filter >= 0 && !filter_eq(p_la.filters[p_a.filter], p_lb.filters[p_b.filter])) {
+		return false;
+	}
+	for (int i = 0; i < p_a.stages.size(); i++) {
+		if (p_a.stages[i].hash != p_b.stages[i].hash || !rect_eq(p_a.stages[i].rect, p_b.stages[i].rect)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool mask_eq(const MaskSpec &p_a, const MaskSpec &p_b) {
+	return p_a.hash == p_b.hash && rect_eq(p_a.rect, p_b.rect) && p_a.layers.size() == p_b.layers.size();
+}
+
+// Compares two flattened DisplayLists field-for-field, resolving side-table indices semantically.
+static bool compare_display_lists(const DisplayList &p_inc, const DisplayList &p_fresh, String &r_diff) {
+	if (p_inc.uses_time != p_fresh.uses_time) {
+		r_diff = vformat("uses_time mismatch: inc=%d fresh=%d", (int)p_inc.uses_time, (int)p_fresh.uses_time);
+		return false;
+	}
+	if (p_inc.uses_pointer != p_fresh.uses_pointer) {
+		r_diff = vformat("uses_pointer mismatch: inc=%d fresh=%d", (int)p_inc.uses_pointer, (int)p_fresh.uses_pointer);
+		return false;
+	}
+	if (p_inc.ops.size() != p_fresh.ops.size()) {
+		r_diff = vformat("op count mismatch: inc=%d fresh=%d", p_inc.ops.size(), p_fresh.ops.size());
+		return false;
+	}
+	for (int i = 0; i < p_inc.ops.size(); i++) {
+		const PaintOp &a = p_inc.ops[i];
+		const PaintOp &b = p_fresh.ops[i];
+		if (a.type != b.type || a.box != b.box) {
+			r_diff = vformat("op[%d] type/box mismatch: inc=(%d, box %d) fresh=(%d, box %d)", i, (int)a.type, (int)a.box, (int)b.type, (int)b.box);
+			return false;
+		}
+		if (!rrect_eq(a.shape, b.shape)) {
+			r_diff = vformat("op[%d] (type %d box %d) shape mismatch: inc=%s fresh=%s", i, (int)a.type, (int)a.box, String(a.shape.rect), String(b.shape.rect));
+			return false;
+		}
+		if (!color_eq(a.color, b.color)) {
+			r_diff = vformat("op[%d] (type %d box %d) color mismatch: inc=%s fresh=%s", i, (int)a.type, (int)a.box, String(a.color), String(b.color));
+			return false;
+		}
+		for (int s = 0; s < 4; s++) {
+			if (!approx_eq(a.border_widths[s], b.border_widths[s]) || !color_eq(a.border_colors[s], b.border_colors[s]) || a.border_styles[s] != b.border_styles[s]) {
+				r_diff = vformat("op[%d] border[%d] mismatch", i, s);
+				return false;
+			}
+		}
+		if (a.shadow.inset != b.shadow.inset || !approx_eq(a.shadow.offset_x, b.shadow.offset_x) || !approx_eq(a.shadow.offset_y, b.shadow.offset_y) || !approx_eq(a.shadow.blur, b.shadow.blur) || !approx_eq(a.shadow.spread, b.shadow.spread) || !color_eq(a.shadow.color, b.shadow.color)) {
+			r_diff = vformat("op[%d] shadow mismatch", i);
+			return false;
+		}
+		if (a.texture != b.texture || !rect_eq(a.src_rect, b.src_rect) || a.repeat_flags != b.repeat_flags || a.nearest != b.nearest) {
+			r_diff = vformat("op[%d] image/src_rect mismatch", i);
+			return false;
+		}
+		if (a.text_fragment != b.text_fragment || !approx_eq(a.stroke_width, b.stroke_width) || !color_eq(a.stroke_color, b.stroke_color) || a.stroke_first != b.stroke_first || a.text_part != b.text_part || a.glyph_from != b.glyph_from || a.glyph_to != b.glyph_to || a.text_msdf != b.text_msdf || a.fx_count != b.fx_count) {
+			r_diff = vformat("op[%d] text fields mismatch", i);
+			return false;
+		}
+		if (!approx_eq(a.opacity, b.opacity) || !xform_eq(a.transform, b.transform) || !approx_eq(a.ancestor_alpha, b.ancestor_alpha) || a.force_mask != b.force_mask || a.group_opacity != b.group_opacity) {
+			r_diff = vformat("op[%d] layer fields mismatch: opacity=(%.3f,%.3f) group=(%d,%d)", i, a.opacity, b.opacity, (int)a.group_opacity, (int)b.group_opacity);
+			return false;
+		}
+		if ((a.gradient_index >= 0) != (b.gradient_index >= 0)) {
+			r_diff = vformat("op[%d] gradient presence mismatch", i);
+			return false;
+		}
+		if (a.gradient_index >= 0 && !gradient_eq(p_inc.gradients[a.gradient_index], p_fresh.gradients[b.gradient_index])) {
+			r_diff = vformat("op[%d] gradient content mismatch", i);
+			return false;
+		}
+		if ((a.resource_index >= 0) != (b.resource_index >= 0)) {
+			r_diff = vformat("op[%d] resource presence mismatch", i);
+			return false;
+		}
+		if (a.resource_index >= 0) {
+			if (a.type == PAINT_STYLEBOX) {
+				if (p_inc.styleboxes[a.resource_index] != p_fresh.styleboxes[b.resource_index]) {
+					r_diff = vformat("op[%d] stylebox mismatch", i);
+					return false;
+				}
+			} else if (a.type == PAINT_PUSH_LAYER || a.type == PAINT_SHADER_IMAGE) {
+				const MaterialSpec &ma = p_inc.materials[a.resource_index];
+				const MaterialSpec &mb = p_fresh.materials[b.resource_index];
+				if (ma.material != mb.material || ma.params_hash != mb.params_hash) {
+					r_diff = vformat("op[%d] material mismatch", i);
+					return false;
+				}
+			}
+		}
+		if ((a.filter_index >= 0) != (b.filter_index >= 0)) {
+			r_diff = vformat("op[%d] filter presence mismatch", i);
+			return false;
+		}
+		if (a.filter_index >= 0 && !filter_eq(p_inc.filters[a.filter_index], p_fresh.filters[b.filter_index])) {
+			r_diff = vformat("op[%d] filter content mismatch", i);
+			return false;
+		}
+		if ((a.viewport_index >= 0) != (b.viewport_index >= 0)) {
+			r_diff = vformat("op[%d] viewport presence mismatch", i);
+			return false;
+		}
+		if (a.viewport_index >= 0 && !viewport_eq(p_inc, p_inc.viewports[a.viewport_index], p_fresh, p_fresh.viewports[b.viewport_index])) {
+			r_diff = vformat("op[%d] viewport content mismatch", i);
+			return false;
+		}
+		if ((a.polygon_index >= 0) != (b.polygon_index >= 0)) {
+			r_diff = vformat("op[%d] polygon presence mismatch", i);
+			return false;
+		}
+		if (a.polygon_index >= 0 && !polygon_eq(p_inc.polygons[a.polygon_index], p_fresh.polygons[b.polygon_index])) {
+			r_diff = vformat("op[%d] polygon content mismatch", i);
+			return false;
+		}
+		if ((a.mask_index >= 0) != (b.mask_index >= 0)) {
+			r_diff = vformat("op[%d] mask presence mismatch", i);
+			return false;
+		}
+		if (a.mask_index >= 0 && !mask_eq(p_inc.masks[a.mask_index], p_fresh.masks[b.mask_index])) {
+			r_diff = vformat("op[%d] mask content mismatch", i);
+			return false;
+		}
+	}
+	return true;
+}
+
+static HtmlView *make_chunk_view(const String &p_html, bool p_enable_cache, Size2 p_size = Size2(640, 480)) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(p_size);
+	view->get_paint_cache_mut().enabled = p_enable_cache;
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+static void check_equiv(HtmlView *p_inc, HtmlView *p_fresh, const String &p_label) {
+	String diff;
+	const bool ok = compare_display_lists(p_inc->get_display_list(), p_fresh->get_display_list(), diff);
+	CHECK_MESSAGE(ok, p_label, ": ", diff);
+}
+
+static String inventory_html(int p_slots) {
+	String html = "<style>body{margin:0}#grid{display:grid;grid-template-columns:repeat(25,24px);gap:2px;font-size:10px}"
+				  ".slot{width:24px;height:24px;background:#223;border:1px solid #556;border-radius:3px;box-sizing:border-box}"
+				  ".slot.on{background:#943;border-color:#fff}"
+				  ".slot.lo{opacity:.45}"
+				  ".icon{width:10px;height:10px;background:#68a}"
+				  ".cnt{color:#eef}</style><div id='grid'>";
+	for (int i = 0; i < p_slots; i++) {
+		html += vformat("<div class='slot' id='s%d'><div class='icon'></div><span class='cnt' id='c%d'>%d</span></div>", i, i, (i % 9) + 1);
+	}
+	return html + "</div>";
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] 500-slot inventory edits rebuild only touched chunks and match fresh build") {
+	const String html = inventory_html(500);
+	HtmlView *inc = make_chunk_view(html, true, Size2(700, 600));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(700, 600));
+	const PaintCache &pc = inc->get_paint_cache();
+	CHECK(pc.full_rebuild);
+	CHECK(pc.chunks_total >= 500);
+	check_equiv(inc, fresh, "initial");
+
+	// 1. Single count change: only that one slot chunk should rebuild.
+	inc->get_element_by_id("c42")->set_text_content("9");
+	fresh->get_element_by_id("c42")->set_text_content("9");
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.ops_rebuilt <= 12, "ops_rebuilt=", pc.ops_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 495, "kept=", pc.chunks_kept);
+	check_equiv(inc, fresh, "single count edit");
+
+	// 2. Five counts + moving highlight (6-7 chunks out of 500+).
+	auto batch = [&](HtmlView *v) {
+		v->get_element_by_id("c5")->set_text_content("4");
+		v->get_element_by_id("c19")->set_text_content("7");
+		v->get_element_by_id("c108")->set_text_content("3");
+		v->get_element_by_id("c250")->set_text_content("6");
+		v->get_element_by_id("c499")->set_text_content("8");
+		v->get_element_by_id("s10")->add_class("on");
+	};
+	batch(inc);
+	batch(fresh);
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 10, "rebuilt=", pc.chunks_rebuilt);
+	CHECK_MESSAGE(pc.ops_rebuilt <= 36, "ops_rebuilt=", pc.ops_rebuilt);
+	CHECK_MESSAGE(pc.chunks_kept >= 490, "kept=", pc.chunks_kept);
+	check_equiv(inc, fresh, "five counts + highlight");
+
+	// 3. Swap highlight from s10 to s11, toggle stacking-context opacity on s20.
+	auto swap_hl = [&](HtmlView *v) {
+		v->get_element_by_id("s10")->remove_class("on");
+		v->get_element_by_id("s11")->add_class("on");
+		v->get_element_by_id("s20")->add_class("lo");
+	};
+	swap_hl(inc);
+	swap_hl(fresh);
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	check_equiv(inc, fresh, "swap highlight + opacity SC transition");
+
+	// 4. Remove opacity SC back to plain.
+	inc->get_element_by_id("s20")->remove_class("lo");
+	fresh->get_element_by_id("s20")->remove_class("lo");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "remove opacity SC");
+
+	// 5. Focus moves across slots without forcing a full rebuild.
+	auto focus_a = [&](HtmlView *v) {
+		v->get_element_by_id("s30")->set_attribute("tabindex", "0");
+		v->get_element_by_id("s31")->set_attribute("tabindex", "0");
+		v->get_element_by_id("s30")->focus();
+	};
+	focus_a(inc);
+	focus_a(fresh);
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	check_equiv(inc, fresh, "focus s30");
+
+	inc->get_element_by_id("s31")->focus();
+	fresh->get_element_by_id("s31")->focus();
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	check_equiv(inc, fresh, "focus s31");
+
+	// 6. Text width change (wider string inside a slot) and grid resize.
+	inc->get_element_by_id("c77")->set_text_content("999");
+	fresh->get_element_by_id("c77")->set_text_content("999");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "wider text in slot");
+
+	inc->get_element_by_id("grid")->set_style("color", "#fa0");
+	fresh->get_element_by_id("grid")->set_style("color", "#fa0");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "inherited color change");
+
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] escaping abspos tooltips, z-index transitions and DOM add/remove match fresh build") {
+	String html = "<style>body{margin:0}#g{display:grid;grid-template-columns:repeat(10,36px);gap:4px}"
+				  ".cell{position:relative;width:36px;height:28px;background:#334}"
+				  ".tip{display:none;position:absolute;left:10px;top:20px;width:60px;height:20px;background:#fe8;color:#111}"
+				  ".tip.show{display:block}</style><div id='g'>";
+	for (int i = 0; i < 60; i++) {
+		html += vformat("<div class='cell' id='k%d'><span id='l%d'>%d</span><div class='tip' id='p%d'>tip %d</div></div>", i, i, i, i, i);
+	}
+	html += "</div>";
+
+	HtmlView *inc = make_chunk_view(html, true, Size2(440, 320));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(440, 320));
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "tooltip initial");
+
+	// Plain label edit in one cell stays local.
+	inc->get_element_by_id("l12")->set_text_content("X");
+	fresh->get_element_by_id("l12")->set_text_content("X");
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "rebuilt=", pc.chunks_rebuilt);
+	check_equiv(inc, fresh, "tooltip label edit");
+
+	// Show escaping abspos tooltip.
+	inc->get_element_by_id("p12")->add_class("show");
+	fresh->get_element_by_id("p12")->add_class("show");
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	check_equiv(inc, fresh, "tooltip show");
+
+	// Edit visible tooltip text and z-index transitions (auto -> 10 -> -1 -> 5 -> auto).
+	inc->get_element_by_id("p12")->set_text_content("hello");
+	fresh->get_element_by_id("p12")->set_text_content("hello");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "tooltip text edit");
+
+	const char *zs[] = { "10", "-1", "5", "auto" };
+	for (const char *z : zs) {
+		inc->get_element_by_id("p12")->set_style("z-index", z);
+		fresh->get_element_by_id("p12")->set_style("z-index", z);
+		inc->update_now();
+		fresh->update_now();
+		check_equiv(inc, fresh, String("tooltip z-index ") + z);
+	}
+
+	// Hide tooltip again.
+	inc->get_element_by_id("p12")->remove_class("show");
+	fresh->get_element_by_id("p12")->remove_class("show");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "tooltip hide");
+
+	// Dynamically add and remove elements.
+	auto add_el = [](HtmlView *v) {
+		Ref<HtmlElement> el = v->create_element("div");
+		el->set_attribute("id", "dyn");
+		el->set_style("width", "36px");
+		el->set_style("height", "28px");
+		el->set_style("background", "#4a6");
+		el->set_text_content("new");
+		v->get_element_by_id("g")->append_child(el);
+	};
+	add_el(inc);
+	add_el(fresh);
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "append child");
+
+	inc->get_element_by_id("dyn")->remove();
+	fresh->get_element_by_id("dyn")->remove();
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "remove child");
+
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] content-visibility list skips offscreen chunks and matches fresh build across scrolls") {
+	String html = "<style>body{margin:0}#sc{height:240px;overflow-y:auto}"
+				  ".row{height:24px;content-visibility:auto;contain-intrinsic-size:auto 24px;background:#234;color:#eee;border-bottom:1px solid #456}"
+				  "#hid{height:40px;content-visibility:hidden;background:#422}</style>"
+				  "<div id='hid'><div><span>never visited</span></div></div><div id='sc'>";
+	for (int i = 0; i < 600; i++) {
+		html += vformat("<div class='row' id='r%d'><span id='rt%d'>Row %d</span></div>", i, i, i);
+	}
+	html += "</div>";
+
+	HtmlView *inc = make_chunk_view(html, true, Size2(360, 300));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(360, 300));
+	const PaintCache &pc = inc->get_paint_cache();
+	// Offscreen rows must not allocate chunks: only the visible window + margin (~25 rows) should be built.
+	CHECK_MESSAGE(pc.chunks_total < 80, "chunks_total=", pc.chunks_total);
+	check_equiv(inc, fresh, "cv initial");
+
+	const float offsets[] = { 20.0f, 500.0f, 520.0f, 6000.0f, 12000.0f, 0.0f };
+	for (float y : offsets) {
+		inc->get_element_by_id("sc")->scroll_to(Vector2(0, y));
+		fresh->get_element_by_id("sc")->scroll_to(Vector2(0, y));
+		inc->update_now();
+		fresh->update_now();
+		CHECK_FALSE(pc.full_rebuild);
+		check_equiv(inc, fresh, vformat("cv scroll y=%.0f", y));
+	}
+
+	// Small scroll step should keep most visible rows without rebuilding them.
+	inc->get_element_by_id("sc")->scroll_to(Vector2(0, 24));
+	fresh->get_element_by_id("sc")->scroll_to(Vector2(0, 24));
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_kept > 0, "kept=", pc.chunks_kept);
+	check_equiv(inc, fresh, "cv small scroll step");
+
+	// Edit a visible row: only that row chunk should rebuild.
+	inc->get_element_by_id("rt2")->set_text_content("Edited");
+	fresh->get_element_by_id("rt2")->set_text_content("Edited");
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 3, "rebuilt=", pc.chunks_rebuilt);
+	check_equiv(inc, fresh, "cv visible row edit");
+
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] transforms, 3D planes, clips, filters, opacity, fixed/sticky, tables and pseudos match fresh build") {
+	const String html =
+			"<style>body{margin:0;background:#112}"
+			"#fix{position:fixed;top:4px;right:4px;width:40px;height:20px;background:#c33}"
+			"#stk{position:sticky;top:0;height:20px;background:#3a5}"
+			"#clip{width:120px;height:60px;overflow:hidden;border-radius:10px;background:#224}"
+			"#clip_in{width:80px;height:30px;background:#57a}"
+			"#op{opacity:0.5;width:100px;height:50px;background:#632}"
+			"#op_c1{width:40px;height:20px;background:#955}"
+			"#op_c2{width:40px;height:20px;background:#595}"
+			"#flt{width:80px;height:40px;filter:blur(2px);background:#369}"
+			"#rot{width:60px;height:30px;transform:rotate(12deg);background:#849}"
+			"#p3d{perspective:300px;transform-style:preserve-3d;width:100px;height:60px}"
+			"#pl1{position:absolute;width:60px;height:40px;background:#a44;transform:rotateY(30deg)}"
+			"#pl2{position:absolute;width:60px;height:40px;background:#44a;transform:rotateY(-30deg)}"
+			"#ps::before{content:'A';display:inline-block;background:#992}"
+			"#ps.alt::before{background:#299}"
+			"table{border-collapse:collapse}td{border:2px solid #888;width:24px;height:16px}"
+			"#tall{height:900px}"
+			"</style>"
+			"<div id='fix'>F</div>"
+			"<div id='stk'>S</div>"
+			"<div id='clip'><div id='clip_in'>C</div></div>"
+			"<div id='op'><div id='op_c1'>1</div><div id='op_c2'>2</div></div>"
+			"<div id='flt'><span id='flt_t'>blur</span></div>"
+			"<div id='rot'><span id='rot_t'>rot</span></div>"
+			"<div id='p3d'><div id='pl1'>P1</div><div id='pl2'>P2</div></div>"
+			"<div id='ps'>P</div>"
+			"<table><tr><td id='td1'>T1</td><td id='td2'>T2</td></tr></table>"
+			"<div id='tall'></div>";
+
+	HtmlView *inc = make_chunk_view(html, true, Size2(400, 300));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(400, 300));
+	check_equiv(inc, fresh, "complex initial");
+
+	// 1. Document scroll moves sticky and keeps fixed in place.
+	inc->set_scroll_offset(Vector2(0, 120));
+	fresh->set_scroll_offset(Vector2(0, 120));
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "doc scroll with fixed + sticky");
+
+	// 2. Edit fixed box colour.
+	inc->get_element_by_id("fix")->set_style("background", "#3cc");
+	fresh->get_element_by_id("fix")->set_style("background", "#3cc");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "fixed box edit");
+
+	// 3. Add backdrop-filter inside rounded overflow clip (must trigger clip_viewport on #clip!).
+	inc->get_element_by_id("clip_in")->set_style("backdrop-filter", "blur(3px)");
+	fresh->get_element_by_id("clip_in")->set_style("backdrop-filter", "blur(3px)");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "backdrop-filter added inside rounded clip");
+
+	// 4. Make children inside opacity container overlap (triggers group opacity!).
+	inc->get_element_by_id("op_c2")->set_style("margin-top", "-10px");
+	fresh->get_element_by_id("op_c2")->set_style("margin-top", "-10px");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "opacity child overlap");
+
+	// 5. Change text inside filtered box (changes ink_rect of #flt).
+	inc->get_element_by_id("flt_t")->set_text_content("longer blurred text");
+	fresh->get_element_by_id("flt_t")->set_text_content("longer blurred text");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "filtered box text growth");
+
+	// 6. Change 2D transform angle and text inside rotated box.
+	inc->get_element_by_id("rot")->set_style("transform", "rotate(35deg)");
+	fresh->get_element_by_id("rot")->set_style("transform", "rotate(35deg)");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "2D rotate change");
+
+	// 7. Edit 3D plane colour and angle.
+	inc->get_element_by_id("pl1")->set_style("background", "#4a4");
+	fresh->get_element_by_id("pl1")->set_style("background", "#4a4");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "3D plane color change");
+
+	inc->get_element_by_id("pl2")->set_style("transform", "rotateY(-45deg)");
+	fresh->get_element_by_id("pl2")->set_style("transform", "rotateY(-45deg)");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "3D plane angle change");
+
+	// 8. Pseudo-element ::before style change.
+	inc->get_element_by_id("ps")->add_class("alt");
+	fresh->get_element_by_id("ps")->add_class("alt");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "pseudo ::before change");
+
+	// 9. Collapsed table border colour change.
+	inc->get_element_by_id("td1")->set_style("border-color", "#f00");
+	fresh->get_element_by_id("td1")->set_style("border-color", "#f00");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "collapsed table border change");
+
+	// 10. mix-blend-mode added and removed.
+	inc->get_element_by_id("rot")->set_style("mix-blend-mode", "multiply");
+	fresh->get_element_by_id("rot")->set_style("mix-blend-mode", "multiply");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "mix-blend-mode added");
+
+	inc->get_element_by_id("rot")->set_style("mix-blend-mode", "normal");
+	fresh->get_element_by_id("rot")->set_style("mix-blend-mode", "normal");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "mix-blend-mode removed");
+
+	// 11. clip-path polygon + mask gradient added.
+	inc->get_element_by_id("clip_in")->set_style("clip-path", "polygon(0 0, 100% 0, 50% 100%)");
+	fresh->get_element_by_id("clip_in")->set_style("clip-path", "polygon(0 0, 100% 0, 50% 100%)");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "clip-path polygon");
+
+	// 12. Root/body background propagation switch.
+	inc->query_selector("html")->set_style("background", "#246");
+	fresh->query_selector("html")->set_style("background", "#246");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "html background takes over canvas propagation");
+
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] targeted container scroll keeps sibling chunks untouched") {
+	String html = "<style>body{margin:0}#wrap{display:flex;gap:8px}#grid{display:grid;grid-template-columns:repeat(10,16px);gap:2px}"
+				  ".s{width:16px;height:16px;background:#345}#sc{width:100px;height:80px;overflow-y:auto}"
+				  ".r{height:20px;background:#456}</style><div id='wrap'><div id='grid'>";
+	for (int i = 0; i < 120; i++) {
+		html += "<div class='s'></div>";
+	}
+	html += "</div><div id='sc'>";
+	for (int i = 0; i < 20; i++) {
+		html += vformat("<div class='r'>%d</div>", i);
+	}
+	html += "</div></div>";
+
+	HtmlView *inc = make_chunk_view(html, true, Size2(360, 260));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(360, 260));
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "scroll sibling initial");
+
+	inc->get_element_by_id("sc")->scroll_to(Vector2(0, 60));
+	fresh->get_element_by_id("sc")->scroll_to(Vector2(0, 60));
+	inc->update_now();
+	fresh->update_now();
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK_MESSAGE(pc.chunks_kept >= 120, "kept=", pc.chunks_kept);
+	CHECK_MESSAGE(pc.chunks_rebuilt <= 5, "rebuilt=", pc.chunks_rebuilt);
+	check_equiv(inc, fresh, "scroll container only");
+
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] equivalence comparator catches stale chunks when invalidation is disabled") {
+	const String html = inventory_html(60);
+	HtmlView *inc = make_chunk_view(html, true, Size2(400, 300));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(400, 300));
+	inc->get_paint_cache_mut().test_ignore_dirty = true;
+	inc->get_element_by_id("s5")->add_class("on");
+	fresh->get_element_by_id("s5")->add_class("on");
+	inc->update_now();
+	fresh->update_now();
+	String diff;
+	CHECK_FALSE(compare_display_lists(inc->get_display_list(), fresh->get_display_list(), diff));
+	CHECK_FALSE(diff.is_empty());
+	memdelete(fresh);
+	memdelete(inc);
+
+	// Flex wrap so growing one item shifts its siblings (siblings have no dirty_paint_self, only layout damage).
+	String flex = "<style>body{margin:0}#f{display:flex;flex-wrap:wrap;width:240px;gap:4px}.i{width:30px;height:20px;background:#345}</style><div id='f'>";
+	for (int i = 0; i < 40; i++) {
+		flex += vformat("<div class='i' id='i%d'>%d</div>", i, i);
+	}
+	flex += "</div>";
+	inc = make_chunk_view(flex, true, Size2(300, 300));
+	fresh = make_chunk_view(flex, false, Size2(300, 300));
+	inc->get_paint_cache_mut().test_ignore_sig = true;
+	inc->get_element_by_id("i5")->set_style("width", "70px");
+	fresh->get_element_by_id("i5")->set_style("width", "70px");
+	inc->update_now();
+	fresh->update_now();
+	diff = "";
+	CHECK_FALSE(compare_display_lists(inc->get_display_list(), fresh->get_display_list(), diff));
+	CHECK_FALSE(diff.is_empty());
+	memdelete(fresh);
+	memdelete(inc);
+}
+
+// ---- Chunk-aware CanvasPainter equivalence and work-counting tests (task 397 part c) ----
+
+static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_expect_unflattened = true) {
+	String error;
+	CHECK_MESSAGE(p_view->get_painter().check_integrity(error), p_label, " (inc integrity): ", error);
+	if (p_expect_unflattened) {
+		CHECK_MESSAGE(p_view->get_display_list_raw().flat_dirty, p_label, ": chunk replay must not flatten DisplayList");
+	}
+	CanvasPainter fresh;
+	fresh.set_record_digest(true);
+	fresh.set_hot_cuts(false);
+	RID fresh_item = RenderingServer::get_singleton()->canvas_item_create();
+	fresh.replay(p_view->get_layout_tree(), p_view->get_display_list_raw(), fresh_item);
+	CHECK_MESSAGE(fresh.check_integrity(error), p_label, " (fresh integrity): ", error);
+	if (p_expect_unflattened) {
+		CHECK_MESSAGE(p_view->get_display_list_raw().flat_dirty, p_label, ": fresh chunk replay must not flatten DisplayList");
+	}
+	CHECK_MESSAGE(p_view->get_painter().get_recorded_digest() == fresh.get_recorded_digest(), p_label, ": incremental chunk painter digest differs from fresh chunk replay");
+	fresh.clear();
+	RenderingServer::get_singleton()->free_rid(fresh_item);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path, never flattens and matches fresh replay") {
+	const String html = inventory_html(500);
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(700, 600));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "inventory initial");
+
+	// 1. No-op replay touches nothing and takes the chunk fast path.
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list_raw(), view->get_canvas_item());
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.untouched);
+		CHECK(st.chunk_fast_path);
+		CHECK(st.created == 0);
+		CHECK_FALSE(st.uploaded);
+		CHECK(view->get_display_list_raw().flat_dirty);
+	}
+
+	// 2. Single count edit: exactly 1 bucket patched, 1 recycled item, 0 freed, DisplayList never flattened.
+	view->get_element_by_id("c42")->set_text_content("9");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK_MESSAGE(st.chunks_patched == 1, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.created == 1, "created=", st.created);
+		CHECK_MESSAGE(st.recycled == 1, "recycled=", st.recycled);
+		CHECK(st.freed == 0);
+	}
+	check_painter_equiv(view, "inventory single count edit");
+
+	// 3. Five counts + moving highlight: only the touched buckets patch (a handful, not the page).
+	view->get_element_by_id("c5")->set_text_content("4");
+	view->get_element_by_id("c19")->set_text_content("7");
+	view->get_element_by_id("c108")->set_text_content("3");
+	view->get_element_by_id("c250")->set_text_content("6");
+	view->get_element_by_id("c499")->set_text_content("8");
+	view->get_element_by_id("s10")->add_class("on");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK_MESSAGE(st.chunks_patched >= 1, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.chunks_patched <= 6, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.created <= 12, "created=", st.created);
+		CHECK(st.freed == 0);
+	}
+	check_painter_equiv(view, "inventory five counts + highlight");
+
+	// 4. Border-colour-only edit on a slot: row rewritten in place on the chunk fast path, 0 items recorded.
+	view->get_element_by_id("s10")->set_style("border-color", "#0ff");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK_MESSAGE(st.chunks_patched == 1, "chunks_patched=", st.chunks_patched);
+		CHECK_MESSAGE(st.rows_rewritten >= 1, "rows_rewritten=", st.rows_rewritten);
+		CHECK_MESSAGE(st.created == 0, "created=", st.created);
+		CHECK(st.freed == 0);
+		CHECK(st.uploaded);
+	}
+	check_painter_equiv(view, "inventory border-color row rewrite");
+
+	// 5. Stacking-context transition (opacity < 1 added and removed): falls back cleanly and still matches fresh replay.
+	view->get_element_by_id("s20")->add_class("lo");
+	view->update_now();
+	check_painter_equiv(view, "inventory opacity SC added");
+
+	view->get_element_by_id("s20")->remove_class("lo");
+	view->update_now();
+	check_painter_equiv(view, "inventory opacity SC removed");
+
+	// 6. Background-colour-only edit with split_boxes off: row rewritten in place, 0 items recorded.
+	view->get_painter().set_split_boxes(false);
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list_raw(), view->get_canvas_item(), true);
+	view->get_element_by_id("s15")->set_style("background-color", "#a46");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK(st.chunks_patched == 1);
+		CHECK(st.rows_rewritten >= 1);
+		CHECK(st.created == 0);
+		CHECK(st.freed == 0);
+		CHECK(st.uploaded);
+		String error;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		CanvasPainter fresh;
+		fresh.set_record_digest(true);
+		fresh.set_split_boxes(false);
+		fresh.set_hot_cuts(false);
+		RID fresh_item = RenderingServer::get_singleton()->canvas_item_create();
+		fresh.replay(view->get_layout_tree(), view->get_display_list_raw(), fresh_item);
+		CHECK(view->get_painter().get_recorded_digest() == fresh.get_recorded_digest());
+		fresh.clear();
+		RenderingServer::get_singleton()->free_rid(fresh_item);
+	}
+
+	memdelete(view);
+
+	// 7. Real inventory.gd structure: display:grid slots with child grid-item chunks (.icon, .count) and every 17th slot locked (opacity: 0.4).
+	{
+		String grid_html = "<style>body{margin:0}#grid{display:grid;grid-template-columns:repeat(25,48px);grid-auto-rows:48px;gap:4px}"
+						   ".slot{display:grid;width:48px;height:48px;background:#2b3243;border:2px solid transparent;border-radius:6px}"
+						   ".slot.rare{border-color:#4a7bd0}.slot.locked{opacity:0.4}.slot.sel{background:#4a5578;border-color:#ffffff}"
+						   ".icon{grid-area:1/1;margin:4px;width:36px;height:36px;background:#68a}"
+						   ".count{grid-area:1/1;margin:22px 0 0 22px;font-size:11px;color:#eee}</style><div id='grid'>";
+		for (int i = 0; i < 200; i++) {
+			grid_html += vformat("<div class='slot%s%s' id='gs%d'><div class='icon'></div><span class='count' id='gn%d'>%d</span></div>", (i % 5 == 1) ? " rare" : "", (i % 17 == 0) ? " locked" : "", i, i, (i % 99) + 1);
+		}
+		grid_html += "</div>";
+		HtmlView *gv = memnew(HtmlView);
+		gv->set_content_minimum_size(false);
+		gv->set_size(Size2(1280, 600));
+		gv->get_painter().set_record_digest(true);
+		gv->get_painter().set_hot_cuts(false);
+		gv->load_html_string(grid_html);
+		gv->update_now();
+		check_painter_equiv(gv, "grid inventory initial");
+
+		// Five counts (including one inside a locked opacity:0.4 slot #gs0!) + moving .sel highlight on a non-leaf .slot chunk (#gs10).
+		gv->get_element_by_id("gn0")->set_text_content("88");
+		gv->get_element_by_id("gn12")->set_text_content("44");
+		gv->get_element_by_id("gn55")->set_text_content("33");
+		gv->get_element_by_id("gn101")->set_text_content("22");
+		gv->get_element_by_id("gn199")->set_text_content("11");
+		gv->get_element_by_id("gs10")->add_class("sel");
+		gv->update_now();
+		{
+			const CanvasPainter::Stats &st = gv->get_painter().get_stats();
+			CHECK(st.chunk_fast_path);
+			CHECK_MESSAGE(st.chunks_patched >= 1, "chunks_patched=", st.chunks_patched);
+			CHECK_MESSAGE(st.chunks_patched <= 7, "chunks_patched=", st.chunks_patched);
+			CHECK(st.freed == 0);
+		}
+		check_painter_equiv(gv, "grid inventory 5 counts + sel highlight");
+
+		// Move .sel highlight from gs10 to gs11 (two non-leaf .slot chunks changing in place).
+		gv->get_element_by_id("gs10")->remove_class("sel");
+		gv->get_element_by_id("gs11")->add_class("sel");
+		gv->update_now();
+		{
+			const CanvasPainter::Stats &st = gv->get_painter().get_stats();
+			CHECK(st.chunk_fast_path);
+			CHECK_MESSAGE(st.chunks_patched >= 1, "chunks_patched=", st.chunks_patched);
+			CHECK_MESSAGE(st.chunks_patched <= 2, "chunks_patched=", st.chunks_patched);
+			CHECK(st.freed == 0);
+		}
+		check_painter_equiv(gv, "grid inventory move sel highlight");
+		memdelete(gv);
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] rounded clip corner transition inside chunked container re-evaluates square_clips") {
+	const String html =
+			"<style>body{margin:0}"
+			"#clip{width:200px;height:120px;overflow:hidden;border-radius:16px;background:#123;padding:24px;box-sizing:border-box}"
+			"#flex{display:flex;gap:8px}"
+			".card{width:60px;height:40px;background:#246;border:2px solid #8ac;border-radius:4px}</style>"
+			"<div id='clip'><div id='flex'><div class='card' id='a'>A</div><div class='card' id='b'>B</div></div></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(300, 200));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	CHECK(view->get_painter().get_stats().square_clips == 1);
+	check_painter_equiv(view, "rounded clip initial");
+
+	// 1. Colour-only edit inside the rounded clip stays on the chunk fast path (geometry did not enter any corner).
+	view->get_element_by_id("a")->set_style("border-color", "#f80");
+	view->update_now();
+	{
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK(st.chunk_fast_path);
+		CHECK(st.rows_rewritten >= 1);
+		CHECK(st.created == 0);
+	}
+	check_painter_equiv(view, "rounded clip border-color edit");
+
+	// 2. Grow card #a into the top-left rounded corner: must fall back and drop square_clips to 0.
+	view->get_element_by_id("a")->set_style("margin-top", "-24px");
+	view->get_element_by_id("a")->set_style("margin-left", "-24px");
+	view->update_now();
+	CHECK_FALSE(view->get_painter().get_stats().chunk_fast_path);
+	CHECK(view->get_painter().get_stats().square_clips == 0);
+	check_painter_equiv(view, "rounded clip card enters corner");
+
+	// 3. Move card #a back inside the safe inset: square_clips returns to 1.
+	view->get_element_by_id("a")->set_style("margin-top", "0");
+	view->get_element_by_id("a")->set_style("margin-left", "0");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().square_clips == 1);
+	check_painter_equiv(view, "rounded clip card leaves corner");
+
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] 3D viewport, tooltips, content-visibility scroll and row growth match fresh replay") {
+	// 1. Static 3D projected plane containing a flex grid of chunked leaf cards.
+	{
+		String html = "<style>body{margin:0}#stage{perspective:400px;width:300px;height:200px}"
+					  "#plane{width:240px;height:160px;transform:rotateY(20deg);background:#122;display:grid;grid-template-columns:repeat(4,50px);gap:4px;padding:8px}"
+					  ".tile{width:50px;height:30px;background:#346;border:1px solid #68a;border-radius:3px;color:#eee}</style>"
+					  "<div id='stage'><div id='plane'>";
+		for (int i = 0; i < 12; i++) {
+			html += vformat("<div class='tile' id='t%d'>%d</div>", i, i);
+		}
+		html += "</div></div>";
+		HtmlView *view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(320, 220));
+		view->get_painter().set_record_digest(true);
+		view->get_painter().set_hot_cuts(false);
+		view->load_html_string(html);
+		view->update_now();
+		check_painter_equiv(view, "3d plane initial");
+
+		view->get_element_by_id("t5")->set_text_content("99");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().chunks_patched == 1);
+		check_painter_equiv(view, "3d plane inner tile text edit");
+
+		view->get_element_by_id("t5")->set_style("border-color", "#ff0");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().rows_rewritten >= 1);
+		check_painter_equiv(view, "3d plane inner tile border edit");
+
+		memdelete(view);
+	}
+
+	// 2. Content-visibility list (flex rows with 4 cells so each cell is its own chunk): scrolling and editing a visible cell stays on the chunk fast path.
+	{
+		String html = "<style>body{margin:0}#sc{height:240px;overflow-y:auto}"
+					  ".row{display:flex;align-items:center;gap:6px;height:24px;content-visibility:auto;contain-intrinsic-size:auto 24px;background:#234;color:#eee;border-bottom:1px solid #456}"
+					  ".c{width:60px}</style>"
+					  "<div id='sc'>";
+		for (int i = 0; i < 400; i++) {
+			html += vformat("<div class='row' id='r%d'><div class='c'>%d</div><div class='c' id='rt%d'>Row %d</div><div class='c'>A</div><div class='c'>B</div></div>", i, i, i, i);
+		}
+		html += "</div>";
+		HtmlView *view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(320, 260));
+		view->get_painter().set_record_digest(true);
+		view->get_painter().set_hot_cuts(false);
+		view->load_html_string(html);
+		view->update_now();
+		check_painter_equiv(view, "cv painter initial");
+
+		view->get_element_by_id("rt3")->set_text_content("Changed");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().chunks_patched == 1);
+		check_painter_equiv(view, "cv painter visible row edit");
+
+		view->get_element_by_id("sc")->scroll_to(Vector2(0, 2400));
+		view->update_now();
+		check_painter_equiv(view, "cv painter scrolled");
+
+		view->get_element_by_id("rt100")->set_text_content("Scrolled edit");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().chunks_patched == 1);
+		check_painter_equiv(view, "cv painter visible row edit after scroll");
+
+		memdelete(view);
+	}
+
+	// 3. Op-row texture growth during a chunk fast-path update (alloc_failed fallback).
+	{
+		String html = "<style>body{margin:0}#g{display:grid;grid-template-columns:repeat(20,16px);gap:1px}"
+					  ".c{width:16px;height:16px;background:#234;border:1px solid #567;border-radius:3px}</style><div id='g'>";
+		// ~120 boxes fills a single 128-row page nearly to capacity; adding many box-shadows forces page growth.
+		for (int i = 0; i < 124; i++) {
+			html += vformat("<div class='c' id='c%d'></div>", i);
+		}
+		html += "</div>";
+		HtmlView *view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(400, 200));
+		view->get_painter().set_record_digest(true);
+		view->get_painter().set_hot_cuts(false);
+		view->load_html_string(html);
+		view->update_now();
+		check_painter_equiv(view, "row growth initial");
+
+		view->get_element_by_id("c10")->set_style("box-shadow", "1px 1px 2px #f00, 2px 2px 2px #0f0, 3px 3px 2px #00f, 4px 4px 2px #ff0, 5px 5px 2px #0ff, 6px 6px 2px #f0f, 7px 7px 2px #fff, 8px 8px 2px #888");
+		view->update_now();
+		check_painter_equiv(view, "row growth shadow burst");
+
+		// Subsequent simple edit after growth works on the chunk fast path again.
+		view->get_element_by_id("c20")->set_style("border-color", "#0f0");
+		view->update_now();
+		CHECK(view->get_painter().get_stats().chunk_fast_path);
+		CHECK(view->get_painter().get_stats().rows_rewritten >= 1);
+		check_painter_equiv(view, "row growth follow-up edit");
+
+		memdelete(view);
+	}
+}
+
+} // namespace TestHtmlUIPaintChunks

@@ -1108,19 +1108,35 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
 		MediaEnvironment env;
 		env.viewport_size = page.viewport;
 		fresh_engine.set_environment(env);
+		LocalVector<int32_t> inc_slot;
+		inc_slot.resize(page.dom.size());
+		for (uint32_t i = 0; i < page.dom.size(); i++) {
+			inc_slot[i] = page.dom.is_alive(i) ? page.dom.get(i).style_index : -1;
+		}
 		fresh_engine.update(page.dom, fresh, true);
 		for (uint32_t i = 0; i < page.dom.size(); i++) {
 			if (!page.dom.is_alive(i)) {
 				continue;
 			}
+			const int32_t fresh_slot = page.dom.get(i).style_index;
+			page.dom.get_mut(i).style_index = inc_slot[i];
 			page.dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
 			if (page.dom.get(i).type != NODE_ELEMENT) {
 				continue;
 			}
-			const ComputedStyle *a = page.result.get(page.dom, i);
-			const ComputedStyle *b = fresh.get(page.dom, i);
-			REQUIRE(a != nullptr);
-			REQUIRE(b != nullptr);
+			const ComputedStyle *a = (inc_slot[i] >= 0 && inc_slot[i] < page.result.styles.size()) ? &page.result.styles[inc_slot[i]] : nullptr;
+			const ComputedStyle *b = (fresh_slot >= 0 && fresh_slot < fresh.styles.size()) ? &fresh.styles[fresh_slot] : nullptr;
+			if ((a != nullptr) != (b != nullptr)) {
+				if (mismatches < 5) {
+					mismatches++;
+					MESSAGE(p_what, ": node ", (int)i, " <", String(page.dom.get(i).tag), "> styled in ", a ? "incremental" : "fresh", " only");
+					CHECK_MESSAGE(false, p_what);
+				}
+				continue;
+			}
+			if (!a) {
+				continue; // Inside a display: none subtree: neither engine stores a style.
+			}
 			if (css_diff_styles(*a, *b) != 0 && mismatches < 5) {
 				mismatches++;
 				MESSAGE(p_what, ": node ", (int)i, " <", String(page.dom.get(i).tag), " class=", String(" ").join(Vector<String>()), "> styles differ, diff bits ", (int)css_diff_styles(*a, *b));

@@ -250,6 +250,7 @@ bool ViewTransitions::_collect_named(HtmlView &p_view, LocalVector<Named> &r_out
 // way the drag image is cut out, except that an element with a name of its own inside another is left out of the outer one's.
 void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, DisplayList &r_out) const {
 	const LayoutTree &tree = p_view.layout_tree;
+	p_view.display_list.ensure_flat();
 	const DisplayList &list = p_view.display_list;
 	HashMap<BoxId, int> by_box;
 	for (uint32_t i = 0; i < p_named.size(); i++) {

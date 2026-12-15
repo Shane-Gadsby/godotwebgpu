@@ -441,6 +441,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		return m;
 	}
 	if (b(p_box).ruby == 1) {
+		if (eng.cache_enabled) {
+			tree.damage.mark_subtree(p_box);
+		}
 		return layout_ruby_column(p_box, p_space, p_cb_width, p_cb_height);
 	}
 	{
@@ -462,7 +465,17 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		bx.block_fragments.clear();
 		bx.column_rules.clear();
 	}
+	const bool was_skipped = b(p_box).contents_skipped;
+	const bool had_inline = b(p_box).has_inline_children;
 	ContentSkipScope skip(*this, p_box); // content-visibility: no children while the contents are skipped
+	if (eng.cache_enabled) {
+		const Box &dbx = b(p_box);
+		if (dbx.contents_skipped != was_skipped || (!dbx.contents_skipped && (had_inline || is_table_box(p_box) || (dbx.style && dbx.style->is_multicol())))) {
+			tree.damage.mark_subtree(p_box);
+		} else {
+			tree.damage.mark_self(p_box);
+		}
+	}
 	const ComputedStyle &s = st(p_box);
 	if (s.contains_layout()) {
 		// What an incremental layout needs to lay the box out again on its own (it stops at a box nothing inside can reach out of): the

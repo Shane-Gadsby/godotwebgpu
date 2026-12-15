@@ -1482,7 +1482,7 @@ void HtmlView3D::_notification(int p_what) {
 					_request_blit();
 				}
 			} else {
-				if (redraw_mode == REDRAW_ON_CHANGE && view->get_display_list().uses_time) {
+				if (redraw_mode == REDRAW_ON_CHANGE && view->display_list_uses_time()) {
 					_mark_dirty(); // a shader draws TIME: nothing in the page changes, and the picture does
 				}
 				if (dirty) {

@@ -295,6 +295,16 @@ public:
 
 	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).
 	String get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const;
+	// Serialises one property (longhand or custom property) from a computed style as getComputedStyle() would.
+	static String get_property_value_text(const ComputedStyle &p_style, const StringName &p_property);
+	// Computes the style of an element (or one of its pseudo-elements) without storing it in StyleResult: used when a reader
+	// asks for a style inside a display: none subtree, which update() skips. Walks up to the nearest styled ancestor and
+	// cascades down the unstyled chain, applying active script animations without mutating engine state. Returns false if the
+	// node is dead or a requested pseudo-element is not generated.
+	bool compute_on_demand(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, ComputedStyle &r_style, PseudoElement p_pseudo = PSEUDO_ELEMENT_NONE, int *r_font_keyword = nullptr) const;
+	// Tests: false makes update() style display: none subtrees in full, as before task 400, for equivalence comparison.
+	void set_skip_hidden_subtrees_for_test(bool p_skip);
+	bool is_skip_hidden_subtrees_enabled() const;
 	// p_pseudo reads the rules of that pseudo-element of the element (::selection) instead of the element's own.
 	Vector<MatchedDeclaration> get_matched_declarations(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo = PSEUDO_ELEMENT_NONE) const;
 	// Every style rule that matches the element (an @media or @layer inside it counted as it is in force), with or without

@@ -81,9 +81,11 @@ public:
 		int recycled = 0; // of the nodes recorded by the last replay, the ones that took the item of a node the replay would have freed (canvas_item_clear() and record again)
 		int hot_cuts = 0; // runs of the last replay that hold only ops seen changing, cut out of their neighbours (_track_ops())
 		int rows = 0; // rows of the data texture in use
+		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
 		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
+		bool chunk_fast_path = false; // the last replay updated only changed chunks without walking the full display list
 		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
 		Vector<int> repainted_ops; // the display list op each `repainted` entry belongs to: its rect is in that op's space (paint_map_to_view() takes it to the view)
 	};
@@ -130,6 +132,7 @@ private:
 		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
 		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
 		LocalVector<StringName> material_params; // the uniforms last set on it
+		Node *parent = nullptr; // parent in the retained painter tree (null for root)
 		LocalVector<Node *> children;
 		LocalVector<Node *> chain; // VIEWPORT with stages: the viewports of every step but the last (each with the group of its step in it)
 	};
@@ -154,7 +157,46 @@ private:
 		int first_child = -1;
 		int last_child = -1;
 		int next = -1;
+		int bucket_id = -1; // >= 0: Spec belongs to chunk_buckets[bucket_id]
+		bool is_bucket_interior = false; // true: hoisted-interiors companion of chunk_buckets[bucket_id]
 	};
+
+	// One op reference into a retained DisplayChunk (avoids copying 352-byte PaintOps when replaying chunked DisplayLists).
+	struct ChunkOpRef {
+		const DisplayChunk *chunk = nullptr;
+		uint32_t op_index = 0;
+		BoxId chunk_id = INVALID_BOX;
+		uint32_t item_idx = 0;
+	};
+
+	// One contiguous slice of ops within a DisplayChunk.
+	struct BucketSlice {
+		BoxId chunk = INVALID_BOX;
+		uint32_t item_idx = 0;
+		uint32_t op_begin = 0;
+		uint32_t op_end = 0;
+	};
+
+	// A self-contained bucket of consecutive plain chunk slices sharing one RUN node (and optional hoisted-interiors RUN node).
+	// When any chunk in the bucket changes without structural changes, only this bucket is re-hashed and rewritten/re-recorded in place.
+	struct ChunkBucket {
+		LocalVector<BucketSlice> slices;
+		Node *parent = nullptr;
+		Node *run_node = nullptr;
+		Node *interior_node = nullptr;
+		uint64_t wrapper_hash = 0; // nonzero when slices[0] is the body of a single [PUSH_LAYER, ops..., POP_LAYER] leaf chunk
+		int layers_open = 0;
+		bool wrapped_layer = false;
+		bool inside_rounded_clip = false;
+		bool has_prior_ink = false;
+		bool nearest = false;
+		bool fill = false;
+		bool simple = false;
+		bool has_interiors = false;
+		bool valid = false;
+	};
+	static constexpr int BUCKET_MAX_CHUNKS = 8;
+	static constexpr int BUCKET_MAX_OPS = 32;
 
 	RID ops_texture;
 	RID material;
@@ -165,6 +207,7 @@ private:
 	Vector<uint8_t> ops_bytes; // RGBA8 image data of the whole data texture.
 	LocalVector<uint8_t> row_used; // one flag per row of the texture
 	int row_hint = 0; // no free row below this one
+	int rows_used_count = 0; // maintained incrementally by _alloc_range/_free_range
 	int next_row = 0; // rows handed out to the node being recorded (page-major: page = row / tex_rows)
 	int row_limit = 0;
 	bool rows_dirty = false; // rows were written since the last upload
@@ -195,7 +238,37 @@ private:
 	float render_scale = 1.0f; // device pixels per layout pixel, for the resolution of the layers' viewports
 	const LayoutTree *tree = nullptr;
 	const DisplayList *list = nullptr;
+	bool using_chunk_ops = false;
+	mutable const ChunkTables *active_tables = nullptr;
+	LocalVector<ChunkOpRef> chunk_ops;
+	LocalVector<ChunkBucket> chunk_buckets;
+	LocalVector<int32_t> chunk_to_bucket; // indexed by BoxId (-1 when not in a ChunkBucket)
+	LocalVector<uint64_t> non_bucket_chunk_hash; // indexed by BoxId (0 = uncached/must fall back; nonzero = hash of own ops/items of a non-bucket chunk)
+	bool chunk_map_valid = false;
+	bool chunk_replay_enabled = true;
+	const DisplayList *last_list_ptr = nullptr;
+	uint64_t last_list_serial = 0;
 	Stats stats;
+
+	_FORCE_INLINE_ int _op_count() const {
+		return using_chunk_ops ? (int)chunk_ops.size() : list->ops.size();
+	}
+	_FORCE_INLINE_ const PaintOp &_op_at(int p_i) const {
+		return using_chunk_ops ? chunk_ops[p_i].chunk->ops[chunk_ops[p_i].op_index] : list->ops[p_i];
+	}
+	_FORCE_INLINE_ void _select_tables(int p_i) const {
+		if (using_chunk_ops) {
+			active_tables = chunk_ops[p_i].chunk->tables;
+		}
+	}
+	_FORCE_INLINE_ const Vector<PolygonSpec> &_polygons() const { return active_tables ? active_tables->polygons : list->polygons; }
+	_FORCE_INLINE_ const Vector<MaskSpec> &_masks() const { return active_tables ? active_tables->masks : list->masks; }
+	_FORCE_INLINE_ const Vector<Gradient> &_gradients() const { return active_tables ? active_tables->gradients : list->gradients; }
+	_FORCE_INLINE_ const Vector<Ref<StyleBox>> &_styleboxes() const { return active_tables ? active_tables->styleboxes : list->styleboxes; }
+	_FORCE_INLINE_ const Vector<MaterialSpec> &_materials() const { return active_tables ? active_tables->materials : list->materials; }
+	_FORCE_INLINE_ const Vector<FilterSpec> &_filters() const { return active_tables ? active_tables->filters : list->filters; }
+	_FORCE_INLINE_ const Vector<ViewportSpec> &_viewports() const { return active_tables ? active_tables->viewports : list->viewports; }
+	_FORCE_INLINE_ const Vector<GlyphFx> &_glyph_fx() const { return active_tables ? active_tables->glyph_fx : list->glyph_fx; }
 
 	bool record_digest = false;
 	bool track_repaints = false;
@@ -218,6 +291,15 @@ private:
 
 	void _find_square_clips();
 	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
+	void _build_specs_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
+	bool _ops_range_is_bucketable(const DisplayChunk *p_c, uint32_t p_begin, uint32_t p_end, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
+	bool _chunk_slice_is_bucketable(const DisplayChunk *p_c, uint32_t p_item_idx, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
+	bool _chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple, uint64_t &r_wrapper_hash) const;
+	bool _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
+	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list);
+	void _invalidate_ancestors_and_viewports(Node *p_parent);
+	uint64_t _hash_chunk_own_ops(const DisplayChunk *p_c) const;
+	void _rebuild_chunk_to_bucket(const DisplayList &p_list);
 	int _add_spec(int p_parent, const Spec &p_spec);
 	uint64_t _hash_op(const PaintOp &p_op) const;
 	uint64_t _hash_op_compute(const PaintOp &p_op) const;
@@ -314,8 +396,20 @@ public:
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
 	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
-	void set_hot_cuts(bool p_enabled) { hot_cuts_enabled = p_enabled; } // cut runs around ops that change (_track_ops()); the tests turn it off to compare
-	void set_split_boxes(bool p_enabled) { split_boxes = p_enabled; } // draw box interiors as plain rectangles (_box_interior()); the tests turn it off to compare
+	void set_hot_cuts(bool p_enabled) {
+		hot_cuts_enabled = p_enabled;
+		chunk_map_valid = false;
+	} // cut runs around ops that change (_track_ops()); the tests turn it off to compare
+	void set_split_boxes(bool p_enabled) {
+		split_boxes = p_enabled;
+		chunk_map_valid = false;
+	} // draw box interiors as plain rectangles (_box_interior()); the tests turn it off to compare
+	void set_chunk_replay(bool p_enabled) {
+		chunk_replay_enabled = p_enabled;
+		if (!p_enabled) {
+			chunk_map_valid = false;
+		}
+	}
 	const Stats &get_stats() const { return stats; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
 	int count_items() const;

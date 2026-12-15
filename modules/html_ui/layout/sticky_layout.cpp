@@ -67,13 +67,16 @@ bool is_table_row_part(const Box &p_box) {
 } // namespace
 
 // Moves every sticky box back to where the layout put it (the tree is attached).
-void LayoutEngine::undo_sticky_offsets(LayoutTree &r_tree) {
+void LayoutEngine::undo_sticky_offsets(LayoutTree &r_tree, bool p_record_damage) {
 	FlowCtx ctx(*this);
 	for (const BoxId i : r_tree.sticky_boxes) {
 		Box &bx = r_tree.boxes[i];
 		if (i != 0 && bx.sticky_shift != Vector2()) {
 			ctx.shift_subtree(i, -bx.sticky_shift, false);
 			r_tree.boxes[i].sticky_shift = Vector2();
+			if (p_record_damage) {
+				r_tree.damage.mark_subtree(i);
+			}
 		}
 	}
 }
@@ -87,11 +90,20 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 	}
 	attach(r_tree, p_dom, p_styles);
 	FlowCtx ctx(*this);
+	LocalVector<Vector2> prev_shifts;
+	prev_shifts.resize(r_tree.sticky_boxes.size());
+	for (uint32_t k = 0; k < r_tree.sticky_boxes.size(); k++) {
+		prev_shifts[k] = r_tree.boxes[r_tree.sticky_boxes[k]].sticky_shift;
+	}
 	// Undo the last shifts first: a sticky box inside another one is positioned from the final position of its parent.
-	undo_sticky_offsets(r_tree);
-	for (const BoxId i : r_tree.sticky_boxes) {
+	undo_sticky_offsets(r_tree, false);
+	for (uint32_t k = 0; k < r_tree.sticky_boxes.size(); k++) {
+		const BoxId i = r_tree.sticky_boxes[k];
 		const Box &bx = r_tree.boxes[i];
 		if (i == 0 || !bx.style || bx.type == BOX_TEXT || bx.anonymous || bx.style->position != POSITION_STICKY) {
+			if (prev_shifts[k] != Vector2()) {
+				r_tree.damage.mark_subtree(i);
+			}
 			continue;
 		}
 		// The scrollport: the nearest scroll container's padding box, as laid out (scroll offset added back), or the viewport.
@@ -109,14 +121,17 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 			cbi = r_tree.boxes[cbi].parent;
 		}
 		if (cbi == INVALID_BOX) {
+			if (prev_shifts[k] != Vector2()) {
+				r_tree.damage.mark_subtree(i);
+			}
 			continue;
 		}
 		const Rect2 cb = cbi == 0 ? Rect2(Vector2(), Vector2(r_tree.viewport_width, MAX(r_tree.viewport_height, r_tree.document_scroll_size.y))) : r_tree.boxes[cbi].content_rect();
 		const Rect2 mr = bx.margin_rect();
 		float inset[4]; // top right bottom left
-		for (int k = 0; k < 4; k++) {
-			const Length &l = bx.style->inset[k];
-			inset[k] = l.kind == Length::FIXED ? l.resolve(k % 2 == 0 ? port.size.y : port.size.x) : NAN;
+		for (int m = 0; m < 4; m++) {
+			const Length &l = bx.style->inset[m];
+			inset[m] = l.kind == Length::FIXED ? l.resolve(m % 2 == 0 ? port.size.y : port.size.x) : NAN;
 		}
 		const Vector2 shift(
 				sticky_axis_shift(mr.position.x, mr.position.x + mr.size.x, port.position.x, port.position.x + port.size.x, inset[3], inset[1], cb.position.x, cb.position.x + cb.size.x),
@@ -124,6 +139,9 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 		if (shift != Vector2()) {
 			ctx.shift_subtree(i, shift, false);
 			r_tree.boxes[i].sticky_shift = shift;
+		}
+		if (r_tree.boxes[i].sticky_shift != prev_shifts[k]) {
+			r_tree.damage.mark_subtree(i);
 		}
 	}
 }

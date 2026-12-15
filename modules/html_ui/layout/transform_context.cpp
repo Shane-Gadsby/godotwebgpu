@@ -31,6 +31,7 @@
 #include "transform_context.h"
 
 #include "../dom/html_dom.h"
+#include "../style/style_engine.h"
 
 #include "core/string/string_builder.h"
 #include "core/templates/sort_array.h"
@@ -142,9 +143,26 @@ bool svg_target_is_rendered(const LayoutTree &p_tree, NodeId p_target) {
 	}
 	const Dom &dom = *p_tree.dom;
 	static const StringName t_g("g"), t_marker("marker"), t_svg("svg"), a_display("display");
-	auto display_none = [&](NodeId p_node, bool p_in_svg) {
+	auto resolved_display = [&](NodeId p_node, Display &r_display) {
 		const ComputedStyle *st = p_tree.styles->get(dom, p_node);
-		if (st && st->display == DISPLAY_NONE) {
+		if (st) {
+			r_display = st->display;
+			return true;
+		}
+		if (p_tree.styles->engine) {
+			ComputedStyle *tmp = memnew(ComputedStyle);
+			const bool ok = p_tree.styles->engine->compute_on_demand(dom, *p_tree.styles, p_node, *tmp);
+			if (ok) {
+				r_display = tmp->display;
+			}
+			memdelete(tmp);
+			return ok;
+		}
+		return false;
+	};
+	auto display_none = [&](NodeId p_node, bool p_in_svg) {
+		Display d = DISPLAY_INLINE;
+		if (resolved_display(p_node, d) && d == DISPLAY_NONE) {
 			return true;
 		}
 		if (p_in_svg) {
@@ -160,8 +178,8 @@ bool svg_target_is_rendered(const LayoutTree &p_tree, NodeId p_target) {
 			break;
 		}
 	}
-	const ComputedStyle *own = p_tree.styles->get(dom, p_target);
-	if ((own && own->display == DISPLAY_CONTENTS) || display_none(p_target, in_svg)) {
+	Display own_display = DISPLAY_INLINE;
+	if ((resolved_display(p_target, own_display) && own_display == DISPLAY_CONTENTS) || display_none(p_target, in_svg)) {
 		return false;
 	}
 	for (NodeId n = dom.get(p_target).parent; n != INVALID_NODE && n != dom.get_document(); n = dom.get(n).parent) {

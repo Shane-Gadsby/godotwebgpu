@@ -953,6 +953,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 			ancestor_layers.insert(b);
 		}
 		LocalVector<bool> included;
+		p_view.display_list.ensure_flat();
 		const Vector<PaintOp> &ops = p_view.display_list.ops;
 		for (int i = 0; i < ops.size(); i++) {
 			const PaintOp &op = ops[i];

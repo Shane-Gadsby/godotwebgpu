@@ -127,7 +127,7 @@ void fragment() {
 
 	vec4 sa = texture(splat_a, uv);
 	vec4 sb = texture(splat_b, uv);
-	float w[8] = {};
+	float w[8];
 	w[0] = sa.r;
 	w[1] = sa.g;
 	w[2] = sa.b;
@@ -143,7 +143,7 @@ void fragment() {
 #if TERRAIN_BLEND_N < 8
 	// Keep the strongest few layers of this pixel.
 	{
-		float tmp[8] = {};
+		float tmp[8];
 		for (int i = 0; i < 8; i++) {
 			tmp[i] = w[i];
 		}
@@ -197,7 +197,7 @@ void fragment() {
 
 	vec4 A[8];
 	vec4 Nh[8];
-	float hb[8] = {};
+	float hb[8];
 	float ma = -1000.0;
 	for (int i = 0; i < TERRAIN_LAYER_COUNT; i++) {
 		hb[i] = -1000.0;

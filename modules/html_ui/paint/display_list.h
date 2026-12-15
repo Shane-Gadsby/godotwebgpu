@@ -254,6 +254,205 @@ struct MaskSpec {
 	uint64_t hash = 0; // everything above
 };
 
+// Side tables local to one DisplayChunk. Heap-allocated only when a chunk actually emits a table entry (null on plain box/text chunks).
+struct ChunkTables {
+	Vector<PolygonSpec> polygons;
+	Vector<MaskSpec> masks;
+	Vector<Gradient> gradients;
+	Vector<Ref<StyleBox>> styleboxes;
+	Vector<MaterialSpec> materials;
+	Vector<Ref<Texture2D>> textures;
+	Vector<FilterSpec> filters;
+	Vector<ViewportSpec> viewports;
+	Vector<GlyphFx> glyph_fx;
+	Vector<Ref<Shader>> shaders;
+};
+
+// One entry in a DisplayChunk's ordered stream: either a slice of the chunk's own PaintOps or a child DisplayChunk.
+struct ChunkItem {
+	enum Kind : uint8_t {
+		OPS,
+		CHILD,
+	};
+	Kind kind = OPS;
+	uint32_t begin = 0; // OPS: first index in DisplayChunk::ops; CHILD: child chunk's BoxId
+	uint32_t end = 0; // OPS: exclusive end index in DisplayChunk::ops; CHILD: unused
+};
+
+// Inherited builder state at the entry of a DisplayChunk, kept so the chunk can be rebuilt in place without walking its ancestors.
+struct ChunkEnv {
+	Transform2D layer_transform;
+	Rect2 visible_rect;
+	float inherited_alpha = 1.0f;
+	int group_depth = 0;
+	int real_depth = 0;
+	uint8_t parent_box_type = 0;
+	bool visible_valid = false;
+	bool propagated_bg = false;
+	bool isolated = false;
+
+	bool exact_equal(const ChunkEnv &p_o) const {
+		return layer_transform == p_o.layer_transform &&
+				inherited_alpha == p_o.inherited_alpha &&
+				group_depth == p_o.group_depth &&
+				real_depth == p_o.real_depth &&
+				parent_box_type == p_o.parent_box_type &&
+				visible_valid == p_o.visible_valid &&
+				(!visible_valid || visible_rect == p_o.visible_rect) &&
+				propagated_bg == p_o.propagated_bg &&
+				isolated == p_o.isolated;
+	}
+	bool same_non_scroll(const ChunkEnv &p_o) const {
+		return layer_transform.columns[0] == p_o.layer_transform.columns[0] &&
+				layer_transform.columns[1] == p_o.layer_transform.columns[1] &&
+				inherited_alpha == p_o.inherited_alpha &&
+				group_depth == p_o.group_depth &&
+				real_depth == p_o.real_depth &&
+				parent_box_type == p_o.parent_box_type &&
+				visible_valid == p_o.visible_valid &&
+				propagated_bg == p_o.propagated_bg &&
+				isolated == p_o.isolated;
+	}
+};
+
+// One retained paint unit in DisplayList::chunks (indexed by BoxId; chunk 0 is the document root wrapper).
+struct DisplayChunk {
+	BoxId box = INVALID_BOX;
+	BoxId parent_chunk = INVALID_BOX; // the chunk whose items[] holds CHILD(box), or INVALID_BOX for chunk 0 / unmounted
+	uint64_t version = 0; // bumped whenever this chunk's own ops or items are rebuilt
+	uint64_t subtree_version = 0; // bumped whenever this chunk or any descendant chunk changes
+	uint32_t subtree_ops = 0; // total PaintOps in this chunk plus its mounted child chunks
+	uint32_t child_chunk_count = 0; // number of CHILD entries in items[]
+
+	LocalVector<PaintOp> ops;
+	LocalVector<ChunkItem> items;
+	ChunkTables *tables = nullptr;
+	Vector<PaintOp> escaped_outlines; // outlines emitted when !own_outlines, flushed by the enclosing own_outlines chunk
+
+	ChunkEnv env;
+	Rect2 cull_bounds; // union of cull_extent for plain strict descendants inside this chunk (when culling is active)
+	bool has_cull_bounds = false;
+
+	// Classification captured at build time, to spot transitions that affect the parent or enclosing stacking/clip context.
+	int was_z = 0;
+	bool mounted = false;
+	bool was_sc = false;
+	bool was_positioned = false;
+	bool was_clips = false;
+	bool was_fixed = false;
+	bool was_top_layer = false;
+	bool was_3d_context = false;
+	bool was_3d_participant = false;
+	bool own_outlines = false;
+	bool had_escaped_children = false; // positioned/SC descendant escaped this non-SC chunk to an ancestor context
+	bool had_fixed_descendant = false;
+	bool sensitive_to_desc_geometry = false; // opacity<1, filter, mask, material, blend, isolation, reflect, projected, 3d
+	bool sensitive_to_desc_backdrop = false; // rounded overflow clip (depends on subtree_has_backdrop)
+	bool had_backdrop_desc = false; // self or descendant has backdrop-filter
+	bool has_shader_image_vis = false; // emit_shader_image tested visible.rect inside this chunk
+	bool has_cv_auto_desc = false; // strict descendant had content-visibility: auto
+	bool had_culled_desc = false; // strict descendant was culled or cv-auto skipped
+	bool can_cull_desc = false; // culling active and a strict descendant was cull_plain
+	bool uses_time = false;
+	bool uses_pointer = false;
+	bool has_shaders = false;
+	bool has_styleboxes = false;
+	bool has_shader_pictures = false;
+
+	DisplayChunk() = default;
+	~DisplayChunk() {
+		if (tables) {
+			memdelete(tables);
+			tables = nullptr;
+		}
+	}
+	DisplayChunk(const DisplayChunk &p_other) {
+		*this = p_other;
+	}
+	DisplayChunk &operator=(const DisplayChunk &p_other) {
+		if (this == &p_other) {
+			return *this;
+		}
+		if (tables) {
+			memdelete(tables);
+			tables = nullptr;
+		}
+		box = p_other.box;
+		parent_chunk = p_other.parent_chunk;
+		version = p_other.version;
+		subtree_version = p_other.subtree_version;
+		subtree_ops = p_other.subtree_ops;
+		child_chunk_count = p_other.child_chunk_count;
+		ops = p_other.ops;
+		items = p_other.items;
+		if (p_other.tables) {
+			tables = memnew(ChunkTables(*p_other.tables));
+		}
+		escaped_outlines = p_other.escaped_outlines;
+		env = p_other.env;
+		cull_bounds = p_other.cull_bounds;
+		has_cull_bounds = p_other.has_cull_bounds;
+		was_z = p_other.was_z;
+		mounted = p_other.mounted;
+		was_sc = p_other.was_sc;
+		was_positioned = p_other.was_positioned;
+		was_clips = p_other.was_clips;
+		was_fixed = p_other.was_fixed;
+		was_top_layer = p_other.was_top_layer;
+		was_3d_context = p_other.was_3d_context;
+		was_3d_participant = p_other.was_3d_participant;
+		own_outlines = p_other.own_outlines;
+		had_escaped_children = p_other.had_escaped_children;
+		had_fixed_descendant = p_other.had_fixed_descendant;
+		sensitive_to_desc_geometry = p_other.sensitive_to_desc_geometry;
+		sensitive_to_desc_backdrop = p_other.sensitive_to_desc_backdrop;
+		had_backdrop_desc = p_other.had_backdrop_desc;
+		has_shader_image_vis = p_other.has_shader_image_vis;
+		has_cv_auto_desc = p_other.has_cv_auto_desc;
+		had_culled_desc = p_other.had_culled_desc;
+		can_cull_desc = p_other.can_cull_desc;
+		uses_time = p_other.uses_time;
+		uses_pointer = p_other.uses_pointer;
+		has_shaders = p_other.has_shaders;
+		has_styleboxes = p_other.has_styleboxes;
+		has_shader_pictures = p_other.has_shader_pictures;
+		return *this;
+	}
+	void reset_content() {
+		ops.clear();
+		items.clear();
+		if (tables) {
+			memdelete(tables);
+			tables = nullptr;
+		}
+		escaped_outlines.clear();
+		child_chunk_count = 0;
+		subtree_ops = 0;
+		cull_bounds = Rect2();
+		has_cull_bounds = false;
+		had_escaped_children = false;
+		had_fixed_descendant = false;
+		sensitive_to_desc_geometry = false;
+		sensitive_to_desc_backdrop = false;
+		had_backdrop_desc = false;
+		has_shader_image_vis = false;
+		has_cv_auto_desc = false;
+		had_culled_desc = false;
+		can_cull_desc = false;
+		uses_time = false;
+		uses_pointer = false;
+		has_shaders = false;
+		has_styleboxes = false;
+		has_shader_pictures = false;
+	}
+	ChunkTables &ensure_tables() {
+		if (!tables) {
+			tables = memnew(ChunkTables);
+		}
+		return *tables;
+	}
+};
+
 struct DisplayList {
 	Vector<PaintOp> ops;
 	Vector<PolygonSpec> polygons;
@@ -268,9 +467,44 @@ struct DisplayList {
 	Vector<Ref<Shader>> shaders; // the shaders the materials draw with: a view watches them (their `changed`, a reload of the file repaints)
 	bool uses_time = false; // a shader reads TIME: a world panel redraws every frame for it
 	bool uses_pointer = false; // a shader on the page reads the pointer (html_pointer, html_hover): the view builds the list again when it moves
-	void clear() {
-		uses_pointer = false;
-		uses_time = false;
+
+	// Retained chunk tree (task 397): indexed by BoxId (0 is the document root wrapper; null for non-chunk boxes).
+	LocalVector<DisplayChunk *> chunks;
+	bool chunks_valid = false;
+	bool structure_changed = false; // chunk hierarchy or order changed on the last build
+	LocalVector<BoxId> changed_chunks; // chunks rebuilt on the last build
+	uint64_t next_chunk_version = 1;
+	uint64_t build_serial = 0; // incremented on every build_display_list() so CanvasPainter can skip unchanged lists in O(1)
+	uint32_t total_ops = 0;
+	uint32_t chunks_total = 0;
+	uint32_t chunks_using_time = 0;
+	uint32_t chunks_using_pointer = 0;
+	uint32_t chunks_with_shaders = 0;
+	uint32_t chunks_with_styleboxes = 0;
+	bool has_shader_pictures = false;
+	bool prev_had_blend = false;
+	bool prev_cull_on = false;
+	BoxId prev_root_box = INVALID_BOX;
+	BoxId prev_propagated_bg_box = INVALID_BOX;
+	LocalVector<BoxId> prev_fixed_list;
+	LocalVector<BoxId> prev_top_layer;
+	HashMap<NodeId, LocalVector<BoxId>> extra_node_chunks; // pseudo/secondary chunks keyed by DOM NodeId
+	mutable bool flat_dirty = false;
+
+	DisplayList() = default;
+	~DisplayList() { clear_chunks(); }
+	DisplayList(const DisplayList &p_other) { *this = p_other; }
+	DisplayList &operator=(const DisplayList &p_other);
+	DisplayList(DisplayList &&p_other) noexcept;
+	DisplayList &operator=(DisplayList &&p_other) noexcept;
+
+	void ensure_flat() const;
+	void _materialize_flat();
+	void collect_shaders(Vector<Ref<Shader>> &r_out) const;
+	void collect_styleboxes(Vector<Ref<StyleBox>> &r_out) const;
+	uint32_t get_op_count() const { return chunks_valid ? total_ops : (uint32_t)ops.size(); }
+
+	void clear_flat() {
 		shaders.clear();
 		ops.clear();
 		gradients.clear();
@@ -282,6 +516,39 @@ struct DisplayList {
 		polygons.clear();
 		masks.clear();
 		glyph_fx.clear();
+	}
+	void clear_chunks() {
+		for (uint32_t i = 0; i < chunks.size(); i++) {
+			if (chunks[i]) {
+				memdelete(chunks[i]);
+			}
+		}
+		chunks.clear();
+		chunks_valid = false;
+		structure_changed = false;
+		changed_chunks.clear();
+		total_ops = 0;
+		chunks_total = 0;
+		chunks_using_time = 0;
+		chunks_using_pointer = 0;
+		chunks_with_shaders = 0;
+		chunks_with_styleboxes = 0;
+		has_shader_pictures = false;
+		prev_had_blend = false;
+		prev_cull_on = false;
+		prev_root_box = INVALID_BOX;
+		prev_propagated_bg_box = INVALID_BOX;
+		prev_fixed_list.clear();
+		prev_top_layer.clear();
+		extra_node_chunks.clear();
+		flat_dirty = false;
+	}
+	void clear() {
+		uses_pointer = false;
+		uses_time = false;
+		clear_flat();
+		clear_chunks();
+		build_serial++;
 	}
 };
 

@@ -871,7 +871,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 	_hit_changed();
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 	_position_slots();
-	paint_forced = true;
+	_mark_scrolled_box(p_box);
 	queue_update();
 	scroller.moved(*this, p_box);
 	timelines_dirty = true;
