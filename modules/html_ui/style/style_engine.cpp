@@ -3168,6 +3168,24 @@ bool StyleEngine::is_viewport_height_dependent() const {
 	return impl->viewport_height_dependent;
 }
 
+StyleEngine::StyleCounts StyleEngine::count_styles(const Dom &p_dom, const StyleResult &p_result) const {
+	StyleCounts c;
+	c.result_slots = p_result.styles.size();
+	c.table_copies = impl->shared_styles.size();
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		c.animation_bases += kv.value.has_base ? 1 : 0;
+	}
+	HashSet<int32_t> unique;
+	for (uint32_t i = 0; i < p_dom.size(); i++) {
+		if (p_dom.is_alive(i) && p_dom.get(i).style_index >= 0) {
+			c.styled_nodes++;
+			unique.insert(p_dom.get(i).style_index);
+		}
+	}
+	c.unique_styles = unique.size();
+	return c;
+}
+
 bool StyleEngine::is_style_sharing_enabled() const {
 	return impl->sharing_enabled;
 }

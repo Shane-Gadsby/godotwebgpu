@@ -255,6 +255,16 @@ Dictionary HtmlView::get_update_stats() const {
 	d["incremental_layouts"] = (int64_t)layout_tree.incremental_layouts;
 	d["full_layouts"] = (int64_t)layout_tree.full_layouts;
 	d["update_serial"] = (int64_t)tooling.update_serial;
+	{
+		const StyleEngine::StyleCounts counts = style_engine.count_styles(dom, style_result);
+		d["style_instances"] = counts.total();
+		d["style_slots"] = counts.result_slots;
+		d["style_table_copies"] = counts.table_copies;
+		d["style_animation_bases"] = counts.animation_bases;
+		d["styled_elements"] = counts.styled_nodes;
+		d["style_unique"] = counts.unique_styles;
+		d["style_bytes"] = counts.total() * (int64_t)sizeof(ComputedStyle);
+	}
 	if (tooling.draw == DEBUG_DRAW_OVERDRAW) {
 		d["overdraw_max_layers"] = tooling.overdraw.max_layers;
 		d["overdraw_average_layers"] = tooling.overdraw.average_layers();
