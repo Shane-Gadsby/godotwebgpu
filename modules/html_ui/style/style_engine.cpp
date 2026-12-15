@@ -3395,11 +3395,76 @@ void StyleEngine::set_max_animations(int32_t p_max) {
 	impl->warned_animations = false;
 }
 
+bool StyleEngine::Impl::clear_pseudo_styles(StyleResult &r_result, NodeId p_node) {
+	bool cleared = false;
+	for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
+		const uint64_t key = (uint64_t(p_node) << 8) | uint64_t(pe);
+		if (const int32_t *existing = r_result.pseudo_index.getptr(key)) {
+			if (r_result.pseudo_styles[*existing].style_index >= 0) {
+				r_result.pseudo_styles.write[*existing].style_index = -1;
+				cleared = true;
+			}
+		}
+	}
+	return cleared;
+}
+
+void StyleEngine::Impl::clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, NodeId p_root, bool p_only_styled_or_dirty, LocalVector<NodeId> *r_deferred_anim_erase) {
+	static constexpr uint8_t STYLE_BITS = DIRTY_STYLE | DIRTY_CHILD_STYLE | DIRTY_SUBTREE_STYLE | DIRTY_CHILDREN_CHANGED;
+	LocalVector<NodeId> work;
+	for (NodeId c = p_dom.get(p_root).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		work.push_back(c);
+	}
+	while (!work.is_empty()) {
+		const NodeId n = work[work.size() - 1];
+		work.resize(work.size() - 1);
+		if (!p_dom.is_alive(n)) {
+			continue;
+		}
+		Node &nn = p_dom.get_mut(n);
+		if (nn.type != NODE_ELEMENT) {
+			nn.dirty &= ~STYLE_BITS;
+			continue;
+		}
+		const bool had_style = nn.style_index >= 0;
+		const bool had_dirty = (nn.dirty & STYLE_BITS) != 0;
+		ElementAnim *ea = anims.getptr(n);
+		const bool had_container = containers.has(n);
+		if (p_only_styled_or_dirty && !had_style && !had_dirty && !ea && !had_container) {
+			continue;
+		}
+		nn.style_index = -1;
+		nn.dirty &= ~STYLE_BITS;
+		if (!r_result.pseudo_index.is_empty()) {
+			clear_pseudo_styles(r_result, n);
+		}
+		if (had_container) {
+			containers.erase(n);
+		}
+		if (!styled_once.is_empty()) {
+			styled_once.erase((uint64_t(nn.generation) << 32) | uint64_t(n));
+		}
+		if (ea) {
+			if (!ea->scripts.is_empty()) {
+				ea->has_base = false;
+				for (ScriptAnimation &sa : ea->scripts) {
+					sa.keyframes_dirty = true;
+				}
+			}
+			cancel_css_animations(n, *ea, true, r_deferred_anim_erase);
+		}
+		for (NodeId c = nn.first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+			work.push_back(c);
+		}
+	}
+}
+
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	ViewportReadWatch<Impl> viewport_watch(I);
 	I.ensure_index();
 	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update
+	r_result.engine = this;
 	r_result.position_try_rules = &I.position_try;
 	r_result.counter_styles = &I.counter_styles;
 	p_dom.set_track_tree_changes(I.has_has_selectors); // :has() reads child list changes from the ancestors
@@ -3477,8 +3542,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			return false;
 		}
 		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
-			if (r_result.pseudo_index.has((uint64_t(p_element) << 8) | uint64_t(pe))) {
-				return true;
+			if (const int32_t *idx = r_result.pseudo_index.getptr((uint64_t(p_element) << 8) | uint64_t(pe))) {
+				if (r_result.pseudo_styles[*idx].style_index >= 0) {
+					return true;
+				}
 			}
 		}
 		return false;
@@ -3542,6 +3609,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool root_overflow_flip = false; // The root's overflow turned visible or stopped being: its children restyle (the body's depends on it).
 		bool container_restyle = false; // The element became, stopped being or changed as a query container: its subtree restyles.
 		int32_t slot = cn.style_index;
+		const bool was_styled = slot >= 0 && slot < r_result.styles.size();
+		const Display old_display = was_styled ? r_result.styles[slot].display : DISPLAY_INLINE;
 		bool customs_only = false; // This element's children recompute only because of custom properties.
 		if (need && parent_customs_only && !force_below && !(dirty_bits & DIRTY_STYLE) && slot >= 0 && parent_slot >= 0 && I.registered.is_empty() && !I.style_uses_customs[slot] && !has_pseudo_styles(child)) {
 			// The element reads no custom property and its cascade is unchanged: its style differs from before only by the
@@ -3667,11 +3736,6 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			if (!parent_style && I.root_font_size != old_root_fs) {
 				force_below = true;
 			}
-			// Query containers: record this element's type, names and font size before its pseudo-elements and descendants
-			// are styled, which look it up.
-			if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
-				container_restyle = true;
-			}
 			bool had_old = slot >= 0;
 			uint8_t diff = 0;
 			// @starting-style: the first style of an element, and the first one after display: none, is changed from the style the
@@ -3706,6 +3770,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				I.anim_style_changed(p_dom, child, parent_style, had_old ? &r_result.styles[slot] : nullptr, ns, had_old);
 			}
 			I.anim_refresh_custom(p_dom, child, parent_style, parent_kw, I.cascade, ns, kw);
+			// Query containers: record this element's type, names and font size after animations/transitions settle its
+			// displayed display (an allow-discrete transition leaving display: none keeps it a container until it hides).
+			if (I.note_container(child, ns) && (I.has_container_rules || I.has_cq_units)) {
+				container_restyle = true;
+			}
 			if (const ElementAnim *running = I.anims.getptr(child)) {
 				if (!running->transitions.is_empty() || !running->animations.is_empty()) {
 					style_class = I.next_style_class++; // Transitions and animations made it its own.
@@ -3743,60 +3812,66 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				I.style_uses_customs.push_back(uses_customs ? 1 : 0);
 				cn.style_index = slot;
 			}
-			// Pseudo-elements.
-			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
-				uint64_t key = (uint64_t(child) << 8) | uint64_t(pe);
-				const int32_t *existing = r_result.pseudo_index.getptr(key);
-				bool present = false;
-				// ::backdrop only exists on an element in the top layer.
-				if (I.has_pseudo_rules[pe] && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
-					I.cascade.clear();
-					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
-					if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {
-						// Only a few properties apply to the first line and the first letter (CSS Pseudo 4, sections 3.1 and 3.2).
-						first_part_filter(I.cascade, pe == PSEUDO_ELEMENT_FIRST_LETTER);
-					}
-					if (!I.cascade.touched.is_empty()) {
-						ComputedStyle ps;
-						int pkw = 0;
-						I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, I.cascade, ps, pkw);
-						if ((pe != PSEUDO_ELEMENT_BEFORE && pe != PSEUDO_ELEMENT_AFTER) || !ps.content_none) {
-							present = true;
-							if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
-								r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
-								int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
-								diff |= css_diff_styles(r_result.styles[ps_slot], ps);
-								r_result.note_style(ps);
-								r_result.styles.write[ps_slot] = ps;
-								I.style_class.write[ps_slot] = I.next_style_class++;
-								I.style_uses_customs.write[ps_slot] = 0;
-							} else {
-								int32_t ps_slot = r_result.styles.size();
-								r_result.note_style(ps);
-								r_result.styles.push_back(ps);
-								I.font_keyword.push_back((uint8_t)pkw);
-								I.style_class.push_back(I.next_style_class++);
-								I.style_uses_customs.push_back(0);
-								if (existing) {
-									r_result.pseudo_styles.write[*existing].style_index = ps_slot;
+			// Pseudo-elements: skipped on display: none elements (they generate no boxes; on-demand readers compute them if asked).
+			if (I.skip_hidden_subtrees && r_result.styles[slot].display == DISPLAY_NONE) {
+				if (I.clear_pseudo_styles(r_result, child)) {
+					diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+				}
+			} else {
+				for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
+					uint64_t key = (uint64_t(child) << 8) | uint64_t(pe);
+					const int32_t *existing = r_result.pseudo_index.getptr(key);
+					bool present = false;
+					// ::backdrop only exists on an element in the top layer.
+					if (I.has_pseudo_rules[pe] && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
+						I.cascade.clear();
+						I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
+						if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {
+							// Only a few properties apply to the first line and the first letter (CSS Pseudo 4, sections 3.1 and 3.2).
+							first_part_filter(I.cascade, pe == PSEUDO_ELEMENT_FIRST_LETTER);
+						}
+						if (!I.cascade.touched.is_empty()) {
+							ComputedStyle ps;
+							int pkw = 0;
+							I.compute_style(p_dom, child, &r_result.styles[slot], kw, (PseudoElement)pe, I.cascade, ps, pkw);
+							if ((pe != PSEUDO_ELEMENT_BEFORE && pe != PSEUDO_ELEMENT_AFTER) || !ps.content_none) {
+								present = true;
+								if (existing && r_result.pseudo_styles[*existing].style_index >= 0) {
 									r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
+									int32_t ps_slot = r_result.pseudo_styles[*existing].style_index;
+									diff |= css_diff_styles(r_result.styles[ps_slot], ps);
+									r_result.note_style(ps);
+									r_result.styles.write[ps_slot] = ps;
+									I.style_class.write[ps_slot] = I.next_style_class++;
+									I.style_uses_customs.write[ps_slot] = 0;
 								} else {
-									StyleResult::PseudoStyle entry;
-									entry.element = child;
-									entry.which = (PseudoElement)pe;
-									entry.style_index = ps_slot;
-									entry.declared = I.cascade.touched;
-									r_result.pseudo_index[key] = r_result.pseudo_styles.size();
-									r_result.pseudo_styles.push_back(entry);
+									int32_t ps_slot = r_result.styles.size();
+									r_result.note_style(ps);
+									r_result.styles.push_back(ps);
+									I.font_keyword.push_back((uint8_t)pkw);
+									I.style_class.push_back(I.next_style_class++);
+									I.style_uses_customs.push_back(0);
+									if (existing) {
+										r_result.pseudo_styles.write[*existing].style_index = ps_slot;
+										r_result.pseudo_styles.write[*existing].declared = I.cascade.touched;
+									} else {
+										StyleResult::PseudoStyle entry;
+										entry.element = child;
+										entry.which = (PseudoElement)pe;
+										entry.style_index = ps_slot;
+										entry.declared = I.cascade.touched;
+										r_result.pseudo_index[key] = r_result.pseudo_styles.size();
+										r_result.pseudo_styles.push_back(entry);
+									}
+									diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
 								}
-								diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
 							}
 						}
 					}
-				}
-				if (!present && existing && r_result.pseudo_styles[*existing].style_index >= 0) {
-					r_result.pseudo_styles.write[*existing].style_index = -1;
-					diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					if (!present && existing && r_result.pseudo_styles[*existing].style_index >= 0) {
+						r_result.pseudo_styles.write[*existing].style_index = -1;
+						diff |= STYLE_DIFF_LAYOUT | STYLE_DIFF_PAINT;
+					}
 				}
 			}
 			if (fp_active && !took_share) {
@@ -3818,9 +3893,22 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			any_change = any_change || changed;
 		}
 		Node &cn2 = p_dom.get_mut(child);
+		const bool hidden = I.skip_hidden_subtrees && slot >= 0 && slot < r_result.styles.size() && r_result.styles[slot].display == DISPLAY_NONE;
 		const bool subtree = parent_subtree || (dirty_bits & DIRTY_SUBTREE_STYLE) || container_restyle;
 		const bool children_changed = (dirty_bits & DIRTY_CHILDREN_CHANGED) != 0;
 		cn2.dirty &= ~STYLE_BITS;
+		if (hidden) {
+			if (cn2.first_child != INVALID_NODE) {
+				if (was_styled && old_display != DISPLAY_NONE) {
+					I.clear_hidden_subtree(p_dom, r_result, child, false);
+				} else if (full && (!I.anims.is_empty() || !I.containers.is_empty() || !I.styled_once.is_empty())) {
+					I.clear_hidden_subtree(p_dom, r_result, child, false);
+				} else if ((dirty_bits & (DIRTY_CHILD_STYLE | DIRTY_CHILDREN_CHANGED)) != 0) {
+					I.clear_hidden_subtree(p_dom, r_result, child, true);
+				}
+			}
+			continue;
+		}
 		bool descend = cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force || subtree || root_overflow_flip);
 		(void)parent_node;
 		(void)changed;
@@ -3871,20 +3959,49 @@ bool StyleEngine::compute_part_style(Dom &p_dom, const StyleResult &p_result, No
 	if (!I.has_pseudo_rules[p_pseudo] || !p_dom.is_alive(p_node)) {
 		return false;
 	}
+	const ComputedStyle *parent_style = nullptr;
+	int parent_kw = 3;
+	ComputedStyle *owned_parent = nullptr;
 	const int32_t slot = p_dom.get(p_node).style_index;
-	if (slot < 0 || slot >= p_result.styles.size() || slot >= I.font_keyword.size()) {
-		return false;
+	if (slot >= 0 && slot < p_result.styles.size() && slot < I.font_keyword.size()) {
+		parent_style = &p_result.styles[slot];
+		parent_kw = I.font_keyword[slot];
+	} else {
+		owned_parent = memnew(ComputedStyle);
+		if (!compute_on_demand(p_dom, p_result, p_node, *owned_parent, PSEUDO_ELEMENT_NONE, &parent_kw)) {
+			memdelete(owned_parent);
+			return false;
+		}
+		parent_style = owned_parent;
 	}
 	I.cascade.clear();
 	css_set_scrollbar_match_state(p_state);
 	I.collect_matches(p_dom, p_node, p_pseudo, nullptr, I.cascade);
 	css_set_scrollbar_match_state(0);
 	if (I.cascade.touched.is_empty()) {
+		if (owned_parent) {
+			memdelete(owned_parent);
+		}
 		return false;
 	}
 	int kw = 0;
-	I.compute_style(p_dom, p_node, &p_result.styles[slot], I.font_keyword[slot], p_pseudo, I.cascade, r_style, kw);
+	I.compute_style(p_dom, p_node, parent_style, parent_kw, p_pseudo, I.cascade, r_style, kw);
+	if (owned_parent) {
+		memdelete(owned_parent);
+	}
 	return true;
+}
+
+void StyleEngine::set_skip_hidden_subtrees_for_test(bool p_skip) {
+	if (impl->skip_hidden_subtrees == p_skip) {
+		return;
+	}
+	impl->skip_hidden_subtrees = p_skip;
+	impl->force_full = true;
+}
+
+bool StyleEngine::is_skip_hidden_subtrees_enabled() const {
+	return impl->skip_hidden_subtrees;
 }
 
 // ---- Script-set inline style ----
@@ -4036,24 +4153,280 @@ String StyleEngine::get_inline_property(const Dom &p_dom, NodeId p_node, const S
 	return String();
 }
 
-String StyleEngine::get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const {
+String StyleEngine::get_property_value_text(const ComputedStyle &p_style, const StringName &p_property) {
 	String name = p_property;
-	const ComputedStyle *s = p_result.get(p_dom, p_node);
-	if (!s) {
-		return String();
-	}
 	if (name.begins_with("--")) {
-		if (s->custom_properties.is_null()) {
+		if (p_style.custom_properties.is_null()) {
 			return String();
 		}
-		const CssTokenList *v = s->custom_properties->values.getptr(p_property);
+		const CssTokenList *v = p_style.custom_properties->values.getptr(p_property);
 		return v ? css_serialize_tokens(*v) : String();
 	}
 	CssProp p = css_property_from_name(StringName(name.to_lower()));
 	if (p == CSS_PROP_INVALID) {
 		return String();
 	}
-	return css_serialize_property(p, *s);
+	return css_serialize_property(p, p_style);
+}
+
+bool StyleEngine::compute_on_demand(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, ComputedStyle &r_style, PseudoElement p_pseudo, int *r_font_keyword) const {
+	if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {
+		return false;
+	}
+	if (p_dom.get(p_node).type == NODE_TEXT) {
+		if (p_pseudo != PSEUDO_ELEMENT_NONE) {
+			return false;
+		}
+		p_node = p_dom.get(p_node).parent;
+		if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {
+			return false;
+		}
+	}
+	if (p_dom.get(p_node).type != NODE_ELEMENT) {
+		return false;
+	}
+	Impl &I = *impl;
+	I.ensure_index();
+	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
+		const int32_t slot = p_dom.get(p_node).style_index;
+		if (slot >= 0 && slot < p_result.styles.size()) {
+			r_style = p_result.styles[slot];
+			if (r_font_keyword) {
+				*r_font_keyword = (slot < I.font_keyword.size()) ? (int)I.font_keyword[slot] : 3;
+			}
+			return true;
+		}
+	} else {
+		if (!I.has_pseudo_rules[p_pseudo]) {
+			return false;
+		}
+		if (p_pseudo == PSEUDO_ELEMENT_BACKDROP && !(p_dom.get(p_node).state & STATE_TOP_LAYER)) {
+			return false;
+		}
+		const uint64_t key = (uint64_t(p_node) << 8) | uint64_t(p_pseudo);
+		if (const int32_t *idx = p_result.pseudo_index.getptr(key)) {
+			const int32_t ps_slot = p_result.pseudo_styles[*idx].style_index;
+			if (ps_slot >= 0 && ps_slot < p_result.styles.size()) {
+				r_style = p_result.styles[ps_slot];
+				if (r_font_keyword) {
+					*r_font_keyword = (ps_slot < I.font_keyword.size()) ? (int)I.font_keyword[ps_slot] : 3;
+				}
+				return true;
+			}
+		}
+	}
+
+	// Walk up to the nearest styled ancestor (or the root) so inheritance, custom properties and font-size keywords match update().
+	LocalVector<NodeId> chain;
+	NodeId styled_ancestor = INVALID_NODE;
+	for (NodeId cur = p_node; cur != INVALID_NODE && p_dom.is_alive(cur) && p_dom.get(cur).type == NODE_ELEMENT; cur = p_dom.get(cur).parent) {
+		const int32_t s = p_dom.get(cur).style_index;
+		if (s >= 0 && s < p_result.styles.size()) {
+			styled_ancestor = cur;
+			break;
+		}
+		chain.push_back(cur);
+	}
+
+	AncestorFilter local_filter;
+	const NodeId filter_start = chain.is_empty() ? p_dom.get(p_node).parent : styled_ancestor;
+	for (NodeId a = filter_start; a != INVALID_NODE && p_dom.is_alive(a); a = p_dom.get(a).parent) {
+		const Node &an = p_dom.get(a);
+		if (an.type != NODE_ELEMENT) {
+			continue;
+		}
+		local_filter.add(hash_tag(an.tag));
+		if (an.id != StringName()) {
+			local_filter.add(hash_id(I.quirk_name(an.id)));
+		}
+		for (const StringName &c : an.classes) {
+			local_filter.add(hash_class(I.quirk_name(c)));
+		}
+	}
+
+	const float saved_root_fs = I.root_font_size;
+	const ComputedStyle *parent_style = nullptr;
+	int parent_kw = 3;
+	if (styled_ancestor != INVALID_NODE) {
+		const int32_t aslot = p_dom.get(styled_ancestor).style_index;
+		parent_style = &p_result.styles[aslot];
+		parent_kw = (aslot < I.font_keyword.size()) ? (int)I.font_keyword[aslot] : 3;
+	}
+
+	CascadeResult local_cascade;
+	ComputedStyle *buf_a = nullptr;
+	ComputedStyle *buf_b = nullptr;
+	const ComputedStyle *elem_style = parent_style;
+	int elem_kw = parent_kw;
+	const NodeId doc = p_dom.get_document();
+	static const StringName body_tag("body");
+	static const StringName select_tag("select");
+	static const StringName option_tag("option");
+	static const StringName optgroup_tag("optgroup");
+	static const StringName picker_tag("-godot-pe-picker");
+
+	for (int i = (int)chain.size() - 1; i >= 0; i--) {
+		const NodeId n = chain[i];
+		const Node &nn = p_dom.get(n);
+		const NodeId p = nn.parent;
+		ComputedStyle *out_buf = nullptr;
+		if (i == 0 && p_pseudo == PSEUDO_ELEMENT_NONE) {
+			out_buf = &r_style;
+		} else {
+			const bool use_a = (i & 1) == 0;
+			if (use_a) {
+				if (!buf_a) {
+					buf_a = memnew(ComputedStyle);
+				}
+				out_buf = buf_a;
+			} else {
+				if (!buf_b) {
+					buf_b = memnew(ComputedStyle);
+				}
+				out_buf = buf_b;
+			}
+		}
+
+		const ComputedStyle *eff_parent = parent_style;
+		int eff_parent_kw = parent_kw;
+		ComputedStyle *picker_buf = nullptr;
+		if (eff_parent && p != INVALID_NODE && p_dom.is_alive(p) && p_dom.get(p).type == NODE_ELEMENT && p_dom.get(p).tag == select_tag && !p_dom.get(p).internal) {
+			if (!nn.internal && (nn.tag == option_tag || nn.tag == optgroup_tag)) {
+				for (NodeId pk = p_dom.get(p).first_child; pk != INVALID_NODE; pk = p_dom.get(pk).next_sibling) {
+					if (p_dom.get(pk).internal && p_dom.get(pk).tag == picker_tag) {
+						CascadeResult picker_cascade;
+						I.collect_matches(p_dom, pk, PSEUDO_ELEMENT_NONE, &local_filter, picker_cascade, eff_parent);
+						picker_buf = memnew(ComputedStyle);
+						int pkw = 3;
+						I.compute_style(p_dom, pk, eff_parent, eff_parent_kw, PSEUDO_ELEMENT_NONE, picker_cascade, *picker_buf, pkw);
+						if (picker_buf->appearance == 2) {
+							eff_parent = picker_buf;
+							eff_parent_kw = pkw;
+						}
+						break;
+					}
+				}
+			}
+		}
+
+		local_cascade.clear();
+		I.collect_matches(p_dom, n, PSEUDO_ELEMENT_NONE, &local_filter, local_cascade, eff_parent);
+		int kw = 3;
+		I.compute_style(p_dom, n, eff_parent, eff_parent_kw, PSEUDO_ELEMENT_NONE, local_cascade, *out_buf, kw);
+
+		// Script Web Animations remain active on display: none elements and descendants (Web Animations 1).
+		if (const ElementAnim *ea = I.anims.getptr(n)) {
+			if (!ea->scripts.is_empty()) {
+				ElementAnim *tmp = memnew(ElementAnim);
+				tmp->base = *out_buf;
+				tmp->has_base = true;
+				tmp->scripts = ea->scripts;
+				if (out_buf->custom_properties.is_valid()) {
+					tmp->base_custom = out_buf->custom_properties->values;
+				}
+				I.script_rebuild_keyframes(p_dom, n, *out_buf, eff_parent, *tmp);
+				ComputedStyle *anim_out = memnew(ComputedStyle(*out_buf));
+				for (ScriptAnimation &sa : tmp->scripts) {
+					if (sa.idle || sa.removed) {
+						continue;
+					}
+					const double local_t = sa.clock.elapsed(I.now);
+					const EffectResult er = css_effect_compute(sa.timing, true, local_t, sa.clock.rate < 0.0);
+					if (er.has_progress && !sa.ra.keyframes.is_empty()) {
+						I.anim_sample_keyframes(sa.ra, *tmp, *anim_out, er.progress, true, sa.composite);
+					}
+				}
+				if (!tmp->custom_values.is_empty()) {
+					Ref<CustomPropertyMap> cmap;
+					cmap.instantiate();
+					if (anim_out->custom_properties.is_valid()) {
+						cmap->values = anim_out->custom_properties->values;
+					}
+					for (const KeyValue<StringName, CssTokenList> &kv : tmp->custom_values) {
+						cmap->values[kv.key] = kv.value;
+					}
+					anim_out->custom_properties = cmap;
+				}
+				*out_buf = *anim_out;
+				memdelete(anim_out);
+				memdelete(tmp);
+			}
+		}
+
+		if (picker_buf) {
+			memdelete(picker_buf);
+		}
+
+		out_buf->overflow_propagated = false;
+		if (parent_style && nn.tag == body_tag && p != INVALID_NODE && p_dom.get(p).parent == doc && n == p_dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && out_buf->display != DISPLAY_NONE && (out_buf->overflow_x != OVERFLOW_VISIBLE || out_buf->overflow_y != OVERFLOW_VISIBLE)) {
+			out_buf->overflow_propagated = true;
+			out_buf->propagated_overflow_x = out_buf->overflow_x;
+			out_buf->propagated_overflow_y = out_buf->overflow_y;
+			out_buf->overflow_x = OVERFLOW_VISIBLE;
+			out_buf->overflow_y = OVERFLOW_VISIBLE;
+		}
+
+		elem_style = out_buf;
+		elem_kw = kw;
+		if (i > 0) {
+			local_filter.add(hash_tag(nn.tag));
+			if (nn.id != StringName()) {
+				local_filter.add(hash_id(I.quirk_name(nn.id)));
+			}
+			for (const StringName &c : nn.classes) {
+				local_filter.add(hash_class(I.quirk_name(c)));
+			}
+			parent_style = out_buf;
+			parent_kw = kw;
+		}
+	}
+
+	bool ok = true;
+	if (p_pseudo == PSEUDO_ELEMENT_NONE) {
+		if (r_font_keyword) {
+			*r_font_keyword = elem_kw;
+		}
+	} else {
+		local_cascade.clear();
+		I.collect_matches(p_dom, p_node, p_pseudo, &local_filter, local_cascade, elem_style);
+		if (p_pseudo == PSEUDO_ELEMENT_FIRST_LINE || p_pseudo == PSEUDO_ELEMENT_FIRST_LETTER) {
+			first_part_filter(local_cascade, p_pseudo == PSEUDO_ELEMENT_FIRST_LETTER);
+		}
+		if (local_cascade.touched.is_empty()) {
+			ok = false;
+		} else {
+			int pkw = 3;
+			I.compute_style(p_dom, p_node, elem_style, elem_kw, p_pseudo, local_cascade, r_style, pkw);
+			if ((p_pseudo == PSEUDO_ELEMENT_BEFORE || p_pseudo == PSEUDO_ELEMENT_AFTER) && r_style.content_none) {
+				ok = false;
+			} else if (r_font_keyword) {
+				*r_font_keyword = pkw;
+			}
+		}
+	}
+
+	I.root_font_size = saved_root_fs;
+	if (buf_a) {
+		memdelete(buf_a);
+	}
+	if (buf_b) {
+		memdelete(buf_b);
+	}
+	return ok;
+}
+
+String StyleEngine::get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const {
+	const ComputedStyle *s = p_result.get(p_dom, p_node);
+	if (s) {
+		return get_property_value_text(*s, p_property);
+	}
+	ComputedStyle *on_demand = memnew(ComputedStyle);
+	String text;
+	if (compute_on_demand(p_dom, p_result, p_node, *on_demand)) {
+		text = get_property_value_text(*on_demand, p_property);
+	}
+	memdelete(on_demand);
+	return text;
 }
 
 Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo) const {

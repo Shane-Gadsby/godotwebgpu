@@ -1627,9 +1627,14 @@ struct ComputedStyle {
 	float computed_line_height() const; // NORMAL uses the primary font's ascent + descent + line gap.
 };
 
+class StyleEngine;
+
 // The style engine's result for one document: one ComputedStyle per element (Node::style_index), plus pseudo-element
 // styles. Text nodes use their parent's style.
 struct StyleResult {
+	// Non-owning link to the engine that produced this result: readers that need a style inside a display: none subtree
+	// (which update() does not store) ask engine->compute_on_demand() through it.
+	const StyleEngine *engine = nullptr;
 	Vector<ComputedStyle> styles;
 	struct PseudoStyle {
 		NodeId element = INVALID_NODE;

@@ -783,11 +783,25 @@ Dictionary HtmlView::get_computed_styles(const Ref<HtmlElement> &p_element) {
 	Dictionary computed;
 	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), computed, "The element is not valid.");
 	update_now();
+	const ComputedStyle *style = style_result.get(dom, p_element->node);
+	ComputedStyle *owned = nullptr;
+	if (!style) {
+		owned = memnew(ComputedStyle);
+		if (style_engine.compute_on_demand(dom, style_result, p_element->node, *owned)) {
+			style = owned;
+		} else {
+			memdelete(owned);
+			return computed;
+		}
+	}
 	for (const StringName &prop : css_get_supported_properties()) {
-		const String value = style_engine.get_computed_value_text(dom, style_result, p_element->node, prop);
+		const String value = StyleEngine::get_property_value_text(*style, prop);
 		if (!value.is_empty()) {
 			computed[String(prop)] = value;
 		}
+	}
+	if (owned) {
+		memdelete(owned);
 	}
 	return computed;
 }
@@ -807,11 +821,25 @@ PackedStringArray HtmlView::get_default_computed_properties(const Ref<HtmlElemen
 			}
 		}
 	}
+	const ComputedStyle *style = style_result.get(dom, p_element->node);
+	ComputedStyle *owned = nullptr;
+	if (!style) {
+		owned = memnew(ComputedStyle);
+		if (style_engine.compute_on_demand(dom, style_result, p_element->node, *owned)) {
+			style = owned;
+		} else {
+			memdelete(owned);
+			return defaults;
+		}
+	}
 	for (const StringName &prop : css_get_supported_properties()) {
 		HashMap<StringName, String>::Iterator it = initial.find(prop);
-		if (it && it->value == style_engine.get_computed_value_text(dom, style_result, p_element->node, prop)) {
+		if (it && it->value == StyleEngine::get_property_value_text(*style, prop)) {
 			defaults.push_back(String(prop));
 		}
+	}
+	if (owned) {
+		memdelete(owned);
 	}
 	return defaults;
 }

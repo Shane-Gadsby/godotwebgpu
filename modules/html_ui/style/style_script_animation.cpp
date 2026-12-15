@@ -646,7 +646,7 @@ uint32_t StyleEngine::create_script_animation(Dom &p_dom, NodeId p_node, const V
 
 // ---- Applying ----
 
-void StyleEngine::Impl::script_rebuild_keyframes(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim) {
+void StyleEngine::Impl::script_rebuild_keyframes(const Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim) {
 	for (ScriptAnimation &sa : r_anim.scripts) {
 		sa.ra.keyframes.clear();
 		sa.ra.props.clear();
@@ -664,13 +664,12 @@ void StyleEngine::Impl::script_rebuild_keyframes(Dom &p_dom, NodeId p_node, cons
 	}
 }
 
-void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out) {
+void StyleEngine::Impl::script_update_finished(NodeId p_node, ElementAnim &r_anim) {
 	for (ScriptAnimation &sa : r_anim.scripts) {
 		if (sa.idle || sa.removed) {
 			continue;
 		}
 		const double local = sa.clock.elapsed(now);
-		const EffectResult er = css_effect_compute(sa.timing, true, local, sa.clock.rate < 0.0);
 		bool finished = false;
 		if (!sa.pending) {
 			if (sa.clock.rate > 0.0) {
@@ -690,6 +689,17 @@ void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, Compute
 		} else if (!finished) {
 			sa.finish_sent = false;
 		}
+	}
+}
+
+void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out) {
+	script_update_finished(p_node, r_anim);
+	for (ScriptAnimation &sa : r_anim.scripts) {
+		if (sa.idle || sa.removed) {
+			continue;
+		}
+		const double local = sa.clock.elapsed(now);
+		const EffectResult er = css_effect_compute(sa.timing, true, local, sa.clock.rate < 0.0);
 		if (!er.has_progress || sa.ra.keyframes.is_empty()) {
 			continue;
 		}
@@ -970,6 +980,41 @@ Vector<StringName> StyleEngine::get_animation_properties(NodeId p_node, uint32_t
 	Vector<StringName> out;
 	AnimTarget t = script_find_target(impl->anims, p_node, p_uid);
 	if (!t.found) {
+		return out;
+	}
+	if (t.sa && t.sa->keyframes_dirty) {
+		// Hidden descendants may never have had keyframes rebuilt by update(): read the animated properties from the source keyframes.
+		for (const ScriptKeyframe &k : t.sa->source) {
+			for (const CssDeclaration &d : k.decls) {
+				if (String(d.name).begins_with("--")) {
+					if (!out.has(d.name)) {
+						out.push_back(d.name);
+					}
+					continue;
+				}
+				const CssProp dp = css_property_from_name(d.name);
+				if (dp == CSS_PROP_INVALID) {
+					continue;
+				}
+				if (css_is_shorthand(dp)) {
+					const CssPropertyInfo &info = css_property_table[dp];
+					for (int i = 0; i < info.longhand_count; i++) {
+						const uint16_t pr = css_shorthand_longhands[info.longhand_start + i];
+						if (pr < CSS_PROP_LONGHAND_COUNT && css_property_table[pr].anim != CSS_ANIM_NONE) {
+							const StringName pname(css_property_table[pr].name);
+							if (!out.has(pname)) {
+								out.push_back(pname);
+							}
+						}
+					}
+				} else if (dp < CSS_PROP_LONGHAND_COUNT && css_property_table[dp].anim != CSS_ANIM_NONE) {
+					const StringName pname(css_property_table[dp].name);
+					if (!out.has(pname)) {
+						out.push_back(pname);
+					}
+				}
+			}
+		}
 		return out;
 	}
 	const RunningAnimation *ra = t.sa ? &t.sa->ra : t.ra;

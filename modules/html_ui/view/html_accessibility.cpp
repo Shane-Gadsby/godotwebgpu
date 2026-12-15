@@ -324,7 +324,17 @@ public:
 	}
 	bool is_block_level(NodeId p_node) const {
 		const ComputedStyle *s = style_of(p_node);
-		return s && s->display != DISPLAY_INLINE && s->display != DISPLAY_CONTENTS && s->display != DISPLAY_INLINE_BLOCK;
+		if (s) {
+			return s->display != DISPLAY_INLINE && s->display != DISPLAY_CONTENTS && s->display != DISPLAY_INLINE_BLOCK;
+		}
+		if (styles.engine) {
+			ComputedStyle *tmp = memnew(ComputedStyle);
+			const bool ok = styles.engine->compute_on_demand(dom, styles, p_node, *tmp);
+			const bool block = ok && tmp->display != DISPLAY_INLINE && tmp->display != DISPLAY_CONTENTS && tmp->display != DISPLAY_INLINE_BLOCK;
+			memdelete(tmp);
+			return block;
+		}
+		return false;
 	}
 
 	// Not rendered: display: none on the element (or an ancestor, which has no style of its own boxes), aria-hidden, inert.
@@ -343,9 +353,21 @@ public:
 		}
 		return false;
 	}
-	bool own_hidden(NodeId p_node) const {
+	bool own_hidden(NodeId p_node, bool p_allow_on_demand = false) const {
 		const ComputedStyle *s = style_of(p_node);
-		return (s && s->display == DISPLAY_NONE) || aria_true(p_node, "aria-hidden") || has_attr(p_node, "inert");
+		if (s && s->display == DISPLAY_NONE) {
+			return true;
+		}
+		if (!s && p_allow_on_demand && styles.engine) {
+			ComputedStyle *tmp = memnew(ComputedStyle);
+			const bool ok = styles.engine->compute_on_demand(dom, styles, p_node, *tmp);
+			const bool none = ok && tmp->display == DISPLAY_NONE;
+			memdelete(tmp);
+			if (none) {
+				return true;
+			}
+		}
+		return aria_true(p_node, "aria-hidden") || has_attr(p_node, "inert");
 	}
 
 	Rect2 rect_of(NodeId p_node) const { return view._rect_of(p_node, true); }
@@ -630,12 +652,28 @@ public:
 	}
 
 	// The rendered text of ::before / ::after, as the name computation counts generated content.
-	String pseudo_text(NodeId p_element, PseudoElement p_which) const {
+	String pseudo_text(NodeId p_element, PseudoElement p_which, bool p_allow_hidden = false) const {
 		const ComputedStyle *ps = styles.get_pseudo(p_element, p_which);
-		if (!ps || ps->content_none || ps->display == DISPLAY_NONE || ps->visibility != VISIBILITY_VISIBLE) {
-			return String();
+		if (ps) {
+			if (ps->content_none || ps->display == DISPLAY_NONE || ps->visibility != VISIBILITY_VISIBLE) {
+				return String();
+			}
+			return ps->content_text;
 		}
-		return ps->content_text;
+		if (p_allow_hidden && styles.engine) {
+			const ComputedStyle *own = style_of(p_element);
+			if (!own || own->display == DISPLAY_NONE) {
+				ComputedStyle *tmp = memnew(ComputedStyle);
+				const bool ok = styles.engine->compute_on_demand(dom, styles, p_element, *tmp, p_which);
+				String text;
+				if (ok && !tmp->content_none && tmp->display != DISPLAY_NONE && tmp->visibility == VISIBILITY_VISIBLE) {
+					text = tmp->content_text;
+				}
+				memdelete(tmp);
+				return text;
+			}
+		}
+		return String();
 	}
 
 	String embedded_value(NodeId p_node, const String &p_role) {
@@ -673,7 +711,7 @@ public:
 	}
 
 	String content_name(NodeId p_node, NameCtx &c) {
-		String s = pseudo_text(p_node, PSEUDO_ELEMENT_BEFORE);
+		String s = pseudo_text(p_node, PSEUDO_ELEMENT_BEFORE, c.hidden_ok);
 		for (NodeId ch = dom.get(p_node).first_child; ch != INVALID_NODE; ch = dom.get(ch).next_sibling) {
 			const Node &cn = dom.get(ch);
 			if (cn.type == NODE_TEXT) {
@@ -691,7 +729,7 @@ public:
 				}
 			}
 		}
-		s += pseudo_text(p_node, PSEUDO_ELEMENT_AFTER);
+		s += pseudo_text(p_node, PSEUDO_ELEMENT_AFTER, c.hidden_ok);
 		return s;
 	}
 
@@ -733,7 +771,7 @@ public:
 			~Restore() { c.hidden_ok = v; }
 		} restore{ c, was_hidden_ok };
 		if (c.hidden_ok) {
-			if (own_hidden(p_node) && !p_ref) {
+			if (own_hidden(p_node, true) && !p_ref) {
 				return String();
 			}
 		} else if (is_hidden(p_node, true)) {
@@ -989,11 +1027,7 @@ public:
 
 	// Whether an element ends up as a node that can take children: the same tests as walk() makes before it adds a node.
 	bool owner_exposed(NodeId e) {
-		if (!is_element(e) || own_hidden(e)) {
-			return false;
-		}
-		const ComputedStyle *st = style_of(e);
-		if (st && st->visibility != VISIBILITY_VISIBLE) {
+		if (!is_element(e) || is_hidden(e, true)) {
 			return false;
 		}
 		const String tag = tag_of(e);
