@@ -290,7 +290,8 @@ public:
 	void set_user_agent_index_shared_for_test(bool p_shared);
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
-	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	// Returns false when nothing changed (the value is the one already written, a value that does not parse, or one taken back that was never set): nothing is marked.
+	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;
 
 	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).

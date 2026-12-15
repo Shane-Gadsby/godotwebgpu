@@ -4018,9 +4018,23 @@ static String _declarations_to_text(const Vector<CssDeclaration> &p_decls) {
 	return s;
 }
 
-void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value) {
+// Two values as a script wrote them, token by token (where in the source they were is no part of what they say).
+static bool inline_tokens_equal(const CssTokenList &p_a, const CssTokenList &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.size(); i++) {
+		const CssToken &a = p_a[i], &b = p_b[i];
+		if (a.type != b.type || a.number != b.number || a.number_is_integer != b.number_is_integer || a.hash_is_id != b.hash_is_id || a.value != b.value) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value) {
 	if (!p_dom.is_alive(p_node) || p_dom.get(p_node).type != NODE_ELEMENT) {
-		return;
+		return false;
 	}
 	String name = p_property;
 	if (!name.begins_with("--")) {
@@ -4068,13 +4082,36 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 				important = true;
 			}
 		}
+		// The value the declaration already has, written last and once: nothing changes, so nothing is marked (a script that writes the
+		// same width every frame costs the comparison alone, and the page is not restyled).
+		{
+			int matches = 0, last_match = -1;
+			for (int i = 0; i < decls.size(); i++) {
+				if (String(decls[i].name) == name) {
+					matches++;
+					last_match = i;
+				}
+			}
+			if (matches == 1 && last_match == decls.size() - 1 && decls[last_match].important == important && inline_tokens_equal(decls[last_match].value, toks)) {
+				return false;
+			}
+		}
 		if (!css_declaration_is_valid(StringName(name), toks)) {
-			return; // Invalid values are ignored, like CSSStyleDeclaration.setProperty.
+			return false; // Invalid values are ignored, like CSSStyleDeclaration.setProperty.
 		}
 		nd.name = StringName(name);
 		nd.value = toks;
 		nd.important = important;
 		add = true;
+	}
+	if (!add) {
+		bool present = false;
+		for (const CssDeclaration &d : decls) {
+			present = present || String(d.name) == name;
+		}
+		if (!present) {
+			return false; // Taking back what was never set.
+		}
 	}
 	// Without the declarations of this name (all of them: the last one wins, so an earlier one is only dead text), then the new one.
 	const int old_count = decls.size();
@@ -4100,6 +4137,9 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 		I.inline_cache.erase(p_node);
 	} else {
 		const String text = _declarations_to_text(decls);
+		if (cur && *cur == text) {
+			return false; // The same declarations in the same order: the attribute and the cache already say it.
+		}
 		if (cache_matches) {
 			// The entry for the new text is made here from what is in hand, so the next style update does not serialise-and-parse it
 			// again (get_inline_set() finds the text unchanged and keeps this): the expanded declarations of the ones kept are renumbered,
@@ -4125,6 +4165,7 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 		p_dom.set_attribute(p_node, StringName("style"), text);
 	}
 	p_dom.mark_dirty(p_node, DIRTY_STYLE);
+	return true;
 }
 
 String StyleEngine::get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const {
