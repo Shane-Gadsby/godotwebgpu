@@ -36,6 +36,7 @@
 #include "lang_catalog.h"
 #include "lang_dialect.h"
 #include "lang_emmet.h"
+#include "lang_expression.h"
 #include "lang_media.h"
 #include "lang_model.h"
 #include "lang_values.h"
@@ -1373,6 +1374,20 @@ void add_value_set(Builder &b, const String &p_tag, const String &p_attribute) {
 	}
 }
 
+// The project's autoloads: a handler may call `gm.load_scene('x')` on one, and a binding may read `gm.score` from one.
+void add_autoload_names(Builder &b, int p_rank) {
+	HashMap<String, String> autoloads = LangExpression::get_autoloads();
+	Vector<String> names;
+	for (const KeyValue<String, String> &kv : autoloads) {
+		names.push_back(kv.key);
+	}
+	names.sort();
+	for (const String &name : names) {
+		const String &path = autoloads[name];
+		b.add(COMPLETION_MEMBER, name, name, "autoload " + path.get_file(), "The autoload `" + name + "` (`" + path + "`).", p_rank++);
+	}
+}
+
 void add_expression_names(Builder &b, const Env &e, bool p_handler) {
 	if (p_handler) {
 		if (e.snapshot.is_valid()) {
@@ -1390,6 +1405,7 @@ void add_expression_names(Builder &b, const Env &e, bool p_handler) {
 			}
 		}
 		b.add(COMPLETION_ROW_VARIABLE, "$event", "$event", "the event", "The event this handler runs for.", 500);
+		add_autoload_names(b, 600);
 		return;
 	}
 	int rank = 0;
@@ -1408,6 +1424,7 @@ void add_expression_names(Builder &b, const Env &e, bool p_handler) {
 			b.add(COMPLETION_MEMBER, m.symbol.name, m.symbol.name, (m.symbol.detail.is_empty() ? String("member") : m.symbol.detail) + " " + m.file.get_file(), "A member of `" + m.file + "`. A binding reads it from the model.", 100 + rank++);
 		}
 	}
+	add_autoload_names(b, 600);
 	for (const char *word : { "true", "false", "null", "not", "and", "or" }) {
 		const String k = word;
 		b.add(COMPLETION_KEYWORD, k, k, "keyword", String(), 1000 + rank++);

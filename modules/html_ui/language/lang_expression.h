@@ -32,6 +32,8 @@
 
 #include "lang_types.h"
 
+#include "core/templates/hash_map.h"
+
 namespace HtmlUI {
 
 // The lexical side of bind:, on: and {{ }} (Godot Expression syntax, a dotted path in most cases). It finds tokens and where
@@ -63,6 +65,16 @@ public:
 	// Indices of the identifiers that start a path (`items` in `items[0].name`, `a` and `b` in `a + b`): not after a '.', not a
 	// keyword, not inside a string.
 	static void find_roots(const Vector<LangExprToken> &p_tokens, Vector<int> &r_roots);
+	// Whether a root names an autoload of the project or an engine singleton, which handlers and bindings read by name (`gm.load()`,
+	// `Input.is_action_pressed("x")`), so it is not a model member.
+	static bool is_global_name(const String &p_name);
+	// The project's autoloads, name -> `res://` path of the script or scene (uid:// resolved where it can be). In the editor they are read
+	// from ProjectSettings; the language server, which reads project.godot itself, sets them with set_project_autoloads().
+	static HashMap<String, String> get_autoloads();
+	static String get_autoload_path(const String &p_name);
+	static void set_project_autoloads(const HashMap<String, String> &p_autoloads);
+	// The token of the method an `on:*` value calls: `go` in `go`, `go(1)`, `gm.go(1)`, `get_tree().quit()`; -1 when there is none.
+	static int handler_method_token(const Vector<LangExprToken> &p_tokens);
 
 	// The path the token at p_index belongs to, as written: from the root through that token (`a.b[0].c`). Returns the root's token
 	// index (-1 when the token is not part of a path); the range covers the path text.

@@ -118,6 +118,7 @@ private:
 		Scope *scope = nullptr; // The scope declaring `root` when it is a row variable, else null (a model member).
 		bool is_index = false; // The row's index variable rather than its item.
 		bool whole = false; // The chain is the entire expression, so it can be walked without Expression.
+		bool global = false; // `root` names an autoload or engine singleton, read when the model has no member of that name.
 	};
 
 	struct QueueEntry {
@@ -173,6 +174,8 @@ private:
 		ST_ERROR };
 	Variant _get_model(HtmlView &p_view, NodeId p_root);
 	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls = true);
+	// The values of p_program's inputs (row variables, `$event`, autoloads); false when an autoload it reads is not there.
+	bool _fill_inputs(HtmlView &p_view, const Program &p_program, NodeId p_root, Array &r_inputs);
 	Status _resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only = false, BindSeg *r_last = nullptr);
 	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
 	void _process(HtmlView &p_view, Binding &p_binding);
@@ -245,7 +248,14 @@ public:
 	// Evaluates p_text as a binding expression where p_node sits: the row variables around it (and `$index`, `$item` for the
 	// innermost row), then the model. This is what the arguments of `on:click="select(item.id)"` use, when the handler runs.
 	// Returns false with r_error set when it does not parse or fails; r_unavailable is set when there is no model to read.
-	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event = nullptr);
+	// A name the model does not have may be an autoload or an engine singleton (`gm.scenes`, `Input.is_action_pressed(...)`).
+	// When that fails too and p_fallback_bases is given (a handler), the expression is run on each of them in turn as `self`, so a
+	// handler can reach the view's and its scene owner's members and methods (`get_tree().paused`).
+	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event = nullptr, const Vector<Object *> &p_fallback_bases = Vector<Object *>());
+	// Whether p_name names an autoload (Project Settings) or an engine singleton, which expressions can read by name.
+	static bool is_global_name(const StringName &p_name);
+	// The autoload node or engine singleton named p_name, when it exists now (autoloads are only in the tree when the game runs).
+	static bool get_global(const StringName &p_name, Variant &r_value);
 	// The object of the nearest model (a model set on an element around p_node, then the view's) that has a method of that name, for an
 	// on:* handler the view's script and its scene owner do not have. Null when none does.
 	Object *find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method);

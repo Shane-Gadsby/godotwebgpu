@@ -30,9 +30,13 @@
 
 #pragma once
 
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/error/error_macros.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "tests/test_macros.h"
 
 #include "modules/gdscript/gdscript.h"
@@ -1552,6 +1556,125 @@ TEST_CASE("[HtmlUI][Binding] a handler the view's script lacks is found on the m
 	CHECK(counter.last.contains("no such method"));
 	memdelete(view);
 	script.unref();
+}
+
+// An autoload for the receiver tests: a scripted node under /root, registered in Project Settings like a real one, removed again.
+struct TestAutoload {
+	::Node *node = nullptr;
+	Ref<GDScript> script;
+	TestAutoload(const String &p_name, const String &p_source) {
+		script.instantiate();
+		script->set_source_code(p_source);
+		REQUIRE(script->reload() == OK);
+		node = memnew(::Node);
+		node->set_name(p_name);
+		node->set_script(script);
+		SceneTree::get_singleton()->get_root()->add_child(node);
+		ProjectSettings::AutoloadInfo info;
+		info.name = p_name;
+		info.path = "res://" + p_name + ".gd";
+		info.is_singleton = true;
+		ProjectSettings::get_singleton()->add_autoload(info);
+	}
+	~TestAutoload() {
+		ProjectSettings::get_singleton()->remove_autoload(node->get_name());
+		SceneTree::get_singleton()->get_root()->remove_child(node);
+		memdelete(node);
+	}
+};
+
+TEST_CASE("[HtmlUI][Binding][SceneTree] a handler calls a method on an autoload, an engine singleton, a unique node, the tree or a value") {
+	ScriptingOn scripting;
+	TestAutoload gm("TestGm",
+			"extends Node\n"
+			"var calls = []\n"
+			"var scenes = {'game': 'G'}\n"
+			"func load_scene(s, fade: float = 1.0):\n\tcalls.append([s, fade])\n"
+			"func untyped_optional(s, e = null):\n\tcalls.append([s, e is HtmlEvent])\n"
+			"func with_event(s, e):\n\tcalls.append([s, e.type])\n");
+	Ref<GDScript> script = make_view_script("var seen = []\nvar items = [1, 2]\nfunc note(v):\n\tseen.append(v)\n");
+	HtmlView *view = memnew(HtmlView);
+	view->set_script(script);
+	view->set_size(Size2(400, 300));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	::Node *child = memnew(::Node);
+	child->set_name("Child");
+	view->add_child(child);
+	child->set_owner(view);
+	child->set_unique_name_in_owner(true);
+	view->load_html_string(
+			"<body><b id='a' on:click='TestGm.load_scene(TestGm.scenes.game)'>x</b>"
+			"<b id='f' on:click=\"TestGm.load_scene('menu', 0.5)\">x</b>"
+			"<b id='e' on:click=\"TestGm.with_event('w')\">x</b>"
+			"<b id='o' on:click=\"TestGm.untyped_optional('o')\">x</b>"
+			"<b id='n' on:click=\"note(TestGm.scenes['game'])\">x</b>"
+			"<b id='t' on:click='items.clear()'>x</b>"
+			"<b id='u' on:click=\"%Child.set_meta('hit', 3)\">x</b>"
+			"<b id='g' on:click=\"get_tree().root.set_meta('html_tree_hit', 1)\">x</b>"
+			"<b id='s' on:click=\"Engine.set_meta('html_engine_hit', 2)\">x</b>"
+			"<b id='m' on:click='TestGm.nope()'>x</b>"
+			"<b id='z' on:click='Nobody.go()'>x</b>"
+			"<i id='bt' bind:text='TestGm.scenes.game'></i></body>");
+	view->update_now();
+	Object *g = gm.node;
+	view->get_element_by_id("a")->click();
+	view->get_element_by_id("f")->click();
+	view->get_element_by_id("e")->click();
+	view->get_element_by_id("o")->click();
+	// A typed float left to its default does not get the event; an untyped parameter does, as it always has.
+	CHECK(Array(g->get("calls")) == Array({ Array({ "G", 1.0 }), Array({ "menu", 0.5 }), Array({ "w", "click" }), Array({ "o", true }) }));
+	view->get_element_by_id("n")->click();
+	CHECK(Array(view->get("seen")) == Array({ "G" }));
+	view->get_element_by_id("t")->click(); // a member of the view's script, a built-in method
+	CHECK(Array(view->get("items")).is_empty());
+	view->get_element_by_id("u")->click();
+	CHECK(int(child->get_meta("hit", 0)) == 3);
+	Window *root = SceneTree::get_singleton()->get_root();
+	view->get_element_by_id("g")->click();
+	CHECK(int(root->get_meta("html_tree_hit", 0)) == 1);
+	root->remove_meta("html_tree_hit");
+	view->get_element_by_id("s")->click();
+	Object *engine = Engine::get_singleton()->get_singleton_object("Engine"); // the script-facing Engine
+	CHECK(int(engine->get_meta("html_engine_hit", 0)) == 2);
+	engine->remove_meta("html_engine_hit");
+	{
+		MessageCounter counter;
+		view->get_element_by_id("m")->click(); // no such method: told once, nothing called
+		view->get_element_by_id("m")->click();
+		view->get_element_by_id("z")->click(); // no such target
+		CHECK(counter.warnings == 2);
+	}
+	CHECK(Array(g->get("calls")).size() == 4);
+	// A binding reads an autoload by name, with no model at all.
+	CHECK(text_of(view, "bt") == "G");
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding][SceneTree] a model member wins over an autoload of the same name; an autoload not running is no error in a binding") {
+	ScriptingOn scripting;
+	{
+		TestAutoload gm("TestGm", "extends Node\nvar label = 'autoload'\n");
+		HtmlView *view = make_view("<body><i id='b' bind:text='TestGm'></i></body>", dict({ { "TestGm", "model" } }));
+		CHECK(text_of(view, "b") == "model");
+		memdelete(view);
+		HtmlView *plain = make_view("<body><i id='a' bind:text='TestGm.label'></i></body>");
+		CHECK(text_of(plain, "a") == "autoload");
+		memdelete(plain);
+	}
+	// Registered but not in the tree (the editor's preview): nothing to show, no warning.
+	ProjectSettings::AutoloadInfo info;
+	info.name = "TestGhost";
+	info.path = "res://ghost.gd";
+	info.is_singleton = true;
+	ProjectSettings::get_singleton()->add_autoload(info);
+	MessageCounter counter;
+	HtmlView *view = make_view("<body><i id='a' bind:text='TestGhost.label'></i></body>");
+	CHECK(text_of(view, "a") == "");
+	CHECK(counter.warnings == 0);
+	memdelete(view);
+	ProjectSettings::get_singleton()->remove_autoload("TestGhost");
 }
 
 TEST_CASE("[HtmlUI][Binding] a handler argument may call methods that change the model; a binding still may not") {

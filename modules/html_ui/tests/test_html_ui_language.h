@@ -32,6 +32,7 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
@@ -442,6 +443,32 @@ TEST_CASE("[HtmlUI][Language] HTML tokens: broken markup still gets tokens for e
 		CHECK(token_at(doc, "x/") == "html.attribute.value:x/");
 		CHECK(token_at(doc, ">y") == "html.tag.punct:>");
 	}
+}
+
+TEST_CASE("[HtmlUI][Language] a handler called on something: the method is the handler, an autoload, a singleton or a unique node is no model name") {
+	ProjectSettings::AutoloadInfo info;
+	info.name = "TestGm";
+	info.path = "res://gm.gd";
+	info.is_singleton = true;
+	ProjectSettings::get_singleton()->add_autoload(info);
+	const Ref<LangDocument> doc = LangDocument::analyse("res://p.html",
+			"<a on:click=\"TestGm.load_scene(TestGm.scenes[pick], 1)\">a</a>"
+			"<a on:click=\"get_tree().quit()\">b</a><a on:click=\"%Menu.open(Input.is_key_pressed(4))\">c</a>"
+			"<a on:click=\"go(count % size)\">d</a><i bind:text=\"TestGm.score\"></i>");
+	const LangSymbol *load = find_symbol(doc, SYMBOL_HANDLER, ROLE_USAGE, "load_scene");
+	REQUIRE(load != nullptr);
+	CHECK(ranged(doc, load->range) == "load_scene");
+	CHECK(find_symbol(doc, SYMBOL_HANDLER, ROLE_USAGE, "quit") != nullptr);
+	CHECK(find_symbol(doc, SYMBOL_HANDLER, ROLE_USAGE, "open") != nullptr);
+	CHECK(find_symbol(doc, SYMBOL_HANDLER, ROLE_USAGE, "go") != nullptr);
+	CHECK(find_symbol(doc, SYMBOL_HANDLER, ROLE_USAGE, "TestGm") == nullptr);
+	CHECK(find_symbol(doc, SYMBOL_HANDLER, ROLE_USAGE, "get_tree") == nullptr);
+	CHECK(count_symbols(doc, SYMBOL_MODEL, ROLE_USAGE, "TestGm") == 0);
+	CHECK(count_symbols(doc, SYMBOL_MODEL, ROLE_USAGE, "Input") == 0);
+	CHECK(count_symbols(doc, SYMBOL_MODEL, ROLE_USAGE, "Menu") == 0);
+	CHECK(count_symbols(doc, SYMBOL_MODEL, ROLE_USAGE, "pick") == 1); // a model name inside the receiver's index
+	CHECK(count_symbols(doc, SYMBOL_MODEL, ROLE_USAGE, "size") == 1); // `%` as modulo leaves the name a model name
+	ProjectSettings::get_singleton()->remove_autoload("TestGm");
 }
 
 TEST_CASE("[HtmlUI][Language] the HTML ranges agree with the engine's own parser on a well formed page") {

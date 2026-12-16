@@ -35,6 +35,8 @@
 
 #include "core/input/input.h"
 #include "core/input/input_map.h"
+#include "core/math/expression.h"
+#include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "scene/main/node.h"
 
@@ -175,17 +177,76 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 	}
 }
 
+// Splits `a.b[0].method` at its last `.` outside brackets and quotes: r_receiver `a.b[0]`, r_method `method`. No such dot: the whole
+// text is the method and r_receiver is empty.
+static void split_receiver(const String &p_callee, String &r_receiver, String &r_method) {
+	int depth = 0;
+	char32_t quote = 0;
+	int dot = -1;
+	for (int i = 0; i < p_callee.length(); i++) {
+		const char32_t c = p_callee[i];
+		if (quote) {
+			if (c == '\\') {
+				i++;
+			} else if (c == quote) {
+				quote = 0;
+			}
+		} else if (c == '"' || c == '\'') {
+			quote = c;
+		} else if (c == '(' || c == '[' || c == '{') {
+			depth++;
+		} else if (c == ')' || c == ']' || c == '}') {
+			depth = MAX(0, depth - 1);
+		} else if (c == '.' && depth == 0) {
+			dot = i;
+		}
+	}
+	if (dot < 0) {
+		r_receiver = String();
+		r_method = p_callee.strip_edges();
+		return;
+	}
+	r_receiver = p_callee.substr(0, dot).strip_edges();
+	r_method = p_callee.substr(dot + 1).strip_edges();
+}
+
 // `method`, `method()` or `method(3, 2.5, "text", true)`: the literals are passed first, then the event when the method takes
 // one more parameter than there are literals. Anything else between the commas is an expression for the row and the model
 // (`select(item.id)`, `remove($index)`): r_expressions holds its text at that position, and r_args the text as a fallback.
-static void parse_on_value(const String &p_text, String &r_method, Vector<Variant> &r_args, Vector<String> &r_expressions) {
+// The method may be called on something: `gm.load_scene("x")` (an autoload), `%Menu.open()` (a unique node), `get_tree().quit()`,
+// `items.clear()`; r_receiver is the text before the method's dot. The call is the last top-level `(...)`, so a receiver may
+// itself contain calls.
+static void parse_on_value(const String &p_text, String &r_method, String &r_receiver, Vector<Variant> &r_args, Vector<String> &r_expressions) {
 	const String text = p_text.strip_edges();
-	const int open = text.find_char('(');
+	int open = -1;
+	{
+		int depth = 0;
+		char32_t quote = 0;
+		for (int i = 0; i < text.length(); i++) {
+			const char32_t c = text[i];
+			if (quote) {
+				if (c == '\\') {
+					i++;
+				} else if (c == quote) {
+					quote = 0;
+				}
+			} else if (c == '"' || c == '\'') {
+				quote = c;
+			} else if (c == '(' || c == '[' || c == '{') {
+				if (c == '(' && depth == 0) {
+					open = i;
+				}
+				depth++;
+			} else if (c == ')' || c == ']' || c == '}') {
+				depth = MAX(0, depth - 1);
+			}
+		}
+	}
 	if (open < 0 || !text.ends_with(")")) {
-		r_method = text;
+		split_receiver(text, r_receiver, r_method);
 		return;
 	}
-	r_method = text.substr(0, open).strip_edges();
+	split_receiver(text.substr(0, open), r_receiver, r_method);
 	const String inner = text.substr(open + 1, text.length() - open - 2);
 	String current;
 	char32_t quote = 0;
@@ -261,8 +322,16 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		h.method = p_method;
 		h.attribute = p_attr;
 		String method_text;
-		parse_on_value(p_method, method_text, h.literal_args, h.arg_expressions);
+		parse_on_value(p_method, method_text, h.receiver, h.literal_args, h.arg_expressions);
 		h.method_name = StringName(method_text);
+	}
+	if (!h.receiver.is_empty()) {
+		// `gm.load_scene(...)`: the receiver is evaluated when the event fires (_call_on_handler), as what it names may come later.
+		h.callable = Callable();
+		h.object = ObjectID();
+		h.via_model = false;
+		per_node[p_attr] = h;
+		return &per_node[p_attr];
 	}
 	const StringName &method = h.method_name;
 	// Where an on:* method is looked for, first hit wins: the script of the component whose template the element is in, the view's
@@ -296,15 +365,144 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 	return &per_node[p_attr];
 }
 
+// Whether the event may go into parameter p_index of the method: untyped, or typed as an object class HtmlEvent is (HtmlEvent,
+// RefCounted, Object). True when the method's parameters are not known, as before parameter types were looked at.
+static bool event_fits_parameter(const Variant &p_receiver, const StringName &p_method, int p_index) {
+	Object *object = p_receiver.get_validated_object();
+	if (!object) {
+		const Variant::Type type = p_receiver.get_type();
+		if (!Variant::has_builtin_method(type, p_method) || p_index >= Variant::get_builtin_method_argument_count(type, p_method)) {
+			return true;
+		}
+		const Variant::Type t = Variant::get_builtin_method_argument_type(type, p_method, p_index);
+		return t == Variant::NIL || t == Variant::OBJECT;
+	}
+	MethodInfo info;
+	bool found = false;
+	for (Ref<Script> s = object->get_script(); s.is_valid() && !found; s = s->get_base_script()) {
+		if (s->has_method(p_method)) {
+			info = s->get_method_info(p_method);
+			found = true;
+		}
+	}
+	if (!found) {
+		found = ClassDB::get_method_info(object->get_class_name(), p_method, &info);
+	}
+	if (!found || p_index >= info.arguments.size()) {
+		return true;
+	}
+	const PropertyInfo &argument = info.arguments[p_index];
+	if (argument.type == Variant::NIL) {
+		return true;
+	}
+	if (argument.type != Variant::OBJECT) {
+		return false;
+	}
+	return argument.class_name == StringName() || ClassDB::is_parent_class("HtmlEvent", argument.class_name);
+}
+
+Vector<Object *> HtmlView::_handler_fallback_bases() {
+	Vector<Object *> bases;
+	bases.push_back(this);
+	if (Node *owner = get_owner()) {
+		bases.push_back(owner);
+	}
+	return bases;
+}
+
+// What `gm` in `gm.load_scene()` is: `%Name` (and what follows it) is a scene-unique node of the view's scene or its owner's;
+// anything else is an expression read like a handler argument (rows, `$event`, the model, autoloads and engine singletons), then
+// on the view and its scene owner as `self` (`get_tree()`, a member of the view's script).
+bool HtmlView::_resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error) {
+	const String &text = p_handler.receiver;
+	if (text.begins_with("%")) {
+		int end = 1;
+		while (end < text.length() && (is_unicode_identifier_continue(text[end]))) {
+			end++;
+		}
+		const String head = text.substr(0, end);
+		Node *node = get_node_or_null(NodePath(head));
+		if (!node && get_owner()) {
+			node = get_owner()->get_node_or_null(NodePath(head));
+		}
+		if (!node) {
+			r_error = vformat("there is no node %s in the view's scene.", head);
+			return false;
+		}
+		const String rest = text.substr(end).strip_edges();
+		if (rest.is_empty()) {
+			r_receiver = node;
+			return true;
+		}
+		Ref<Expression> expression;
+		expression.instantiate();
+		if (expression->parse("self" + rest) != OK) {
+			r_error = expression->get_error_text();
+			return false;
+		}
+		r_receiver = expression->execute(Array(), node, false, false);
+		if (expression->has_execute_failed()) {
+			r_error = expression->get_error_text();
+			return false;
+		}
+		return true;
+	}
+	bool unavailable = false;
+	const Variant event_value = p_event;
+	if (!bindings.evaluate_at(*this, p_event->current_target, text, r_receiver, r_error, unavailable, &event_value, _handler_fallback_bases())) {
+		if (unavailable) {
+			r_error = vformat("`%s` is not a model member, an autoload (outside the running game autoloads are not there), an engine singleton, or a member of the view or its scene owner.", text);
+		}
+		return false;
+	}
+	return true;
+}
+
 void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event) {
-	Object *target = ObjectDB::get_instance(p_handler.object);
-	if (!target) {
-		return;
+	Variant receiver;
+	if (!p_handler.receiver.is_empty()) {
+		String error;
+		if (!_resolve_handler_receiver(p_handler, p_event, receiver, error)) {
+			if (!p_handler.warned) {
+				p_handler.warned = true;
+				bindings.report_attribute_error(*this, p_event->current_target, p_handler.attribute, vformat("the target `%s` failed: %s", p_handler.receiver, error));
+			}
+			return;
+		}
+	} else {
+		Object *target = ObjectDB::get_instance(p_handler.object);
+		if (!target) {
+			return;
+		}
+		receiver = target;
 	}
 	bool valid = false;
-	const int argc = target->get_method_argument_count(p_handler.method_name, &valid);
+	int argc = 0;
+	if (Object *target = receiver.get_validated_object()) {
+		if (!p_handler.receiver.is_empty() && !target->has_method(p_handler.method_name)) {
+			if (!p_handler.warned) {
+				p_handler.warned = true;
+				bindings.report_attribute_error(*this, p_event->current_target, p_handler.attribute, vformat("`%s` (%s) has no method '%s'.", p_handler.receiver, target->get_class(), String(p_handler.method_name)));
+			}
+			return;
+		}
+		argc = target->get_method_argument_count(p_handler.method_name, &valid);
+	} else {
+		const Variant::Type type = receiver.get_type();
+		if (type == Variant::NIL || type == Variant::OBJECT || !Variant::has_builtin_method(type, p_handler.method_name)) {
+			if (!p_handler.warned) {
+				p_handler.warned = true;
+				bindings.report_attribute_error(*this, p_event->current_target, p_handler.attribute, vformat("`%s` is a %s, which has no method '%s'.", p_handler.receiver, type == Variant::OBJECT ? String("freed object") : Variant::get_type_name(type), String(p_handler.method_name)));
+			}
+			return;
+		}
+		argc = Variant::get_builtin_method_argument_count(type, p_handler.method_name);
+		valid = !Variant::is_builtin_method_vararg(type, p_handler.method_name);
+	}
 	const int literals = p_handler.literal_args.size();
-	const bool pass_event = valid ? argc > literals : literals == 0;
+	// The event goes after the literals when the method takes one more, and that parameter can hold it (untyped, or an object class
+	// HtmlEvent is): `gm.load_scene(scene)` leaves a typed `fade: float = 1.0` to its default.
+	const bool pass_event = valid ? argc > literals && event_fits_parameter(receiver, p_handler.method_name, literals) : literals == 0;
 	Vector<Variant> values = p_handler.literal_args;
 	for (int i = 0; i < p_handler.arg_expressions.size() && i < values.size(); i++) {
 		const String &expression = p_handler.arg_expressions[i];
@@ -315,7 +513,7 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		String error;
 		bool unavailable = false;
 		const Variant event_value = p_event;
-		if (bindings.evaluate_at(*this, p_event->current_target, expression, value, error, unavailable, &event_value)) {
+		if (bindings.evaluate_at(*this, p_event->current_target, expression, value, error, unavailable, &event_value, _handler_fallback_bases())) {
 			values.write[i] = value;
 			continue;
 		}
@@ -342,9 +540,12 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		ptrs.push_back(&values[i]);
 	}
 	Callable::CallError ce;
-	target->callp(p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ce);
+	Variant ret;
+	receiver.callp(p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ret, ce);
 	if (ce.error != Callable::CallError::CALL_OK) {
-		ERR_PRINT(vformat("HtmlView: calling %s for '%s' failed.", String(p_handler.method_name), p_event->type));
+		Object *target = receiver.get_validated_object();
+		const String detail = target ? Variant::get_call_error_text(target, p_handler.method_name, const_cast<const Variant **>(ptrs.ptr()), ptrs.size(), ce) : String();
+		ERR_PRINT(vformat("HtmlView: calling %s for '%s' failed%s", p_handler.method.strip_edges(), p_event->type, detail.is_empty() ? String(".") : ": " + detail));
 	}
 }
 
@@ -370,7 +571,7 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 			const String *method = dom.get_attribute(p_node, p_on_attr);
 			if (script_handlers_enabled && method && !method->strip_edges().is_empty()) {
 				OnHandler *h = _get_on_handler(p_node, p_on_attr, *method);
-				if (h && h->callable.is_valid()) {
+				if (h && (h->callable.is_valid() || !h->receiver.is_empty())) {
 					_call_on_handler(*h, p_event);
 					if (p_event->immediate_propagation_stopped) {
 						return;
@@ -383,7 +584,7 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 				const String *action_method = dom.get_attribute(p_node, dotted);
 				if (action_method && !action_method->strip_edges().is_empty()) {
 					OnHandler *h = _get_on_handler(p_node, dotted, *action_method);
-					if (h && h->callable.is_valid()) {
+					if (h && (h->callable.is_valid() || !h->receiver.is_empty())) {
 						_call_on_handler(*h, p_event);
 						if (p_event->immediate_propagation_stopped) {
 							return;

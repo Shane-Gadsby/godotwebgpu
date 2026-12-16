@@ -191,6 +191,9 @@ private:
 		Callable callable; // Invalid when the method was not found (warned once).
 		ObjectID object;
 		StringName method_name; // `_on_level(3)` -> `_on_level`
+		// `gm` in `gm.LoadScene(...)`, `%Menu`, `get_tree()`, `items`: the method is called on what this evaluates to, read again for
+		// every event (an autoload's node or the model can be replaced). Empty: the method is looked for on the usual targets.
+		String receiver;
 		Vector<Variant> literal_args; // ... and 3
 		// binding: an argument that is not a literal is an expression, read from the row and model when the event fires
 		// (`select(item.id)`, `remove($index)`). Parallel to literal_args; empty for a literal. A bare word that does not
@@ -761,6 +764,8 @@ private:
 	Ref<HtmlEvent> _new_event(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable) const;
 	void _call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event);
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
+	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error);
+	Vector<Object *> _handler_fallback_bases();
 	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
 	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);

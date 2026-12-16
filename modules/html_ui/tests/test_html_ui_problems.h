@@ -39,6 +39,7 @@
 #include "../view/css_style_sheet.h"
 #include "test_html_ui_timing.h"
 
+#include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/os/os.h"
 #include "core/templates/hash_set.h"
@@ -235,6 +236,29 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] names: a class, id, variable, keyfram
 	off.unknown_names = false;
 	const Ref<LangDocument> doc = LangDocument::analyse("res://page.html", page);
 	CHECK_FALSE(describe(doc, find(doc, index, off)).contains("unknown-"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Problems] handlers called on something: an autoload's method is known from its script, an engine method is trusted, a typo is not") {
+	ProjectSettings::AutoloadInfo info;
+	info.name = "TestGm";
+	info.path = "res://gm.gd";
+	info.is_singleton = true;
+	ProjectSettings::get_singleton()->add_autoload(info);
+	Vector<Pair<String, String>> files;
+	files.push_back(file("res://gm.gd", "extends Node\nfunc load_scene(s):\n\tpass\n"));
+	const Ref<ProjectIndex> index = make_index(files);
+	const String page =
+			"<a on:click=\"TestGm.load_scene(TestGm.scenes['game'])\">a</a>\n"
+			"<a on:click=\"get_tree().quit()\">b</a><a on:click=\"items.clear()\">c</a><a on:click=\"%Menu.show()\">d</a>\n"
+			"<a on:click=\"TestGm.lod_scene()\">e</a>\n";
+	const String text = problems_of("res://page.html", page, index);
+	CHECK_FALSE(text.contains("@'load_scene'"));
+	CHECK_FALSE(text.contains("@'quit'"));
+	CHECK_FALSE(text.contains("@'clear'"));
+	CHECK_FALSE(text.contains("@'show'"));
+	CHECK_FALSE(text.contains("@'TestGm'"));
+	CHECK(text.contains("warning html.unknown-handler@'lod_scene'"));
+	ProjectSettings::get_singleton()->remove_autoload("TestGm");
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Problems] names: a rule in the file itself declares for the buffer, whatever the saved copy of the file says") {

@@ -35,8 +35,12 @@
 #include "html_locale_format.h"
 #include "html_view.h"
 
+#include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/io/json.h"
 #include "core/object/callable_mp.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 
 using namespace HtmlUI;
 
@@ -131,6 +135,7 @@ struct ViewBindings::Program {
 		Scope *scope = nullptr;
 		bool is_index = false;
 		bool is_event = false; // `$event`: the event a handler runs for (Program::event), no row variable
+		StringName global; // An autoload or engine singleton name: the model's member of that name if it has one, else the global
 	};
 	Variant event;
 	String text;
@@ -671,7 +676,16 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 			}
 		}
 		if (!c.scope) {
-			r_program.uses_model = true;
+			c.global = is_global_name(c.root);
+			if (!c.global) {
+				r_program.uses_model = true;
+			} else if (!r_program.input_names.has(String(c.root))) {
+				// An Expression input, so the name is never looked for on `self`: _run passes the model's member when it has one.
+				r_program.input_names.push_back(String(c.root));
+				Program::Input in;
+				in.global = c.root;
+				r_program.inputs.push_back(in);
+			}
 		}
 		r_program.chains.push_back(c);
 	}
@@ -1642,30 +1656,103 @@ void ViewBindings::object_changed(HtmlView &p_view, ObjectID p_object) {
 	p_view.queue_update();
 }
 
+// A member of a model (an object's property, a dictionary's key).
+static bool read_member(const Variant &p_model, const StringName &p_name, Variant &r_value) {
+	bool valid = false;
+	if (Object *o = p_model.get_validated_object()) {
+		r_value = o->get(p_name, &valid);
+	} else if (p_model.get_type() == Variant::DICTIONARY) {
+		const Dictionary d = p_model;
+		if (const Variant *v = d.getptr(p_name)) {
+			r_value = *v;
+			valid = true;
+		}
+	}
+	return valid;
+}
+
+bool ViewBindings::is_global_name(const StringName &p_name) {
+	if (p_name == StringName()) {
+		return false;
+	}
+	const ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings && settings->has_autoload(p_name)) {
+		return true;
+	}
+	return Engine::get_singleton()->has_singleton(p_name);
+}
+
+bool ViewBindings::get_global(const StringName &p_name, Variant &r_value) {
+	const ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings && settings->has_autoload(p_name)) {
+		// The node the autoload added under /root, as GDScript reaches it; it is there only while the game runs.
+		SceneTree *tree = SceneTree::get_singleton();
+		Window *root = tree ? tree->get_root() : nullptr;
+		::Node *node = root ? root->get_node_or_null(NodePath(String(p_name))) : nullptr;
+		if (!node) {
+			return false;
+		}
+		r_value = node;
+		return true;
+	}
+	if (Engine::get_singleton()->has_singleton(p_name)) {
+		Object *o = Engine::get_singleton()->get_singleton_object(String(p_name));
+		if (o) {
+			r_value = o;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ViewBindings::_fill_inputs(HtmlView &p_view, const Program &p_program, NodeId p_root, Array &r_inputs) {
+	r_inputs.resize(p_program.inputs.size());
+	Variant m;
+	bool have_model = false;
+	for (uint32_t i = 0; i < p_program.inputs.size(); i++) {
+		const Program::Input &in = p_program.inputs[i];
+		if (in.global != StringName()) {
+			if (!have_model) {
+				m = _get_model(p_view, p_root);
+				have_model = true;
+			}
+			Variant v;
+			if (!read_member(m, in.global, v) && !get_global(in.global, v)) {
+				return false;
+			}
+			r_inputs[i] = v;
+			continue;
+		}
+		r_inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
+	}
+	return true;
+}
+
 ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only, BindSeg *r_last) {
 	Variant cur;
 	if (p_chain.scope) {
 		cur = p_chain.is_index ? Variant(p_chain.scope->index) : p_chain.scope->item;
 	} else {
 		const Variant m = _get_model(p_view, p_root);
-		if (m.get_type() == Variant::NIL) {
-			return ST_UNAVAILABLE;
-		}
-		if (p_observe) {
-			_observe_value(p_view, m, p_binding_id);
-		}
 		bool valid = false;
-		if (Object *o = m.get_validated_object()) {
-			cur = o->get(p_chain.root, &valid);
-		} else if (m.get_type() == Variant::DICTIONARY) {
-			const Dictionary d = m;
-			if (const Variant *v = d.getptr(p_chain.root)) {
-				cur = *v;
-				valid = true;
+		if (m.get_type() != Variant::NIL) {
+			if (p_observe) {
+				_observe_value(p_view, m, p_binding_id);
 			}
+			valid = read_member(m, p_chain.root, cur);
+		}
+		if (!valid && p_chain.global) {
+			// An autoload or engine singleton; a model member of the same name wins, as above.
+			if (!get_global(p_chain.root, cur)) {
+				return ST_UNAVAILABLE; // an autoload outside the running game (the editor's preview)
+			}
+			valid = true;
 		}
 		if (!valid) {
-			r_error = vformat("'%s' is not a property of the model (%s).", String(p_chain.root), Variant::get_type_name(m.get_type()));
+			if (m.get_type() == Variant::NIL) {
+				return ST_UNAVAILABLE;
+			}
+			r_error = vformat("'%s' is not a property of the model (%s), an autoload or an engine singleton.", String(p_chain.root), Variant::get_type_name(m.get_type()));
 			return ST_ERROR;
 		}
 	}
@@ -1720,10 +1807,8 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 		}
 	}
 	Array inputs;
-	inputs.resize(p_program.inputs.size());
-	for (uint32_t i = 0; i < p_program.inputs.size(); i++) {
-		const Program::Input &in = p_program.inputs[i];
-		inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
+	if (!_fill_inputs(p_view, p_program, p_root, inputs)) {
+		return ST_UNAVAILABLE; // an autoload the expression reads is not there (the editor's preview)
 	}
 	// A binding only reads: it may call const methods. A handler's argument is an action, which may call any.
 	r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
@@ -3194,7 +3279,7 @@ Variant ViewBindings::get_variable(HtmlView &p_view, NodeId p_node, const String
 	return Variant();
 }
 
-bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event) {
+bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event, const Vector<Object *> &p_fallback_bases) {
 	r_unavailable = false;
 	if (!p_view.get_dom().is_alive(p_node)) {
 		r_error = "the element is gone.";
@@ -3211,9 +3296,63 @@ bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_
 		r_error = "the expression does not parse.";
 		return false;
 	}
-	const Status st = _run(p_view, program, _resolve_root(p_view, p_node), r_value, r_error, false, UINT32_MAX, false);
+	const NodeId root = _resolve_root(p_view, p_node);
+	const Status st = _run(p_view, program, root, r_value, r_error, false, UINT32_MAX, false);
 	r_unavailable = st == ST_UNAVAILABLE;
-	return st == ST_OK;
+	if (st == ST_OK || p_fallback_bases.is_empty()) {
+		return st == ST_OK;
+	}
+	// A handler: what the rows, the model and the globals do not have is looked for on each fallback base as `self` (the view,
+	// then its scene owner), so `get_tree().quit()` and the scripts' own members work.
+	String fallback_error;
+	if (program.whole) {
+		const Chain &c = program.chains[0];
+		if (c.scope) {
+			return false;
+		}
+		for (Object *base : p_fallback_bases) {
+			if (!base) {
+				continue;
+			}
+			bool valid = false;
+			Variant cur = base->get(c.root, &valid);
+			for (int i = 0; valid && i < c.segs.size(); i++) {
+				const BindSeg &seg = c.segs[i];
+				cur = seg.is_index ? cur.get(Variant(seg.index), &valid) : cur.get_named(seg.name, valid);
+			}
+			if (valid) {
+				r_value = cur;
+				r_unavailable = false;
+				return true;
+			}
+		}
+		fallback_error = vformat("'%s' is not on the model, an autoload, an engine singleton, the view or its scene owner.", String(c.root));
+	} else {
+		Array inputs;
+		if (!_fill_inputs(p_view, program, root, inputs)) {
+			return false;
+		}
+		for (Object *base : p_fallback_bases) {
+			if (!base) {
+				continue;
+			}
+			const Variant v = program.expr->execute(inputs, base, false, false);
+			if (!program.expr->has_execute_failed()) {
+				r_value = v;
+				r_unavailable = false;
+				return true;
+			}
+			if (fallback_error.is_empty()) {
+				fallback_error = program.expr->get_error_text();
+			}
+		}
+	}
+	if (r_unavailable && !fallback_error.is_empty()) {
+		// There was no model to read; what the view said is the useful message.
+		r_unavailable = false;
+		r_error = fallback_error;
+	}
+	return false;
 }
 
 Object *ViewBindings::find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method) {

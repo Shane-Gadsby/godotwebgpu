@@ -610,6 +610,55 @@ def test_main_session(binary, scratch, scale):
     check("state/no-editor-settings-written", not leftover, leftover)
 
 
+AUTOLOAD_FILES = {
+    # The game is one folder down, as in a repository whose project lives in code/; one autoload is written as a uid, one as a path.
+    "code/project.godot": 'config_version=5\n\n[application]\nconfig/name="autoloads"\n\n[autoload]\n'
+    'gm="*uid://b7x2k4lsp0aut"\nTools="res://scripts/tools.gd"\n',
+    "code/scripts/game_manager.gd": "extends Node\n\nvar score := 3\n\nfunc load_scene(scene: String, fade: float = 1.0):\n\tpass\n",
+    "code/scripts/game_manager.gd.uid": "uid://b7x2k4lsp0aut\n",
+    "code/scripts/tools.gd": "extends Node\n\nfunc shout():\n\tpass\n",
+    "code/html/menu.html": "<div on:click=\"gm.load_scene('main')\">Start</div>\n",
+}
+
+
+def test_autoloads(binary, scratch):
+    s = Session(binary, scratch, files=AUTOLOAD_FILES, root_name="repo")
+    c = s.client
+    c.wait_notification("window/logMessage", lambda p: "Indexed" in p["message"])
+    text = (
+        "<div on:click=\"gm.load_scene('main')\">Start</div>\n"
+        '<div on:click="Tools.shout()">Shout</div>\n'
+        "<div on:click=\"gm.lod_scene('main')\">Typo</div>\n"
+        '<div on:click="gm.queue_free()">Engine method</div>\n'
+        "<p>{{ gm.score }}</p>\n"
+        '<div on:click="gm.">x</div>\n'
+        '<div on:click="">y</div>\n'
+    )
+    s.open("code/html/menu.html", text)
+    d = c.diagnostics(s.uri("code/html/menu.html"))["diagnostics"]
+    flagged = [range_text(text, x["range"]) for x in d if x["code"] == "html.unknown-handler"]
+    check(
+        "autoloads/no-unknown-handler-for-autoload-calls", not ({"load_scene", "shout", "queue_free"} & set(flagged)), d
+    )
+    check("autoloads/no-model-warning-for-autoload-roots", not any("gm" == range_text(text, x["range"]) for x in d), d)
+    r = s.request("textDocument/definition", "code/html/menu.html", position_of(text, "gm.load", 0, 1))
+    check("autoloads/definition-of-uid-autoload", r and rel_of(s, r[0]["uri"]) == "code/scripts/game_manager.gd", r)
+    r = s.request("textDocument/definition", "code/html/menu.html", position_of(text, "Tools", 0, 2))
+    check("autoloads/definition-of-path-autoload", r and rel_of(s, r[0]["uri"]) == "code/scripts/tools.gd", r)
+    r = s.request("textDocument/definition", "code/html/menu.html", position_of(text, "load_scene", 0, 3))
+    check("autoloads/definition-of-method", r and rel_of(s, r[0]["uri"]) == "code/scripts/game_manager.gd", r)
+    comp = s.request("textDocument/completion", "code/html/menu.html", position_of(text, 'gm.">', 0, 3))
+    items = comp["items"] if isinstance(comp, dict) else (comp or [])
+    labels = [i["label"] for i in items]
+    check("autoloads/completion-after-dot", "load_scene()" in labels or "load_scene" in labels, labels[:20])
+    check("autoloads/completion-after-dot-has-variable", "score" in labels, labels[:20])
+    comp = s.request("textDocument/completion", "code/html/menu.html", position_of(text, 'on:click="">', 0, 10))
+    items = comp["items"] if isinstance(comp, dict) else (comp or [])
+    labels = [i["label"] for i in items]
+    check("autoloads/completion-offers-names", "gm" in labels and "Tools" in labels, labels[:30])
+    s.finish()
+
+
 def test_options_session(binary, scratch):
     s = Session(binary, scratch, options={"unresolvedUsages": "warning"}, root_name="project_unresolved")
     c = s.client
@@ -1040,6 +1089,7 @@ def main():
     try:
         test_main_session(binary, os.path.join(scratch, "a"), scale)
         test_options_session(binary, os.path.join(scratch, "b"))
+        test_autoloads(binary, os.path.join(scratch, "f"))
         test_bad_input(binary, os.path.join(scratch, "c"))
         test_lifecycle(binary, os.path.join(scratch, "d"))
         test_big_file(binary, os.path.join(scratch, "e"), scale)

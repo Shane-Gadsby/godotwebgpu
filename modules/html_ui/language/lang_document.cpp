@@ -40,6 +40,19 @@
 
 namespace HtmlUI {
 
+// `Menu` in `%Menu.open()`: a `%` that is not a modulo (nothing before it that ends an operand).
+static bool is_unique_node_root(const Vector<LangExprToken> &p_tokens, int p_index) {
+	if (p_index < 1 || p_tokens[p_index - 1].kind != TOKEN_EXPR_OPERATOR || p_tokens[p_index - 1].text != "%") {
+		return false;
+	}
+	if (p_index < 2) {
+		return true;
+	}
+	const LangExprToken &before = p_tokens[p_index - 2];
+	const bool ends_operand = before.kind == TOKEN_EXPR_IDENT || before.kind == TOKEN_EXPR_NUMBER || before.kind == TOKEN_EXPR_STRING || (before.kind == TOKEN_EXPR_PUNCT && (before.text == ")" || before.text == "]" || before.text == "}"));
+	return !ends_operand;
+}
+
 bool lang_is_space(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\r' || p_c == '\f';
 }
@@ -538,7 +551,8 @@ void LangBuilder::text_with_interpolations(int p_begin, int p_end, int p_node, c
 		LangExpression::find_roots(toks, roots);
 		for (int r : roots) {
 			const String &name = toks[r].text;
-			if (name.begins_with("$") || row_variables.has(name)) {
+			// An autoload or engine singleton (`gm.scenes`), or a scene-unique node (`%Menu`), is not a model member.
+			if (name.begins_with("$") || row_variables.has(name) || LangExpression::is_global_name(name) || is_unique_node_root(toks, r)) {
 				continue;
 			}
 			const int end_tok = forward_path_end(toks, r);
@@ -568,9 +582,14 @@ void LangBuilder::expression_region(LangRegionKind p_kind, const LangRange &p_ra
 	int first_root_allowed = 0;
 	int skip_until = -1; // bind:for: the part before `in` declares the row variables
 	if (p_kind == REGION_HANDLER) {
-		if (!toks.is_empty() && toks[0].kind == TOKEN_EXPR_IDENT) {
-			add_symbol(SYMBOL_HANDLER, ROLE_USAGE, SITE_EXPRESSION, toks[0].text, LangRange(toks[0].begin, toks[0].end), p_range, p_event);
-			first_root_allowed = 1;
+		// `go(1)`, or called on something: `gm.go(1)` (an autoload), `%Menu.open()`, `get_tree().quit()`. The method is the handler;
+		// what it is called on is an expression like the arguments.
+		const int method = LangExpression::handler_method_token(toks);
+		if (method >= 0) {
+			add_symbol(SYMBOL_HANDLER, ROLE_USAGE, SITE_EXPRESSION, toks[method].text, LangRange(toks[method].begin, toks[method].end), p_range, p_event);
+			if (method == 0) {
+				first_root_allowed = 1;
+			}
 		}
 	} else if (p_attribute == "bind:for") {
 		for (int i = 0; i < toks.size(); i++) {
@@ -587,7 +606,8 @@ void LangBuilder::expression_region(LangRegionKind p_kind, const LangRange &p_ra
 			continue;
 		}
 		const String &name = toks[r].text;
-		if (name.begins_with("$") || row_variables.has(name)) {
+		// An autoload or engine singleton (`gm.scenes`), or a scene-unique node (`%Menu`), is not a model member.
+		if (name.begins_with("$") || row_variables.has(name) || LangExpression::is_global_name(name) || is_unique_node_root(toks, r)) {
 			continue;
 		}
 		const int end_tok = forward_path_end(toks, r);

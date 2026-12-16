@@ -592,6 +592,19 @@ individual transform properties and `transform` (`css_element_matrix(style, rect
 
 ## Binding: handler arguments, interpolation, bind:html (task 212)
 
+Handlers on something else: `on:click="gm.load_scene('menu')"` splits at the last top-level `.` before the last top-level `(`
+(`parse_on_value`, `OnHandler::receiver`). The receiver is a `%UniqueNode[.path]` (on the view, then its owner) or any expression
+`ViewBindings::evaluate_at()` reads: the model first, then an autoload (`ProjectSettings` autoload, the node under the tree's root)
+or an engine singleton (`Engine.get_singleton_object`), then the view and the scene owner as Expression bases (`get_tree().root`,
+`$Panel`). A model member of the same name wins over an autoload; an autoload that is not running is `ST_UNAVAILABLE` in a binding,
+not an error. The event is passed after the literal arguments only when the method has a parameter left and that parameter is untyped
+or an Object class `HtmlEvent` is (`event_fits_parameter`), so a typed `fade: float = 1.0` keeps its default. The language side:
+`LangExpression::is_global_name` / `get_autoloads` (ProjectSettings in the editor; the language server reads `[autoload]` from
+project.godot itself, uid paths through the `.uid` files, and finds a project.godot up to three folders below a workspace root),
+`handler_method_token` (the method of `a.b.m(x)` is `m`), `LangModel::resolve` types an autoload root as its script, completion
+lists autoload names, definition on an autoload name opens its file, and `html.unknown-handler` is not reported for an engine method
+called on something.
+
 Handler arguments: `HtmlView::_call_on_handler` evaluates non-literal arguments through `ViewBindings::evaluate_at()` (a fresh
 Program compiled in the row scope found by `_scope_at()`, run with no observation); `$index` and `$item` are substituted in
 `_compile()` (outside quotes) with the innermost scope's names. Interpolation is a Binding with `InterpState` (K_INTERP_TEXT on a
