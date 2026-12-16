@@ -1,7 +1,8 @@
 # html_ui: native HTML + CSS UI for Godot
 
 The plan and its reasoning are the board doc `html-css-ui-recommendation` (`pb doc html-css-ui-recommendation`).
-This file is the working contract for the people (and agents) building it.
+This file is the working contract for the people (and agents) building it. Agents *using* it read `docs/HTML-UI-Agent-Guide.md`, which every
+change a page or script author could notice updates in the same commit (`tests/agent_guide/run.sh` checks it).
 
 ## Decisions taken (recommended defaults from the plan)
 

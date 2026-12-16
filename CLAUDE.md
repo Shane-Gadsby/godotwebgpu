@@ -418,6 +418,8 @@ upstream change to these files is tagged `// GDB`. Rules that cost time:
 - Unit tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"`. Tag editor-tool tests `[EditorTools]`, never `[Editor]`: `test_main` treats `[Editor]` as an editor run and writes `.gdignore` into the working directory (§3 trap 136).
 - Canvas items need explicit draw indices, and a custom material on a CLIP_ONLY canvas group replaces the engine's clip shader (§3 traps 135 and 137).
 - User docs are the wiki's "HTML and CSS UI" section (`HTML-CSS-UI*.md`); `modules/html_ui/docs/` is the developer copy; class docs are `modules/html_ui/doc_classes/`.
+- **Building UI with it? Read `modules/html_ui/docs/HTML-UI-Agent-Guide.md` first**: one file for agents with the rules, a complete example, the dialect, what CSS does not work, costs and traps. **Keep it current**: a change to `modules/html_ui` that a page or script author could notice (API, attribute, CSS property or value, default, input rule, cost, trap) updates the guide in the same commit, as the class docs and wiki are, and `modules/html_ui/tests/agent_guide/run.sh` must pass (headless, seconds: it runs the guide's code and checks its CSS lists and API names). Its costs come from `modules/html_ui/tests/edit_costs.gd`. Put this in every html_ui worker brief.
+- A performance problem found in html_ui, even in passing, becomes a board task (subtask of 172, tag `performance`) with numbers and a way to reproduce it.
 
 ### Where to look first
 
