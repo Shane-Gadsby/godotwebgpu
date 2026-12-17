@@ -1454,7 +1454,7 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				message = TTR("Low latency mode (used in %s) paces frames against the display, which a browser does for the page itself. On the web it does nothing.");
 				break;
 			case WEB_NATIVE_ONLY_ASYNC_COMPUTE:
-				message = TTR("Async compute (used in %s) needs a second GPU queue, and WebGPU has one. On the web it does nothing.");
+				message = TTR("Async compute (used in %s) needs a second GPU queue, and WebGPU has only one. On the web it does nothing.");
 				break;
 			case WEB_NATIVE_ONLY_STREAMING_PACING:
 				message = TTR("Streaming upload pacing (used in %s) holds loader threads back to the per-frame upload budget, and this export has no thread support, so it loads on the main thread. The upload budget is not applied; turn on \"variant/thread_support\" to apply it.");

@@ -16,7 +16,7 @@
 			The numbers after the effect's name in the style sheet: for [code]-godot-text-effect: shimmer(4, 0.5)[/code], [code][4.0, 0.5][/code]. Lengths are in px and times in seconds.
 		</member>
 		<member name="color" type="Color" setter="set_color" getter="get_color" default="Color(1, 1, 1, 1)">
-			Multiplies the glyph's colour, or replaces it with [member replace_color]. Its alpha always multiplies.
+			Multiplies the glyph's color, or replaces it with [member replace_color]. Its alpha always multiplies.
 		</member>
 		<member name="count" type="int" setter="" getter="get_count" default="1">
 			How many glyphs the element's text has.
@@ -34,7 +34,7 @@
 			[code]true[/code] under reduced motion, for an effect whose [member HtmlTextEffect.motion] is [code]false[/code].
 		</member>
 		<member name="replace_color" type="bool" setter="set_replace_color" getter="is_replace_color" default="false">
-			Makes [member color]'s red, green and blue replace the glyph's colour instead of multiplying it.
+			Makes [member color]'s red, green and blue replace the glyph's color instead of multiplying it.
 		</member>
 		<member name="rotation" type="float" setter="set_rotation" getter="get_rotation" default="0.0">
 			Turns the glyph about the middle of its cell, in radians.

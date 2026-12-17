@@ -4,7 +4,7 @@
 		A text effect written in a script, for [code]-godot-text-effect[/code].
 	</brief_description>
 	<description>
-		The script hook of [code]-godot-text-effect[/code], in the manner of [RichTextEffect]. Register an effect on a view with [method HtmlView.register_text_effect] under a name, and [code]-godot-text-effect: name(1, 2)[/code] runs [method _process_glyph] on every glyph of the element's text, every frame, with an [HtmlGlyphFx] to change. The effect moves, scales, turns, colours or hides glyphs in paint; nothing it does reaches layout.
+		The script hook of [code]-godot-text-effect[/code], in the manner of [RichTextEffect]. Register an effect on a view with [method HtmlView.register_text_effect] under a name, and [code]-godot-text-effect: name(1, 2)[/code] runs [method _process_glyph] on every glyph of the element's text, every frame, with an [HtmlGlyphFx] to change. The effect moves, scales, turns, colors or hides glyphs in paint; nothing it does reaches layout.
 		[codeblock]
 		class Shimmer extends HtmlTextEffect:
 		    func _process_glyph(fx):
@@ -17,7 +17,7 @@
 		view.register_text_effect("shimmer", Shimmer.new())
 		# in the style sheet: .title { -godot-text-effect: shimmer(4) }
 		[/codeblock]
-		Under reduced motion an effect that moves things is not run (see [member motion]); an effect that only changes colour or opacity sets [member motion] to [code]false[/code] and is run with [member HtmlGlyphFx.reduced_motion] [code]true[/code], where it should show its colours at rest.
+		Under reduced motion an effect that moves things is not run (see [member motion]); an effect that only changes color or opacity sets [member motion] to [code]false[/code] and is run with [member HtmlGlyphFx.reduced_motion] [code]true[/code], where it should show its colors at rest.
 		Effects written as CSS ([code]wave()[/code], [code]transform(...)[/code] with [code]calc()[/code] and [code]char-index()[/code]) are cheaper than a script call per glyph per frame; use a script for what CSS cannot say.
 	</description>
 	<tutorials>

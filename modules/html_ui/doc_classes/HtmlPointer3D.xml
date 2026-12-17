@@ -66,16 +66,16 @@
 			Whether the pointer aims at panels. Off lets go of the panel it was on.
 		</member>
 		<member name="max_distance" type="float" setter="set_max_distance" getter="get_max_distance" default="10.0">
-			How far the ray reaches, in metres.
+			How far the ray reaches, in meters.
 		</member>
 		<member name="pointer_id" type="int" setter="set_pointer_id" getter="get_pointer_id" default="1">
 			The id this pointer has on the panels.
 		</member>
 		<member name="ray_color" type="Color" setter="set_ray_color" getter="get_ray_color" default="Color(0.35, 0.75, 1, 0.85)">
-			The colour of the beam and the dot.
+			The color of the beam and the dot.
 		</member>
 		<member name="ray_width" type="float" setter="set_ray_width" getter="get_ray_width" default="0.004">
-			The width of the beam in metres.
+			The width of the beam in meters.
 		</member>
 		<member name="scroll_action" type="StringName" setter="set_scroll_action" getter="get_scroll_action" default="&amp;&quot;primary&quot;">
 			The controller's [Vector2] input that scrolls.

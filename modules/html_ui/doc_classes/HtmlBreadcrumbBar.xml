@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlBreadcrumbBar" inherits="Control" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The bar under an .html or .css text that shows where the caret is, as a trail of elements or rules. Editor only, internal.
+		The bar under an [code].html[/code] or [code].css[/code] text that shows where the caret is, as a trail of elements or rules.
 	</brief_description>
 	<description>
+		Draws one clickable crumb for each element or rule that contains the caret, for example [code]html > body > div.card > p[/code]. It is created and filled by [HtmlBreadcrumbs] and is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,18 +12,21 @@
 		<method name="get_crumb_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of crumbs the bar shows.
 			</description>
 		</method>
 		<method name="get_crumb_rect" qualifiers="const">
 			<return type="Rect2" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the rectangle of the crumb at [param index], in the coordinates of the bar. Returns an empty [Rect2] if [param index] is out of range.
 			</description>
 		</method>
 		<method name="get_crumb_text" qualifiers="const">
 			<return type="String" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the text of the crumb at [param index]. Returns an empty string if [param index] is out of range.
 			</description>
 		</method>
 	</methods>

@@ -1486,146 +1486,217 @@
 			Delay for tooltips in the editor.
 		</member>
 		<member name="html_ui/accessibility/color_scheme" type="int" setter="" getter="" default="0">
+			What [code]prefers-color-scheme[/code] answers for every [HtmlView]: [code]0[/code] is Auto (the operating system's dark mode), [code]1[/code] Light, [code]2[/code] Dark. With a view's [member HtmlView.color_scheme] at Auto, the project's theme variant ([member ThemeDB.theme_variant]) is asked first, then this setting.
 		</member>
 		<member name="html_ui/accessibility/color_vision" type="int" setter="" getter="" default="0">
+			Shows every [HtmlView] as a person with a color vision deficiency sees it, or with [member html_ui/accessibility/color_vision_correction] shifts its colors so they can be told apart: [code]0[/code] is None, [code]1[/code] Protanopia, [code]2[/code] Deuteranopia, [code]3[/code] Tritanopia, [code]4[/code] Achromatopsia. See [member HtmlView.color_vision].
 		</member>
 		<member name="html_ui/accessibility/color_vision_correction" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a deficiency chosen in [member html_ui/accessibility/color_vision] is corrected instead of simulated: the part of each color the deficiency loses is moved into channels that can be told apart. See [member HtmlView.color_vision_correction].
 		</member>
 		<member name="html_ui/accessibility/contrast" type="int" setter="" getter="" default="0">
+			What [code]prefers-contrast[/code] answers for every [HtmlView]: [code]0[/code] is Auto (the operating system's contrast setting), [code]1[/code] No Preference, [code]2[/code] More, [code]3[/code] Less. With a view's [member HtmlView.contrast] at Auto, the project's theme variant is asked first, then this setting.
 		</member>
 		<member name="html_ui/accessibility/forced_colors" type="int" setter="" getter="" default="0">
+			Whether every [HtmlView] runs in forced colors mode ([code]forced-colors: active[/code]), where the page's colors are replaced by a small system palette: [code]0[/code] is Auto (follows the operating system), [code]1[/code] Off, [code]2[/code] Active. See [member HtmlView.forced_colors].
 		</member>
 		<member name="html_ui/accessibility/min_font_size" type="float" setter="" getter="" default="0.0">
+			A computed font size below this many pixels is raised to it in every [HtmlView]. [code]0[/code] turns this off. A view's [member HtmlView.min_font_size] applies as well, and the larger of the two wins.
 		</member>
 		<member name="html_ui/accessibility/reduced_motion" type="int" setter="" getter="" default="0">
+			What [code]prefers-reduced-motion[/code] answers for every [HtmlView]: [code]0[/code] is Auto (the operating system's setting), [code]1[/code] No Preference, [code]2[/code] Reduce. The page decides what to do with it using [code]@media (prefers-reduced-motion: reduce)[/code]. See [member HtmlView.reduced_motion].
 		</member>
 		<member name="html_ui/accessibility/reduced_sound" type="int" setter="" getter="" default="0">
+			Whether the UI sounds that come with every pointer move, focus change, or value change are muted in every [HtmlView]: [code]0[/code] is Auto, [code]1[/code] Normal, [code]2[/code] Reduced. See [member HtmlView.reduced_sound].
 		</member>
 		<member name="html_ui/accessibility/text_scale" type="float" setter="" getter="" default="1.0">
+			Scales text in every [HtmlView], and the page reflows. A view's [member HtmlView.text_scale] is multiplied with it.
 		</member>
 		<member name="html_ui/audio/bus" type="String" setter="" getter="" default="&quot;UI&quot;">
+			The audio bus on which [HtmlView] plays its UI sounds. If the project has no bus of this name, the [code]Master[/code] bus is used. A view's [member HtmlView.sound_bus] takes precedence.
 		</member>
 		<member name="html_ui/audio/sound_theme" type="String" setter="" getter="" default="&quot;&quot;">
+			The path to the default [HtmlSoundTheme] resource that names the sounds the [code]-godot-sound-*[/code] CSS properties ask for. A view's [member HtmlView.sound_theme] takes precedence. Empty means there is no default theme.
 		</member>
 		<member name="html_ui/components/folder" type="String" setter="" getter="" default="&quot;res://components/&quot;">
+			The folder that holds the components of the project, the [code].html[/code] files that become custom elements. [HtmlView] and the editor look for the component of a custom tag in this folder.
 		</member>
 		<member name="html_ui/debug/font_load_delay" type="float" setter="" getter="" default="0.0">
+			The number of seconds every [code]@font-face[/code] font takes to arrive. Use it on a machine whose files load at once to see the block, swap, and fallback periods of [code]font-display[/code]. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/image_load_delay" type="float" setter="" getter="" default="0.0">
+			The number of seconds every image takes to arrive. Use it on a machine whose files load at once to see how a page looks while images are pending. [code]0[/code] means no delay.
 		</member>
 		<member name="html_ui/debug/warn_unsupported_css" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a warning is printed while a debugger is attached when a stylesheet uses a CSS property or value that [HtmlView] does not support.
 		</member>
 		<member name="html_ui/drag/autoscroll_edge" type="float" setter="" getter="" default="48.0">
+			While an element is dragged, the distance in pixels from the edge of a scrollable container at which it starts to scroll. [code]0[/code] turns auto-scrolling during a drag off.
 		</member>
 		<member name="html_ui/drag/autoscroll_speed" type="float" setter="" getter="" default="700.0">
+			The speed in pixels per second at which a scrollable container scrolls while an element is dragged near its edge. [code]0[/code] turns auto-scrolling during a drag off.
 		</member>
 		<member name="html_ui/drag/pad_repeat_delay" type="float" setter="" getter="" default="0.4">
+			The time in seconds a gamepad direction must be held while an element is dragged before it starts to repeat, moving the dragged element on one step at a time.
 		</member>
 		<member name="html_ui/drag/pad_repeat_interval" type="float" setter="" getter="" default="0.18">
+			The time in seconds between repeated steps while a gamepad direction is held during a drag, after [member html_ui/drag/pad_repeat_delay].
 		</member>
 		<member name="html_ui/drag/threshold" type="float" setter="" getter="" default="5.0">
+			The distance in pixels the pointer must move with the button held before a press on a draggable element becomes a drag.
 		</member>
 		<member name="html_ui/editor/live_templates/path" type="String" setter="" getter="" default="&quot;res://html_ui_templates.json&quot;">
+			The path to the JSON file of the project's own live templates, which the HTML and CSS code editor offers in addition to the built-in ones.
 		</member>
 		<member name="html_ui/editor/problems/duplicate_properties" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the HTML and CSS code editor underlines a CSS property that is declared twice in the same rule.
 		</member>
 		<member name="html_ui/editor/problems/missing_files" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the HTML and CSS code editor underlines a [code]url()[/code], [code]@import[/code], [code]src[/code], or [code]href[/code] that names a file of the project that does not exist.
 		</member>
 		<member name="html_ui/editor/problems/unknown_names" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the HTML and CSS code editor underlines a name that is used but declared nowhere in the project, such as a class, an ID, or a custom property.
 		</member>
 		<member name="html_ui/editor/problems/unused_rules" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the HTML and CSS code editor marks a style rule whose class or ID nothing in the project uses.
 		</member>
 		<member name="html_ui/editor/web_types/custom_data" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the data file for Visual Studio Code is written as well as the Web-Types file, every time the Web-Types file is updated automatically. Only has an effect if [member html_ui/editor/web_types/update_automatically] is [code]true[/code].
 		</member>
 		<member name="html_ui/editor/web_types/path" type="String" setter="" getter="" default="&quot;res://.godot/html_ui/web-types.json&quot;">
+			The path of the Web-Types file, which lets Rider and WebStorm complete and check the HTML UI dialect and the components of the project.
 		</member>
 		<member name="html_ui/editor/web_types/update_automatically" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Web-Types file at [member html_ui/editor/web_types/path] is written again every time the project's index of components changes, but only if its text differs.
 		</member>
 		<member name="html_ui/export/bake_shaders" type="int" setter="" getter="" default="0">
+			Whether a web export bakes the shaders that [HtmlView] builds from code, so they do not compile at run time: [code]0[/code] is Automatic (bake them when the project uses the HTML UI module), [code]1[/code] Always, [code]2[/code] Never.
 		</member>
 		<member name="html_ui/export/svg_files" type="int" setter="" getter="" default="0">
+			Which [code].svg[/code] files an export holds as source, so [HtmlView] can rasterize them at any size: [code]0[/code] is the ones the exported [code].html[/code] and [code].css[/code] files refer to, [code]1[/code] all of them, [code]2[/code] none.
 		</member>
 		<member name="html_ui/gestures/double_tap_distance" type="float" setter="" getter="" default="32.0">
+			The farthest distance in pixels between two taps for them to count as a double tap.
 		</member>
 		<member name="html_ui/gestures/double_tap_time" type="float" setter="" getter="" default="0.3">
+			The longest time in seconds between two taps for them to count as a double tap.
 		</member>
 		<member name="html_ui/gestures/long_press_time" type="float" setter="" getter="" default="0.5">
+			The time in seconds a touch must be held, without moving past [member html_ui/gestures/touch_slop], to count as a long press.
 		</member>
 		<member name="html_ui/gestures/pinch_threshold" type="float" setter="" getter="" default="0.04">
+			How far the distance between two fingers or a trackpad pinch must change, as a fraction of its start value, before the movement counts as a pinch.
 		</member>
 		<member name="html_ui/gestures/rotate_threshold" type="float" setter="" getter="" default="6.0">
+			How far, in degrees, two fingers must turn around each other before the movement counts as a rotation.
 		</member>
 		<member name="html_ui/gestures/swipe_distance" type="float" setter="" getter="" default="48.0">
+			The shortest distance in pixels a touch must travel to count as a swipe.
 		</member>
 		<member name="html_ui/gestures/swipe_time" type="float" setter="" getter="" default="0.6">
+			The longest time in seconds a touch can take to count as a swipe.
 		</member>
 		<member name="html_ui/gestures/swipe_velocity" type="float" setter="" getter="" default="250.0">
+			The lowest speed in pixels per second a touch must have to count as a swipe.
 		</member>
 		<member name="html_ui/gestures/touch_slop" type="float" setter="" getter="" default="8.0">
+			The distance in pixels a touch can move and still count as a tap or a press. Past it, the touch becomes a scroll or a drag.
 		</member>
 		<member name="html_ui/hdr/paper_white_nits" type="float" setter="" getter="" default="0.0">
+			The brightness in nits at which the white of a page is shown on an HDR display. [code]0[/code] uses the reference white of the window, which is what the white of a standard dynamic range page is. A view's [member HtmlView.paper_white] takes precedence.
 		</member>
 		<member name="html_ui/images/async_decode" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], images are decoded off the main thread and show when they are ready. If [code]false[/code], a view decodes them in place. Has no effect in the editor.
 		</member>
 		<member name="html_ui/images/atlas" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], small images that arrive are copied into shared atlas pages, which takes one upload for each page in a frame instead of one for each image.
 		</member>
 		<member name="html_ui/input/device_switch/axis_engage" type="float" setter="" getter="" default="0.5">
+			How far, from [code]0.0[/code] to [code]1.0[/code], a gamepad stick or trigger must be pushed for [code]&lt;godot-input&gt;[/code] prompts to switch to showing the gamepad.
 		</member>
 		<member name="html_ui/input/device_switch/axis_release" type="float" setter="" getter="" default="0.25">
+			How far, from [code]0.0[/code] to [code]1.0[/code], a gamepad stick or trigger must go back before it counts as released again. It is never higher than [member html_ui/input/device_switch/axis_engage].
 		</member>
 		<member name="html_ui/input/device_switch/mouse_distance" type="float" setter="" getter="" default="12.0">
+			How far in pixels the mouse must move for [code]&lt;godot-input&gt;[/code] prompts to switch from the gamepad or keyboard to showing the mouse.
 		</member>
 		<member name="html_ui/input/glyph_style" type="int" setter="" getter="" default="0">
+			What [code]&lt;godot-input&gt;[/code] draws when the glyph set has nothing of its own: [code]0[/code] is the built-in vector icons, [code]1[/code] key caps made of text.
 		</member>
 		<member name="html_ui/input/glyphs" type="String" setter="" getter="" default="&quot;&quot;">
+			The path to the [HtmlInputGlyphs] resource that [code]&lt;godot-input&gt;[/code] uses to draw the prompts for keys and buttons. Empty uses the built-in glyphs.
 		</member>
 		<member name="html_ui/limits/max_animations" type="int" setter="" getter="" default="2048">
+			How many elements may run transitions or keyframe animations at once. A new one past the limit jumps to its end state. [code]0[/code] is no limit. See [member HtmlView.max_animations].
 		</member>
 		<member name="html_ui/limits/max_dom_depth" type="int" setter="" getter="" default="256">
+			The deepest nesting of elements. Parsed nodes below it are left out, and an insertion that would pass it fails. [code]0[/code] is no limit. See [member HtmlView.max_dom_depth].
 		</member>
 		<member name="html_ui/limits/max_dom_nodes" type="int" setter="" getter="" default="200000">
+			The most nodes (elements, text, and comments) a page can hold. [code]0[/code] is no limit. See [member HtmlView.max_dom_nodes].
 		</member>
 		<member name="html_ui/limits/max_iframe_depth" type="int" setter="" getter="" default="3">
+			How many [code]&lt;iframe&gt;[/code]s can sit inside one another. A frame past the limit stays empty. [code]0[/code] is no limit. See [member HtmlView.max_iframe_depth].
 		</member>
 		<member name="html_ui/limits/max_image_dimension" type="int" setter="" getter="" default="8192">
+			The longest side in pixels of an image a page can use. A bigger image is treated as missing. [code]0[/code] is no limit. See [member HtmlView.max_image_dimension].
 		</member>
 		<member name="html_ui/limits/max_image_pixels" type="int" setter="" getter="" default="33554432">
+			The most pixels (width times height) an image a page can use can have. A bigger image is treated as missing. [code]0[/code] is no limit. See [member HtmlView.max_image_pixels].
 		</member>
 		<member name="html_ui/limits/max_images" type="int" setter="" getter="" default="1024">
+			How many different images a page can use. [code]0[/code] is no limit. See [member HtmlView.max_images].
 		</member>
 		<member name="html_ui/limits/max_import_depth" type="int" setter="" getter="" default="8">
+			How many levels of [code]@import[/code] are followed. [code]0[/code] turns [code]@import[/code] off. See [member HtmlView.max_import_depth].
 		</member>
 		<member name="html_ui/limits/max_selector_complexity" type="int" setter="" getter="" default="64">
+			The most simple selectors in one selector. A rule with a more complex selector is dropped. [code]0[/code] is no limit. See [member HtmlView.max_selector_complexity].
 		</member>
 		<member name="html_ui/limits/max_style_rules" type="int" setter="" getter="" default="50000">
+			The most rules in one stylesheet. The rest are dropped. [code]0[/code] is no limit. See [member HtmlView.max_style_rules].
 		</member>
 		<member name="html_ui/limits/max_stylesheet_bytes" type="int" setter="" getter="" default="4194304">
+			The largest source text in bytes of one stylesheet. A bigger one is not parsed or used. [code]0[/code] is no limit. See [member HtmlView.max_stylesheet_bytes].
 		</member>
 		<member name="html_ui/limits/max_svg_cache_bytes" type="int" setter="" getter="" default="33554432">
+			How many bytes of rasterized SVG images are kept for reuse, shared by all views. The least recently used go first when it is full. [code]0[/code] is no limit. See [member HtmlView.max_svg_cache_bytes].
 		</member>
 		<member name="html_ui/limits/update_budget_ms" type="int" setter="" getter="" default="1000">
+			How long one update (style, layout, and display list) of a page can take, in milliseconds. When an update runs over, it stops and the page stays on screen as it was last drawn, without being interactive, until the document, a stylesheet, or the size changes. [code]0[/code] is no limit. See [member HtmlView.update_budget_ms].
 		</member>
 		<member name="html_ui/scrollbars/style" type="int" setter="" getter="" default="0">
+			Whether scrollbars take room beside the content or float over it: [code]0[/code] is Overlay (a slim thumb and nothing else), [code]1[/code] Classic (a track and a thumb). A view's [member HtmlView.scrollbar_style] takes precedence.
 		</member>
 		<member name="html_ui/scrolling/trackpad_momentum" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a trackpad scroll keeps coasting after the fingers lift, slowing down on its own. The default is [code]false[/code] on macOS and [code]true[/code] on other platforms.
 		</member>
 		<member name="html_ui/security/allowed_roots" type="PackedStringArray" setter="" getter="" default="PackedStringArray(&quot;res://&quot;, &quot;user://&quot;)">
+			The folders that pages can read from with [code]url()[/code], [code]&lt;img src&gt;[/code], [code]&lt;link href&gt;[/code], [code]@import[/code], and [code]@font-face[/code], as [code]res://[/code] or [code]user://[/code] paths. A path outside every root is refused. Only applies while [member html_ui/security/sandbox] is [code]true[/code]. See [member HtmlView.allowed_roots].
 		</member>
 		<member name="html_ui/security/sandbox" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], pages can only read inside [member html_ui/security/allowed_roots], and the CSS features that load any resource of a class, such as [code]-godot-stylebox[/code], [code]-godot-material[/code], and [code]shader()[/code], are off. Turn it on for pages the game did not write, such as mods and downloads. See [member HtmlView.sandbox].
 		</member>
 		<member name="html_ui/text/emoji_font" type="String" setter="" getter="" default="&quot;&quot;">
+			The path to the font used to draw emoji. Empty uses the emoji font built into the engine, when it was built with one.
 		</member>
 		<member name="html_ui/text/fallback_fonts" type="PackedStringArray" setter="" getter="" default="PackedStringArray()">
+			The paths to the fonts [HtmlView] tries, in order, for a character that the font of the page does not have.
 		</member>
 		<member name="html_ui/text/fallback_fonts_by_language" type="Dictionary" setter="" getter="" default="{}">
+			The fonts tried for a character the font of the page does not have, for a given language. The keys are language tags, such as [code]"ja"[/code], and the values are arrays of font paths.
 		</member>
 		<member name="html_ui/text/hyphenation_dictionaries" type="Dictionary" setter="" getter="" default="{}">
+			The hyphenation dictionaries for [code]hyphens: auto[/code]. The keys are language tags, such as [code]"fr"[/code], and the values are paths to the pattern files. A dictionary listed here is used before a built-in one. A path that does not exist prints a warning.
 		</member>
 		<member name="html_ui/text/msdf_min_size" type="float" setter="" getter="" default="64.0">
+			With text rendering set to Auto, text whose size on screen is at least this many pixels is drawn from MSDF glyphs, and smaller text from bitmap glyphs. A view's [member HtmlView.msdf_min_size] takes precedence.
 		</member>
 		<member name="html_ui/text/rendering" type="int" setter="" getter="" default="0">
+			Which glyphs draw the text in every [HtmlView]: [code]0[/code] is Auto (bitmap glyphs for small text and MSDF glyphs above [member html_ui/text/msdf_min_size]), [code]1[/code] Bitmap, [code]2[/code] MSDF. See [member HtmlView.text_rendering].
 		</member>
 		<member name="html_ui/text/system_fonts" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], [HtmlView] can use the fonts installed on the operating system when a page names a font family. Has no effect on platforms that cannot list system fonts.
 		</member>
 		<member name="input/ui_accept" type="Dictionary" setter="" getter="">
 			Default [InputEventAction] to confirm a focused button, menu or list item, or validate input.
@@ -3921,8 +3992,9 @@
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
 		</member>
 		<member name="rendering/scaling_3d/mode" type="int" setter="" getter="" default="0">
-			Sets the scaling 3D mode. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
+			Sets the scaling 3D mode. See [enum Viewport.Scaling3DMode] for every mode, including FSR 2.2, FSR 3.1 and DLSS. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially-aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. On particularly low-end GPUs, the added cost of FSR may not be worth it (compared to using bilinear scaling with a slightly higher resolution scale to match performance).
 			[b]Note:[/b] FSR is only effective when using the Forward+ rendering method, not Mobile or Compatibility. If using an incompatible rendering method, FSR will fall back to bilinear scaling.
+			[b]Note:[/b] FSR 3.1 and DLSS fall back to FSR 2.2 where they are not supported.
 		</member>
 		<member name="rendering/scaling_3d/mode.ios" type="int" setter="" getter="">
 			iOS override for [member rendering/scaling_3d/mode]. This allows selecting the MetalFX spatial and MetalFX temporal scaling modes, which are exclusive to platforms where the Metal rendering driver is used.

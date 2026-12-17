@@ -60,7 +60,7 @@
 		</member>
 		<member name="exposure_aperture" type="float" setter="set_aperture" getter="get_aperture" default="16.0">
 			Size of the aperture of the camera, measured in f-stops. An f-stop is a unitless ratio between the focal length of the camera and the diameter of the aperture. A high aperture setting will result in a smaller aperture which leads to a dimmer image and sharper focus. A low aperture results in a wide aperture which lets in more light resulting in a brighter, less-focused image. Default is appropriate for outdoors at daytime (i.e. for use with a default [DirectionalLight3D]), for indoor lighting, a value between 2 and 4 is more appropriate.
-			Only available when [member ProjectSettings.rendering/lights_and_shadows/use_physical_light_units] is enabled.
+			The aperture only changes the exposure when [member ProjectSettings.rendering/lights_and_shadows/use_physical_light_units] is enabled, and the inspector hides this property otherwise. The aperture still sets the f-number used by [member dof_physical_blur_size] and by the optical vignetting and diffraction of the lens, so it affects the image with physical light units off too.
 		</member>
 		<member name="exposure_nd_filter" type="float" setter="set_exposure_nd_filter" getter="get_exposure_nd_filter" default="0.0">
 			The strength of a neutral density filter in front of the lens, in stops: each stop halves the light. Lets you use a wide aperture or a slow shutter in bright light.

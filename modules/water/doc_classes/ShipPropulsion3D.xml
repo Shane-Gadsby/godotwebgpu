@@ -46,7 +46,7 @@
 		<method name="get_speed" qualifiers="const">
 			<return type="float" />
 			<description>
-				The speed of the body in metres per second.
+				The speed of the body in meters per second.
 			</description>
 		</method>
 		<method name="get_thrust" qualifiers="const">
@@ -73,10 +73,10 @@
 			The height of the flat water used when there is no [WaterSurface3D].
 		</member>
 		<member name="fluid_density" type="float" setter="set_fluid_density" getter="get_fluid_density" default="1025.0">
-			The density of the water in kilograms per cubic metre.
+			The density of the water in kilograms per cubic meter.
 		</member>
 		<member name="free_speed" type="float" setter="set_free_speed" getter="get_free_speed" default="10.0">
-			The speed in metres per second at which the propeller at full throttle has no thrust left: where the ship would run with no hull drag at all.
+			The speed in meters per second at which the propeller at full throttle has no thrust left: where the ship would run with no hull drag at all.
 		</member>
 		<member name="max_thrust" type="float" setter="set_max_thrust" getter="get_max_thrust" default="20000.0">
 			The thrust at full throttle with the ship standing still, in newtons.
@@ -85,7 +85,7 @@
 			How much of the speed the propeller gives the water reaches the rudder. [code]0[/code] switches the wash off.
 		</member>
 		<member name="propeller_diameter" type="float" setter="set_propeller_diameter" getter="get_propeller_diameter" default="0.6">
-			The diameter of the propeller in metres. It sets how deep the propeller has to be to bite, and how strong its wash is.
+			The diameter of the propeller in meters. It sets how deep the propeller has to be to bite, and how strong its wash is.
 		</member>
 		<member name="reverse_ratio" type="float" setter="set_reverse_ratio" getter="get_reverse_ratio" default="0.5">
 			How strong reverse is next to ahead.
@@ -94,7 +94,7 @@
 			The wheel: 1 is hard to starboard, -1 hard to port.
 		</member>
 		<member name="rudder_area" type="float" setter="set_rudder_area" getter="get_rudder_area" default="0.3">
-			The area of the rudder blade in square metres.
+			The area of the rudder blade in square meters.
 		</member>
 		<member name="rudder_aspect" type="float" setter="set_rudder_aspect" getter="get_rudder_aspect" default="1.5">
 			The aspect ratio of the blade (depth against chord): a deep narrow rudder lifts more and stalls later.

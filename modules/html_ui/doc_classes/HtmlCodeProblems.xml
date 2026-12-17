@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlCodeProblems" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The problems found in an .html or .css text, underlined and listed. Editor only, internal.
+		The problems found in an [code].html[/code] or [code].css[/code] text, underlined and listed.
 	</brief_description>
 	<description>
+		Checks an [code].html[/code] or [code].css[/code] text on a worker thread and underlines what it finds, marks the lines in the gutter, shows the count in a badge, lists the problems in a panel, and offers quick fixes. Which problems are reported is set by the [code]html_ui/editor/problems/*[/code] project settings. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,62 +12,73 @@
 		<method name="get_badge" qualifiers="const">
 			<return type="Button" />
 			<description>
+				Returns the [Button] that shows the number of problems and opens the list.
 			</description>
 		</method>
 		<method name="get_gutter_severity" qualifiers="const">
 			<return type="int" />
 			<param index="0" name="line" type="int" />
 			<description>
+				Returns the severity of the worst problem on [param line] (counted from [code]0[/code]) as a number, where a lower number is more severe, or [code]-1[/code] if the line has no gutter mark.
 			</description>
 		</method>
 		<method name="get_list" qualifiers="const">
 			<return type="Tree" />
 			<description>
+				Returns the [Tree] that lists the problems.
 			</description>
 		</method>
 		<method name="get_problem_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of problems found.
 			</description>
 		</method>
 		<method name="get_problem_position" qualifiers="const">
 			<return type="Vector2i" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the line and the column of the problem at [param index], counted from [code]0[/code], as the [member Vector2i.x] and [member Vector2i.y] of the result. Returns [code](-1, -1)[/code] if the problem has no place in the text at the moment, or if [param index] is out of range.
 			</description>
 		</method>
 		<method name="get_problem_rect" qualifiers="const">
 			<return type="Rect2" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the rectangle where the underline of the problem at [param index] was drawn last, in the coordinates of the code editor. Returns an empty [Rect2] if it was not drawn yet, or if [param index] is out of range.
 			</description>
 		</method>
 		<method name="get_problem_tooltip" qualifiers="const">
 			<return type="String" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the tooltip text for the problem at [param index]. Returns an empty string if [param index] is out of range.
 			</description>
 		</method>
 		<method name="is_list_visible" qualifiers="const">
 			<return type="bool" />
 			<description>
+				Returns [code]true[/code] if the list of problems is open.
 			</description>
 		</method>
 		<method name="set_list_visible">
 			<return type="void" />
 			<param index="0" name="visible" type="bool" />
 			<description>
+				Opens or closes the list of problems. The list stays closed if there are no problems.
 			</description>
 		</method>
 		<method name="show_quick_fixes">
 			<return type="bool" />
 			<description>
+				Opens the menu of quick fixes for the problems at the caret. Returns [code]false[/code] and opens nothing if the editor is read-only or there is no fix to offer.
 			</description>
 		</method>
 	</methods>
 	<signals>
 		<signal name="problems_changed">
 			<description>
+				Emitted when the list of problems changed.
 			</description>
 		</signal>
 	</signals>

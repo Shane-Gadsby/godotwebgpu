@@ -4,7 +4,7 @@
 		An [HtmlView] page on a surface in the 3D world: a panel, a curved screen or any mesh with UVs.
 	</brief_description>
 	<description>
-		Owns a [SubViewport] with an [HtmlView] in it ([method get_view]) and a mesh that shows the viewport's texture, and turns a ray into the mouse events the page would get on a 2D screen. Set [member document] (or call [method load_html_string]), [member size] in metres and [member resolution] in pixels, and pick a [member shape].
+		Owns a [SubViewport] with an [HtmlView] in it ([method get_view]) and a mesh that shows the viewport's texture, and turns a ray into the mouse events the page would get on a 2D screen. Set [member document] (or call [method load_html_string]), [member size] in meters and [member resolution] in pixels, and pick a [member shape].
 		[b]Rendering.[/b] The page is drawn into the viewport only when it changed: the viewport updates once after the page painted (or a [Control] in one of its slots drew) and never otherwise, so an idle panel costs nothing per frame, and a panel no camera sees is not drawn and its page is paused until it is seen ([member redraw_when_offscreen]). With [member mipmaps] on (the default, on the Forward+ and Mobile renderers) each redraw is copied into a texture with a mip chain (a [DrawableTexture2D]) once the frame is over, and the surface samples that with anisotropic filtering, so small text stays readable at a slant and from a distance; the copy shows one frame after the viewport drew. The Compatibility renderer and headless runs sample the viewport's own texture, which has no mipmaps.
 		[b]Input.[/b] A pointer is a ray in world space with an id: id [code]0[/code] is the mouse, which is read from the camera ([member camera_path], or the viewport's current [Camera3D]; a captured mouse points through the middle of the screen), and anything else (an XR controller, see [HtmlPointer3D], a gaze or a pinch) calls [method pointer_move], [method pointer_button] and [method pointer_scroll]. The ray is mapped through the surface's UV to a page position and pushed into the viewport as ordinary mouse events, so hover, [code]:hover[/code], [code]:active[/code], click, double click, drag, wheel scrolling, text selection and focus behave exactly as in 2D. A press while a button is down on the panel keeps it, and the page follows the pointer past the edge (a flat or curved surface only). A panel in front of another on the same ray takes the pointer, and [member occlusion_mask] lets physics bodies in front block it too. Only one pointer drives the page at a time; of several the one that moved last wins, and one holding a button keeps it.
 		[b]Gamepad and keyboard.[/b] While the panel has focus ([method grab_focus], or a press on it with [member focus_on_click]) key, joypad and action events go to the page, so the D-pad moves focus between elements, accept presses, and the right stick scrolls, as on a 2D screen. One panel at a time has focus. Events the page does not handle go on to the game.
@@ -232,7 +232,7 @@
 			Added to the mip level the surface samples: negative is sharper (and shimmers more), positive softer.
 		</member>
 		<member name="max_pointer_distance" type="float" setter="set_max_pointer_distance" getter="get_max_pointer_distance" default="0.0">
-			How far a pointer reaches, in metres. [code]0[/code] is unlimited.
+			How far a pointer reaches, in meters. [code]0[/code] is unlimited.
 		</member>
 		<member name="max_redraw_rate" type="float" setter="set_max_redraw_rate" getter="get_max_redraw_rate" default="0.0">
 			The most redraws per second. A change that comes sooner waits. [code]0[/code] is unlimited.
@@ -265,7 +265,7 @@
 			The surface.
 		</member>
 		<member name="size" type="Vector2" setter="set_size" getter="get_size" default="Vector2(1.6, 0.9)">
-			The size of a quad or curved screen in metres (the width is the arc length of a curved one).
+			The size of a quad or curved screen in meters (the width is the arc length of a curved one).
 		</member>
 		<member name="stylesheets" type="CssStyleSheet[]" setter="set_stylesheets" getter="get_stylesheets" default="[]">
 			Extra style sheets, as [member HtmlView.stylesheets].

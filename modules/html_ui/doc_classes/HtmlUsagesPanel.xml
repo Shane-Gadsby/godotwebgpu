@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlUsagesPanel" inherits="EditorDock" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		The usages of a name in the project's HTML and CSS, grouped by file, in a bottom panel. Editor only, internal.
+		The bottom panel that lists where a name is used in the project's HTML and CSS, grouped by file.
 	</brief_description>
 	<description>
+		Shows the places that use a name, found by Find Usages, in a [Tree] with one branch per file. Selecting a place opens its file at that position. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,27 +12,32 @@
 		<method name="get_count_text" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the text of the label that says how many places were found.
 			</description>
 		</method>
 		<method name="get_heading" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the text of the heading label, which names what was searched for.
 			</description>
 		</method>
 		<method name="get_place_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of places listed.
 			</description>
 		</method>
 		<method name="get_tree_control" qualifiers="const">
 			<return type="Tree" />
 			<description>
+				Returns the [Tree] that lists the places.
 			</description>
 		</method>
 		<method name="select_place">
 			<return type="void" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Opens the file of the place at [param index] at that position, as clicking its row does. Prints an error if [param index] is out of range.
 			</description>
 		</method>
 	</methods>

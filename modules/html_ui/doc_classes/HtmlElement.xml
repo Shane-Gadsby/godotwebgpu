@@ -13,6 +13,7 @@
 			<return type="void" />
 			<param index="0" name="class_name" type="String" />
 			<description>
+				Adds [param class_name] to the element's [code]class[/code] attribute. Does nothing if the element already has that class. Prints an error if [param class_name] is empty or contains a space.
 			</description>
 		</method>
 		<method name="add_event_listener">
@@ -51,6 +52,7 @@
 		<method name="blur">
 			<return type="void" />
 			<description>
+				Removes focus from the element if it is the focused element. Does nothing if another element has focus.
 			</description>
 		</method>
 		<method name="can_play_type" qualifiers="const">
@@ -83,6 +85,7 @@
 			<return type="HtmlElement" />
 			<param index="0" name="selector" type="String" />
 			<description>
+				Returns the nearest element, starting with this one and going up through its ancestors, that matches the CSS selector [param selector], or [code]null[/code] if none does. Prints an error and returns [code]null[/code] if [param selector] is not a valid selector.
 			</description>
 		</method>
 		<method name="dispatch_event">
@@ -109,6 +112,7 @@
 			<return type="String" />
 			<param index="0" name="name" type="String" />
 			<description>
+				Returns the value of the attribute [param name], or an empty string if the element has no such attribute. Attribute names are not case-sensitive.
 			</description>
 		</method>
 		<method name="get_binding_variable" qualifiers="const" experimental="">
@@ -139,6 +143,7 @@
 		<method name="get_child_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of child elements. Text nodes and comments are not counted.
 			</description>
 		</method>
 		<method name="get_children" qualifiers="const">
@@ -163,7 +168,7 @@
 			<return type="String" />
 			<param index="0" name="property" type="String" />
 			<description>
-				Returns the computed value serialised like [code]getComputedStyle()[/code]. Runs a pending update first.
+				Returns the computed value serialized like [code]getComputedStyle()[/code]. Runs a pending update first.
 			</description>
 		</method>
 		<method name="get_current_frame" qualifiers="const">
@@ -199,6 +204,7 @@
 		<method name="get_first_child" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the first child element, or [code]null[/code] if the element has no child elements.
 			</description>
 		</method>
 		<method name="get_frame_count" qualifiers="const">
@@ -228,6 +234,7 @@
 		<method name="get_last_child" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the last child element, or [code]null[/code] if the element has no child elements.
 			</description>
 		</method>
 		<method name="get_markers" qualifiers="const" experimental="">
@@ -239,11 +246,13 @@
 		<method name="get_next_sibling" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the next sibling element, or [code]null[/code] if this is the last element of its parent.
 			</description>
 		</method>
 		<method name="get_parent" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the parent element, or [code]null[/code] if the element has none, which is the case for the document element.
 			</description>
 		</method>
 		<method name="get_playback_rate" qualifiers="const">
@@ -261,6 +270,7 @@
 		<method name="get_previous_sibling" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
+				Returns the previous sibling element, or [code]null[/code] if this is the first element of its parent.
 			</description>
 		</method>
 		<method name="get_progress" qualifiers="const">
@@ -383,12 +393,14 @@
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
+				Returns [code]true[/code] if the element has the attribute [param name], even if its value is empty. Attribute names are not case-sensitive.
 			</description>
 		</method>
 		<method name="has_class" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="class_name" type="String" />
 			<description>
+				Returns [code]true[/code] if the element's [code]class[/code] attribute contains [param class_name].
 			</description>
 		</method>
 		<method name="has_ended" qualifiers="const">
@@ -415,6 +427,7 @@
 			<param index="0" name="child" type="HtmlElement" />
 			<param index="1" name="reference" type="HtmlElement" />
 			<description>
+				Inserts [param child] as a child of this element, before [param reference]. If [param reference] is [code]null[/code], [param child] becomes the last child. An element that already has a parent is moved. Prints an error and does nothing if [param child] is not valid or belongs to another [HtmlView], if [param reference] is not a child of this element, or if [param child] is this element or one of its ancestors.
 			</description>
 		</method>
 		<method name="is_fullscreen" qualifiers="const">
@@ -488,6 +501,7 @@
 			<return type="bool" />
 			<param index="0" name="selector" type="String" />
 			<description>
+				Returns [code]true[/code] if the element matches the CSS selector [param selector]. Prints an error and returns [code]false[/code] if [param selector] is not a valid selector.
 			</description>
 		</method>
 		<method name="notify_changed">
@@ -527,6 +541,7 @@
 			<return type="HtmlElement[]" />
 			<param index="0" name="selectors" type="String" />
 			<description>
+				Returns every descendant element that matches the CSS selector [param selectors], in document order, as an [Array] of [HtmlElement]. The array is empty if none match. Prints an error and returns an empty array if [param selectors] is not a valid selector.
 			</description>
 		</method>
 		<method name="release_pointer_capture">
@@ -546,12 +561,14 @@
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<description>
+				Removes the attribute [param name] from the element. Does nothing if the element has no such attribute. Attribute names are not case-sensitive.
 			</description>
 		</method>
 		<method name="remove_class">
 			<return type="void" />
 			<param index="0" name="class_name" type="String" />
 			<description>
+				Removes [param class_name] from the element's [code]class[/code] attribute. Does nothing if the element does not have that class.
 			</description>
 		</method>
 		<method name="remove_event_listener">
@@ -560,6 +577,7 @@
 			<param index="1" name="callback" type="Callable" />
 			<param index="2" name="capture" type="bool" default="false" />
 			<description>
+				Removes a listener that was added with [method add_event_listener]. [param type], [param callback], and [param capture] must be the same as when it was added. Does nothing if there is no such listener.
 			</description>
 		</method>
 		<method name="report_validity" qualifiers="const">
@@ -577,7 +595,7 @@
 		<method name="reset_form" qualifiers="const">
 			<return type="void" />
 			<description>
-				Fires [code]reset[/code] on the form and, unless it is cancelled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
+				Fires [code]reset[/code] on the form and, unless it is canceled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
 			</description>
 		</method>
 		<method name="scroll_by" experimental="">
@@ -607,6 +625,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="String" />
 			<description>
+				Sets the attribute [param name] to [param value], adding it if the element does not have it. Attribute names are not case-sensitive. The element's style, its component, and its [code]bind:[/code] bindings react to the change.
 			</description>
 		</method>
 		<method name="set_canvas_texture" experimental="">
@@ -900,11 +919,13 @@
 			The element's CSS properties as Object properties, for [Tween] and [AnimationPlayer]: [code]tween_property(element, "css:opacity", 0.0, 0.3)[/code]. See [HtmlCss]. Also reachable as [code]css/&lt;property&gt;[/code] and [code]style/&lt;property&gt;[/code] on the element itself.
 		</member>
 		<member name="inner_html" type="String" setter="set_inner_html" getter="get_inner_html">
+			The HTML of the element's content, as text. Setting it parses the text as HTML and replaces all children of the element with the result. Prints an error and leaves the children as they are if the text cannot be parsed.
 		</member>
 		<member name="model" type="Variant" setter="set_model" getter="get_model">
 			A model for the bindings of this element's descendants, taking the place of the view's [member HtmlView.model] there (and of nothing for the element's own attributes, which belong to the scope around it). A component element already uses its script object as the model of its template; setting this on it overrides that. Set it to [code]null[/code] to remove it. Its bindings are re-read when it is set.
 		</member>
 		<member name="outer_html" type="String" setter="" getter="get_outer_html">
+			The HTML of the element itself, including its tag, its attributes, and its content, as text. Read-only.
 		</member>
 		<member name="popover" type="String" setter="set_popover" getter="get_popover">
 			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code skip-lint]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
@@ -913,9 +934,10 @@
 			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code skip-lint]close[/code] event carries it.
 		</member>
 		<member name="text_content" type="String" setter="set_text_content" getter="get_text_content">
+			The text of the element and of all its descendants, without tags. Setting it replaces all children of the element with one text node. Setting an empty string leaves the element without children.
 		</member>
 		<member name="value" type="String" setter="set_value" getter="get_value">
-			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitised number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
+			The live value of a form control. For [code]input[/code] and [code]textarea[/code] it is the text (and is also what the [code skip-lint]value[/code] attribute or the textarea's text content holds); for a range it is the sanitized number; for a [code]select[/code] it is the value of the selected option. Setting it does not fire [code]input[/code] or [code]change[/code].
 		</member>
 	</members>
 </class>

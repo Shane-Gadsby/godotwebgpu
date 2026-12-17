@@ -1550,7 +1550,7 @@
 			The most blank lines left between two things in CSS. More are removed.
 		</member>
 		<member name="text_editor/behavior/formatting/css_hex_color_case" type="int" setter="" getter="">
-			The case [b]Reformat Code[/b] gives hex colours in CSS: [b]Keep[/b] leaves each as written (Rider's default), [b]Lower Case[/b] or [b]Upper Case[/b] rewrites them. Only a value that is a colour changes; ids, urls and strings never do.
+			The case [b]Reformat Code[/b] gives hex colors in CSS: [b]Keep[/b] leaves each as written (Rider's default), [b]Lower Case[/b] or [b]Upper Case[/b] rewrites them. Only a value that is a color changes; ids, urls and strings never do.
 		</member>
 		<member name="text_editor/behavior/formatting/gdscript_blank_lines_before_members_max" type="int" setter="" getter="">
 			The most blank lines left before a function or class in a script file (Rider's [i]Maximum blank lines around top level classes and functions[/i]). More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
@@ -1876,16 +1876,22 @@
 			The GDScript syntax highlighter text color for [StringName] literals (e.g. [code]&amp;"example"[/code]).
 		</member>
 		<member name="text_editor/theme/highlighting/html/binding_color" type="Color" setter="" getter="">
+			The color of binding and event handler names in [code].html[/code] files, the [code]bind:[/code] and [code]on:[/code] attributes, and of the delimiters of expressions.
 		</member>
 		<member name="text_editor/theme/highlighting/html/class_color" type="Color" setter="" getter="">
+			The color of class names in [code].html[/code] files (the values of [code]class[/code] attributes) and of class selectors in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/custom_property_color" type="Color" setter="" getter="">
+			The color of CSS custom properties ([code]--name[/code]) and of their names inside [code]var()[/code] in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/id_color" type="Color" setter="" getter="">
+			The color of ID selectors ([code]#name[/code]) in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/property_color" type="Color" setter="" getter="">
+			The color of attribute names in [code].html[/code] files, and of CSS property names and attribute selectors in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/html/pseudo_color" type="Color" setter="" getter="">
+			The color of pseudo-classes and pseudo-elements, such as [code]:hover[/code] and [code]::before[/code], in [code].css[/code] files.
 		</member>
 		<member name="text_editor/theme/highlighting/keyword_color" type="Color" setter="" getter="">
 			The script editor's non-control flow keyword color (used for keywords like [code]var[/code], [code]func[/code], [code]extends[/code], ...).

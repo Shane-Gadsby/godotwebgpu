@@ -4,7 +4,7 @@
 		One animation of an [HtmlView]: the Web Animations [code skip-lint]Animation[/code] and its effect in one object.
 	</brief_description>
 	<description>
-		Returned by [method HtmlElement.animate], and by [method HtmlElement.get_animations] and [method HtmlView.get_animations], which also list the CSS animations and CSS transitions that are running (their [method get_kind] is [code]"css_animation"[/code] or [code]"css_transition"[/code]). The model, the timing and the interpolation are the ones CSS animations use: one clock (the view's), one cascade, one set of rules for how values blend, and the behaviour follows Chrome's.
+		Returned by [method HtmlElement.animate], and by [method HtmlElement.get_animations] and [method HtmlView.get_animations], which also list the CSS animations and CSS transitions that are running (their [method get_kind] is [code]"css_animation"[/code] or [code]"css_transition"[/code]). The model, the timing and the interpolation are the ones CSS animations use: one clock (the view's), one cascade, one set of rules for how values blend, and the behavior follows Chrome's.
 		Times are milliseconds, as in the browsers. A script animation starts on the frame after it is made ([method is_pending] is [code]true[/code] until then). [member current_time] and [member start_time] are [code]null[/code] when they have no value (an idle animation has no current time; a paused one has no start time).
 		[codeblock]
 		var anim = element.animate([{"opacity": 0}, {"opacity": 1}], {"duration": 300, "fill": "forwards"})
@@ -25,7 +25,7 @@
 		<method name="commit_styles">
 			<return type="void" />
 			<description>
-				Writes the values the animation shows now into the element's style attribute, for the properties it animates, so they stay when the animation is cancelled or replaced.
+				Writes the values the animation shows now into the element's style attribute, for the properties it animates, so they stay when the animation is canceled or replaced.
 			</description>
 		</method>
 		<method name="finish">
@@ -161,7 +161,7 @@
 		<signal name="cancelled">
 			<param index="0" name="animation" type="HtmlAnimation" />
 			<description>
-				Emitted when the animation is cancelled.
+				Emitted when the animation is canceled.
 			</description>
 		</signal>
 		<signal name="finished">

@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlCodeColors" inherits="Node" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Colour swatches at the end of the lines of an .html or .css text. Editor only, internal.
+		Color swatches at the end of the lines of an [code].html[/code] or [code].css[/code] text.
 	</brief_description>
 	<description>
+		Draws a swatch at the end of each line for every color value on it, a swatch in the gutter for the first color of a line, and opens a color picker that writes the picked color back in the notation it replaces. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,51 +12,60 @@
 		<method name="close_picker">
 			<return type="void" />
 			<description>
+				Closes the color picker, if it is open, and ends the undo step of everything picked since it opened.
 			</description>
 		</method>
 		<method name="get_color_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of color values found in the text.
 			</description>
 		</method>
 		<method name="get_color_text" qualifiers="const">
 			<return type="String" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the source text of the color value at [param index]. Returns an empty string and prints an error if [param index] is out of range.
 			</description>
 		</method>
 		<method name="get_gutter_swatch_rect" qualifiers="const">
 			<return type="Rect2" />
 			<param index="0" name="line" type="int" />
 			<description>
+				Returns the rectangle of the gutter swatch of [param line]. Returns a [Rect2] with the position [code](-1, -1)[/code] and no size if the line has no color or the swatch is not visible.
 			</description>
 		</method>
 		<method name="get_picker" qualifiers="const">
 			<return type="ColorPicker" />
 			<description>
+				Returns the [ColorPicker] used by the color picker popup.
 			</description>
 		</method>
 		<method name="get_swatch_rect" qualifiers="const">
 			<return type="Rect2" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the rectangle of the swatch of the color at [param index]. Returns a [Rect2] with the position [code](-1, -1)[/code] and no size if that swatch is not shown.
 			</description>
 		</method>
 		<method name="is_picking" qualifiers="const">
 			<return type="bool" />
 			<description>
+				Returns [code]true[/code] if the color picker is open.
 			</description>
 		</method>
 		<method name="open_picker">
 			<return type="bool" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Opens the color picker on the color at [param index], anchored under its swatch. Returns [code]false[/code] and opens nothing if the editor is read-only, the swatch is not shown, or the color value spans several lines.
 			</description>
 		</method>
 	</methods>
 	<signals>
 		<signal name="colors_changed">
 			<description>
+				Emitted when the list of colors or their swatches changed.
 			</description>
 		</signal>
 	</signals>

@@ -4,6 +4,7 @@
 		Hover documentation in the code of an .html or .css text. Editor only, internal.
 	</brief_description>
 	<description>
+		Opens a documentation card when the mouse rests on a property, value, unit, function, selector, pseudo-class, at-rule, element, or attribute in the code of an [code].html[/code] or [code].css[/code] text. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>

@@ -2157,6 +2157,8 @@
 			<param index="6" name="scale" type="float" />
 			<param index="7" name="cloud_type" type="float" />
 			<description>
+				Sets the shape of the volumetric clouds of [param env]: whether they are drawn ([param enable]), and their [param coverage], [param density], [param altitude], [param thickness], [param scale], and [param cloud_type]. This is the equivalent of [member Environment.volumetric_clouds_enabled], [member Environment.volumetric_clouds_coverage], [member Environment.volumetric_clouds_density], [member Environment.volumetric_clouds_altitude], [member Environment.volumetric_clouds_thickness], [member Environment.volumetric_clouds_scale], and [member Environment.volumetric_clouds_type].
+				Values are limited to their ranges: [param coverage] and [param cloud_type] to [code]0.0[/code] to [code]1.0[/code], [param density] and [param altitude] to [code]0.0[/code] or more, [param thickness] to [code]100.0[/code] to [code]50000.0[/code], and [param scale] to [code]0.05[/code] to [code]100.0[/code].
 			</description>
 		</method>
 		<method name="environment_set_volumetric_clouds_light">
@@ -2169,7 +2171,7 @@
 			<param index="5" name="aerial_perspective" type="float" />
 			<param index="6" name="sun_energy" type="float" />
 			<description>
-				Sets how the clouds of [param env] are lit: their [param albedo], where the ambient light comes from ([param ambient_source], with [param ambient_color] times [param ambient_energy] when it is the colour), how much of the atmosphere's haze they take ([param aerial_perspective], [code]0.0[/code] to [code]1.0[/code]) and a multiplier on the sun's light on them ([param sun_energy]). This is the equivalent of [member Environment.volumetric_clouds_albedo], [member Environment.volumetric_clouds_ambient_source], [member Environment.volumetric_clouds_ambient_color], [member Environment.volumetric_clouds_ambient_energy], [member Environment.volumetric_clouds_aerial_perspective] and [member Environment.volumetric_clouds_sun_energy].
+				Sets how the clouds of [param env] are lit: their [param albedo], where the ambient light comes from ([param ambient_source], with [param ambient_color] times [param ambient_energy] when it is the color), how much of the atmosphere's haze they take ([param aerial_perspective], [code]0.0[/code] to [code]1.0[/code]) and a multiplier on the sun's light on them ([param sun_energy]). This is the equivalent of [member Environment.volumetric_clouds_albedo], [member Environment.volumetric_clouds_ambient_source], [member Environment.volumetric_clouds_ambient_color], [member Environment.volumetric_clouds_ambient_energy], [member Environment.volumetric_clouds_aerial_perspective] and [member Environment.volumetric_clouds_sun_energy].
 			</description>
 		</method>
 		<method name="environment_set_volumetric_clouds_look">
@@ -2182,12 +2184,15 @@
 			<param index="5" name="shadow_distance" type="float" />
 			<param index="6" name="max_distance" type="float" />
 			<description>
+				Sets how the volumetric clouds of [param env] look and move: their [param brightness], the [param wind_direction] in degrees and [param wind_speed] in meters per second, how strongly they shadow the world ([param shadow_strength]), how far from the camera their shadows are drawn ([param shadow_distance]), and the farthest distance at which clouds are drawn ([param max_distance]). This is the equivalent of [member Environment.volumetric_clouds_brightness], [member Environment.volumetric_clouds_wind_direction], [member Environment.volumetric_clouds_wind_speed], [member Environment.volumetric_clouds_shadow_strength], [member Environment.volumetric_clouds_shadow_distance], and [member Environment.volumetric_clouds_max_distance].
+				Values are limited to their ranges: [param brightness] to [code]0.0[/code] or more, [param shadow_strength] to [code]0.0[/code] to [code]1.0[/code], [param shadow_distance] to [code]500.0[/code] to [code]500000.0[/code], and [param max_distance] to [code]2000.0[/code] to [code]1000000.0[/code].
 			</description>
 		</method>
 		<method name="environment_set_volumetric_clouds_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentVolumetricCloudsQuality" />
 			<description>
+				Sets the quality of all volumetric clouds, as an [enum EnvironmentVolumetricCloudsQuality]. Values outside the enum are limited to its range. The project setting [member ProjectSettings.rendering/environment/volumetric_clouds/quality] sets the starting value.
 			</description>
 		</method>
 		<method name="environment_set_volumetric_fog">
@@ -2890,6 +2895,7 @@
 		<method name="is_terrain_supported" qualifiers="const">
 			<return type="bool" />
 			<description>
+				Returns [code]true[/code] if [HeightmapTerrain3D] can be drawn, which is the case with every rendering method except the dummy one.
 			</description>
 		</method>
 		<method name="is_virtual_geometry_supported" qualifiers="const">
@@ -4187,7 +4193,7 @@
 			<param index="3" name="energy" type="float" />
 			<param index="4" name="color" type="Color" />
 			<description>
-				Sets how many lights the particles make ([param count], 0 for none), their range in metres, their energy and their colour. Equivalent to the [code]particle_lights_*[/code] properties of [GPUParticles3D].
+				Sets how many lights the particles make ([param count], 0 for none), their range in meters, their energy and their color. Equivalent to the [code]particle_lights_*[/code] properties of [GPUParticles3D].
 			</description>
 		</method>
 		<method name="particles_set_mode">
@@ -4803,7 +4809,7 @@
 				- Freeing the GPU resources of a removed section is spread over frames.
 				- [SectionStreamer] attaches and removes nodes within a time budget per frame.
 				Loading a section takes a little longer in return: at the balanced preset a loader may finish 12 MB of GPU uploads a frame, and a loader that the main thread is blocking on never waits more than 30 ms for it. Streaming of texture mipmaps ([member ProjectSettings.rendering/textures/streaming/enabled]) is separate and works with or without this.
-				The default comes from [member ProjectSettings.rendering/streaming/quality]. Falls back to the stock behaviour where [method streaming_is_supported] is [code]false[/code].
+				The default comes from [member ProjectSettings.rendering/streaming/quality]. Falls back to the stock behavior where [method streaming_is_supported] is [code]false[/code].
 			</description>
 		</method>
 		<method name="streaming_set_upload_budget_mb">
@@ -4831,12 +4837,14 @@
 		<method name="terrain_get_quality" qualifiers="const">
 			<return type="int" enum="RenderingServer.TerrainQuality" />
 			<description>
+				Returns the quality of every [HeightmapTerrain3D], as a [enum TerrainQuality]. Until [method terrain_set_quality] is called, this is the value of the project setting [member ProjectSettings.rendering/terrain/quality].
 			</description>
 		</method>
 		<method name="terrain_set_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.TerrainQuality" />
 			<description>
+				Sets the quality of every [HeightmapTerrain3D], as a [enum TerrainQuality]. Terrains rebuild their geometry and material to match on the next frame. Prints an error and keeps the current quality if [param quality] is not a value of the enum.
 			</description>
 		</method>
 		<method name="texture_2d_create">
@@ -5228,7 +5236,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="viewport" type="RID" />
 			<description>
-				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]resolution[/code], [code]page_texels[/code], [code]max_range[/code] (metres), [code]texel_sizes[/code] and [code]radii[/code] (metres, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
+				Returns what the shadow clipmaps of [param viewport] did in the last frame they were used, or an empty dictionary when they are off. Keys: [code]levels[/code], [code]layers[/code] (levels and the dynamic layers of the nearest ones), [code]dynamic_levels[/code], [code]resolution[/code], [code]page_texels[/code], [code]max_range[/code] (meters), [code]texel_sizes[/code] and [code]radii[/code] (meters, one per level), [code]memory_bytes[/code], and the frame's work: [code]passes[/code], [code]pages_rendered[/code] (static pages drawn), [code]pages_dynamic_drawn[/code] (dynamic pages drawn), [code]pages_strip[/code] (pages that scrolled in), [code]pages_budget[/code] (pages drawn from the background budget), [code]pages_invalid[/code] (pages not drawn yet), [code]casters_drawn[/code], [code]dynamic_casters[/code], [code]light_resets[/code].
 			</description>
 		</method>
 		<method name="viewport_get_texture" qualifiers="const">
@@ -6843,7 +6851,7 @@
 			Four cascades of 512 by 512 texels, the densest surface mesh and the longest reflection search.
 		</constant>
 		<constant name="STREAMING_QUALITY_OFF" value="0" enum="StreamingQuality">
-			No budgets: loader threads upload as fast as they can, resources are freed all at once, and a [SectionStreamer] attaches up to 2 ms of nodes a frame. The stock behaviour.
+			No budgets: loader threads upload as fast as they can, resources are freed all at once, and a [SectionStreamer] attaches up to 2 ms of nodes a frame. The stock behavior.
 		</constant>
 		<constant name="STREAMING_QUALITY_RELAXED" value="1" enum="StreamingQuality">
 			32 MB of uploads and 2 ms of freeing a frame. Smooths the worst hitches and loads sections fastest.
@@ -7256,13 +7264,13 @@
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_CLUSTERS" value="29" enum="ViewportDebugDraw">
-			Draws every virtual geometry mesh with a colour per cluster, so you can see how the surface is cut up and which clusters were chosen.
+			Draws every virtual geometry mesh with a color per cluster, so you can see how the surface is cut up and which clusters were chosen.
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_LEVELS" value="30" enum="ViewportDebugDraw">
-			Draws every virtual geometry mesh with a colour per level of detail, from blue (the full detail level) to red (the coarsest).
+			Draws every virtual geometry mesh with a color per level of detail, from blue (the full detail level) to red (the coarsest).
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES" value="31" enum="ViewportDebugDraw">
-			Draws every virtual geometry mesh with a colour per page of its streamed geometry. Equivalent to [constant Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES].
+			Draws every virtual geometry mesh with a color per page of its streamed geometry. Equivalent to [constant Viewport.DEBUG_DRAW_VIRTUAL_GEOMETRY_PAGES].
 		</constant>
 		<constant name="VIEWPORT_VRS_DISABLED" value="0" enum="ViewportVRSMode">
 			Variable rate shading is disabled.
@@ -7492,12 +7500,16 @@
 			At most 192 lights a frame, from emitters up to 600 m from the camera.
 		</constant>
 		<constant name="TERRAIN_QUALITY_LOW" value="0" enum="TerrainQuality">
+			Each level of the terrain's clipmap reaches 16 cells, and a pixel blends at most 2 layers. The fastest setting.
 		</constant>
 		<constant name="TERRAIN_QUALITY_MEDIUM" value="1" enum="TerrainQuality">
+			Each level of the clipmap reaches 32 cells, and a pixel blends at most 4 layers. This is the default.
 		</constant>
 		<constant name="TERRAIN_QUALITY_HIGH" value="2" enum="TerrainQuality">
+			Each level of the clipmap reaches 48 cells, and a pixel blends at most 4 layers. Steep slopes are also mapped from the side, to avoid stretched textures.
 		</constant>
 		<constant name="TERRAIN_QUALITY_ULTRA" value="3" enum="TerrainQuality">
+			Each level of the clipmap reaches 64 cells, and a pixel blends at most 8 layers. Steep slopes are also mapped from the side, and the repeating of the layer textures is broken up. The slowest setting.
 		</constant>
 		<constant name="ENV_ATMOSPHERE_QUALITY_LOW" value="0" enum="EnvironmentAtmosphereQuality">
 			Sky-view texture of 128 x 72 with 12 steps, aerial perspective volume of 32 x 32 x 16 with 1 step per slice.
@@ -7515,17 +7527,22 @@
 			The clouds' ambient light comes from the atmosphere's sky.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_AMBIENT_COLOR" value="1" enum="EnvironmentVolumetricCloudsAmbientSource">
-			The clouds' ambient light is a flat colour.
+			The clouds' ambient light is a flat color.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_OFF" value="0" enum="EnvironmentVolumetricCloudsQuality">
+			Volumetric clouds are not drawn, whatever the environment says.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_LOW" value="1" enum="EnvironmentVolumetricCloudsQuality">
+			Traces the clouds at a quarter of the frame size, without the detail erosion, with a shadow map resolution of 256.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_MEDIUM" value="2" enum="EnvironmentVolumetricCloudsQuality">
+			Traces the clouds at half the frame size, with detail erosion and a shadow map resolution of 512. This is the default.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_HIGH" value="3" enum="EnvironmentVolumetricCloudsQuality">
+			Traces the clouds at 65% of the frame size, with detail erosion and a shadow map resolution of 1024.
 		</constant>
 		<constant name="ENV_VOLUMETRIC_CLOUDS_QUALITY_ULTRA" value="4" enum="EnvironmentVolumetricCloudsQuality">
+			Traces the clouds at the full frame size, with detail erosion and a shadow map resolution of 1536. The slowest setting.
 		</constant>
 		<constant name="ENV_SDFGI_Y_SCALE_50_PERCENT" value="0" enum="EnvironmentSDFGIYScale">
 			Use 50% scale for SDFGI on the Y (vertical) axis. SDFGI cells will be twice as short as they are wide. This allows providing increased GI detail and reduced light leaking with thin floors and ceilings. This is usually the best choice for scenes that don't feature much verticality.

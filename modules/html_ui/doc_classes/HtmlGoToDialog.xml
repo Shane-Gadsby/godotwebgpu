@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="HtmlGoToDialog" inherits="ConfirmationDialog" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
-		Go to symbol for the project's HTML and CSS. Editor only, internal.
+		The dialog that searches the symbols or the files of the project's HTML and CSS and goes to the one you choose.
 	</brief_description>
 	<description>
+		Lists the classes, IDs, custom properties, keyframes, components, handlers, and rules of the project's [code].html[/code] and [code].css[/code] files, or the files themselves, and filters them as you type. At most 200 results are shown. Confirming opens the file at the chosen place. It is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -11,39 +12,46 @@
 		<method name="confirm">
 			<return type="void" />
 			<description>
+				Goes to the selected result and closes the dialog, as pressing the OK button does. Does nothing but close the dialog if no result is selected.
 			</description>
 		</method>
 		<method name="get_entry_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of symbols or files the dialog can search, before the query filters them.
 			</description>
 		</method>
 		<method name="get_shown" qualifiers="const">
 			<return type="Dictionary" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Returns the result at [param index] of the list as a [Dictionary] with the keys [code]display[/code] (the text shown), [code]kind[/code] (the name of the kind of symbol), [code]file[/code], [code]line[/code], and [code]column[/code]. Returns an empty dictionary and prints an error if [param index] is out of range.
 			</description>
 		</method>
 		<method name="get_shown_count" qualifiers="const">
 			<return type="int" />
 			<description>
+				Returns the number of results the current query shows.
 			</description>
 		</method>
 		<method name="get_status" qualifiers="const">
 			<return type="String" />
 			<description>
+				Returns the text of the status line under the list, such as how many results match the query.
 			</description>
 		</method>
 		<method name="select_shown">
 			<return type="void" />
 			<param index="0" name="index" type="int" />
 			<description>
+				Selects the result at [param index] of the list. Does nothing if [param index] is out of range.
 			</description>
 		</method>
 		<method name="set_query">
 			<return type="void" />
 			<param index="0" name="query" type="String" />
 			<description>
+				Sets the text of the search field to [param query] and filters the list with it.
 			</description>
 		</method>
 	</methods>

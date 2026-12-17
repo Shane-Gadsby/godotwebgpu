@@ -4,6 +4,7 @@
 		The structure of an .html or .css file in the script editor's outline panel. Editor only, internal.
 	</brief_description>
 	<description>
+		Gives the script editor's outline panel the structure of an [code].html[/code] or [code].css[/code] file: the element tree of a page, or the rules of a style sheet with their nested rules and their [code]@media[/code], [code]@layer[/code], [code]@keyframes[/code], and [code]@font-face[/code] groups. It reads the analyzed document of [HtmlCodeEditor] and is used internally by the editor.
 	</description>
 	<tutorials>
 	</tutorials>

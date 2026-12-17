@@ -239,6 +239,11 @@ Comment: Basis Universal
 Copyright: 2019-2025, Binomial LLC.
 License: Apache-2.0
 
+Files: thirdparty/box3d/*
+Comment: Box3D
+Copyright: 2025-2026, Erin Catto
+License: Expat
+
 Files: thirdparty/brotli/*
 Comment: Brotli
 Copyright: 2009, 2010, 2013-2016 by the Brotli Authors.
@@ -645,6 +650,13 @@ Comment: SPIRV-Cross
 Copyright: 2015-2021, Arm Limited
 License: Apache-2.0 or Expat
 
+Files: thirdparty/spirv-cross-wgsl/*
+Comment: SPIRV-Cross with a WGSL backend
+Copyright: 2015-2021, Arm Limited
+ 2019-2021, Hans-Kristian Arntzen
+ 2026, Ludicon LLC
+License: Apache-2.0
+
 Files: thirdparty/spirv-headers/*
 Comment: SPIRV-Headers
 Copyright: 2015-2024, The Khronos Group Inc.
@@ -653,6 +665,15 @@ License: Expat
 Files: thirdparty/spirv-reflect/*
 Comment: SPIRV-Reflect
 Copyright: 2017-2022, Google Inc.
+License: Apache-2.0
+
+Files: thirdparty/spirv-tools/*
+Comment: SPIRV-Tools
+Copyright: 2015-2026, The Khronos Group Inc.
+ 2015-2026, Google Inc.
+ 2015-2026, LunarG Inc.
+ 2015-2026, Valve Corporation
+ 2018-2026, Advanced Micro Devices, Inc.
 License: Apache-2.0
 
 Files: thirdparty/swappy-frame-pacing/*
