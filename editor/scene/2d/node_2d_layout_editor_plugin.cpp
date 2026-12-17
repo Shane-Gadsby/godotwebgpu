@@ -38,6 +38,7 @@
 #include "scene/debugger/canvas_item_manipulator.h"
 #include "scene/gui/container.h"
 #include "scene/gui/label.h"
+#include "scene/gui/option_button.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/spin_box.h"
 
@@ -162,6 +163,25 @@ void Node2DLayoutToolbar::_anchors_preset_selected(int p_preset) {
 	_selection_changed();
 }
 
+void Node2DLayoutToolbar::_aspect_selected(int p_aspect) {
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Change Node2D Aspect"));
+	for (Node *E : editor_selection->get_top_selected_node_list()) {
+		Node2D *node_2d = Object::cast_to<Node2D>(E);
+		if (!node_2d || !node_2d->is_inside_tree() || CanvasItemManipulator::is_node_locked(node_2d)) {
+			continue;
+		}
+		// Keeping a ratio needs anchors; switching to them keeps the node where it is, so its own rectangle is the area.
+		undo_redo->add_do_property(node_2d, "layout_mode", Node2D::LAYOUT_MODE_ANCHORS);
+		undo_redo->add_do_property(node_2d, "layout_aspect", p_aspect);
+		undo_redo->add_undo_method(node_2d, "_edit_set_state", node_2d->_edit_get_state());
+		undo_redo->add_undo_property(node_2d, "layout_aspect", node_2d->get_layout_aspect());
+	}
+	undo_redo->commit_action();
+
+	_selection_changed();
+}
+
 void Node2DLayoutToolbar::_selection_changed() {
 	bool has_alignable = false;
 	bool has_node_2d = false;
@@ -185,6 +205,15 @@ void Node2DLayoutToolbar::_selection_changed() {
 	}
 	anchors_button->set_visible(has_node_2d);
 	anchors_picker->set_selected_preset(same_preset ? preset : -1);
+	if (has_node_2d) {
+		List<Node *> nodes_2d;
+		for (Node *E : editor_selection->get_top_selected_node_list()) {
+			if (Object::cast_to<Node2D>(E)) {
+				nodes_2d.push_back(E);
+			}
+		}
+		aspect_option->select(ControlEditorToolbar::get_shared_layout_aspect(nodes_2d));
+	}
 	set_visible(has_alignable);
 }
 
@@ -234,6 +263,8 @@ Node2DLayoutToolbar::Node2DLayoutToolbar() {
 
 	anchors_button->get_popup_hbox()->add_child(memnew(HSeparator));
 	anchors_margin_spin_box = _add_margin_spin_box(anchors_button->get_popup_hbox(), TTRC("Distance to keep from the edges. Not used when centering."));
+	aspect_option = ControlEditorToolbar::add_layout_aspect_option(anchors_button->get_popup_hbox(), TTRC("Keep an aspect ratio inside the area the anchors give: Fit shows all of the node, Cover fills the area. The ratio is the content's (a sprite's texture) or the box's unless one is set in the inspector."));
+	aspect_option->connect(SceneStringName(item_selected), callable_mp(this, &Node2DLayoutToolbar::_aspect_selected));
 
 	align_button = memnew(ControlEditorPopupButton);
 	align_button->set_tooltip_text(TTRC("Align the selected Node2D and Control nodes inside their closest parent that has a size, or inside the viewport."));

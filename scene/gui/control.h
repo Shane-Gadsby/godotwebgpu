@@ -237,6 +237,9 @@ private:
 		bool parent_focus_behavior_recursive_enabled = false;
 		GrowDirection h_grow = GROW_DIRECTION_END;
 		GrowDirection v_grow = GROW_DIRECTION_END;
+		LayoutAspect layout_aspect = LAYOUT_ASPECT_STRETCH;
+		real_t layout_aspect_ratio = 0.0;
+		Vector2 layout_aspect_alignment = Vector2(0.5, 0.5);
 
 		real_t rotation = 0.0;
 		Vector2 scale = Vector2(1, 1);
@@ -598,6 +601,13 @@ public:
 	GrowDirection get_h_grow_direction() const;
 	void set_v_grow_direction(GrowDirection p_direction);
 	GrowDirection get_v_grow_direction() const;
+
+	void set_layout_aspect(LayoutAspect p_aspect);
+	LayoutAspect get_layout_aspect() const;
+	void set_layout_aspect_ratio(real_t p_ratio);
+	real_t get_layout_aspect_ratio() const;
+	void set_layout_aspect_alignment(const Vector2 &p_alignment);
+	Vector2 get_layout_aspect_alignment() const;
 
 	void set_anchors_preset(LayoutPreset p_preset, bool p_keep_offsets = true);
 	void set_offsets_preset(LayoutPreset p_preset, LayoutPresetMode p_resize_mode = PRESET_MODE_MINSIZE, int p_margin = 0);

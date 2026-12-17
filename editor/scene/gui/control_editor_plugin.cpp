@@ -39,6 +39,7 @@
 #include "scene/gui/button.h"
 #include "scene/gui/check_box.h"
 #include "scene/gui/check_button.h"
+#include "scene/gui/container.h"
 #include "scene/gui/grid_container.h"
 #include "scene/gui/label.h"
 #include "scene/gui/option_button.h"
@@ -871,6 +872,57 @@ SizeFlagPresetPicker::SizeFlagPresetPicker(bool p_vertical) {
 
 // Toolbar.
 
+OptionButton *ControlEditorToolbar::add_layout_aspect_option(VBoxContainer *p_box, const String &p_tooltip) {
+	HBoxContainer *hb = memnew(HBoxContainer);
+	p_box->add_child(hb);
+
+	Label *label = memnew(Label);
+	label->set_text(TTRC("Aspect"));
+	label->set_h_size_flags(SIZE_EXPAND_FILL);
+	hb->add_child(label);
+
+	OptionButton *option = memnew(OptionButton);
+	option->add_item(TTRC("Stretch"), CanvasItem::LAYOUT_ASPECT_STRETCH);
+	option->add_item(TTRC("Fit"), CanvasItem::LAYOUT_ASPECT_FIT);
+	option->add_item(TTRC("Cover"), CanvasItem::LAYOUT_ASPECT_COVER);
+	option->add_item(TTRC("Width Controls Height"), CanvasItem::LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT);
+	option->add_item(TTRC("Height Controls Width"), CanvasItem::LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH);
+	option->set_tooltip_text(p_tooltip);
+	option->set_accessibility_name(TTRC("Aspect"));
+	hb->add_child(option);
+	return option;
+}
+
+int ControlEditorToolbar::get_shared_layout_aspect(const List<Node *> &p_nodes) {
+	int shared = -1;
+	for (Node *E : p_nodes) {
+		if (!Object::cast_to<Control>(E) && !Object::cast_to<Node2D>(E)) {
+			continue;
+		}
+		const int aspect = E->get("layout_aspect");
+		if (shared == -1) {
+			shared = aspect;
+		} else if (shared != aspect) {
+			return -1;
+		}
+	}
+	return shared;
+}
+
+void ControlEditorToolbar::_aspect_selected(int p_aspect) {
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Change Control Aspect"));
+	for (Node *E : editor_selection->get_top_selected_node_list()) {
+		Control *control = Object::cast_to<Control>(E);
+		if (!control || Object::cast_to<Container>(control->get_parent())) {
+			continue;
+		}
+		undo_redo->add_do_property(control, "layout_aspect", p_aspect);
+		undo_redo->add_undo_property(control, "layout_aspect", control->get_layout_aspect());
+	}
+	undo_redo->commit_action();
+}
+
 void ControlEditorToolbar::_anchors_preset_selected(int p_preset) {
 	LayoutPreset preset = (LayoutPreset)p_preset;
 	const List<Node *> &selection = editor_selection->get_top_selected_node_list();
@@ -1102,6 +1154,7 @@ void ControlEditorToolbar::_update_anchor_selection_ui(bool p_pressed) {
 	}
 
 	anchors_picker->set_selected_preset((all_preset_same && nb_valid_controls > 0) ? first_preset : -1);
+	aspect_option->select(get_shared_layout_aspect(selection));
 }
 
 void ControlEditorToolbar::_update_container_sizing_selection_ui(bool p_pressed) {
@@ -1332,6 +1385,10 @@ ControlEditorToolbar::ControlEditorToolbar() {
 	keep_ratio_button->set_tooltip_text(TTRC("Adjust anchors and offsets to match the current rect size."));
 	anchors_button->get_popup_hbox()->add_child(keep_ratio_button);
 	keep_ratio_button->connect(SceneStringName(pressed), callable_mp(this, &ControlEditorToolbar::_anchors_to_current_ratio));
+
+	anchors_button->get_popup_hbox()->add_child(memnew(HSeparator));
+	aspect_option = add_layout_aspect_option(anchors_button->get_popup_hbox(), TTRC("Keep an aspect ratio inside the area the anchors give: Fit shows all of the Control, Cover fills the area. The ratio is the minimum size's unless one is set in the inspector."));
+	aspect_option->connect(SceneStringName(item_selected), callable_mp(this, &ControlEditorToolbar::_aspect_selected));
 
 	anchor_mode_button = memnew(Button);
 	anchor_mode_button->set_theme_type_variation(SceneStringName(FlatButton));

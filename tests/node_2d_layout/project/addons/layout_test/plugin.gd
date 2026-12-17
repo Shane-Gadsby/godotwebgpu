@@ -175,6 +175,7 @@ func _run() -> void:
 		await _click(anchors)
 		var anchors_popup: Node = anchors.get_child(0, true)
 		await _click(_button(anchors_popup, "Full Rect"))
+		_check("the Control anchor popup has the aspect choice", anchors_popup.find_children("*", "OptionButton", true, false).size() == 1)
 		anchors_popup.hide()
 	_check("Full Rect covers the polygon", fill.get_rect().is_equal_approx(Rect2(20, 10, 160, 100)), fill.get_rect())
 	shape.polygon = PackedVector2Array([Vector2(0, 0), Vector2(240, 0), Vector2(240, 60), Vector2(0, 60)])
@@ -223,6 +224,25 @@ func _run() -> void:
 		_check("the inspector shows the anchors", _inspector_editor("layout_anchor_right") != null and _inspector_editor("layout_offset_left") != null)
 		_check("and the preset", sprite.get("layout_anchors_preset") == Control.PRESET_FULL_RECT)
 		await _shot("8_sprite_full_rect")
+
+		# Keep the texture's ratio: Fit, picked in the same popup.
+		await _click(node_anchors)
+		var aspect_options := node_anchors_popup.find_children("*", "OptionButton", true, false)
+		_check("the Node2D anchor popup has the aspect choice", aspect_options.size() == 1)
+		if aspect_options.size() == 1:
+			var aspect: OptionButton = aspect_options[0]
+			_check("it shows Stretch", aspect.selected == CanvasItem.LAYOUT_ASPECT_STRETCH, aspect.selected)
+			aspect.select(CanvasItem.LAYOUT_ASPECT_FIT)
+			aspect.item_selected.emit(CanvasItem.LAYOUT_ASPECT_FIT)
+			await _frames()
+			await _shot("9_node_aspect_popup")
+			node_anchors_popup.hide()
+			_check("Fit keeps the sprite's ratio, centered", sprite.layout_aspect == CanvasItem.LAYOUT_ASPECT_FIT and sprite.scale.is_equal_approx(Vector2(6.25, 6.25)) and sprite.layout_size.is_equal_approx(Vector2(800, 400)) and sprite.position.is_equal_approx(Vector2(400, 300)), [sprite.scale, sprite.layout_size, sprite.position])
+			_check("the inspector shows the ratio and alignment", _inspector_editor("layout_aspect_ratio") != null and _inspector_editor("layout_aspect_alignment") != null)
+			await _shot("10_sprite_fit")
+			_history().undo()
+			await _frames()
+			_check("undo Fit", sprite.layout_aspect == CanvasItem.LAYOUT_ASPECT_STRETCH and sprite.scale.is_equal_approx(Vector2(6.25, 9.375)), [sprite.layout_aspect, sprite.scale])
 		_history().undo()
 		await _frames()
 		_check("undo the preset", sprite.layout_mode == Node2D.LAYOUT_MODE_POSITION and sprite.scale.is_equal_approx(Vector2.ONE) and sprite.position.is_equal_approx(before_position), [sprite.layout_mode, sprite.scale, sprite.position])

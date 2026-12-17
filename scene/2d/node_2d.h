@@ -64,6 +64,9 @@ private:
 	LayoutMode layout_mode = LAYOUT_MODE_POSITION;
 	real_t layout_anchor[4] = { 0.0, 0.0, 0.0, 0.0 };
 	real_t layout_offset[4] = { 0.0, 0.0, 0.0, 0.0 };
+	LayoutAspect layout_aspect = LAYOUT_ASPECT_STRETCH;
+	real_t layout_aspect_ratio = 0.0;
+	Vector2 layout_aspect_alignment = Vector2(0.5, 0.5);
 	bool layout_anchors_applying = false;
 	bool layout_anchors_connected = false;
 	bool layout_anchors_enabled_notify_transform = false;
@@ -202,6 +205,13 @@ public:
 	void set_layout_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin = 0.0);
 	void set_layout_anchors_and_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin = 0.0);
 	void update_layout_anchors();
+
+	void set_layout_aspect(LayoutAspect p_aspect);
+	LayoutAspect get_layout_aspect() const;
+	void set_layout_aspect_ratio(real_t p_ratio);
+	real_t get_layout_aspect_ratio() const;
+	void set_layout_aspect_alignment(const Vector2 &p_alignment);
+	Vector2 get_layout_aspect_alignment() const;
 
 	Node2D();
 };

@@ -810,6 +810,31 @@ bool CanvasItem::_get_layout_align_offset(const Rect2 &p_local_rect, LayoutAlign
 	return true;
 }
 
+Rect2 CanvasItem::_fit_layout_aspect(const Rect2 &p_area, real_t p_ratio, LayoutAspect p_aspect, const Vector2 &p_alignment) {
+	if (p_aspect == LAYOUT_ASPECT_STRETCH || !(p_ratio > 0) || !Math::is_finite(p_ratio) || p_area.size.y <= 0 || p_area.size.x <= 0) {
+		return p_area;
+	}
+	const real_t area_ratio = p_area.size.x / p_area.size.y;
+	bool width_controls = false;
+	switch (p_aspect) {
+		case LAYOUT_ASPECT_STRETCH:
+		case LAYOUT_ASPECT_FIT: {
+			width_controls = area_ratio <= p_ratio;
+		} break;
+		case LAYOUT_ASPECT_COVER: {
+			width_controls = area_ratio > p_ratio;
+		} break;
+		case LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT: {
+			width_controls = true;
+		} break;
+		case LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH: {
+			width_controls = false;
+		} break;
+	}
+	const Size2 size = width_controls ? Size2(p_area.size.x, p_area.size.x / p_ratio) : Size2(p_area.size.y * p_ratio, p_area.size.y);
+	return Rect2(p_area.position + (p_area.size - size) * p_alignment, size);
+}
+
 void CanvasItem::item_rect_changed(bool p_size_changed) {
 	ERR_MAIN_THREAD_GUARD;
 	if (p_size_changed) {
@@ -1701,6 +1726,12 @@ void CanvasItem::_bind_methods() {
 	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_BEGIN);
 	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_CENTER);
 	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_END);
+
+	BIND_ENUM_CONSTANT(LAYOUT_ASPECT_STRETCH);
+	BIND_ENUM_CONSTANT(LAYOUT_ASPECT_FIT);
+	BIND_ENUM_CONSTANT(LAYOUT_ASPECT_COVER);
+	BIND_ENUM_CONSTANT(LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT);
+	BIND_ENUM_CONSTANT(LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH);
 }
 
 Transform2D CanvasItem::get_canvas_transform() const {

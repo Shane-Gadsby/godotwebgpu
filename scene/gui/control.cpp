@@ -574,6 +574,9 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 }
 
 void Control::_validate_property(PropertyInfo &p_property) const {
+	if (data.layout_aspect == LAYOUT_ASPECT_STRETCH && (p_property.name == "layout_aspect_ratio" || p_property.name == "layout_aspect_alignment")) {
+		p_property.usage &= ~PROPERTY_USAGE_EDITOR;
+	}
 	// Update theme type variation options.
 	if (Engine::get_singleton()->is_editor_hint() && p_property.name == "theme_type_variation") {
 		List<StringName> names;
@@ -654,8 +657,8 @@ void Control::_validate_property(PropertyInfo &p_property) const {
 		}
 	} else if (Object::cast_to<Container>(parent_control)) {
 		// If the parent is a container, display only container-related properties.
-		if (p_property.name.begins_with("anchor_") || is_anchor_offset_property_name || p_property.name.begins_with("grow_") || p_property.name == "anchors_preset") {
-			p_property.usage ^= PROPERTY_USAGE_DEFAULT;
+		if (p_property.name.begins_with("anchor_") || is_anchor_offset_property_name || p_property.name.begins_with("grow_") || p_property.name == "anchors_preset" || p_property.name.begins_with("layout_aspect")) {
+			p_property.usage &= ~PROPERTY_USAGE_DEFAULT;
 		} else if (p_property.name == "position" || p_property.name == "rotation" || p_property.name == "scale" || p_property.name == "size" || p_property.name == "pivot_offset" || p_property.name == "pivot_offset_ratio") {
 			p_property.usage = PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_READ_ONLY;
 		} else if (Engine::get_singleton()->is_editor_hint() && p_property.name == "layout_mode") {
@@ -1007,6 +1010,51 @@ void Control::set_v_grow_direction(GrowDirection p_direction) {
 Control::GrowDirection Control::get_v_grow_direction() const {
 	ERR_READ_THREAD_GUARD_V(GROW_DIRECTION_BEGIN);
 	return data.v_grow;
+}
+
+void Control::set_layout_aspect(LayoutAspect p_aspect) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_aspect, LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH + 1);
+	if (data.layout_aspect == p_aspect) {
+		return;
+	}
+	data.layout_aspect = p_aspect;
+	_size_changed();
+	notify_property_list_changed();
+}
+
+CanvasItem::LayoutAspect Control::get_layout_aspect() const {
+	ERR_READ_THREAD_GUARD_V(LAYOUT_ASPECT_STRETCH);
+	return data.layout_aspect;
+}
+
+void Control::set_layout_aspect_ratio(real_t p_ratio) {
+	ERR_MAIN_THREAD_GUARD;
+	p_ratio = MAX((real_t)0.0, p_ratio);
+	if (data.layout_aspect_ratio == p_ratio) {
+		return;
+	}
+	data.layout_aspect_ratio = p_ratio;
+	_size_changed();
+}
+
+real_t Control::get_layout_aspect_ratio() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return data.layout_aspect_ratio;
+}
+
+void Control::set_layout_aspect_alignment(const Vector2 &p_alignment) {
+	ERR_MAIN_THREAD_GUARD;
+	if (data.layout_aspect_alignment == p_alignment) {
+		return;
+	}
+	data.layout_aspect_alignment = p_alignment;
+	_size_changed();
+}
+
+Vector2 Control::get_layout_aspect_alignment() const {
+	ERR_READ_THREAD_GUARD_V(Vector2());
+	return data.layout_aspect_alignment;
 }
 
 void Control::_compute_layout_rect(Rect2 p_rect, bool p_keep_offsets) {
@@ -2320,6 +2368,20 @@ void Control::_size_changed() {
 
 	Point2 new_pos_cache = Point2(edge_pos[0], edge_pos[1]);
 	Size2 new_size_cache = Point2(edge_pos[2], edge_pos[3]) - new_pos_cache;
+
+	// Keeping an aspect ratio: the anchors and offsets give the area, the Control gets the part of it the ratio allows. A
+	// Container places its children itself.
+	if (data.layout_aspect != LAYOUT_ASPECT_STRETCH && !Object::cast_to<Container>(get_parent())) {
+		real_t ratio = data.layout_aspect_ratio;
+		if (ratio <= 0) {
+			// The minimum size's ratio: a TextureRect's texture, a Label's text, or the custom minimum size.
+			const Size2 natural = get_combined_minimum_size();
+			ratio = natural.y > 0 ? natural.x / natural.y : 0;
+		}
+		const Rect2 fitted = _fit_layout_aspect(Rect2(new_pos_cache, new_size_cache), ratio, data.layout_aspect, data.layout_aspect_alignment);
+		new_pos_cache = fitted.position;
+		new_size_cache = fitted.size;
+	}
 
 	Size2 maximum_size = get_combined_maximum_size();
 	Size2 minimum_size = get_combined_minimum_size();
@@ -5298,6 +5360,12 @@ void Control::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_v_grow_direction", "direction"), &Control::set_v_grow_direction);
 	ClassDB::bind_method(D_METHOD("get_v_grow_direction"), &Control::get_v_grow_direction);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect", "aspect"), &Control::set_layout_aspect);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect"), &Control::get_layout_aspect);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect_ratio", "ratio"), &Control::set_layout_aspect_ratio);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect_ratio"), &Control::get_layout_aspect_ratio);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect_alignment", "alignment"), &Control::set_layout_aspect_alignment);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect_alignment"), &Control::get_layout_aspect_alignment);
 
 	ClassDB::bind_method(D_METHOD("set_tooltip_auto_translate_mode", "mode"), &Control::set_tooltip_auto_translate_mode);
 	ClassDB::bind_method(D_METHOD("get_tooltip_auto_translate_mode"), &Control::get_tooltip_auto_translate_mode);
@@ -5423,6 +5491,9 @@ void Control::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "anchors_preset", PROPERTY_HINT_ENUM, anchors_presets_options, PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_INTERNAL), "_set_anchors_layout_preset", "_get_anchors_layout_preset");
 	ADD_PROPERTY_DEFAULT("anchors_preset", -1);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "layout_aspect", PROPERTY_HINT_ENUM, "Stretch,Fit,Cover,Width Controls Height,Height Controls Width"), "set_layout_aspect", "get_layout_aspect");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_aspect_ratio", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater"), "set_layout_aspect_ratio", "get_layout_aspect_ratio");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_aspect_alignment", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_layout_aspect_alignment", "get_layout_aspect_alignment");
 
 	ADD_SUBGROUP_INDENT("Anchor Points", "anchor_", 1);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "anchor_left", PROPERTY_HINT_RANGE, "0,1,0.001,or_less,or_greater"), "_set_anchor", "get_anchor", SIDE_LEFT);

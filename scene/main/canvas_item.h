@@ -85,6 +85,14 @@ public:
 		LAYOUT_ALIGN_END,
 	};
 
+	enum LayoutAspect {
+		LAYOUT_ASPECT_STRETCH,
+		LAYOUT_ASPECT_FIT,
+		LAYOUT_ASPECT_COVER,
+		LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT,
+		LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH,
+	};
+
 	enum OversamplingWithScale {
 		OVERSAMPLING_WITH_SCALE_PARENT_NODE,
 		OVERSAMPLING_WITH_SCALE_DISABLED,
@@ -240,6 +248,9 @@ protected:
 	// How far, in the parent's coordinates, p_local_rect (in this item's own coordinates) must move to sit at the requested
 	// place inside the closest ancestor with a size (get_anchorable_rect()), or else the viewport. False if it cannot be done.
 	bool _get_layout_align_offset(const Rect2 &p_local_rect, LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin, Vector2 &r_offset) const;
+	// The rectangle of width / height p_ratio that p_aspect places in p_area, at p_alignment (0 begin, 0.5 center, 1 end) of
+	// the space left over. p_area itself for LAYOUT_ASPECT_STRETCH, or when the ratio or the area is degenerate.
+	static Rect2 _fit_layout_aspect(const Rect2 &p_area, real_t p_ratio, LayoutAspect p_aspect, const Vector2 &p_alignment);
 
 	_FORCE_INLINE_ void set_hide_clip_children(bool p_value) { hide_clip_children = p_value; }
 
@@ -467,6 +478,7 @@ VARIANT_ENUM_CAST(CanvasItem::TextureRepeat)
 VARIANT_ENUM_CAST(CanvasItem::ClipChildrenMode)
 VARIANT_ENUM_CAST(CanvasItem::OversamplingWithScale)
 VARIANT_ENUM_CAST(CanvasItem::LayoutAlign)
+VARIANT_ENUM_CAST(CanvasItem::LayoutAspect)
 
 class CanvasTexture : public Texture2D {
 	GDCLASS(CanvasTexture, Texture2D);

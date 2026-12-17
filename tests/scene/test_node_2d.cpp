@@ -311,8 +311,8 @@ TEST_CASE("[SceneTree][Node2D] Layout size") {
 				checked++;
 			}
 		}
-		// Size, origin and box (5), the anchors preset (1), anchors and offsets hidden without anchors (8).
-		CHECK(checked == 14);
+		// Size, origin and box (5), the anchors preset (1), anchors, offsets and the aspect hidden without anchors (11).
+		CHECK(checked == 17);
 		memdelete(sprite);
 	}
 }
@@ -645,6 +645,60 @@ TEST_CASE("[SceneTree][Node2D] Anchors to the viewport") {
 		SceneTree::get_singleton()->flush_transform_notifications();
 		CHECK(background->get_global_position().is_equal_approx(Point2()));
 		CHECK(background->get_position().is_equal_approx(Point2(-50, -20)));
+	}
+
+	SUBCASE("Fit keeps the texture's ratio with a uniform scale, centered, and follows") {
+		background->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_FIT);
+		CHECK(background->get_layout_size().is_equal_approx(Size2(300, 300)));
+		CHECK(background->get_global_position().is_equal_approx(Point2(50, 0)));
+		CHECK(background->get_scale().is_equal_approx(Vector2(300, 300) / 64));
+		viewport->set_size(Size2i(1280, 720));
+		CHECK(background->get_layout_size().is_equal_approx(Size2(720, 720)));
+		CHECK(background->get_global_position().is_equal_approx(Point2(280, 0)));
+		// The offsets still describe the whole viewport: Stretch fills it again.
+		background->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_STRETCH);
+		CHECK(background->get_layout_size().is_equal_approx(Size2(1280, 720)));
+		CHECK(background->get_global_position().is_equal_approx(Point2()));
+	}
+
+	SUBCASE("Cover, the width or the height in control, and the alignment") {
+		background->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_COVER);
+		CHECK(background->get_layout_size().is_equal_approx(Size2(400, 400)));
+		CHECK(background->get_global_position().is_equal_approx(Point2(0, -50)));
+		background->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH);
+		CHECK(background->get_layout_size().is_equal_approx(Size2(300, 300)));
+		background->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT);
+		CHECK(background->get_layout_size().is_equal_approx(Size2(400, 400)));
+		background->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_FIT);
+		background->set_layout_aspect_alignment(Vector2(1, 0));
+		CHECK(background->get_global_position().is_equal_approx(Point2(100, 0)));
+		background->set_layout_aspect_alignment(Vector2(0, 0));
+		CHECK(background->get_global_position().is_equal_approx(Point2(0, 0)));
+	}
+
+	SUBCASE("A ratio that is set wins, and the texture's ratio follows the texture") {
+		background->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_FIT);
+		Ref<PlaceholderTexture2D> wide;
+		wide.instantiate();
+		wide->set_size(Size2(128, 64));
+		background->set_texture(wide);
+		CHECK(background->get_layout_size().is_equal_approx(Size2(400, 200)));
+		CHECK(background->get_global_position().is_equal_approx(Point2(0, 50)));
+		background->set_layout_aspect_ratio(1.0);
+		CHECK(background->get_layout_size().is_equal_approx(Size2(300, 300)));
+	}
+
+	SUBCASE("A box keeps its own ratio") {
+		Node2D *box = memnew(Node2D);
+		pivot->add_child(box);
+		box->set_layout_box_size(Size2(100, 50));
+		box->set_layout_aspect(CanvasItem::LAYOUT_ASPECT_FIT);
+		box->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		CHECK(box->get_layout_size().is_equal_approx(Size2(400, 200)));
+		CHECK(box->get_global_position().is_equal_approx(Point2(0, 50)));
+		viewport->set_size(Size2i(400, 100));
+		CHECK(box->get_layout_size().is_equal_approx(Size2(200, 100)));
+		CHECK(box->get_global_position().is_equal_approx(Point2(100, 0)));
 	}
 
 	memdelete(viewport);

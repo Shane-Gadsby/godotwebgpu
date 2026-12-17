@@ -226,6 +226,7 @@ class ControlEditorToolbar : public HBoxContainer {
 	CheckBox *reposition_button = nullptr;
 
 	AnchorPresetPicker *anchors_picker = nullptr;
+	OptionButton *aspect_option = nullptr;
 
 	SizeFlagPresetPicker *container_h_picker = nullptr;
 	SizeFlagPresetPicker *container_v_picker = nullptr;
@@ -234,6 +235,7 @@ class ControlEditorToolbar : public HBoxContainer {
 
 	void _anchors_preset_selected(int p_preset);
 	void _anchors_to_current_ratio();
+	void _aspect_selected(int p_aspect);
 	void _anchor_mode_toggled(bool p_status);
 	void _container_flags_selected(int p_flags, bool p_vertical);
 	void _expand_flag_toggled(bool p_expand, bool p_vertical);
@@ -255,6 +257,11 @@ public:
 	bool is_anchors_mode_enabled() { return anchors_mode; }
 
 	static ControlEditorToolbar *get_singleton() { return singleton; }
+
+	// The "Keep aspect" row of the anchor popups (Control and Node2D): a label and an option button, in p_box.
+	static OptionButton *add_layout_aspect_option(VBoxContainer *p_box, const String &p_tooltip);
+	// The aspect the given Controls and Node2Ds share, or -1.
+	static int get_shared_layout_aspect(const List<Node *> &p_nodes);
 
 	ControlEditorToolbar();
 };

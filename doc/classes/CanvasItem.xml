@@ -844,5 +844,20 @@
 		<constant name="LAYOUT_ALIGN_END" value="3" enum="LayoutAlign">
 			Align to the right edge (horizontal) or the bottom edge (vertical).
 		</constant>
+		<constant name="LAYOUT_ASPECT_STRETCH" value="0" enum="LayoutAspect">
+			Each axis takes the whole length the anchors and offsets give, so the aspect ratio changes with the area. This is how anchors behave in upstream Godot.
+		</constant>
+		<constant name="LAYOUT_ASPECT_FIT" value="1" enum="LayoutAspect">
+			The largest size with the aspect ratio that fits inside the area: the whole node shows, with space left on one axis (letterboxing).
+		</constant>
+		<constant name="LAYOUT_ASPECT_COVER" value="2" enum="LayoutAspect">
+			The smallest size with the aspect ratio that covers the area: nothing of the area is left uncovered, and the node reaches past it on one axis. Use [member clip_children] on an ancestor, or a [Control] with [member Control.clip_contents], to crop what reaches past.
+		</constant>
+		<constant name="LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT" value="3" enum="LayoutAspect">
+			The width of the area is used, and the height follows from the aspect ratio.
+		</constant>
+		<constant name="LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH" value="4" enum="LayoutAspect">
+			The height of the area is used, and the width follows from the aspect ratio.
+		</constant>
 	</constants>
 </class>

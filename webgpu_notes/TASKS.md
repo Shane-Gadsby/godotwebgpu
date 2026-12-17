@@ -13248,6 +13248,16 @@ purpose.
     inspector undoes `layout_anchors_preset`/`layout_mode` through it (as for Control's `anchors_preset`).
   - Tests: `[Node2D] Anchors` and `Anchors to the viewport` unit tests (a mutation that skips the connections fails 11 checks), and
     `tests/node_2d_layout/run.sh` (toolbar Full Rect over the 800x600 viewport, inspector preset, both undone).
+- **Aspect ratio on anchors** (Node2D and Control, December 2026, user request: "a full rect style option that is aspect ratio
+  respecting"): `layout_aspect` (`CanvasItem.LayoutAspect`: Stretch default, Fit, Cover, Width/Height Controls), `layout_aspect_ratio`
+  (0 = auto) and `layout_aspect_alignment` on both classes, plus an Aspect option in both toolbar anchor popups
+  (`ControlEditorToolbar::add_layout_aspect_option()`). One helper, `CanvasItem::_fit_layout_aspect()`. The anchors and offsets keep
+  describing the area and the node is fitted inside it, so Stretch restores the old layout and undo needs no extra state. Auto ratio:
+  a Node2D's content before scale (uniform scale) or its box as placed (stable, since fitting keeps it); a Control's combined minimum
+  size (a TextureRect's texture), stretching when that has no area. Control applies it in `_size_changed()` before the min/max size
+  clamps, and not under a Container. Moving or resizing a fitted node stores its own rect as the area, as a Control's offsets do. Tests:
+  `[Control] Keeping an aspect ratio`, the aspect subcases of `[Node2D] Anchors to the viewport` (disabling the fit fails 28 checks),
+  and `tests/node_2d_layout/run.sh` (Fit from the popup, undo; 43 checks).
 - **Controls under a Node2D get what a Control parent gives** (board task 422): `Node2D::get_anchorable_rect()` is now
   `get_layout_rect()` for every Node2D, content included, so anchors, presets, offsets, grow directions and the editor's anchor
   handles use it. Following needs nothing new (a Control already listens to its parent's `item_rect_changed`), but every content

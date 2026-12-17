@@ -232,6 +232,20 @@
 		<member name="layout_anchors_preset" type="int" setter="_set_layout_anchors_preset" getter="_get_layout_anchors_preset" default="-1">
 			The [enum Control.LayoutPreset] that matches the current anchors, or [code]-1[/code] (Custom) if none does or [member layout_mode] is [constant LAYOUT_MODE_POSITION]. Choosing a preset in the inspector calls [method set_layout_anchors_and_offsets_preset]. Editor only: it is not saved with the scene.
 		</member>
+		<member name="layout_aspect" type="int" setter="set_layout_aspect" getter="get_layout_aspect" enum="CanvasItem.LayoutAspect">
+			How an anchored node fills the area its anchors and offsets give it (only while [member layout_mode] is [constant LAYOUT_MODE_ANCHORS]). With [constant CanvasItem.LAYOUT_ASPECT_STRETCH] (the default) it takes all of it. The other [enum CanvasItem.LayoutAspect] modes keep [member layout_aspect_ratio]: a [Sprite2D] anchored to [constant Control.PRESET_FULL_RECT] with [constant CanvasItem.LAYOUT_ASPECT_FIT] gets a uniform [member scale] and stays as large as the viewport allows, letterboxed, whatever shape the window has; with [constant CanvasItem.LAYOUT_ASPECT_COVER] it always covers the viewport.
+			[codeblock]
+			$Background.set_layout_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			$Background.layout_aspect = LAYOUT_ASPECT_COVER
+			[/codeblock]
+			The anchors and offsets are not changed: they keep describing the area, and the node is placed inside it at [member layout_aspect_alignment]. Nodes with a fixed size, such as a [CollisionShape2D], are not affected.
+		</member>
+		<member name="layout_aspect_alignment" type="Vector2" setter="set_layout_aspect_alignment" getter="get_layout_aspect_alignment">
+			Where the node sits in the space [member layout_aspect] leaves over, on each axis: [code]0.0[/code] at the start (left or top), [code]0.5[/code] centered (the default) and [code]1.0[/code] at the end. With [constant CanvasItem.LAYOUT_ASPECT_COVER], it decides which part reaches past the area.
+		</member>
+		<member name="layout_aspect_ratio" type="float" setter="set_layout_aspect_ratio" getter="get_layout_aspect_ratio">
+			The width divided by the height that [member layout_aspect] keeps. If [code]0.0[/code] (the default), the node's own ratio is used: that of its content before [member scale] for a node that draws something (a sprite's texture or region), so it gets a uniform scale, or that of its box for a plain [Node2D].
+		</member>
 		<member name="layout_box_size" type="Vector2" setter="set_layout_box_size" getter="get_layout_box_size" default="Vector2(0, 0)">
 			The size of the node's own box before [member scale] is applied. This is the value saved with the scene. It is only used by nodes without content of their own, such as a plain [Node2D], and is not shown in the inspector. Use [member layout_size] to set the size in the parent's pixels.
 		</member>

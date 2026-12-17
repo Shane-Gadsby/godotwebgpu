@@ -742,12 +742,26 @@ void Node2D::_layout_anchors_apply() {
 		begin[axis] = target.position[axis] + layout_anchor[axis] * target.size[axis] + layout_offset[axis];
 		end[axis] = target.position[axis] + layout_anchor[axis + 2] * target.size[axis] + layout_offset[axis + 2];
 	}
-	const Size2 wanted_size = (end - begin).maxf(0);
+	Size2 wanted_size = (end - begin).maxf(0);
+
+	Rect2 content;
+	const LayoutContent content_type = _get_layout_content(content);
+
+	if (layout_aspect != LAYOUT_ASPECT_STRETCH && content_type != LAYOUT_CONTENT_FIXED) {
+		// The ratio to keep: the one set, or else the content's (so a sprite gets a uniform scale), or the box's as placed.
+		real_t ratio = layout_aspect_ratio;
+		if (ratio <= 0) {
+			const Size2 natural = content_type == LAYOUT_CONTENT_SCALED ? content.size : _get_layout_placed_rect().size;
+			ratio = natural.y > 0 ? natural.x / natural.y : 0;
+		}
+		const Rect2 fitted = _fit_layout_aspect(Rect2(begin, wanted_size), ratio, layout_aspect, layout_aspect_alignment);
+		begin = fitted.position;
+		wanted_size = fitted.size;
+	}
 
 	layout_anchors_applying = true;
 
-	Rect2 content;
-	switch (_get_layout_content(content)) {
+	switch (content_type) {
 		case LAYOUT_CONTENT_NONE: {
 			const Vector2 node_scale = get_scale().abs();
 			Size2 box_size = layout_box_size;
@@ -814,6 +828,51 @@ void Node2D::set_layout_mode(LayoutMode p_mode) {
 		_layout_anchors_disconnect();
 	}
 	notify_property_list_changed();
+}
+
+void Node2D::set_layout_aspect(LayoutAspect p_aspect) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_aspect, LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH + 1);
+	if (layout_aspect == p_aspect) {
+		return;
+	}
+	layout_aspect = p_aspect;
+	_layout_anchors_apply();
+	notify_property_list_changed();
+}
+
+CanvasItem::LayoutAspect Node2D::get_layout_aspect() const {
+	ERR_READ_THREAD_GUARD_V(LAYOUT_ASPECT_STRETCH);
+	return layout_aspect;
+}
+
+void Node2D::set_layout_aspect_ratio(real_t p_ratio) {
+	ERR_THREAD_GUARD;
+	p_ratio = MAX((real_t)0.0, p_ratio);
+	if (layout_aspect_ratio == p_ratio) {
+		return;
+	}
+	layout_aspect_ratio = p_ratio;
+	_layout_anchors_apply();
+}
+
+real_t Node2D::get_layout_aspect_ratio() const {
+	ERR_READ_THREAD_GUARD_V(0);
+	return layout_aspect_ratio;
+}
+
+void Node2D::set_layout_aspect_alignment(const Vector2 &p_alignment) {
+	ERR_THREAD_GUARD;
+	if (layout_aspect_alignment == p_alignment) {
+		return;
+	}
+	layout_aspect_alignment = p_alignment;
+	_layout_anchors_apply();
+}
+
+Vector2 Node2D::get_layout_aspect_alignment() const {
+	ERR_READ_THREAD_GUARD_V(Vector2());
+	return layout_aspect_alignment;
 }
 
 Node2D::LayoutMode Node2D::get_layout_mode() const {
@@ -983,7 +1042,11 @@ void Node2D::_validate_property(PropertyInfo &p_property) const {
 	if (!p_property.name.begins_with("layout_")) {
 		return;
 	}
-	if (layout_mode != LAYOUT_MODE_ANCHORS && (p_property.name.begins_with("layout_anchor_") || p_property.name.begins_with("layout_offset_"))) {
+	if (layout_mode != LAYOUT_MODE_ANCHORS && (p_property.name.begins_with("layout_anchor_") || p_property.name.begins_with("layout_offset_") || p_property.name.begins_with("layout_aspect"))) {
+		p_property.usage = PROPERTY_USAGE_NONE;
+		return;
+	}
+	if (layout_aspect == LAYOUT_ASPECT_STRETCH && (p_property.name == "layout_aspect_ratio" || p_property.name == "layout_aspect_alignment")) {
 		p_property.usage = PROPERTY_USAGE_NONE;
 		return;
 	}
@@ -1081,6 +1144,12 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_layout_offsets_preset", "preset", "margin"), &Node2D::set_layout_offsets_preset, DEFVAL(0.0));
 	ClassDB::bind_method(D_METHOD("set_layout_anchors_and_offsets_preset", "preset", "margin"), &Node2D::set_layout_anchors_and_offsets_preset, DEFVAL(0.0));
 	ClassDB::bind_method(D_METHOD("update_layout_anchors"), &Node2D::update_layout_anchors);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect", "aspect"), &Node2D::set_layout_aspect);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect"), &Node2D::get_layout_aspect);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect_ratio", "ratio"), &Node2D::set_layout_aspect_ratio);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect_ratio"), &Node2D::get_layout_aspect_ratio);
+	ClassDB::bind_method(D_METHOD("set_layout_aspect_alignment", "alignment"), &Node2D::set_layout_aspect_alignment);
+	ClassDB::bind_method(D_METHOD("get_layout_aspect_alignment"), &Node2D::get_layout_aspect_alignment);
 	ClassDB::bind_method(D_METHOD("_set_layout_anchor", "side", "anchor"), &Node2D::_set_layout_anchor_property);
 	ClassDB::bind_method(D_METHOD("_set_layout_anchors_preset", "preset"), &Node2D::_set_layout_anchors_preset_property);
 	ClassDB::bind_method(D_METHOD("_get_layout_anchors_preset"), &Node2D::_get_layout_anchors_preset_property);
@@ -1136,6 +1205,10 @@ void Node2D::_bind_methods() {
 	}
 	// Editor only: choosing a preset sets the mode, the anchors and the offsets, which are what is saved.
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "layout_anchors_preset", PROPERTY_HINT_ENUM, anchors_presets_options, PROPERTY_USAGE_EDITOR), "_set_layout_anchors_preset", "_get_layout_anchors_preset");
+
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "layout_aspect", PROPERTY_HINT_ENUM, "Stretch,Fit,Cover,Width Controls Height,Height Controls Width"), "set_layout_aspect", "get_layout_aspect");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_aspect_ratio", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater"), "set_layout_aspect_ratio", "get_layout_aspect_ratio");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_aspect_alignment", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_layout_aspect_alignment", "get_layout_aspect_alignment");
 
 	ADD_SUBGROUP_INDENT("Anchor Points", "layout_anchor_", 1);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_anchor_left", PROPERTY_HINT_RANGE, "0,1,0.001,or_less,or_greater"), "_set_layout_anchor", "get_layout_anchor", SIDE_LEFT);
