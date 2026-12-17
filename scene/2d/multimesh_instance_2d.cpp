@@ -115,6 +115,14 @@ Ref<Texture2D> MultiMeshInstance2D::get_texture() const {
 	return texture;
 }
 
+Node2D::LayoutContent MultiMeshInstance2D::_get_layout_content(Rect2 &r_rect) const {
+	if (multimesh.is_valid()) {
+		const AABB aabb = multimesh->get_aabb();
+		r_rect = Rect2(aabb.position.x, aabb.position.y, aabb.size.x, aabb.size.y);
+	}
+	return LAYOUT_CONTENT_SCALED;
+}
+
 #ifdef DEBUG_ENABLED
 Rect2 MultiMeshInstance2D::_edit_get_rect() const {
 	if (multimesh.is_valid()) {

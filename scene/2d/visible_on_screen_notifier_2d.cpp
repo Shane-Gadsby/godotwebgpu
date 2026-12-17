@@ -61,6 +61,11 @@ bool VisibleOnScreenNotifier2D::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent VisibleOnScreenNotifier2D::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = rect;
+	return LAYOUT_CONTENT_FIXED;
+}
+
 void VisibleOnScreenNotifier2D::_visibility_enter() {
 	if (!is_inside_tree() || Engine::get_singleton()->is_editor_hint()) {
 		return;

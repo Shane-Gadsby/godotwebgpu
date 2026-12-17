@@ -59,6 +59,11 @@ bool BackBufferCopy::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent BackBufferCopy::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = rect;
+	return LAYOUT_CONTENT_FIXED;
+}
+
 Rect2 BackBufferCopy::get_anchorable_rect() const {
 	return rect;
 }

@@ -63,6 +63,7 @@ protected:
 protected:
 	void _notification(int p_what);
 	static void _bind_methods();
+	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
 
 public:
 #ifdef DEBUG_ENABLED

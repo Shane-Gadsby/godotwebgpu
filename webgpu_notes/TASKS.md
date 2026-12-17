@@ -13205,6 +13205,24 @@ Still true, not fixed: `auto_exposure_min_sensitivity` is 0 by default, so there
 residue that auto exposure sees as nothing but is not exactly zero (a lens flare or glare tail, a mesh's own tiny emission)
 is amplified the same way. The sky's dither also ignores a physical camera's exposure normalisation (§3 trap 139).
 
+### 4.135 Node2D has a width, a height and one-shot alignment (December 2026) *(board task 420)*
+
+Every `Node2D` has `layout_width`, `layout_height`, `layout_size`, `layout_origin`, `get_layout_rect()`,
+`align_in_parent()` and `get_aligned_position()`; the 2D editor has an align button beside the Control ones
+(`editor/scene/2d/node_2d_layout_editor_plugin.*`). Aligning sets the position once: there are no anchors to keep up to date, on
+purpose.
+
+- **The `layout_` prefix is needed.** GDScript refuses a script variable named like a native property, so a `size` or `width` on
+  Node2D would break existing projects, and `Line2D.width` and `Light2D.height` already exist. The inspector group hides it.
+- **What the size is** comes from the virtual `_get_layout_content()`: `SCALED` (the node draws something; setting the size sets
+  `scale`), `FIXED` (read-only: collision shapes, notifiers, back buffer copies) or `NONE` (a box of its own, stored as
+  `layout_box_size` before the scale). A new Node2D class that draws something must override it, or it gets a box.
+- `Sprite2D::get_rect()` is a 1x1 stand-in without a texture, so the override checks the texture first: otherwise setting a width
+  before the texture set a scale of the width itself.
+- Nothing new is stored in a scene unless a box is used.
+- Tests: the `[Node2D]` unit tests and `tests/node_2d_layout/run.sh` (real clicks and a handle drag). Clicks pushed into a native
+  popup window never hover its buttons, so they do nothing: set `gui_embed_subwindows` on the root window and push to that.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

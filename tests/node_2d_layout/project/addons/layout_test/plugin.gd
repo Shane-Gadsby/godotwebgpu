@@ -1,0 +1,180 @@
+@tool
+extends EditorPlugin
+# Clicks the align popup and drags a box handle the way a user does, then checks the nodes.
+# Prints "[LAYOUT-TEST] <check> PASS|FAIL ..." per check, then quits with the number of failures.
+
+var failures := 0
+
+
+func _enter_tree() -> void:
+	_run.call_deferred()
+
+
+func _frames(count := 5) -> void:
+	for i in count:
+		await get_tree().process_frame
+
+
+func _check(check_name: String, ok: bool, detail: Variant = "") -> void:
+	print("[LAYOUT-TEST] %s %s %s" % [check_name, "PASS" if ok else "FAIL", detail])
+	if not ok:
+		failures += 1
+
+
+func _shot(shot_name: String) -> void:
+	var dir := OS.get_environment("LAYOUT_SHOTS")
+	if dir.is_empty():
+		return
+	await _frames(20)
+	get_tree().root.get_texture().get_image().save_png(dir.path_join(shot_name + ".png"))
+
+
+func _mouse(viewport: Viewport, at: Vector2, button: MouseButton, pressed: bool, mask := 0) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = pressed
+	event.button_mask = mask
+	event.position = at
+	event.global_position = at
+	viewport.push_input(event)
+	await _frames(2)
+
+
+func _move(viewport: Viewport, at: Vector2, mask := 0) -> void:
+	var event := InputEventMouseMotion.new()
+	event.button_mask = mask
+	event.position = at
+	event.global_position = at
+	viewport.push_input(event)
+	await _frames(2)
+
+
+func _click(control: Control) -> void:
+	# The popups are embedded, so the main window takes every event, as it does for a user.
+	var viewport: Viewport = get_tree().root
+	var at := control.get_screen_position() + control.size / 2
+	await _move(viewport, at)
+	await _mouse(viewport, at, MOUSE_BUTTON_LEFT, true, MOUSE_BUTTON_MASK_LEFT)
+	await _mouse(viewport, at, MOUSE_BUTTON_LEFT, false)
+
+
+func _button(from: Node, tooltip: String) -> Button:
+	for node: Node in from.find_children("*", "Button", true, false):
+		if node.tooltip_text.begins_with(tooltip) and node.is_visible_in_tree():
+			return node
+	return null
+
+
+func _select(node: Node) -> void:
+	EditorInterface.get_selection().clear()
+	EditorInterface.get_selection().add_node(node)
+	EditorInterface.edit_node(node)
+	await _frames(10)
+
+
+func _inspector_editor(property: String) -> EditorProperty:
+	for node: EditorProperty in EditorInterface.get_inspector().find_children("*", "EditorProperty", true, false):
+		if node.get_edited_property() == property:
+			return node
+	return null
+
+
+func _history() -> UndoRedo:
+	var manager := get_undo_redo()
+	return manager.get_history_undo_redo(manager.get_object_history_id(EditorInterface.get_edited_scene_root()))
+
+
+func _run() -> void:
+	await _frames(30)
+	get_tree().root.gui_embed_subwindows = true # Puts popups in the screenshots and lets pushed clicks hover them.
+	EditorInterface.open_scene_from_path("res://main.tscn")
+	EditorInterface.set_main_screen_editor("2D")
+	await _frames(30)
+	var base := EditorInterface.get_base_control()
+	var root := EditorInterface.get_edited_scene_root()
+	var sprite: Sprite2D = root.get_node("Sprite")
+	var box: Node2D = root.get_node("Box")
+	var child: Sprite2D = box.get_node("Child")
+
+	const ALIGN := "Align the selected Node2D"
+	EditorInterface.get_selection().clear()
+	await _frames()
+	_check("toolbar hidden without a Node2D", _button(base, ALIGN) == null)
+
+	await _select(sprite)
+	var align := _button(base, ALIGN)
+	_check("toolbar shown for a Node2D", align != null)
+	if align == null:
+		get_tree().quit(failures)
+		return
+
+	for property: String in ["layout_width", "layout_height"]:
+		var editor := _inspector_editor(property)
+		_check("inspector shows " + property, editor != null, editor.label if editor else "")
+	_check("a sprite has no origin in the inspector", _inspector_editor("layout_origin") == null)
+	_check("a sprite at scale 1 has nothing to revert", not sprite.property_can_revert("layout_width") or sprite.property_get_revert("layout_width") == sprite.layout_width)
+	await _shot("1_sprite_before")
+
+	await _click(align)
+	await _shot("2_popup_open")
+	var popup: Node = align.get_child(0, true)
+	var center := _button(popup, "Center")
+	for node: Button in popup.find_children("*", "Button", true, false):
+		if node.tooltip_text == "Center":
+			center = node
+	_check("popup opened", center != null and center.is_visible_in_tree())
+	await _click(center)
+	_check("sprite centered in the viewport", sprite.position.is_equal_approx(Vector2(400, 300)), sprite.position)
+	await _click(_button(popup, "Right Edge"))
+	_check("one axis only", sprite.position.is_equal_approx(Vector2(736, 300)), sprite.position)
+	await _click(_button(popup, "Top Left"))
+	_check("top left", sprite.position.is_equal_approx(Vector2(64, 32)), sprite.position)
+	popup.hide()
+	await _shot("3_sprite_top_left")
+	_history().undo()
+	_history().undo()
+	_check("undo", sprite.position.is_equal_approx(Vector2(400, 300)), sprite.position)
+	_history().redo()
+	_check("redo", sprite.position.is_equal_approx(Vector2(736, 300)), sprite.position)
+
+	# Width through the inspector's own path.
+	var width := _inspector_editor("layout_width")
+	width.emit_changed("layout_width", 256.0)
+	await _frames()
+	_check("inspector width scales the sprite", sprite.scale.is_equal_approx(Vector2(2, 1)), sprite.scale)
+	_history().undo()
+	_check("undo width", sprite.scale.is_equal_approx(Vector2.ONE), sprite.scale)
+
+	await _select(child)
+	await _click(align)
+	await _click(_button(popup, "Bottom Right"))
+	_check("child aligned in the box", child.position.is_equal_approx(Vector2(168, 144)), child.position)
+	popup.hide()
+	await _shot("4_child_in_box")
+
+	# Drag the box's bottom right handle.
+	await _select(box)
+	_check("a box has an origin in the inspector", _inspector_editor("layout_origin") != null)
+	await _shot("5_box_before_drag")
+	var to_screen := box.get_viewport().global_canvas_transform * box.get_global_transform()
+	var view: Control = null
+	for node: Control in base.find_children("*", "CanvasItemEditorViewport", true, false):
+		view = node
+	var handle: Vector2 = view.get_global_transform() * (to_screen * Vector2(200, 160)) + Vector2(5, 5)
+	var target: Vector2 = view.get_global_transform() * (to_screen * Vector2(260, 220)) + Vector2(5, 5)
+	var window := base.get_viewport()
+	await _move(window, handle)
+	await _mouse(window, handle, MOUSE_BUTTON_LEFT, true, MOUSE_BUTTON_MASK_LEFT)
+	for i in 6:
+		await _move(window, handle.lerp(target, (i + 1) / 6.0), MOUSE_BUTTON_MASK_LEFT)
+	await _mouse(window, target, MOUSE_BUTTON_LEFT, false)
+	_check("dragging the handle resizes the box", box.layout_size.distance_to(Vector2(260, 220)) < 4.0, box.layout_size)
+	_check("and leaves the scale and position", box.scale == Vector2.ONE and box.position.is_equal_approx(Vector2(450, 120)), [box.scale, box.position])
+	await get_tree().create_timer(0.6).timeout # The inspector refreshes on a timer.
+	_check("the inspector follows the drag", is_equal_approx(_inspector_editor("layout_width").find_children("*", "EditorSpinSlider", true, false)[0].value, box.layout_width))
+	await _shot("6_box_resized")
+	_history().undo()
+	_check("undo the drag", box.layout_size.is_equal_approx(Vector2(200, 160)), box.layout_size)
+
+	print("[LAYOUT-TEST] DONE %d" % failures)
+	get_tree().quit(failures)

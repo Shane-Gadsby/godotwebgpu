@@ -109,6 +109,14 @@ Ref<Texture2D> MeshInstance2D::get_texture() const {
 	return texture;
 }
 
+Node2D::LayoutContent MeshInstance2D::_get_layout_content(Rect2 &r_rect) const {
+	if (mesh.is_valid()) {
+		const AABB aabb = mesh->get_aabb();
+		r_rect = Rect2(aabb.position.x, aabb.position.y, aabb.size.x, aabb.size.y);
+	}
+	return LAYOUT_CONTENT_SCALED;
+}
+
 #ifdef DEBUG_ENABLED
 Rect2 MeshInstance2D::_edit_get_rect() const {
 	if (mesh.is_valid()) {

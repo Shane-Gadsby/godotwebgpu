@@ -443,7 +443,6 @@ protected:
 	// here stretches against the viewport's size instead on such an axis (HtmlView, so a full-rect page under a Node2D fills the
 	// window in game as it does in the 2D view). Centred and corner anchors are unaffected.
 	virtual bool _stretch_anchors_fill_viewport_without_parent_rect() const { return false; }
-	Rect2 _get_viewport_anchorable_rect() const;
 
 	// Dynamic properties.
 

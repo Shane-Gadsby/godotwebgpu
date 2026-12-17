@@ -43,6 +43,8 @@ Dictionary Node2D::_edit_get_state() const {
 	state["rotation"] = get_rotation();
 	state["scale"] = get_scale();
 	state["skew"] = get_skew();
+	state["layout_box_size"] = layout_box_size;
+	state["layout_origin"] = layout_origin;
 
 	return state;
 }
@@ -54,6 +56,9 @@ void Node2D::_edit_set_state(const Dictionary &p_state) {
 	skew = p_state["skew"];
 
 	_update_transform();
+
+	set_layout_box_size(p_state.get("layout_box_size", layout_box_size));
+	set_layout_origin(p_state.get("layout_origin", layout_origin));
 }
 
 void Node2D::_edit_set_position(const Point2 &p_position) {
@@ -90,6 +95,17 @@ void Node2D::_edit_set_rect(const Rect2 &p_edit_rect) {
 
 	Rect2 r = _edit_get_rect();
 
+	if (_is_layout_box_used() && r == _get_layout_box()) {
+		// Resize the box itself, so that children keep their scale.
+		const Rect2 box = p_edit_rect.abs();
+		Transform2D box_xform;
+		box_xform.set_rotation_scale_and_skew(rotation, scale, skew);
+		position += box_xform.xform(box.position + box.size * layout_origin);
+		_update_transform();
+		set_layout_box_size(box.size);
+		return;
+	}
+
 	Vector2 zero_offset;
 	Size2 new_scale(1, 1);
 
@@ -113,6 +129,14 @@ void Node2D::_edit_set_rect(const Rect2 &p_edit_rect) {
 	scale *= new_scale;
 
 	_update_transform();
+}
+
+Rect2 Node2D::_edit_get_rect() const {
+	return _is_layout_box_used() ? _get_layout_box() : Rect2();
+}
+
+bool Node2D::_edit_use_rect() const {
+	return _is_layout_box_used();
 }
 #endif // DEBUG_ENABLED
 
@@ -458,6 +482,195 @@ void Node2D::_notification(int p_notification) {
 	}
 }
 
+bool Node2D::_is_layout_box_used() const {
+	if (layout_box_size == Size2()) {
+		return false;
+	}
+	Rect2 content;
+	return _get_layout_content(content) == LAYOUT_CONTENT_NONE;
+}
+
+void Node2D::_set_layout_length(Vector2::Axis p_axis, real_t p_length) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_length) || p_length < 0, "The layout size must be a positive number or zero.");
+
+	Rect2 content;
+	switch (_get_layout_content(content)) {
+		case LAYOUT_CONTENT_NONE: {
+			const real_t axis_scale = Math::abs(get_scale()[p_axis]);
+			Size2 box_size = layout_box_size;
+			box_size[p_axis] = axis_scale > (real_t)CMP_EPSILON ? p_length / axis_scale : p_length;
+			set_layout_box_size(box_size);
+		} break;
+		case LAYOUT_CONTENT_SCALED: {
+			ERR_FAIL_COND_MSG(content.size[p_axis] <= 0, vformat("Can't set the layout size of %s: it has no content to scale yet.", get_description()));
+			Size2 new_scale = get_scale();
+			new_scale[p_axis] = (new_scale[p_axis] < 0 ? -1 : 1) * p_length / content.size[p_axis];
+			set_scale(new_scale);
+		} break;
+		case LAYOUT_CONTENT_FIXED: {
+			ERR_FAIL_MSG(vformat("The layout size of %s is read-only. Change the properties or the resource that define its size instead.", get_description()));
+		} break;
+	}
+}
+
+void Node2D::set_layout_width(real_t p_width) {
+	ERR_THREAD_GUARD;
+	_set_layout_length(Vector2::AXIS_X, p_width);
+}
+
+real_t Node2D::get_layout_width() const {
+	return get_layout_size().x;
+}
+
+void Node2D::set_layout_height(real_t p_height) {
+	ERR_THREAD_GUARD;
+	_set_layout_length(Vector2::AXIS_Y, p_height);
+}
+
+real_t Node2D::get_layout_height() const {
+	return get_layout_size().y;
+}
+
+void Node2D::set_layout_size(const Size2 &p_size) {
+	ERR_THREAD_GUARD;
+	_set_layout_length(Vector2::AXIS_X, p_size.x);
+	_set_layout_length(Vector2::AXIS_Y, p_size.y);
+}
+
+Size2 Node2D::get_layout_size() const {
+	ERR_READ_THREAD_GUARD_V(Size2());
+	return get_layout_rect().size * get_scale().abs();
+}
+
+void Node2D::set_layout_box_size(const Size2 &p_size) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(!p_size.is_finite(), "The layout box size must be finite.");
+	const Size2 new_size = p_size.maxf(0);
+	if (layout_box_size == new_size) {
+		return;
+	}
+	layout_box_size = new_size;
+	item_rect_changed();
+}
+
+Size2 Node2D::get_layout_box_size() const {
+	ERR_READ_THREAD_GUARD_V(Size2());
+	return layout_box_size;
+}
+
+void Node2D::set_layout_origin(const Vector2 &p_origin) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(!p_origin.is_finite(), "The layout origin must be finite.");
+	if (layout_origin == p_origin) {
+		return;
+	}
+	layout_origin = p_origin;
+	item_rect_changed(false);
+}
+
+Vector2 Node2D::get_layout_origin() const {
+	ERR_READ_THREAD_GUARD_V(Vector2());
+	return layout_origin;
+}
+
+Rect2 Node2D::get_layout_rect() const {
+	ERR_READ_THREAD_GUARD_V(Rect2());
+	Rect2 content;
+	if (_get_layout_content(content) == LAYOUT_CONTENT_NONE) {
+		return _get_layout_box();
+	}
+	return content;
+}
+
+Rect2 Node2D::get_anchorable_rect() const {
+	// Classes with content decide for themselves whether Control children anchor to it.
+	return _is_layout_box_used() ? _get_layout_box() : Rect2();
+}
+
+Point2 Node2D::get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) const {
+	ERR_READ_THREAD_GUARD_V(Point2());
+	ERR_FAIL_COND_V_MSG(!is_inside_tree(), get_position(), "The node must be inside the scene tree to be aligned.");
+
+	// Align to the closest ancestor that has a size, or else to the viewport.
+	Rect2 target;
+	Transform2D parent_to_target;
+	const CanvasItem *item = get_parent_item();
+	while (item) {
+		const Node2D *node_2d = Object::cast_to<Node2D>(item);
+		target = node_2d ? node_2d->get_layout_rect() : item->get_anchorable_rect();
+		if (target.has_area()) {
+			break;
+		}
+		parent_to_target = item->get_transform() * parent_to_target;
+		item = item->get_parent_item();
+	}
+	if (!item) {
+		target = _get_viewport_anchorable_rect();
+	}
+	ERR_FAIL_COND_V_MSG(Math::is_zero_approx(parent_to_target.determinant()), get_position(), "Can't align a node whose parent has a scale of zero.");
+
+	// The bounds of the node as the target sees it, so rotated and flipped nodes align by their visible edges.
+	const Rect2 bounds = (parent_to_target * get_transform()).xform(get_layout_rect());
+
+	const LayoutAlign align[2] = { p_horizontal, p_vertical };
+	Vector2 offset;
+	for (int i = 0; i < 2; i++) {
+		switch (align[i]) {
+			case LAYOUT_ALIGN_KEEP: {
+			} break;
+			case LAYOUT_ALIGN_BEGIN: {
+				offset[i] = target.position[i] + p_margin[i] - bounds.position[i];
+			} break;
+			case LAYOUT_ALIGN_CENTER: {
+				offset[i] = target.get_center()[i] - bounds.get_center()[i];
+			} break;
+			case LAYOUT_ALIGN_END: {
+				offset[i] = target.get_end()[i] - p_margin[i] - bounds.get_end()[i];
+			} break;
+		}
+	}
+
+	return get_position() + parent_to_target.affine_inverse().basis_xform(offset);
+}
+
+void Node2D::align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(!is_inside_tree(), "The node must be inside the scene tree to be aligned.");
+	set_position(get_aligned_position(p_horizontal, p_vertical, p_margin));
+}
+
+void Node2D::_validate_property(PropertyInfo &p_property) const {
+	if (!p_property.name.begins_with("layout_")) {
+		return;
+	}
+	Rect2 content;
+	const LayoutContent content_type = _get_layout_content(content);
+	if (content_type == LAYOUT_CONTENT_NONE) {
+		return;
+	}
+	if (p_property.name == "layout_box_size" || p_property.name == "layout_origin") {
+		p_property.usage = PROPERTY_USAGE_NONE;
+	} else if (content_type == LAYOUT_CONTENT_FIXED && (p_property.name == "layout_width" || p_property.name == "layout_height")) {
+		p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+	}
+}
+
+bool Node2D::_property_can_revert(const StringName &p_name) const {
+	return p_name == SNAME("layout_width") || p_name == SNAME("layout_height");
+}
+
+bool Node2D::_property_get_revert(const StringName &p_name, Variant &r_property) const {
+	const bool is_width = p_name == SNAME("layout_width");
+	if (!is_width && p_name != SNAME("layout_height")) {
+		return false;
+	}
+	// Content goes back to its own size (a scale of 1), a box to no size.
+	Rect2 content;
+	_get_layout_content(content);
+	r_property = is_width ? content.size.x : content.size.y;
+	return true;
+}
+
 void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_position", "position"), &Node2D::set_position);
 	ClassDB::bind_method(D_METHOD("set_rotation", "radians"), &Node2D::set_rotation);
@@ -500,6 +713,20 @@ void Node2D::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_relative_transform_to_parent", "parent"), &Node2D::get_relative_transform_to_parent);
 
+	ClassDB::bind_method(D_METHOD("set_layout_width", "width"), &Node2D::set_layout_width);
+	ClassDB::bind_method(D_METHOD("get_layout_width"), &Node2D::get_layout_width);
+	ClassDB::bind_method(D_METHOD("set_layout_height", "height"), &Node2D::set_layout_height);
+	ClassDB::bind_method(D_METHOD("get_layout_height"), &Node2D::get_layout_height);
+	ClassDB::bind_method(D_METHOD("set_layout_size", "size"), &Node2D::set_layout_size);
+	ClassDB::bind_method(D_METHOD("get_layout_size"), &Node2D::get_layout_size);
+	ClassDB::bind_method(D_METHOD("set_layout_box_size", "size"), &Node2D::set_layout_box_size);
+	ClassDB::bind_method(D_METHOD("get_layout_box_size"), &Node2D::get_layout_box_size);
+	ClassDB::bind_method(D_METHOD("set_layout_origin", "origin"), &Node2D::set_layout_origin);
+	ClassDB::bind_method(D_METHOD("get_layout_origin"), &Node2D::get_layout_origin);
+	ClassDB::bind_method(D_METHOD("get_layout_rect"), &Node2D::get_layout_rect);
+	ClassDB::bind_method(D_METHOD("get_aligned_position", "horizontal", "vertical", "margin"), &Node2D::get_aligned_position, DEFVAL(Vector2()));
+	ClassDB::bind_method(D_METHOD("align_in_parent", "horizontal", "vertical", "margin"), &Node2D::align_in_parent, DEFVAL(Vector2()));
+
 	ADD_GROUP("Transform", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "position", PROPERTY_HINT_RANGE, "-99999,99999,or_less,or_greater,hide_control,suffix:px"), "set_position", "get_position");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rotation", PROPERTY_HINT_RANGE, "-360,360,0.1,or_less,or_greater,radians_as_degrees"), "set_rotation", "get_rotation");
@@ -514,6 +741,19 @@ void Node2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "global_scale", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_global_scale", "get_global_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "global_skew", PROPERTY_HINT_NONE, "radians_as_degrees", PROPERTY_USAGE_NONE), "set_global_skew", "get_global_skew");
 	ADD_PROPERTY(PropertyInfo(Variant::TRANSFORM2D, "global_transform", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NONE), "set_global_transform", "get_global_transform");
+
+	// The prefix keeps these clear of the `size`, `width` and `height` that scripts and subclasses (Line2D, Light2D) declare.
+	ADD_GROUP("Layout", "layout_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_width", PROPERTY_HINT_RANGE, "0,99999,0.01,or_greater,hide_control,suffix:px", PROPERTY_USAGE_EDITOR), "set_layout_width", "get_layout_width");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_height", PROPERTY_HINT_RANGE, "0,99999,0.01,or_greater,hide_control,suffix:px", PROPERTY_USAGE_EDITOR), "set_layout_height", "get_layout_height");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_origin", PROPERTY_HINT_RANGE, "0,1,0.01,or_less,or_greater"), "set_layout_origin", "get_layout_origin");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NONE), "set_layout_size", "get_layout_size");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_box_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NO_EDITOR), "set_layout_box_size", "get_layout_box_size");
+
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_KEEP);
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_BEGIN);
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_CENTER);
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_END);
 }
 
 Node2D::Node2D() {

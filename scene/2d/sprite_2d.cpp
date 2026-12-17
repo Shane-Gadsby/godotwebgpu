@@ -89,6 +89,13 @@ bool Sprite2D::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent Sprite2D::_get_layout_content(Rect2 &r_rect) const {
+	if (texture.is_valid()) { // Without one, get_rect() returns a stand-in of 1x1.
+		r_rect = get_rect();
+	}
+	return LAYOUT_CONTENT_SCALED;
+}
+
 Rect2 Sprite2D::get_anchorable_rect() const {
 	return get_rect();
 }

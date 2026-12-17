@@ -376,6 +376,11 @@ bool TouchScreenButton::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent TouchScreenButton::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = get_anchorable_rect();
+	return LAYOUT_CONTENT_SCALED;
+}
+
 Rect2 TouchScreenButton::get_anchorable_rect() const {
 	if (texture_normal.is_null()) {
 		return CanvasItem::get_anchorable_rect();

@@ -175,6 +175,13 @@ bool CollisionShape2D::_edit_is_selected_on_click(const Point2 &p_point, double 
 	return shape->_edit_is_selected_on_click(p_point, p_tolerance);
 }
 
+Node2D::LayoutContent CollisionShape2D::_get_layout_content(Rect2 &r_rect) const {
+	if (shape.is_valid()) {
+		r_rect = shape->get_rect();
+	}
+	return LAYOUT_CONTENT_FIXED;
+}
+
 PackedStringArray CollisionShape2D::get_configuration_warnings() const {
 	PackedStringArray warnings = Node2D::get_configuration_warnings();
 

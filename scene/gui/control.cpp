@@ -798,23 +798,6 @@ Control *Control::get_root_parent_control() const {
 	return const_cast<Control *>(root);
 }
 
-Rect2 Control::_get_viewport_anchorable_rect() const {
-	Rect2 viewport_rect;
-#ifdef TOOLS_ENABLED
-	Node *edited_scene_root = get_tree()->get_edited_scene_root();
-	Node *scene_root_parent = edited_scene_root ? edited_scene_root->get_parent() : nullptr;
-
-	if (scene_root_parent && get_viewport() == scene_root_parent->get_viewport()) {
-		viewport_rect.size = Size2(GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_width"), GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_height"));
-	} else {
-		viewport_rect = get_viewport()->get_visible_rect();
-	}
-#else
-	viewport_rect = get_viewport()->get_visible_rect();
-#endif // TOOLS_ENABLED
-	return viewport_rect;
-}
-
 Rect2 Control::get_parent_anchorable_rect() const {
 	ERR_READ_THREAD_GUARD_V(Rect2());
 	if (!is_inside_tree()) {

@@ -67,6 +67,7 @@ protected:
 	bool _set(const StringName &p_name, const Variant &p_value);
 #endif // DISABLE_DEPRECATED
 	static void _bind_methods();
+	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
 	void _notification(int p_what);
 	void _validate_property(PropertyInfo &p_property) const;
 

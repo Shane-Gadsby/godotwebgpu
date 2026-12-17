@@ -35,6 +35,15 @@
 class Node2D : public CanvasItem {
 	GDCLASS(Node2D, CanvasItem);
 
+public:
+	enum LayoutAlign {
+		LAYOUT_ALIGN_KEEP,
+		LAYOUT_ALIGN_BEGIN,
+		LAYOUT_ALIGN_CENTER,
+		LAYOUT_ALIGN_END,
+	};
+
+private:
 	mutable MTFlag xform_dirty;
 	mutable Point2 position;
 	mutable real_t rotation = 0.0;
@@ -42,6 +51,14 @@ class Node2D : public CanvasItem {
 	mutable real_t skew = 0.0;
 
 	Transform2D transform;
+
+	// Only for nodes without content of their own, see _get_layout_content().
+	Size2 layout_box_size;
+	Vector2 layout_origin;
+
+	Rect2 _get_layout_box() const { return Rect2(-layout_box_size * layout_origin, layout_box_size); }
+	bool _is_layout_box_used() const;
+	void _set_layout_length(Vector2::Axis p_axis, real_t p_length);
 
 	_FORCE_INLINE_ bool _is_xform_dirty() const { return is_group_processing() ? xform_dirty.mt.is_set() : xform_dirty.st; }
 	void _set_xform_dirty(bool p_dirty) const;
@@ -51,7 +68,19 @@ class Node2D : public CanvasItem {
 	void _update_xform_values() const;
 
 protected:
+	enum LayoutContent {
+		LAYOUT_CONTENT_NONE, // The node has a box, which the user sizes.
+		LAYOUT_CONTENT_SCALED, // The node's content has a size, changed through the scale.
+		LAYOUT_CONTENT_FIXED, // As above, but the size is changed through the node's own properties or resources.
+	};
+
+	// The local rectangle of what the node draws or covers, for the layout properties.
+	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const { return LAYOUT_CONTENT_NONE; }
+
 	void _notification(int p_notification);
+	void _validate_property(PropertyInfo &p_property) const;
+	bool _property_can_revert(const StringName &p_name) const;
+	bool _property_get_revert(const StringName &p_name, Variant &r_property) const;
 	static void _bind_methods();
 
 public:
@@ -72,6 +101,8 @@ public:
 	virtual bool _edit_use_rotation() const override;
 
 	virtual void _edit_set_rect(const Rect2 &p_edit_rect) override;
+	virtual Rect2 _edit_get_rect() const override;
+	virtual bool _edit_use_rect() const override;
 #endif // DEBUG_ENABLED
 
 	virtual void reparent(RequiredParam<Node> p_parent, bool p_keep_global_transform = true) override;
@@ -119,5 +150,25 @@ public:
 
 	Transform2D get_transform() const override;
 
+	void set_layout_width(real_t p_width);
+	real_t get_layout_width() const;
+	void set_layout_height(real_t p_height);
+	real_t get_layout_height() const;
+	void set_layout_size(const Size2 &p_size);
+	Size2 get_layout_size() const;
+
+	void set_layout_box_size(const Size2 &p_size);
+	Size2 get_layout_box_size() const;
+	void set_layout_origin(const Vector2 &p_origin);
+	Vector2 get_layout_origin() const;
+
+	Rect2 get_layout_rect() const;
+	virtual Rect2 get_anchorable_rect() const override;
+
+	Point2 get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2()) const;
+	void align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2());
+
 	Node2D();
 };
+
+VARIANT_ENUM_CAST(Node2D::LayoutAlign);

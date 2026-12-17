@@ -226,6 +226,8 @@ protected:
 
 	void _validate_property(PropertyInfo &p_property) const;
 
+	Rect2 _get_viewport_anchorable_rect() const;
+
 	_FORCE_INLINE_ void set_hide_clip_children(bool p_value) { hide_clip_children = p_value; }
 
 	GDVIRTUAL0(_draw)

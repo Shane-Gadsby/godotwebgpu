@@ -235,6 +235,16 @@ bool CollisionPolygon2D::_edit_is_selected_on_click(const Point2 &p_point, doubl
 }
 #endif
 
+Node2D::LayoutContent CollisionPolygon2D::_get_layout_content(Rect2 &r_rect) const {
+	if (!polygon.is_empty()) {
+		r_rect = Rect2(polygon[0], Size2());
+		for (const Vector2 &point : polygon) {
+			r_rect.expand_to(point);
+		}
+	}
+	return LAYOUT_CONTENT_FIXED;
+}
+
 PackedStringArray CollisionPolygon2D::get_configuration_warnings() const {
 	PackedStringArray warnings = Node2D::get_configuration_warnings();
 

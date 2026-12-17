@@ -81,6 +81,11 @@ bool AnimatedSprite2D::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent AnimatedSprite2D::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = _get_rect();
+	return LAYOUT_CONTENT_SCALED;
+}
+
 Rect2 AnimatedSprite2D::get_anchorable_rect() const {
 	return _get_rect();
 }

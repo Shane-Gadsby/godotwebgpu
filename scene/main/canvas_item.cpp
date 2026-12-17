@@ -33,6 +33,7 @@
 
 STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #ifndef _2D_DISABLED
@@ -745,6 +746,23 @@ bool CanvasItem::_property_get_revert(const StringName &p_name, Variant &r_prope
 	return false;
 }
 #endif
+
+Rect2 CanvasItem::_get_viewport_anchorable_rect() const {
+	Rect2 viewport_rect;
+#ifdef TOOLS_ENABLED
+	Node *edited_scene_root = get_tree()->get_edited_scene_root();
+	Node *scene_root_parent = edited_scene_root ? edited_scene_root->get_parent() : nullptr;
+
+	if (scene_root_parent && get_viewport() == scene_root_parent->get_viewport()) {
+		viewport_rect.size = Size2(GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_width"), GLOBAL_GET_CACHED(real_t, "display/window/size/viewport_height"));
+	} else {
+		viewport_rect = get_viewport()->get_visible_rect();
+	}
+#else
+	viewport_rect = get_viewport()->get_visible_rect();
+#endif // TOOLS_ENABLED
+	return viewport_rect;
+}
 
 void CanvasItem::item_rect_changed(bool p_size_changed) {
 	ERR_MAIN_THREAD_GUARD;

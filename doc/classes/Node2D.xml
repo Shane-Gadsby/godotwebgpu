@@ -12,11 +12,37 @@
 		<link title="All 2D Demos">https://github.com/godotengine/godot-demo-projects/tree/master/2d</link>
 	</tutorials>
 	<methods>
+		<method name="align_in_parent">
+			<return type="void" />
+			<param index="0" name="horizontal" type="int" enum="Node2D.LayoutAlign" />
+			<param index="1" name="vertical" type="int" enum="Node2D.LayoutAlign" />
+			<param index="2" name="margin" type="Vector2" default="Vector2(0, 0)" />
+			<description>
+				Moves the node once so that it lines up with the edges or the center of its closest ancestor that has a size (a [Node2D] with a layout size, or a [Control]), or of the viewport if there is none. Use [constant LAYOUT_ALIGN_KEEP] to leave an axis alone.
+				[param margin] is the distance to keep from the edge, in the ancestor's pixels. It is ignored on an axis that is centered.
+				Rotated, skewed and flipped nodes are aligned by their visible bounds. The node does not follow later changes to the ancestor's size; call this method again for that.
+				[codeblock]
+				# Put a sprite in the top-right corner of the viewport, 16 pixels from both edges.
+				$Sprite2D.align_in_parent(Node2D.LAYOUT_ALIGN_END, Node2D.LAYOUT_ALIGN_BEGIN, Vector2(16, 16))
+				[/codeblock]
+				[b]Note:[/b] The node must be inside the scene tree.
+			</description>
+		</method>
 		<method name="apply_scale">
 			<return type="void" />
 			<param index="0" name="ratio" type="Vector2" />
 			<description>
 				Multiplies the current scale by the [param ratio] vector.
+			</description>
+		</method>
+		<method name="get_aligned_position" qualifiers="const">
+			<return type="Vector2" />
+			<param index="0" name="horizontal" type="int" enum="Node2D.LayoutAlign" />
+			<param index="1" name="vertical" type="int" enum="Node2D.LayoutAlign" />
+			<param index="2" name="margin" type="Vector2" default="Vector2(0, 0)" />
+			<description>
+				Returns the [member position] that [method align_in_parent] would give the node, without moving it. This is useful to animate the move with a [Tween].
+				[b]Note:[/b] The node must be inside the scene tree.
 			</description>
 		</method>
 		<method name="get_angle_to" qualifiers="const" keywords="look_at">
@@ -25,6 +51,12 @@
 			<description>
 				Returns the angle between the node and the [param point] in radians. See also [method look_at].
 				[url=https://raw.githubusercontent.com/godotengine/godot-docs/master/img/node2d_get_angle_to.png]Illustration of the returned angle.[/url]
+			</description>
+		</method>
+		<method name="get_layout_rect" qualifiers="const">
+			<return type="Rect2" />
+			<description>
+				Returns the rectangle that the node's layout size and alignment are measured from, in the node's local coordinates (before [member scale] is applied). For nodes that draw something, such as [Sprite2D], it is the rectangle of their content. For other nodes it is the box made of [member layout_box_size] and [member layout_origin].
 			</description>
 		</method>
 		<method name="get_relative_transform_to_parent" qualifiers="const">
@@ -113,6 +145,24 @@
 		<member name="global_transform" type="Transform2D" setter="set_global_transform" getter="get_global_transform">
 			Global [Transform2D]. See also [member transform].
 		</member>
+		<member name="layout_box_size" type="Vector2" setter="set_layout_box_size" getter="get_layout_box_size" default="Vector2(0, 0)">
+			The size of the node's own box before [member scale] is applied. This is the value saved with the scene. It is only used by nodes without content of their own, such as a plain [Node2D], and is not shown in the inspector. Use [member layout_size] to set the size in the parent's pixels.
+		</member>
+		<member name="layout_height" type="float" setter="set_layout_height" getter="get_layout_height" default="0.0">
+			The height of the node in its parent's pixels, with [member scale] applied and [member rotation] ignored. See [member layout_width].
+		</member>
+		<member name="layout_origin" type="Vector2" setter="set_layout_origin" getter="get_layout_origin" default="Vector2(0, 0)">
+			The point of the node's box that lies at its [member position], as a fraction of the box's size. [code]Vector2(0, 0)[/code] is the top-left corner and [code]Vector2(0.5, 0.5)[/code] the center. It has no effect on nodes with content of their own, which have other properties for this, such as [member Sprite2D.centered] and [member Sprite2D.offset].
+		</member>
+		<member name="layout_size" type="Vector2" setter="set_layout_size" getter="get_layout_size">
+			The size of the node in its parent's pixels, as a vector of [member layout_width] and [member layout_height].
+		</member>
+		<member name="layout_width" type="float" setter="set_layout_width" getter="get_layout_width" default="0.0">
+			The width of the node in its parent's pixels, with [member scale] applied and [member rotation] ignored. What setting it does depends on the node:
+			- Nodes that draw something with a size, such as [Sprite2D], [Polygon2D] and [MeshInstance2D], change their [member scale]. This fails with an error while there is nothing to scale, for example on a [Sprite2D] without a texture.
+			- Nodes whose size comes from other properties, such as [CollisionShape2D] and [VisibleOnScreenNotifier2D], are read-only.
+			- All other nodes, such as a plain [Node2D], resize a box of their own (see [member layout_box_size]) and keep their scale. The box draws nothing, but children can be aligned inside it and [Control] children anchor to it.
+		</member>
 		<member name="position" type="Vector2" setter="set_position" getter="get_position" default="Vector2(0, 0)">
 			Position, relative to the node's parent. See also [member global_position].
 		</member>
@@ -136,4 +186,18 @@
 			The node's [Transform2D], relative to the node's parent. See also [member global_transform].
 		</member>
 	</members>
+	<constants>
+		<constant name="LAYOUT_ALIGN_KEEP" value="0" enum="LayoutAlign">
+			Keep the current position on this axis.
+		</constant>
+		<constant name="LAYOUT_ALIGN_BEGIN" value="1" enum="LayoutAlign">
+			Align to the left edge (horizontal) or the top edge (vertical).
+		</constant>
+		<constant name="LAYOUT_ALIGN_CENTER" value="2" enum="LayoutAlign">
+			Align to the center.
+		</constant>
+		<constant name="LAYOUT_ALIGN_END" value="3" enum="LayoutAlign">
+			Align to the right edge (horizontal) or the bottom edge (vertical).
+		</constant>
+	</constants>
 </class>

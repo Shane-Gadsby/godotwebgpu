@@ -384,6 +384,11 @@ bool PointLight2D::_edit_use_rect() const {
 }
 #endif // DEBUG_ENABLED
 
+Node2D::LayoutContent PointLight2D::_get_layout_content(Rect2 &r_rect) const {
+	r_rect = get_anchorable_rect();
+	return LAYOUT_CONTENT_SCALED;
+}
+
 Rect2 PointLight2D::get_anchorable_rect() const {
 	if (texture.is_null()) {
 		return Rect2();

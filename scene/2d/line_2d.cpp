@@ -39,6 +39,17 @@
 Line2D::Line2D() {
 }
 
+Node2D::LayoutContent Line2D::_get_layout_content(Rect2 &r_rect) const {
+	if (!_points.is_empty()) {
+		r_rect = Rect2(_points[0], Size2());
+		for (const Vector2 &point : _points) {
+			r_rect.expand_to(point);
+		}
+		r_rect = r_rect.grow(_width * 0.5);
+	}
+	return LAYOUT_CONTENT_SCALED;
+}
+
 #ifdef DEBUG_ENABLED
 Rect2 Line2D::_edit_get_rect() const {
 	if (_points.is_empty()) {

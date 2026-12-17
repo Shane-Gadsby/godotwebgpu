@@ -46,6 +46,17 @@ Callable Polygon2D::_navmesh_source_geometry_parsing_callback;
 RID Polygon2D::_navmesh_source_geometry_parser;
 #endif // NAVIGATION_2D_DISABLED
 
+Node2D::LayoutContent Polygon2D::_get_layout_content(Rect2 &r_rect) const {
+	if (!polygon.is_empty()) {
+		r_rect = Rect2(polygon[0], Size2());
+		for (const Vector2 &point : polygon) {
+			r_rect.expand_to(point);
+		}
+		r_rect.position += offset;
+	}
+	return LAYOUT_CONTENT_SCALED;
+}
+
 #ifdef DEBUG_ENABLED
 Dictionary Polygon2D::_edit_get_state() const {
 	Dictionary state = Node2D::_edit_get_state();

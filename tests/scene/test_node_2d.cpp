@@ -32,9 +32,15 @@
 
 TEST_FORCE_LINK(test_node_2d)
 
+#include "scene/2d/line_2d.h"
 #include "scene/2d/node_2d.h"
+#include "scene/2d/polygon_2d.h"
+#include "scene/2d/sprite_2d.h"
+#include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/packed_scene.h"
+#include "scene/resources/placeholder_textures.h"
 
 namespace TestNode2D {
 
@@ -209,6 +215,179 @@ TEST_CASE("[SceneTree][Node2D] Utility methods") {
 	memdelete(test_node3);
 	memdelete(test_node2);
 	memdelete(test_node1);
+}
+
+TEST_CASE("[SceneTree][Node2D] Layout size") {
+	SUBCASE("A node without content has a box, which the scale applies to") {
+		Node2D *node = memnew(Node2D);
+		CHECK(node->get_layout_size() == Size2());
+		CHECK(node->get_anchorable_rect() == Rect2());
+
+		node->set_layout_width(100);
+		node->set_layout_height(50);
+		CHECK(node->get_layout_size() == Size2(100, 50));
+		CHECK(node->get_scale() == Size2(1, 1));
+		CHECK(node->get_layout_rect() == Rect2(0, 0, 100, 50));
+		CHECK(node->get_anchorable_rect() == Rect2(0, 0, 100, 50));
+
+		node->set_layout_origin(Vector2(0.5, 1));
+		CHECK(node->get_layout_rect() == Rect2(-50, -50, 100, 50));
+
+		node->set_scale(Size2(-2, 0.5));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(200, 25)));
+		node->set_layout_size(Size2(40, 40));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(40, 40)));
+		CHECK(node->get_layout_box_size().is_equal_approx(Size2(20, 80)));
+		CHECK(node->get_scale().is_equal_approx(Size2(-2, 0.5)));
+
+		ERR_PRINT_OFF;
+		node->set_layout_width(-1);
+		ERR_PRINT_ON;
+		CHECK(node->get_layout_width() == doctest::Approx(40));
+		memdelete(node);
+	}
+
+	SUBCASE("A sprite's size is its texture's, and setting it changes the scale") {
+		Sprite2D *sprite = memnew(Sprite2D);
+		ERR_PRINT_OFF;
+		sprite->set_layout_width(10); // Nothing to scale yet.
+		ERR_PRINT_ON;
+		CHECK(sprite->get_scale() == Size2(1, 1));
+
+		Ref<PlaceholderTexture2D> texture;
+		texture.instantiate();
+		texture->set_size(Size2(64, 32));
+		sprite->set_texture(texture);
+		CHECK(sprite->get_layout_size() == Size2(64, 32));
+
+		sprite->set_scale(Size2(1, -1));
+		sprite->set_layout_size(Size2(128, 16));
+		CHECK(sprite->get_scale().is_equal_approx(Size2(2, -0.5)));
+		CHECK(sprite->get_layout_size().is_equal_approx(Size2(128, 16)));
+		CHECK(sprite->property_get_revert("layout_width") == Variant(64.0));
+		memdelete(sprite);
+	}
+
+	SUBCASE("Polygons and lines measure their points") {
+		Polygon2D *polygon = memnew(Polygon2D);
+		polygon->set_polygon({ Vector2(10, 10), Vector2(30, 10), Vector2(30, 50) });
+		polygon->set_offset(Vector2(5, 0));
+		CHECK(polygon->get_layout_rect() == Rect2(15, 10, 20, 40));
+		memdelete(polygon);
+
+		Line2D *line = memnew(Line2D);
+		line->set_points({ Vector2(0, 0), Vector2(100, 0) });
+		line->set_width(10);
+		CHECK(line->get_layout_rect() == Rect2(-5, -5, 110, 10));
+		CHECK(line->get_width() == doctest::Approx(10));
+		memdelete(line);
+	}
+
+	SUBCASE("The box is saved with the scene, a sprite's size only as its scale") {
+		Node2D *root = memnew(Node2D);
+		root->set_scale(Size2(2, 2));
+		root->set_layout_size(Size2(300, 200));
+		root->set_layout_origin(Vector2(0.5, 0.5));
+		Ref<PackedScene> scene;
+		scene.instantiate();
+		REQUIRE(scene->pack(root) == OK);
+		Node2D *copy = Object::cast_to<Node2D>(scene->instantiate());
+		REQUIRE(copy);
+		CHECK(copy->get_layout_rect() == root->get_layout_rect());
+		CHECK(copy->get_layout_size().is_equal_approx(Size2(300, 200)));
+		memdelete(copy);
+		memdelete(root);
+
+		Sprite2D *sprite = memnew(Sprite2D);
+		List<PropertyInfo> properties;
+		sprite->get_property_list(&properties);
+		int checked = 0;
+		for (const PropertyInfo &property : properties) {
+			if (property.name.begins_with("layout_")) {
+				CHECK_FALSE_MESSAGE((property.usage & PROPERTY_USAGE_STORAGE), property.name);
+				checked++;
+			}
+		}
+		CHECK(checked == 5);
+		memdelete(sprite);
+	}
+}
+
+TEST_CASE("[SceneTree][Node2D] Alignment") {
+	Control *panel = memnew(Control);
+	SceneTree::get_singleton()->get_root()->add_child(panel);
+	panel->set_position(Point2(1000, 1000));
+	panel->set_size(Size2(400, 300));
+
+	Node2D *node = memnew(Node2D);
+	panel->add_child(node);
+	node->set_layout_size(Size2(100, 50));
+	node->set_position(Point2(7, 9));
+
+	SUBCASE("All edges, inside a Control") {
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_BEGIN);
+		CHECK(node->get_position().is_equal_approx(Point2(0, 0)));
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_CENTER, Vector2(20, 20));
+		CHECK(node->get_position().is_equal_approx(Point2(150, 125)));
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_END, Vector2(10, 20));
+		CHECK(node->get_position().is_equal_approx(Point2(290, 230)));
+		CHECK(node->get_layout_size() == Size2(100, 50));
+	}
+
+	SUBCASE("One axis keeps the other") {
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_KEEP);
+		CHECK(node->get_position().is_equal_approx(Point2(300, 9)));
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_KEEP, Node2D::LAYOUT_ALIGN_END);
+		CHECK(node->get_position().is_equal_approx(Point2(300, 250)));
+	}
+
+	SUBCASE("The origin, rotation and flips are taken into account") {
+		node->set_layout_origin(Vector2(0.5, 0.5));
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_BEGIN);
+		CHECK(node->get_position().is_equal_approx(Point2(50, 25)));
+		node->set_rotation(Math::PI / 2);
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_BEGIN);
+		CHECK(node->get_position().is_equal_approx(Point2(25, 50)));
+		node->set_rotation(0);
+		node->set_layout_origin(Vector2());
+		node->set_scale(Size2(1, -1));
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_BEGIN);
+		CHECK(node->get_position().is_equal_approx(Point2(0, 50)));
+	}
+
+	SUBCASE("Ancestors without a size are skipped, whatever their transform") {
+		Node2D *pivot = memnew(Node2D);
+		panel->add_child(pivot);
+		pivot->set_position(Point2(30, 40));
+		pivot->set_rotation(Math::PI / 2);
+		pivot->set_scale(Size2(2, 2));
+		node->reparent(pivot, false);
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_END);
+		// 50 x 100 as the panel sees it, because of the rotation, and twice that because of the scale.
+		const Rect2 bounds = (pivot->get_transform() * node->get_transform()).xform(node->get_layout_rect());
+		CHECK(bounds.is_equal_approx(Rect2(150, 100, 100, 200)));
+	}
+
+	SUBCASE("A Node2D with a box is aligned to") {
+		Node2D *child = memnew(Node2D);
+		node->add_child(child);
+		child->align_in_parent(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_CENTER);
+		CHECK(child->get_position().is_equal_approx(Point2(100, 25)));
+	}
+
+	SUBCASE("The viewport is used when no ancestor has a size") {
+		Node2D *parent = memnew(Node2D);
+		SceneTree::get_singleton()->get_root()->add_child(parent);
+		parent->set_position(Point2(11, 13));
+		node->reparent(parent, false);
+		node->align_in_parent(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_END);
+		const Size2 viewport_size = node->get_viewport()->get_visible_rect().size;
+		CHECK(node->get_global_position().is_equal_approx(viewport_size - Size2(100, 50)));
+		memdelete(parent);
+		node = nullptr;
+	}
+
+	memdelete(panel);
 }
 
 } // namespace TestNode2D
