@@ -45,6 +45,9 @@ Dictionary Node2D::_edit_get_state() const {
 	state["skew"] = get_skew();
 	state["layout_box_size"] = layout_box_size;
 	state["layout_origin"] = layout_origin;
+	state["layout_mode"] = layout_mode;
+	state["layout_anchors"] = Vector4(layout_anchor[0], layout_anchor[1], layout_anchor[2], layout_anchor[3]);
+	state["layout_offsets"] = Vector4(layout_offset[0], layout_offset[1], layout_offset[2], layout_offset[3]);
 
 	return state;
 }
@@ -55,10 +58,26 @@ void Node2D::_edit_set_state(const Dictionary &p_state) {
 	scale = p_state["scale"];
 	skew = p_state["skew"];
 
+	// Restores the state exactly as it was saved: nothing is applied or recalculated on the way.
+	const bool was_applying = layout_anchors_applying;
+	layout_anchors_applying = true;
+
 	_update_transform();
 
 	set_layout_box_size(p_state.get("layout_box_size", layout_box_size));
 	set_layout_origin(p_state.get("layout_origin", layout_origin));
+
+	if (p_state.has("layout_mode")) {
+		set_layout_mode((LayoutMode)(int)p_state["layout_mode"]);
+		const Vector4 anchors = p_state.get("layout_anchors", Vector4());
+		const Vector4 offsets = p_state.get("layout_offsets", Vector4());
+		for (int i = 0; i < 4; i++) {
+			layout_anchor[i] = anchors[i];
+			layout_offset[i] = offsets[i];
+		}
+	}
+
+	layout_anchors_applying = was_applying;
 }
 
 void Node2D::_edit_set_position(const Point2 &p_position) {
@@ -167,6 +186,9 @@ void Node2D::_update_transform() {
 	RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), transform);
 
 	_notify_transform();
+
+	// Moving or scaling an anchored node keeps its anchors and changes its offsets, as with a Control.
+	_layout_anchors_store_offsets();
 }
 
 void Node2D::reparent(RequiredParam<Node> p_parent, bool p_keep_global_transform) {
@@ -407,6 +429,8 @@ void Node2D::set_transform(const Transform2D &p_transform) {
 	}
 
 	_notify_transform();
+
+	_layout_anchors_store_offsets();
 }
 
 void Node2D::set_global_transform(const Transform2D &p_transform) {
@@ -478,6 +502,21 @@ void Node2D::_notification(int p_notification) {
 			if (get_viewport()) {
 				get_parent()->disconnect(SNAME("child_order_changed"), callable_mp(get_viewport(), &Viewport::gui_set_root_order_dirty));
 			}
+		} break;
+
+		case NOTIFICATION_ENTER_CANVAS: {
+			if (layout_mode == LAYOUT_MODE_ANCHORS) {
+				_layout_anchors_connect();
+				_layout_anchors_apply();
+			}
+		} break;
+		case NOTIFICATION_EXIT_CANVAS: {
+			_layout_anchors_disconnect();
+		} break;
+
+		case NOTIFICATION_TRANSFORM_CHANGED: {
+			// An ancestor between this node and the rectangle it is anchored to may have moved.
+			_layout_anchors_apply();
 		} break;
 	}
 }
@@ -551,6 +590,7 @@ void Node2D::set_layout_box_size(const Size2 &p_size) {
 	}
 	layout_box_size = new_size;
 	item_rect_changed();
+	_layout_anchors_store_offsets();
 }
 
 Size2 Node2D::get_layout_box_size() const {
@@ -566,6 +606,8 @@ void Node2D::set_layout_origin(const Vector2 &p_origin) {
 	}
 	layout_origin = p_origin;
 	item_rect_changed(false);
+	// The rectangle stays where the anchors put it; the position moves.
+	_layout_anchors_apply();
 }
 
 Vector2 Node2D::get_layout_origin() const {
@@ -592,6 +634,8 @@ void Node2D::_layout_content_changed() {
 	queue_redraw();
 	if (is_inside_tree()) {
 		item_rect_changed();
+		// Anchored content is rescaled to keep filling its rectangle.
+		_layout_anchors_apply();
 	}
 }
 
@@ -611,8 +655,336 @@ void Node2D::align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, c
 	set_position(get_aligned_position(p_horizontal, p_vertical, p_margin));
 }
 
+bool Node2D::_get_layout_anchor_target(Rect2 &r_target) const {
+	if (!is_inside_tree()) {
+		return false;
+	}
+	Rect2 target;
+	Transform2D parent_to_target;
+	_get_layout_target_rect(target, parent_to_target);
+	if (Math::is_zero_approx(parent_to_target.determinant())) {
+		return false;
+	}
+	// In the parent's coordinates. Ancestors without a size that are rotated give the bounds of the rotated rectangle.
+	r_target = parent_to_target.affine_inverse().xform(target);
+	return true;
+}
+
+Rect2 Node2D::_get_layout_placed_rect() const {
+	// The layout rectangle in the parent's coordinates, scaled and flipped but not rotated or skewed, as a Control's rectangle
+	// is placed before its rotation.
+	const Rect2 rect = get_layout_rect();
+	const Vector2 node_scale = get_scale();
+	const Point2 node_position = get_position();
+	const Point2 a = node_position + rect.position * node_scale;
+	const Point2 b = node_position + rect.get_end() * node_scale;
+	return Rect2(a.min(b), (b - a).abs());
+}
+
+void Node2D::_layout_anchors_connect() {
+	if (layout_anchors_connected || !is_inside_tree()) {
+		return;
+	}
+	layout_anchors_connected = true;
+
+	// Every ancestor, not only the one followed now: one without a size can get a box and become the rectangle followed.
+	const Callable callback = callable_mp(this, &Node2D::_layout_anchors_apply);
+	for (CanvasItem *item = get_parent_item(); item; item = item->get_parent_item()) {
+		item->connect(SceneStringName(item_rect_changed), callback);
+		layout_anchors_watched.push_back(item->get_instance_id());
+	}
+	get_viewport()->connect(SNAME("size_changed"), callback);
+
+	// Ancestors that move or scale change where the followed rectangle is in the parent's coordinates.
+	if (!is_transform_notification_enabled()) {
+		set_notify_transform(true);
+		layout_anchors_enabled_notify_transform = true;
+	}
+}
+
+void Node2D::_layout_anchors_disconnect() {
+	if (!layout_anchors_connected) {
+		return;
+	}
+	layout_anchors_connected = false;
+
+	const Callable callback = callable_mp(this, &Node2D::_layout_anchors_apply);
+	for (const ObjectID &id : layout_anchors_watched) {
+		Object *item = ObjectDB::get_instance(id);
+		if (item && item->is_connected(SceneStringName(item_rect_changed), callback)) {
+			item->disconnect(SceneStringName(item_rect_changed), callback);
+		}
+	}
+	layout_anchors_watched.clear();
+	Viewport *viewport = get_viewport();
+	if (viewport && viewport->is_connected(SNAME("size_changed"), callback)) {
+		viewport->disconnect(SNAME("size_changed"), callback);
+	}
+
+	if (layout_anchors_enabled_notify_transform) {
+		set_notify_transform(false);
+		layout_anchors_enabled_notify_transform = false;
+	}
+}
+
+void Node2D::_layout_anchors_apply() {
+	if (layout_mode != LAYOUT_MODE_ANCHORS || layout_anchors_applying) {
+		return;
+	}
+	Rect2 target;
+	if (!_get_layout_anchor_target(target)) {
+		return;
+	}
+
+	Point2 begin;
+	Point2 end;
+	for (int axis = 0; axis < 2; axis++) {
+		begin[axis] = target.position[axis] + layout_anchor[axis] * target.size[axis] + layout_offset[axis];
+		end[axis] = target.position[axis] + layout_anchor[axis + 2] * target.size[axis] + layout_offset[axis + 2];
+	}
+	const Size2 wanted_size = (end - begin).maxf(0);
+
+	layout_anchors_applying = true;
+
+	Rect2 content;
+	switch (_get_layout_content(content)) {
+		case LAYOUT_CONTENT_NONE: {
+			const Vector2 node_scale = get_scale().abs();
+			Size2 box_size = layout_box_size;
+			for (int axis = 0; axis < 2; axis++) {
+				if (node_scale[axis] > (real_t)CMP_EPSILON) {
+					box_size[axis] = wanted_size[axis] / node_scale[axis];
+				}
+			}
+			if (!box_size.is_equal_approx(layout_box_size)) {
+				set_layout_box_size(box_size);
+			}
+		} break;
+		case LAYOUT_CONTENT_SCALED: {
+			Size2 new_scale = get_scale();
+			for (int axis = 0; axis < 2; axis++) {
+				if (content.size[axis] > 0) {
+					new_scale[axis] = (new_scale[axis] < 0 ? -1 : 1) * wanted_size[axis] / content.size[axis];
+				}
+			}
+			if (!new_scale.is_equal_approx(get_scale())) {
+				set_scale(new_scale);
+			}
+		} break;
+		case LAYOUT_CONTENT_FIXED: {
+			// Keeps its size, at the top left of the rectangle, where a Control that cannot shrink stays by default.
+		} break;
+	}
+
+	const Point2 new_position = get_position() + begin - _get_layout_placed_rect().position;
+	if (!new_position.is_equal_approx(get_position())) {
+		set_position(new_position);
+	}
+
+	layout_anchors_applying = false;
+}
+
+void Node2D::_layout_anchors_store_offsets() {
+	if (layout_mode != LAYOUT_MODE_ANCHORS || layout_anchors_applying) {
+		return;
+	}
+	Rect2 target;
+	if (!_get_layout_anchor_target(target)) {
+		return;
+	}
+	const Rect2 placed = _get_layout_placed_rect();
+	for (int axis = 0; axis < 2; axis++) {
+		layout_offset[axis] = placed.position[axis] - (target.position[axis] + layout_anchor[axis] * target.size[axis]);
+		layout_offset[axis + 2] = placed.get_end()[axis] - (target.position[axis] + layout_anchor[axis + 2] * target.size[axis]);
+	}
+}
+
+void Node2D::set_layout_mode(LayoutMode p_mode) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_mode, 2);
+	if (layout_mode == p_mode) {
+		return;
+	}
+	layout_mode = p_mode;
+	if (layout_mode == LAYOUT_MODE_ANCHORS) {
+		_layout_anchors_connect();
+		// Switching keeps the node where it is.
+		_layout_anchors_store_offsets();
+	} else {
+		_layout_anchors_disconnect();
+	}
+	notify_property_list_changed();
+}
+
+Node2D::LayoutMode Node2D::get_layout_mode() const {
+	ERR_READ_THREAD_GUARD_V(LAYOUT_MODE_POSITION);
+	return layout_mode;
+}
+
+void Node2D::set_layout_anchor(Side p_side, real_t p_anchor, bool p_keep_offset) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_side, 4);
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_anchor), "The anchor must be finite.");
+	if (layout_anchor[p_side] == p_anchor) {
+		return;
+	}
+	layout_anchor[p_side] = p_anchor;
+	if (p_keep_offset) {
+		_layout_anchors_apply();
+	} else {
+		_layout_anchors_store_offsets();
+	}
+}
+
+real_t Node2D::get_layout_anchor(Side p_side) const {
+	ERR_READ_THREAD_GUARD_V(0);
+	ERR_FAIL_INDEX_V((int)p_side, 4, 0);
+	return layout_anchor[p_side];
+}
+
+void Node2D::set_layout_offset(Side p_side, real_t p_offset) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_side, 4);
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_offset), "The offset must be finite.");
+	if (layout_offset[p_side] == p_offset) {
+		return;
+	}
+	layout_offset[p_side] = p_offset;
+	_layout_anchors_apply();
+}
+
+real_t Node2D::get_layout_offset(Side p_side) const {
+	ERR_READ_THREAD_GUARD_V(0);
+	ERR_FAIL_INDEX_V((int)p_side, 4, 0);
+	return layout_offset[p_side];
+}
+
+void Node2D::_get_layout_preset_anchors(Control::LayoutPreset p_preset, real_t r_anchors[4]) {
+	// Left, top, right, bottom, as Control::set_anchors_preset() sets them.
+	static constexpr real_t preset_anchors[16][4] = {
+		{ 0.0, 0.0, 0.0, 0.0 }, // PRESET_TOP_LEFT
+		{ 1.0, 0.0, 1.0, 0.0 }, // PRESET_TOP_RIGHT
+		{ 0.0, 1.0, 0.0, 1.0 }, // PRESET_BOTTOM_LEFT
+		{ 1.0, 1.0, 1.0, 1.0 }, // PRESET_BOTTOM_RIGHT
+		{ 0.0, 0.5, 0.0, 0.5 }, // PRESET_CENTER_LEFT
+		{ 0.5, 0.0, 0.5, 0.0 }, // PRESET_CENTER_TOP
+		{ 1.0, 0.5, 1.0, 0.5 }, // PRESET_CENTER_RIGHT
+		{ 0.5, 1.0, 0.5, 1.0 }, // PRESET_CENTER_BOTTOM
+		{ 0.5, 0.5, 0.5, 0.5 }, // PRESET_CENTER
+		{ 0.0, 0.0, 0.0, 1.0 }, // PRESET_LEFT_WIDE
+		{ 0.0, 0.0, 1.0, 0.0 }, // PRESET_TOP_WIDE
+		{ 1.0, 0.0, 1.0, 1.0 }, // PRESET_RIGHT_WIDE
+		{ 0.0, 1.0, 1.0, 1.0 }, // PRESET_BOTTOM_WIDE
+		{ 0.5, 0.0, 0.5, 1.0 }, // PRESET_VCENTER_WIDE
+		{ 0.0, 0.5, 1.0, 0.5 }, // PRESET_HCENTER_WIDE
+		{ 0.0, 0.0, 1.0, 1.0 }, // PRESET_FULL_RECT
+	};
+	for (int i = 0; i < 4; i++) {
+		r_anchors[i] = preset_anchors[p_preset][i];
+	}
+}
+
+void Node2D::set_layout_anchors_preset(Control::LayoutPreset p_preset, bool p_keep_offsets) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_preset, 16);
+	set_layout_mode(LAYOUT_MODE_ANCHORS);
+	_get_layout_preset_anchors(p_preset, layout_anchor);
+	if (p_keep_offsets) {
+		_layout_anchors_apply();
+	} else {
+		_layout_anchors_store_offsets();
+	}
+}
+
+void Node2D::_layout_set_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin, const Size2 &p_size) {
+	// Outside the tree there is no rectangle to measure, but offsets from anchors that match the preset do not depend on it.
+	Rect2 target;
+	_get_layout_anchor_target(target);
+
+	real_t anchors[4];
+	_get_layout_preset_anchors(p_preset, anchors);
+	for (int axis = 0; axis < 2; axis++) {
+		const real_t from = anchors[axis];
+		const real_t to = anchors[axis + 2];
+		real_t begin;
+		real_t end;
+		if (from != to) {
+			begin = target.position[axis] + from * target.size[axis] + p_margin;
+			end = target.position[axis] + to * target.size[axis] - p_margin;
+		} else if (from == 0.0) {
+			begin = target.position[axis] + p_margin;
+			end = begin + p_size[axis];
+		} else if (from == 1.0) {
+			end = target.get_end()[axis] - p_margin;
+			begin = end - p_size[axis];
+		} else {
+			begin = target.get_center()[axis] - p_size[axis] * 0.5;
+			end = begin + p_size[axis];
+		}
+		layout_offset[axis] = begin - (target.position[axis] + layout_anchor[axis] * target.size[axis]);
+		layout_offset[axis + 2] = end - (target.position[axis] + layout_anchor[axis + 2] * target.size[axis]);
+	}
+	_layout_anchors_apply();
+}
+
+void Node2D::set_layout_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_preset, 16);
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_margin), "The margin must be finite.");
+	set_layout_mode(LAYOUT_MODE_ANCHORS);
+	_layout_set_offsets_preset(p_preset, p_margin, _get_layout_placed_rect().size);
+}
+
+void Node2D::set_layout_anchors_and_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin) {
+	ERR_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_preset, 16);
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_margin), "The margin must be finite.");
+	// The size is measured first: nothing is applied in between.
+	const Size2 size = _get_layout_placed_rect().size;
+	const bool was_applying = layout_anchors_applying;
+	layout_anchors_applying = true;
+	set_layout_mode(LAYOUT_MODE_ANCHORS);
+	_get_layout_preset_anchors(p_preset, layout_anchor);
+	layout_anchors_applying = was_applying;
+	_layout_set_offsets_preset(p_preset, p_margin, size);
+}
+
+void Node2D::_set_layout_anchor_property(Side p_side, real_t p_anchor) {
+	set_layout_anchor(p_side, p_anchor);
+}
+
+void Node2D::update_layout_anchors() {
+	ERR_THREAD_GUARD;
+	_layout_anchors_apply();
+}
+
+void Node2D::_set_layout_anchors_preset_property(int p_preset) {
+	if (p_preset < 0) {
+		return; // "Custom" keeps the anchors as they are.
+	}
+	set_layout_anchors_and_offsets_preset((Control::LayoutPreset)p_preset);
+}
+
+int Node2D::_get_layout_anchors_preset_property() const {
+	if (layout_mode != LAYOUT_MODE_ANCHORS) {
+		return -1;
+	}
+	for (int preset = 0; preset < 16; preset++) {
+		real_t anchors[4];
+		_get_layout_preset_anchors((Control::LayoutPreset)preset, anchors);
+		if (anchors[0] == layout_anchor[0] && anchors[1] == layout_anchor[1] && anchors[2] == layout_anchor[2] && anchors[3] == layout_anchor[3]) {
+			return preset;
+		}
+	}
+	return -1;
+}
+
 void Node2D::_validate_property(PropertyInfo &p_property) const {
 	if (!p_property.name.begins_with("layout_")) {
+		return;
+	}
+	if (layout_mode != LAYOUT_MODE_ANCHORS && (p_property.name.begins_with("layout_anchor_") || p_property.name.begins_with("layout_offset_"))) {
+		p_property.usage = PROPERTY_USAGE_NONE;
 		return;
 	}
 	Rect2 content;
@@ -699,6 +1071,20 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_aligned_position", "horizontal", "vertical", "margin"), &Node2D::get_aligned_position, DEFVAL(Vector2()));
 	ClassDB::bind_method(D_METHOD("align_in_parent", "horizontal", "vertical", "margin"), &Node2D::align_in_parent, DEFVAL(Vector2()));
 
+	ClassDB::bind_method(D_METHOD("set_layout_mode", "mode"), &Node2D::set_layout_mode);
+	ClassDB::bind_method(D_METHOD("get_layout_mode"), &Node2D::get_layout_mode);
+	ClassDB::bind_method(D_METHOD("set_layout_anchor", "side", "anchor", "keep_offset"), &Node2D::set_layout_anchor, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("get_layout_anchor", "side"), &Node2D::get_layout_anchor);
+	ClassDB::bind_method(D_METHOD("set_layout_offset", "side", "offset"), &Node2D::set_layout_offset);
+	ClassDB::bind_method(D_METHOD("get_layout_offset", "side"), &Node2D::get_layout_offset);
+	ClassDB::bind_method(D_METHOD("set_layout_anchors_preset", "preset", "keep_offsets"), &Node2D::set_layout_anchors_preset, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_layout_offsets_preset", "preset", "margin"), &Node2D::set_layout_offsets_preset, DEFVAL(0.0));
+	ClassDB::bind_method(D_METHOD("set_layout_anchors_and_offsets_preset", "preset", "margin"), &Node2D::set_layout_anchors_and_offsets_preset, DEFVAL(0.0));
+	ClassDB::bind_method(D_METHOD("update_layout_anchors"), &Node2D::update_layout_anchors);
+	ClassDB::bind_method(D_METHOD("_set_layout_anchor", "side", "anchor"), &Node2D::_set_layout_anchor_property);
+	ClassDB::bind_method(D_METHOD("_set_layout_anchors_preset", "preset"), &Node2D::_set_layout_anchors_preset_property);
+	ClassDB::bind_method(D_METHOD("_get_layout_anchors_preset"), &Node2D::_get_layout_anchors_preset_property);
+
 	ADD_GROUP("Transform", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "position", PROPERTY_HINT_RANGE, "-99999,99999,or_less,or_greater,hide_control,suffix:px"), "set_position", "get_position");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rotation", PROPERTY_HINT_RANGE, "-360,360,0.1,or_less,or_greater,radians_as_degrees"), "set_rotation", "get_rotation");
@@ -721,6 +1107,50 @@ void Node2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_origin", PROPERTY_HINT_RANGE, "0,1,0.01,or_less,or_greater"), "set_layout_origin", "get_layout_origin");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NONE), "set_layout_size", "get_layout_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_box_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NO_EDITOR), "set_layout_box_size", "get_layout_box_size");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "layout_mode", PROPERTY_HINT_ENUM, "Position,Anchors"), "set_layout_mode", "get_layout_mode");
+
+	constexpr struct {
+		const char *name;
+		Control::LayoutPreset value;
+	} anchors_presets[] = {
+		{ TTRC("Full Rect"), Control::PRESET_FULL_RECT },
+		{ TTRC("Top Left"), Control::PRESET_TOP_LEFT },
+		{ TTRC("Top Right"), Control::PRESET_TOP_RIGHT },
+		{ TTRC("Bottom Right"), Control::PRESET_BOTTOM_RIGHT },
+		{ TTRC("Bottom Left"), Control::PRESET_BOTTOM_LEFT },
+		{ TTRC("Center Left"), Control::PRESET_CENTER_LEFT },
+		{ TTRC("Center Top"), Control::PRESET_CENTER_TOP },
+		{ TTRC("Center Right"), Control::PRESET_CENTER_RIGHT },
+		{ TTRC("Center Bottom"), Control::PRESET_CENTER_BOTTOM },
+		{ TTRC("Center"), Control::PRESET_CENTER },
+		{ TTRC("Left Wide"), Control::PRESET_LEFT_WIDE },
+		{ TTRC("Top Wide"), Control::PRESET_TOP_WIDE },
+		{ TTRC("Right Wide"), Control::PRESET_RIGHT_WIDE },
+		{ TTRC("Bottom Wide"), Control::PRESET_BOTTOM_WIDE },
+		{ TTRC("VCenter Wide"), Control::PRESET_VCENTER_WIDE },
+		{ TTRC("HCenter Wide"), Control::PRESET_HCENTER_WIDE },
+	};
+	String anchors_presets_options = TTRC("Custom") + String(":-1");
+	for (size_t i = 0; i < std_size(anchors_presets); i++) {
+		anchors_presets_options += vformat(",%s:%d", anchors_presets[i].name, anchors_presets[i].value);
+	}
+	// Editor only: choosing a preset sets the mode, the anchors and the offsets, which are what is saved.
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "layout_anchors_preset", PROPERTY_HINT_ENUM, anchors_presets_options, PROPERTY_USAGE_EDITOR), "_set_layout_anchors_preset", "_get_layout_anchors_preset");
+
+	ADD_SUBGROUP_INDENT("Anchor Points", "layout_anchor_", 1);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_anchor_left", PROPERTY_HINT_RANGE, "0,1,0.001,or_less,or_greater"), "_set_layout_anchor", "get_layout_anchor", SIDE_LEFT);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_anchor_top", PROPERTY_HINT_RANGE, "0,1,0.001,or_less,or_greater"), "_set_layout_anchor", "get_layout_anchor", SIDE_TOP);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_anchor_right", PROPERTY_HINT_RANGE, "0,1,0.001,or_less,or_greater"), "_set_layout_anchor", "get_layout_anchor", SIDE_RIGHT);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_anchor_bottom", PROPERTY_HINT_RANGE, "0,1,0.001,or_less,or_greater"), "_set_layout_anchor", "get_layout_anchor", SIDE_BOTTOM);
+
+	ADD_SUBGROUP_INDENT("Anchor Offsets", "layout_offset_", 1);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_offset_left", PROPERTY_HINT_RANGE, "-4096,4096,1,or_less,or_greater,suffix:px"), "set_layout_offset", "get_layout_offset", SIDE_LEFT);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_offset_top", PROPERTY_HINT_RANGE, "-4096,4096,1,or_less,or_greater,suffix:px"), "set_layout_offset", "get_layout_offset", SIDE_TOP);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_offset_right", PROPERTY_HINT_RANGE, "-4096,4096,1,or_less,or_greater,suffix:px"), "set_layout_offset", "get_layout_offset", SIDE_RIGHT);
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_offset_bottom", PROPERTY_HINT_RANGE, "-4096,4096,1,or_less,or_greater,suffix:px"), "set_layout_offset", "get_layout_offset", SIDE_BOTTOM);
+
+	BIND_ENUM_CONSTANT(LAYOUT_MODE_POSITION);
+	BIND_ENUM_CONSTANT(LAYOUT_MODE_ANCHORS);
 }
 
 Node2D::Node2D() {

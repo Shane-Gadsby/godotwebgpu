@@ -144,28 +144,97 @@ bool Node2DLayoutToolbar::_is_alignable_control(const Control *p_control) {
 	return !Object::cast_to<Container>(p_control->get_parent());
 }
 
+void Node2DLayoutToolbar::_anchors_preset_selected(int p_preset) {
+	const real_t margin = anchors_margin_spin_box->get_value();
+
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Change Node2D Anchors and Offsets"));
+	for (Node *E : editor_selection->get_top_selected_node_list()) {
+		Node2D *node_2d = Object::cast_to<Node2D>(E);
+		if (!node_2d || !node_2d->is_inside_tree() || CanvasItemManipulator::is_node_locked(node_2d)) {
+			continue;
+		}
+		undo_redo->add_do_method(node_2d, "set_layout_anchors_and_offsets_preset", p_preset, margin);
+		undo_redo->add_undo_method(node_2d, "_edit_set_state", node_2d->_edit_get_state());
+	}
+	undo_redo->commit_action();
+
+	_selection_changed();
+}
+
 void Node2DLayoutToolbar::_selection_changed() {
 	bool has_alignable = false;
+	bool has_node_2d = false;
+	bool same_preset = true;
+	int preset = -1;
 	for (const KeyValue<ObjectID, Object *> &E : editor_selection->get_selection()) {
 		Object *object = ObjectDB::get_instance(E.key);
 		const Control *control = Object::cast_to<Control>(object);
-		if (Object::cast_to<Node2D>(object) || (control && _is_alignable_control(control))) {
+		if (const Node2D *node_2d = Object::cast_to<Node2D>(object)) {
+			const int node_preset = node_2d->get("layout_anchors_preset");
+			if (!has_node_2d) {
+				preset = node_preset;
+			} else if (node_preset != preset) {
+				same_preset = false;
+			}
+			has_node_2d = true;
 			has_alignable = true;
-			break;
+		} else if (control && _is_alignable_control(control)) {
+			has_alignable = true;
 		}
 	}
+	anchors_button->set_visible(has_node_2d);
+	anchors_picker->set_selected_preset(same_preset ? preset : -1);
 	set_visible(has_alignable);
+}
+
+SpinBox *Node2DLayoutToolbar::_add_margin_spin_box(VBoxContainer *p_box, const String &p_tooltip) {
+	HBoxContainer *margin_hb = memnew(HBoxContainer);
+	p_box->add_child(margin_hb);
+
+	Label *margin_label = memnew(Label);
+	margin_label->set_text(TTRC("Margin"));
+	margin_label->set_h_size_flags(SIZE_EXPAND_FILL);
+	margin_hb->add_child(margin_label);
+
+	SpinBox *spin_box = memnew(SpinBox);
+	spin_box->set_max(9999);
+	spin_box->set_allow_greater(true);
+	spin_box->set_allow_lesser(true);
+	spin_box->set_suffix("px");
+	spin_box->set_tooltip_text(p_tooltip);
+	spin_box->set_accessibility_name(TTRC("Margin"));
+	margin_hb->add_child(spin_box);
+	return spin_box;
 }
 
 void Node2DLayoutToolbar::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_THEME_CHANGED: {
+			anchors_button->set_button_icon(get_editor_theme_icon(SNAME("Anchor")));
 			align_button->set_button_icon(get_editor_theme_icon(SNAME("ControlLayout")));
 		} break;
 	}
 }
 
 Node2DLayoutToolbar::Node2DLayoutToolbar() {
+	anchors_button = memnew(ControlEditorPopupButton);
+	anchors_button->set_tooltip_text(TTRC("Anchor the selected Node2D nodes, as a Control is anchored: they keep their place and size in their closest parent that has a size, or in the viewport, when it is resized."));
+	anchors_button->set_accessibility_name(TTRC("Node2D Anchors"));
+	add_child(anchors_button);
+
+	Label *anchors_label = memnew(Label);
+	anchors_label->set_text(TTRC("Anchor preset"));
+	anchors_button->get_popup_hbox()->add_child(anchors_label);
+
+	anchors_picker = memnew(AnchorPresetPicker);
+	anchors_picker->set_h_size_flags(SIZE_SHRINK_CENTER);
+	anchors_button->get_popup_hbox()->add_child(anchors_picker);
+	anchors_picker->connect("anchors_preset_selected", callable_mp(this, &Node2DLayoutToolbar::_anchors_preset_selected));
+
+	anchors_button->get_popup_hbox()->add_child(memnew(HSeparator));
+	anchors_margin_spin_box = _add_margin_spin_box(anchors_button->get_popup_hbox(), TTRC("Distance to keep from the edges. Not used when centering."));
+
 	align_button = memnew(ControlEditorPopupButton);
 	align_button->set_tooltip_text(TTRC("Align the selected Node2D and Control nodes inside their closest parent that has a size, or inside the viewport."));
 	align_button->set_accessibility_name(TTRC("Align Nodes"));
@@ -181,23 +250,7 @@ Node2DLayoutToolbar::Node2DLayoutToolbar() {
 	align_picker->connect("alignment_selected", callable_mp(this, &Node2DLayoutToolbar::_align_selected));
 
 	align_button->get_popup_hbox()->add_child(memnew(HSeparator));
-
-	HBoxContainer *margin_hb = memnew(HBoxContainer);
-	align_button->get_popup_hbox()->add_child(margin_hb);
-
-	Label *margin_label = memnew(Label);
-	margin_label->set_text(TTRC("Margin"));
-	margin_label->set_h_size_flags(SIZE_EXPAND_FILL);
-	margin_hb->add_child(margin_label);
-
-	margin_spin_box = memnew(SpinBox);
-	margin_spin_box->set_max(9999);
-	margin_spin_box->set_allow_greater(true);
-	margin_spin_box->set_allow_lesser(true);
-	margin_spin_box->set_suffix("px");
-	margin_spin_box->set_tooltip_text(TTRC("Distance to keep from the edge. Not used when centering."));
-	margin_spin_box->set_accessibility_name(TTRC("Margin"));
-	margin_hb->add_child(margin_spin_box);
+	margin_spin_box = _add_margin_spin_box(align_button->get_popup_hbox(), TTRC("Distance to keep from the edge. Not used when centering."));
 
 	editor_selection = EditorNode::get_singleton()->get_editor_selection();
 	editor_selection->connect("selection_changed", callable_mp(this, &Node2DLayoutToolbar::_selection_changed));

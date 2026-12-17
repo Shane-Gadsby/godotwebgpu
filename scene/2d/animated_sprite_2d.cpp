@@ -428,7 +428,7 @@ void AnimatedSprite2D::set_centered(bool p_center) {
 
 	centered = p_center;
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 bool AnimatedSprite2D::is_centered() const {
@@ -442,7 +442,7 @@ void AnimatedSprite2D::set_offset(const Point2 &p_offset) {
 
 	offset = p_offset;
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 Point2 AnimatedSprite2D::get_offset() const {

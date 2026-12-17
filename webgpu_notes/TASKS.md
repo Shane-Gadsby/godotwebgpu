@@ -13229,6 +13229,25 @@ purpose.
 - Nothing new is stored in a scene unless a box is used.
 - Tests: the `[Node2D]` unit tests and `tests/node_2d_layout/run.sh` (real clicks and a handle drag). Clicks pushed into a native
   popup window never hover its buttons, so they do nothing: set `gui_embed_subwindows` on the root window and push to that.
+- **Node2D anchors** (December 2026, user request: "full rect and similar responsive viewport sizings for Node2D"): `layout_mode`
+  (`LAYOUT_MODE_POSITION` default, `LAYOUT_MODE_ANCHORS`), `layout_anchor_*`/`layout_offset_*` and
+  `set_layout_anchors_and_offsets_preset(Control.LayoutPreset, margin)` with Control's sixteen presets, plus an anchor button in the
+  2D toolbar (`AnchorPresetPicker`) and an editor-only `layout_anchors_preset` in the inspector. This supersedes "no anchors, on
+  purpose" above: alignment is still one-shot, anchors follow. Design points:
+  - The rectangle is align's (`CanvasItem::_get_layout_target_rect()`, shared): the closest ancestor with a size, else the viewport,
+    mapped into the parent's coordinates. The node's own rectangle is its layout rect with scale, without rotation/skew (as a Control's).
+  - Following: every ancestor CanvasItem's `item_rect_changed` (one without a size can get a box), the viewport's `size_changed`,
+    and `NOTIFICATION_TRANSFORM_CHANGED` (deferred, so a moving ancestor is followed at the next flush). Applying is idempotent and
+    guarded by `layout_anchors_applying`.
+  - Sizing goes through the content type: NONE resizes the box, SCALED sets the scale (a sprite keeps filling when its texture
+    changes), FIXED keeps its size at the top left. Moving or resizing an anchored node stores offsets (`_update_transform()`,
+    `set_transform()`, `set_layout_box_size()`); content and origin changes re-apply.
+  - Sprite2D, AnimatedSprite2D, Light2D and BackBufferCopy content setters called `item_rect_changed()` directly, so anchored content
+    missed texture swaps: they now call `_layout_content_changed()`, as the 422 rule already said they should.
+  - Undo: `_edit_get_state()` carries the mode, anchors and offsets, `_edit_set_state()` restores them without applying, and the
+    inspector undoes `layout_anchors_preset`/`layout_mode` through it (as for Control's `anchors_preset`).
+  - Tests: `[Node2D] Anchors` and `Anchors to the viewport` unit tests (a mutation that skips the connections fails 11 checks), and
+    `tests/node_2d_layout/run.sh` (toolbar Full Rect over the 800x600 viewport, inspector preset, both undone).
 - **Controls under a Node2D get what a Control parent gives** (board task 422): `Node2D::get_anchorable_rect()` is now
   `get_layout_rect()` for every Node2D, content included, so anchors, presets, offsets, grow directions and the editor's anchor
   handles use it. Following needs nothing new (a Control already listens to its parent's `item_rect_changed`), but every content

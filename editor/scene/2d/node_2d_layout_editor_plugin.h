@@ -59,12 +59,18 @@ class Node2DLayoutToolbar : public HBoxContainer {
 
 	EditorSelection *editor_selection = nullptr;
 
+	ControlEditorPopupButton *anchors_button = nullptr;
+	AnchorPresetPicker *anchors_picker = nullptr;
+	SpinBox *anchors_margin_spin_box = nullptr;
+
 	ControlEditorPopupButton *align_button = nullptr;
 	Node2DAlignPicker *align_picker = nullptr;
 	SpinBox *margin_spin_box = nullptr;
 
 	static bool _is_alignable_control(const Control *p_control);
 	void _align_selected(int p_horizontal, int p_vertical);
+	void _anchors_preset_selected(int p_preset);
+	static SpinBox *_add_margin_spin_box(VBoxContainer *p_box, const String &p_tooltip);
 	void _selection_changed();
 
 protected:

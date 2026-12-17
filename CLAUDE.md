@@ -145,7 +145,7 @@ tests/stylesheet_links/run.sh && tests/stylesheet_colors/run.sh
 # ranges (record.sh re-records through the Rider plugin ../godot-html-rider):
 webgpu_tests/html_rider_format/run.sh
 
-# Node2D width, height and the align button (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
+# Node2D width, height, the align button and anchor presets (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
 # (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:
 tests/node_2d_layout/run.sh
 

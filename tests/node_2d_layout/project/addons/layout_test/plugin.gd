@@ -206,5 +206,39 @@ func _run() -> void:
 	_history().undo()
 	_check("undo the drag", box.layout_size.is_equal_approx(Vector2(200, 160)), box.layout_size)
 
+	# Node2D anchors: the toolbar's preset popup, then the inspector's preset, each undone.
+	await _select(sprite)
+	const ANCHORS := "Anchor the selected Node2D"
+	var node_anchors := _button(base, ANCHORS)
+	_check("anchor presets shown for a Node2D", node_anchors != null)
+	if node_anchors:
+		var before_position := sprite.position
+		await _click(node_anchors)
+		var node_anchors_popup: Node = node_anchors.get_child(0, true)
+		await _shot("7_node_anchors_popup")
+		await _click(_button(node_anchors_popup, "Full Rect"))
+		node_anchors_popup.hide()
+		_check("Full Rect stretches the sprite over the viewport", sprite.layout_mode == Node2D.LAYOUT_MODE_ANCHORS and sprite.layout_size.is_equal_approx(Vector2(800, 600)) and sprite.position.is_equal_approx(Vector2(400, 300)), [sprite.layout_size, sprite.position])
+		await _frames()
+		_check("the inspector shows the anchors", _inspector_editor("layout_anchor_right") != null and _inspector_editor("layout_offset_left") != null)
+		_check("and the preset", sprite.get("layout_anchors_preset") == Control.PRESET_FULL_RECT)
+		await _shot("8_sprite_full_rect")
+		_history().undo()
+		await _frames()
+		_check("undo the preset", sprite.layout_mode == Node2D.LAYOUT_MODE_POSITION and sprite.scale.is_equal_approx(Vector2.ONE) and sprite.position.is_equal_approx(before_position), [sprite.layout_mode, sprite.scale, sprite.position])
+		_check("the anchors leave the inspector", _inspector_editor("layout_anchor_right") == null)
+
+	await _select(box)
+	_check("the toolbar shows the anchor presets for a box too", _button(base, ANCHORS) != null)
+	var preset := _inspector_editor("layout_anchors_preset")
+	_check("inspector shows the anchors preset", preset != null)
+	if preset:
+		preset.emit_changed("layout_anchors_preset", Control.PRESET_BOTTOM_RIGHT)
+		await _frames()
+		_check("inspector preset anchors the box", box.layout_mode == Node2D.LAYOUT_MODE_ANCHORS and box.position.is_equal_approx(Vector2(600, 440)), box.position)
+		_history().undo()
+		await _frames()
+		_check("undo the inspector preset", box.layout_mode == Node2D.LAYOUT_MODE_POSITION and box.position.is_equal_approx(Vector2(450, 120)), box.position)
+
 	print("[LAYOUT-TEST] DONE %d" % failures)
 	get_tree().quit(failures)

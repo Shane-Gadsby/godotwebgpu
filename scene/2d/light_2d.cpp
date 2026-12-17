@@ -429,7 +429,7 @@ Ref<Texture2D> PointLight2D::get_texture() const {
 void PointLight2D::set_texture_offset(const Vector2 &p_offset) {
 	texture_offset = p_offset;
 	RS::get_singleton()->canvas_light_set_texture_offset(_get_light(), texture_offset);
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 Vector2 PointLight2D::get_texture_offset() const {
@@ -453,7 +453,7 @@ void PointLight2D::set_texture_scale(real_t p_scale) {
 		_scale = CMP_EPSILON;
 	}
 	RS::get_singleton()->canvas_light_set_texture_scale(_get_light(), _scale);
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 real_t PointLight2D::get_texture_scale() const {

@@ -764,22 +764,25 @@ Rect2 CanvasItem::_get_viewport_anchorable_rect() const {
 	return viewport_rect;
 }
 
+void CanvasItem::_get_layout_target_rect(Rect2 &r_target, Transform2D &r_parent_to_target) const {
+	r_parent_to_target = Transform2D();
+	const CanvasItem *item = get_parent_item();
+	while (item) {
+		r_target = item->get_anchorable_rect();
+		if (r_target.has_area()) {
+			return;
+		}
+		r_parent_to_target = item->get_transform() * r_parent_to_target;
+		item = item->get_parent_item();
+	}
+	r_target = _get_viewport_anchorable_rect();
+}
+
 bool CanvasItem::_get_layout_align_offset(const Rect2 &p_local_rect, LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin, Vector2 &r_offset) const {
 	// Align to the closest ancestor that has a size, or else to the viewport.
 	Rect2 target;
 	Transform2D parent_to_target;
-	const CanvasItem *item = get_parent_item();
-	while (item) {
-		target = item->get_anchorable_rect();
-		if (target.has_area()) {
-			break;
-		}
-		parent_to_target = item->get_transform() * parent_to_target;
-		item = item->get_parent_item();
-	}
-	if (!item) {
-		target = _get_viewport_anchorable_rect();
-	}
+	_get_layout_target_rect(target, parent_to_target);
 	ERR_FAIL_COND_V_MSG(Math::is_zero_approx(parent_to_target.determinant()), false, "Can't align a node whose parent has a scale of zero.");
 
 	// The bounds of the item as the target sees it, so rotated and flipped items align by their visible edges.

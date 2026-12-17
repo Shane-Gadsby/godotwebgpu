@@ -196,7 +196,7 @@ void Sprite2D::set_texture(const Ref<Texture2D> &p_texture) {
 
 	queue_redraw();
 	emit_signal(SceneStringName(texture_changed));
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 Ref<Texture2D> Sprite2D::get_texture() const {
@@ -210,7 +210,7 @@ void Sprite2D::set_centered(bool p_center) {
 
 	centered = p_center;
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 bool Sprite2D::is_centered() const {
@@ -224,7 +224,7 @@ void Sprite2D::set_offset(const Point2 &p_offset) {
 
 	offset = p_offset;
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 }
 
 Point2 Sprite2D::get_offset() const {
@@ -279,7 +279,7 @@ void Sprite2D::set_region_rect(const Rect2 &p_region_rect) {
 	region_rect = p_region_rect;
 
 	if (region_enabled) {
-		item_rect_changed();
+		_layout_content_changed();
 	}
 }
 
@@ -308,7 +308,7 @@ void Sprite2D::set_frame(int p_frame) {
 	}
 
 	frame = p_frame;
-	item_rect_changed();
+	_layout_content_changed();
 	emit_signal(SceneStringName(frame_changed));
 }
 
@@ -340,7 +340,7 @@ void Sprite2D::set_vframes(int p_amount) {
 	}
 	_emit_region_rect_enabled();
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 	notify_property_list_changed();
 }
 
@@ -372,7 +372,7 @@ void Sprite2D::set_hframes(int p_amount) {
 	}
 	_emit_region_rect_enabled();
 	queue_redraw();
-	item_rect_changed();
+	_layout_content_changed();
 	notify_property_list_changed();
 }
 

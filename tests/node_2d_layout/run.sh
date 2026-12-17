@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Node2D align toolbar and the Layout inspector group in a windowed editor under Xvfb: real clicks on the toolbar's
+# The Node2D align and anchor toolbar and the Layout inspector group in a windowed editor under Xvfb: real clicks on the toolbar's
 # popup, a real drag of a box's resize handle, undo and redo. Runs on a scratch copy.
 # EDITOR_BIN overrides the editor. SHOTS=<dir> saves a screenshot at each step.
 set -uo pipefail

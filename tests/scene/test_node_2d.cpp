@@ -39,6 +39,7 @@ TEST_FORCE_LINK(test_node_2d)
 #include "scene/gui/box_container.h"
 #include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
+#include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/placeholder_textures.h"
@@ -304,12 +305,14 @@ TEST_CASE("[SceneTree][Node2D] Layout size") {
 		sprite->get_property_list(&properties);
 		int checked = 0;
 		for (const PropertyInfo &property : properties) {
-			if (property.name.begins_with("layout_")) {
+			// The layout mode is saved, but only when it is not the default.
+			if (property.name.begins_with("layout_") && property.name != "layout_mode") {
 				CHECK_FALSE_MESSAGE((property.usage & PROPERTY_USAGE_STORAGE), property.name);
 				checked++;
 			}
 		}
-		CHECK(checked == 5);
+		// Size, origin and box (5), the anchors preset (1), anchors and offsets hidden without anchors (8).
+		CHECK(checked == 14);
 		memdelete(sprite);
 	}
 }
@@ -467,6 +470,184 @@ TEST_CASE("[SceneTree][Node2D] Controls inside a Node2D") {
 	}
 
 	memdelete(box);
+}
+
+TEST_CASE("[SceneTree][Node2D] Anchors") {
+	Control *panel = memnew(Control);
+	SceneTree::get_singleton()->get_root()->add_child(panel);
+	panel->set_position(Point2(1000, 1000));
+	panel->set_size(Size2(400, 300));
+
+	Node2D *node = memnew(Node2D);
+	panel->add_child(node);
+	node->set_layout_size(Size2(100, 50));
+	node->set_position(Point2(7, 9));
+
+	SUBCASE("Full Rect fills the parent and follows its size") {
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		CHECK(node->get_layout_mode() == Node2D::LAYOUT_MODE_ANCHORS);
+		CHECK(node->get_position().is_equal_approx(Point2()));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(400, 300)));
+		panel->set_size(Size2(640, 360));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(640, 360)));
+		CHECK(node->get_position().is_equal_approx(Point2()));
+		CHECK(node->get("layout_anchors_preset") == Variant(Control::PRESET_FULL_RECT));
+	}
+
+	SUBCASE("A margin, and the origin is kept where it is in the box") {
+		node->set_layout_origin(Vector2(0.5, 0.5));
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT, 20);
+		CHECK(node->get_layout_size().is_equal_approx(Size2(360, 260)));
+		CHECK(node->get_position().is_equal_approx(Point2(200, 150)));
+		panel->set_size(Size2(200, 100));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(160, 60)));
+		CHECK(node->get_position().is_equal_approx(Point2(100, 50)));
+	}
+
+	SUBCASE("Corner and center presets keep the size and follow") {
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_BOTTOM_RIGHT, 10);
+		CHECK(node->get_position().is_equal_approx(Point2(290, 240)));
+		panel->set_size(Size2(500, 400));
+		CHECK(node->get_position().is_equal_approx(Point2(390, 340)));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(100, 50)));
+
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_CENTER);
+		CHECK(node->get_position().is_equal_approx(Point2(200, 175)));
+		panel->set_size(Size2(300, 300));
+		CHECK(node->get_position().is_equal_approx(Point2(100, 125)));
+
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_TOP_WIDE, 5);
+		CHECK(node->get_position().is_equal_approx(Point2(5, 5)));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(290, 50)));
+	}
+
+	SUBCASE("Moving or resizing an anchored node changes its offsets, not its anchors") {
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_BOTTOM_RIGHT);
+		node->set_position(node->get_position() - Vector2(5, 0));
+		node->set_layout_width(120);
+		CHECK(node->get_layout_anchor(SIDE_LEFT) == 1);
+		CHECK(node->get_layout_offset(SIDE_LEFT) == doctest::Approx(-105));
+		CHECK(node->get_layout_offset(SIDE_RIGHT) == doctest::Approx(15));
+		panel->set_size(Size2(500, 300));
+		CHECK(node->get_position().is_equal_approx(Point2(395, 250)));
+	}
+
+	SUBCASE("Switching the mode keeps the node in place, and Position stops following") {
+		node->set_layout_mode(Node2D::LAYOUT_MODE_ANCHORS);
+		CHECK(node->get_position().is_equal_approx(Point2(7, 9)));
+		node->set_layout_anchor(SIDE_RIGHT, 1);
+		node->set_layout_anchor(SIDE_BOTTOM, 1);
+		CHECK(node->get_position().is_equal_approx(Point2(7, 9)));
+		panel->set_size(Size2(500, 400));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(200, 150)));
+		node->set_layout_mode(Node2D::LAYOUT_MODE_POSITION);
+		panel->set_size(Size2(400, 300));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(200, 150)));
+		CHECK(node->get_position().is_equal_approx(Point2(7, 9)));
+	}
+
+	SUBCASE("A sprite is scaled to fill, and keeps filling when its texture changes") {
+		Sprite2D *sprite = memnew(Sprite2D);
+		panel->add_child(sprite);
+		Ref<PlaceholderTexture2D> texture;
+		texture.instantiate();
+		texture->set_size(Size2(100, 50));
+		sprite->set_texture(texture);
+		sprite->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		CHECK(sprite->get_scale().is_equal_approx(Size2(4, 6)));
+		CHECK(sprite->get_position().is_equal_approx(Point2(200, 150)));
+		panel->set_size(Size2(200, 100));
+		CHECK(sprite->get_scale().is_equal_approx(Size2(2, 2)));
+		CHECK(sprite->get_position().is_equal_approx(Point2(100, 50)));
+
+		Ref<PlaceholderTexture2D> wide;
+		wide.instantiate();
+		wide->set_size(Size2(400, 50));
+		sprite->set_texture(wide);
+		CHECK(sprite->get_scale().is_equal_approx(Size2(0.5, 2)));
+	}
+
+	SUBCASE("Nested anchored boxes follow each other") {
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_RIGHT_WIDE);
+		Node2D *child = memnew(Node2D);
+		node->add_child(child);
+		child->set_layout_size(Size2(10, 10));
+		child->set_layout_anchors_and_offsets_preset(Control::PRESET_CENTER_BOTTOM, 4);
+		CHECK(child->get_position().is_equal_approx(Point2(45, 286)));
+		panel->set_size(Size2(400, 500));
+		CHECK(child->get_position().is_equal_approx(Point2(45, 486)));
+	}
+
+	SUBCASE("Presets set before the node is in the tree apply when it enters") {
+		Node2D *late = memnew(Node2D);
+		late->set_layout_size(Size2(40, 40));
+		late->set_layout_anchors_and_offsets_preset(Control::PRESET_BOTTOM_LEFT, 8);
+		panel->add_child(late);
+		CHECK(late->get_position().is_equal_approx(Point2(8, 252)));
+	}
+
+	SUBCASE("Anchors and offsets are saved, and applied when the scene enters the tree") {
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT, 10);
+		Ref<PackedScene> scene;
+		scene.instantiate();
+		REQUIRE(scene->pack(node) == OK);
+		Node2D *copy = Object::cast_to<Node2D>(scene->instantiate());
+		REQUIRE(copy);
+		CHECK(copy->get_layout_mode() == Node2D::LAYOUT_MODE_ANCHORS);
+		panel->set_size(Size2(300, 200));
+		panel->add_child(copy);
+		CHECK(copy->get_position().is_equal_approx(Point2(10, 10)));
+		CHECK(copy->get_layout_size().is_equal_approx(Size2(280, 180)));
+	}
+
+#ifdef DEBUG_ENABLED
+	SUBCASE("The editor's state restores the mode, anchors and offsets exactly") {
+		const Dictionary state = node->_edit_get_state();
+		node->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		node->_edit_set_state(state);
+		CHECK(node->get_layout_mode() == Node2D::LAYOUT_MODE_POSITION);
+		CHECK(node->get_position().is_equal_approx(Point2(7, 9)));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(100, 50)));
+		panel->set_size(Size2(800, 800));
+		CHECK(node->get_layout_size().is_equal_approx(Size2(100, 50)));
+	}
+#endif
+
+	memdelete(panel);
+}
+
+TEST_CASE("[SceneTree][Node2D] Anchors to the viewport") {
+	SubViewport *viewport = memnew(SubViewport);
+	SceneTree::get_singleton()->get_root()->add_child(viewport);
+	viewport->set_size(Size2i(400, 300));
+
+	Node2D *pivot = memnew(Node2D);
+	viewport->add_child(pivot);
+
+	Sprite2D *background = memnew(Sprite2D);
+	pivot->add_child(background);
+	Ref<PlaceholderTexture2D> texture;
+	texture.instantiate();
+	texture->set_size(Size2(64, 64));
+	background->set_texture(texture);
+	background->set_centered(false);
+	background->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+
+	SUBCASE("Full Rect covers the viewport and follows its size") {
+		CHECK(background->get_global_position().is_equal_approx(Point2()));
+		CHECK(background->get_layout_size().is_equal_approx(Size2(400, 300)));
+		viewport->set_size(Size2i(1280, 720));
+		CHECK(background->get_layout_size().is_equal_approx(Size2(1280, 720)));
+	}
+
+	SUBCASE("An ancestor without a size that moves is followed") {
+		pivot->set_position(Point2(50, 20));
+		SceneTree::get_singleton()->flush_transform_notifications();
+		CHECK(background->get_global_position().is_equal_approx(Point2()));
+		CHECK(background->get_position().is_equal_approx(Point2(-50, -20)));
+	}
+
+	memdelete(viewport);
 }
 
 } // namespace TestNode2D

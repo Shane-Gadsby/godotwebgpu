@@ -5,6 +5,7 @@
 	</brief_description>
 	<description>
 		A 2D game object, with a transform (position, rotation, and scale). All 2D nodes, including physics objects and sprites, inherit from Node2D. Use Node2D as a parent node to move, scale and rotate children in a 2D project. Also gives control of the node's render order.
+		A [Node2D] can be laid out like a [Control]: it has a size (see [member layout_width]), and with [member layout_mode] set to [constant LAYOUT_MODE_ANCHORS] it keeps its place and size in its parent or in the viewport when they are resized, through the same anchors, offsets and presets as a [Control], such as [constant Control.PRESET_FULL_RECT].
 		[b]Note:[/b] Since both [Node2D] and [Control] inherit from [CanvasItem], they share several concepts from the class such as the [member CanvasItem.z_index] and [member CanvasItem.visible] properties.
 	</description>
 	<tutorials>
@@ -20,7 +21,7 @@
 			<description>
 				Moves the node once so that it lines up with the edges or the center of its closest ancestor that has a size (a [Node2D] with a layout size or content, or a [Control]), or of the viewport if there is none. Use [constant CanvasItem.LAYOUT_ALIGN_KEEP] to leave an axis alone.
 				[param margin] is the distance to keep from the edge, in the ancestor's pixels. It is ignored on an axis that is centered.
-				Rotated, skewed and flipped nodes are aligned by their visible bounds. The node does not follow later changes to the ancestor's size; call this method again for that.
+				Rotated, skewed and flipped nodes are aligned by their visible bounds. The node does not follow later changes to the ancestor's size; call this method again, or anchor the node instead (see [method set_layout_anchors_and_offsets_preset]).
 				[codeblock]
 				# Put a sprite in the top-right corner of the viewport, 16 pixels from both edges.
 				$Sprite2D.align_in_parent(Node2D.LAYOUT_ALIGN_END, Node2D.LAYOUT_ALIGN_BEGIN, Vector2(16, 16))
@@ -51,6 +52,20 @@
 			<description>
 				Returns the angle between the node and the [param point] in radians. See also [method look_at].
 				[url=https://raw.githubusercontent.com/godotengine/godot-docs/master/img/node2d_get_angle_to.png]Illustration of the returned angle.[/url]
+			</description>
+		</method>
+		<method name="get_layout_anchor" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<description>
+				Returns the anchor for the given [enum Side]. See [member layout_anchor_left].
+			</description>
+		</method>
+		<method name="get_layout_offset" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<description>
+				Returns the offset for the given [enum Side]. See [member layout_offset_left].
 			</description>
 		</method>
 		<method name="get_layout_rect" qualifiers="const">
@@ -104,6 +119,56 @@
 				Applies a rotation to the node, in radians, starting from its current rotation. This is equivalent to [code]rotation += radians[/code].
 			</description>
 		</method>
+		<method name="set_layout_anchor">
+			<return type="void" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<param index="1" name="anchor" type="float" />
+			<param index="2" name="keep_offset" type="bool" default="false" />
+			<description>
+				Sets the anchor for the given [enum Side] to [param anchor]. By default the node stays where it is and the offset of that side changes; if [param keep_offset] is [code]true[/code], the offset is kept and the node moves or resizes instead.
+				This only has an effect while [member layout_mode] is [constant LAYOUT_MODE_ANCHORS].
+			</description>
+		</method>
+		<method name="set_layout_anchors_and_offsets_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="Control.LayoutPreset" />
+			<param index="1" name="margin" type="float" default="0.0" />
+			<description>
+				Anchors the node with one of the [Control] layout presets, as [method Control.set_anchors_and_offsets_preset] does: sets [member layout_mode] to [constant LAYOUT_MODE_ANCHORS], then the anchors and offsets for [param preset]. On an axis the preset stretches, the node takes the whole length less [param margin] at each end; on the others it keeps its size and is placed at the start, the center or the end, [param margin] from the edge. The node then follows its parent's size, or the viewport's, from then on.
+				The rectangle the node is anchored to is the one [method align_in_parent] uses: its closest ancestor that has a size, or else the viewport.
+				[codeblock]
+				# A background that always covers the whole viewport.
+				$Background.set_layout_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				# A badge that stays 16 pixels from the bottom-right corner.
+				$Badge.set_layout_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, 16)
+				[/codeblock]
+				This can be called before the node is in the scene tree; the anchors take effect when it enters.
+			</description>
+		</method>
+		<method name="set_layout_anchors_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="Control.LayoutPreset" />
+			<param index="1" name="keep_offsets" type="bool" default="false" />
+			<description>
+				Sets [member layout_mode] to [constant LAYOUT_MODE_ANCHORS] and the anchors to those of [param preset], without changing the offsets to match it. By default the node stays where it is and the offsets change; if [param keep_offsets] is [code]true[/code], the offsets are kept and the node moves or resizes. Use [method set_layout_anchors_and_offsets_preset] to place the node as the preset does.
+			</description>
+		</method>
+		<method name="set_layout_offset">
+			<return type="void" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<param index="1" name="offset" type="float" />
+			<description>
+				Sets the offset for the given [enum Side]. See [member layout_offset_left].
+			</description>
+		</method>
+		<method name="set_layout_offsets_preset">
+			<return type="void" />
+			<param index="0" name="preset" type="int" enum="Control.LayoutPreset" />
+			<param index="1" name="margin" type="float" default="0.0" />
+			<description>
+				Sets the offsets so that the node is placed as [param preset] places it, measured from the current anchors, and sets [member layout_mode] to [constant LAYOUT_MODE_ANCHORS]. The node keeps its size on an axis the preset does not stretch. See [method set_layout_anchors_and_offsets_preset].
+			</description>
+		</method>
 		<method name="to_global" qualifiers="const">
 			<return type="Vector2" />
 			<param index="0" name="local_point" type="Vector2" />
@@ -123,6 +188,12 @@
 			<param index="0" name="offset" type="Vector2" />
 			<description>
 				Translates the node by the given [param offset] in local coordinates. This is equivalent to [code]position += offset[/code].
+			</description>
+		</method>
+		<method name="update_layout_anchors">
+			<return type="void" />
+			<description>
+				Moves and resizes the node to where its anchors and offsets put it now. This happens on its own when the rectangle the node is anchored to changes size, when the viewport is resized and when an ancestor moves, so it is rarely needed.
 			</description>
 		</method>
 	</methods>
@@ -145,11 +216,44 @@
 		<member name="global_transform" type="Transform2D" setter="set_global_transform" getter="get_global_transform">
 			Global [Transform2D]. See also [member transform].
 		</member>
+		<member name="layout_anchor_bottom" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the bottom edge of the node to the top (0.0), the center (0.5) or the bottom (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
+		</member>
+		<member name="layout_anchor_left" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the left edge of the node to the left (0.0), the center (0.5) or the right (1.0) of the rectangle it is anchored to, or any fraction in between. That rectangle is the closest ancestor that has a size (a [Control], or a [Node2D] with a box or content), or else the viewport, as for [method align_in_parent]. The edge sits [member layout_offset_left] pixels from the anchor.
+			Anchors and offsets work as [member Control.anchor_left] and [member Control.offset_left] do, but on the node's layout rectangle ([method get_layout_rect]) with [member scale] applied, before [member rotation] and [member skew]. They are only used, and only saved, while [member layout_mode] is [constant LAYOUT_MODE_ANCHORS].
+		</member>
+		<member name="layout_anchor_right" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the right edge of the node to the left (0.0), the center (0.5) or the right (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
+		</member>
+		<member name="layout_anchor_top" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
+			Anchors the top edge of the node to the top (0.0), the center (0.5) or the bottom (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
+		</member>
+		<member name="layout_anchors_preset" type="int" setter="_set_layout_anchors_preset" getter="_get_layout_anchors_preset" default="-1">
+			The [enum Control.LayoutPreset] that matches the current anchors, or [code]-1[/code] (Custom) if none does or [member layout_mode] is [constant LAYOUT_MODE_POSITION]. Choosing a preset in the inspector calls [method set_layout_anchors_and_offsets_preset]. Editor only: it is not saved with the scene.
+		</member>
 		<member name="layout_box_size" type="Vector2" setter="set_layout_box_size" getter="get_layout_box_size" default="Vector2(0, 0)">
 			The size of the node's own box before [member scale] is applied. This is the value saved with the scene. It is only used by nodes without content of their own, such as a plain [Node2D], and is not shown in the inspector. Use [member layout_size] to set the size in the parent's pixels.
 		</member>
 		<member name="layout_height" type="float" setter="set_layout_height" getter="get_layout_height" default="0.0">
 			The height of the node in its parent's pixels, with [member scale] applied and [member rotation] ignored. See [member layout_width].
+		</member>
+		<member name="layout_mode" type="int" setter="set_layout_mode" getter="get_layout_mode" enum="Node2D.LayoutMode" default="0">
+			How the node is placed. With [constant LAYOUT_MODE_POSITION] (the default) only [member position] places it. With [constant LAYOUT_MODE_ANCHORS] its anchors and offsets do, and it follows the rectangle it is anchored to when that changes size or moves, and the viewport when it is resized.
+			Switching to [constant LAYOUT_MODE_ANCHORS] inside the scene tree keeps the node where it is: the offsets are calculated from its current place.
+		</member>
+		<member name="layout_offset_bottom" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_bottom] to the bottom edge of the node, in the parent's pixels. See [member layout_offset_left].
+		</member>
+		<member name="layout_offset_left" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_left] to the left edge of the node, in the parent's pixels. Positive values move the edge right.
+			Moving or resizing an anchored node, in the editor or by setting [member position], [member scale] or [member layout_width], changes its offsets and keeps its anchors, as with a [Control].
+		</member>
+		<member name="layout_offset_right" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_right] to the right edge of the node, in the parent's pixels. See [member layout_offset_left].
+		</member>
+		<member name="layout_offset_top" type="float" setter="set_layout_offset" getter="get_layout_offset">
+			The distance from [member layout_anchor_top] to the top edge of the node, in the parent's pixels. See [member layout_offset_left].
 		</member>
 		<member name="layout_origin" type="Vector2" setter="set_layout_origin" getter="get_layout_origin" default="Vector2(0, 0)">
 			The point of the node's box that lies at its [member position], as a fraction of the box's size. [code]Vector2(0, 0)[/code] is the top-left corner and [code]Vector2(0.5, 0.5)[/code] the center. It has no effect on nodes with content of their own, which have other properties for this, such as [member Sprite2D.centered] and [member Sprite2D.offset].
@@ -187,4 +291,12 @@
 			The node's [Transform2D], relative to the node's parent. See also [member global_transform].
 		</member>
 	</members>
+	<constants>
+		<constant name="LAYOUT_MODE_POSITION" value="0" enum="LayoutMode">
+			The node is placed by its [member position] alone, as in upstream Godot.
+		</constant>
+		<constant name="LAYOUT_MODE_ANCHORS" value="1" enum="LayoutMode">
+			The node is placed and sized by its anchors and offsets, and follows the rectangle it is anchored to. What follows the size depends on the node, as for [member layout_width]: a node with content of its own (a [Sprite2D], a [Polygon2D]) is scaled, a plain [Node2D] resizes its box, and a node whose size comes from other properties (a [CollisionShape2D]) keeps its size and is placed at the top left of the rectangle.
+		</constant>
+	</constants>
 </class>

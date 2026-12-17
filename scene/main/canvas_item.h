@@ -234,6 +234,9 @@ protected:
 	void _validate_property(PropertyInfo &p_property) const;
 
 	Rect2 _get_viewport_anchorable_rect() const;
+	// The rectangle align_in_parent() and a Node2D's anchors use: the closest ancestor with a size (get_anchorable_rect()), in
+	// that ancestor's coordinates, or else the viewport. r_parent_to_target maps this item's parent coordinates into it.
+	void _get_layout_target_rect(Rect2 &r_target, Transform2D &r_parent_to_target) const;
 	// How far, in the parent's coordinates, p_local_rect (in this item's own coordinates) must move to sit at the requested
 	// place inside the closest ancestor with a size (get_anchorable_rect()), or else the viewport. False if it cannot be done.
 	bool _get_layout_align_offset(const Rect2 &p_local_rect, LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin, Vector2 &r_offset) const;

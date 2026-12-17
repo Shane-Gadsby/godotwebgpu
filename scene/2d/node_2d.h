@@ -30,10 +30,18 @@
 
 #pragma once
 
+#include "core/templates/local_vector.h"
+#include "scene/gui/control.h"
 #include "scene/main/canvas_item.h"
 
 class Node2D : public CanvasItem {
 	GDCLASS(Node2D, CanvasItem);
+
+public:
+	enum LayoutMode {
+		LAYOUT_MODE_POSITION,
+		LAYOUT_MODE_ANCHORS,
+	};
 
 private:
 	mutable MTFlag xform_dirty;
@@ -51,6 +59,27 @@ private:
 	Rect2 _get_layout_box() const { return Rect2(-layout_box_size * layout_origin, layout_box_size); }
 	bool _is_layout_box_used() const;
 	void _set_layout_length(Vector2::Axis p_axis, real_t p_length);
+
+	// Anchors, as a Control has, measured in the rectangle that align_in_parent() uses.
+	LayoutMode layout_mode = LAYOUT_MODE_POSITION;
+	real_t layout_anchor[4] = { 0.0, 0.0, 0.0, 0.0 };
+	real_t layout_offset[4] = { 0.0, 0.0, 0.0, 0.0 };
+	bool layout_anchors_applying = false;
+	bool layout_anchors_connected = false;
+	bool layout_anchors_enabled_notify_transform = false;
+	LocalVector<ObjectID> layout_anchors_watched;
+
+	bool _get_layout_anchor_target(Rect2 &r_target) const;
+	Rect2 _get_layout_placed_rect() const;
+	void _layout_anchors_connect();
+	void _layout_anchors_disconnect();
+	void _layout_anchors_apply();
+	void _layout_anchors_store_offsets();
+	void _layout_set_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin, const Size2 &p_size);
+	static void _get_layout_preset_anchors(Control::LayoutPreset p_preset, real_t r_anchors[4]);
+	void _set_layout_anchors_preset_property(int p_preset);
+	int _get_layout_anchors_preset_property() const;
+	void _set_layout_anchor_property(Side p_side, real_t p_anchor);
 
 	_FORCE_INLINE_ bool _is_xform_dirty() const { return is_group_processing() ? xform_dirty.mt.is_set() : xform_dirty.st; }
 	void _set_xform_dirty(bool p_dirty) const;
@@ -163,5 +192,18 @@ public:
 	Point2 get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2()) const;
 	void align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2());
 
+	void set_layout_mode(LayoutMode p_mode);
+	LayoutMode get_layout_mode() const;
+	void set_layout_anchor(Side p_side, real_t p_anchor, bool p_keep_offset = false);
+	real_t get_layout_anchor(Side p_side) const;
+	void set_layout_offset(Side p_side, real_t p_offset);
+	real_t get_layout_offset(Side p_side) const;
+	void set_layout_anchors_preset(Control::LayoutPreset p_preset, bool p_keep_offsets = false);
+	void set_layout_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin = 0.0);
+	void set_layout_anchors_and_offsets_preset(Control::LayoutPreset p_preset, real_t p_margin = 0.0);
+	void update_layout_anchors();
+
 	Node2D();
 };
+
+VARIANT_ENUM_CAST(Node2D::LayoutMode);
