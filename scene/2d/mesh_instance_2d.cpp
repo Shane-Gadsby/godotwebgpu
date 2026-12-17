@@ -76,7 +76,7 @@ void MeshInstance2D::set_mesh(const Ref<Mesh> &p_mesh) {
 	}
 
 	if (mesh.is_valid()) {
-		mesh->disconnect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		mesh->disconnect_changed(callable_mp((Node2D *)this, &MeshInstance2D::_layout_content_changed));
 	}
 
 	mesh = p_mesh;
@@ -85,10 +85,10 @@ void MeshInstance2D::set_mesh(const Ref<Mesh> &p_mesh) {
 		// If mesh is a PrimitiveMesh, calling get_rid on it can trigger a changed callback
 		// so do this before connecting to the change signal.
 		mesh->get_rid();
-		mesh->connect_changed(callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw));
+		mesh->connect_changed(callable_mp((Node2D *)this, &MeshInstance2D::_layout_content_changed));
 	}
 
-	queue_redraw();
+	_layout_content_changed();
 	update_configuration_warnings();
 }
 

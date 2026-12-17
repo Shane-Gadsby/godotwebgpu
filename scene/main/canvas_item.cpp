@@ -764,6 +764,49 @@ Rect2 CanvasItem::_get_viewport_anchorable_rect() const {
 	return viewport_rect;
 }
 
+bool CanvasItem::_get_layout_align_offset(const Rect2 &p_local_rect, LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin, Vector2 &r_offset) const {
+	// Align to the closest ancestor that has a size, or else to the viewport.
+	Rect2 target;
+	Transform2D parent_to_target;
+	const CanvasItem *item = get_parent_item();
+	while (item) {
+		target = item->get_anchorable_rect();
+		if (target.has_area()) {
+			break;
+		}
+		parent_to_target = item->get_transform() * parent_to_target;
+		item = item->get_parent_item();
+	}
+	if (!item) {
+		target = _get_viewport_anchorable_rect();
+	}
+	ERR_FAIL_COND_V_MSG(Math::is_zero_approx(parent_to_target.determinant()), false, "Can't align a node whose parent has a scale of zero.");
+
+	// The bounds of the item as the target sees it, so rotated and flipped items align by their visible edges.
+	const Rect2 bounds = (parent_to_target * get_transform()).xform(p_local_rect);
+
+	const LayoutAlign align[2] = { p_horizontal, p_vertical };
+	Vector2 offset;
+	for (int i = 0; i < 2; i++) {
+		switch (align[i]) {
+			case LAYOUT_ALIGN_KEEP: {
+			} break;
+			case LAYOUT_ALIGN_BEGIN: {
+				offset[i] = target.position[i] + p_margin[i] - bounds.position[i];
+			} break;
+			case LAYOUT_ALIGN_CENTER: {
+				offset[i] = target.get_center()[i] - bounds.get_center()[i];
+			} break;
+			case LAYOUT_ALIGN_END: {
+				offset[i] = target.get_end()[i] - p_margin[i] - bounds.get_end()[i];
+			} break;
+		}
+	}
+
+	r_offset = parent_to_target.affine_inverse().basis_xform(offset);
+	return true;
+}
+
 void CanvasItem::item_rect_changed(bool p_size_changed) {
 	ERR_MAIN_THREAD_GUARD;
 	if (p_size_changed) {
@@ -1650,6 +1693,11 @@ void CanvasItem::_bind_methods() {
 	BIND_ENUM_CONSTANT(OVERSAMPLING_WITH_SCALE_DISABLED);
 	BIND_ENUM_CONSTANT(OVERSAMPLING_WITH_SCALE_ENABLED);
 	BIND_ENUM_CONSTANT(OVERSAMPLING_WITH_SCALE_MAX);
+
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_KEEP);
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_BEGIN);
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_CENTER);
+	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_END);
 }
 
 Transform2D CanvasItem::get_canvas_transform() const {

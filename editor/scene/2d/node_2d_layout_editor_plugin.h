@@ -49,7 +49,7 @@ protected:
 	static void _bind_methods();
 
 public:
-	static constexpr int make_preset(Node2D::LayoutAlign p_horizontal, Node2D::LayoutAlign p_vertical) { return p_horizontal * 4 + p_vertical; }
+	static constexpr int make_preset(CanvasItem::LayoutAlign p_horizontal, CanvasItem::LayoutAlign p_vertical) { return p_horizontal * 4 + p_vertical; }
 
 	Node2DAlignPicker();
 };
@@ -63,6 +63,7 @@ class Node2DLayoutToolbar : public HBoxContainer {
 	Node2DAlignPicker *align_picker = nullptr;
 	SpinBox *margin_spin_box = nullptr;
 
+	static bool _is_alignable_control(const Control *p_control);
 	void _align_selected(int p_horizontal, int p_vertical);
 	void _selection_changed();
 

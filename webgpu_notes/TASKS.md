@@ -13222,6 +13222,17 @@ purpose.
 - Nothing new is stored in a scene unless a box is used.
 - Tests: the `[Node2D]` unit tests and `tests/node_2d_layout/run.sh` (real clicks and a handle drag). Clicks pushed into a native
   popup window never hover its buttons, so they do nothing: set `gui_embed_subwindows` on the root window and push to that.
+- **Controls under a Node2D get what a Control parent gives** (board task 422): `Node2D::get_anchorable_rect()` is now
+  `get_layout_rect()` for every Node2D, content included, so anchors, presets, offsets, grow directions and the editor's anchor
+  handles use it. Following needs nothing new (a Control already listens to its parent's `item_rect_changed`), but every content
+  setter must call `Node2D::_layout_content_changed()` rather than `queue_redraw()`, or the children keep the old rectangle. The
+  `LayoutAlign` enum moved to `CanvasItem` (`Node2D.LAYOUT_ALIGN_*` still resolves), the ancestor walk is
+  `CanvasItem::_get_layout_align_offset()`, and `Control` has `align_in_parent()`/`get_aligned_position()` (refused inside a
+  Container; anchors kept, offsets moved). Differs from upstream: a stretched Control under a Polygon2D, Line2D, mesh, collision
+  shape or notifier filled the viewport there and fills the content here. Size flags stay Container-only, as under a Control.
+  `Control::_size_changed()` and `_compute_layout_rect()` now add the parent rectangle's position, which upstream ignored (only
+  the RTL branch and the editor's anchor handles used it): a Control parent's is always zero, so only Node2D parents with an
+  origin or offset content (a centered Sprite2D) change, and the runtime now agrees with the handles the editor draws.
 
 ## 5. References: retired docs
 

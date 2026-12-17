@@ -1041,6 +1041,10 @@ void Control::_compute_layout_rect(Rect2 p_rect, bool p_keep_offsets) {
 		x = parent_rect.size.x + (parent_rect.position.x * 2) - x - p_rect.size.x;
 	}
 
+	// From the parent's coordinates to the anchors' frame, as in _size_changed().
+	x -= parent_rect.position.x;
+	y -= parent_rect.position.y;
+
 	if (p_keep_offsets) {
 		data.anchor[0] = (x - data.offset[0]) / parent_rect.size.x;
 		data.anchor[1] = (y - data.offset[1]) / parent_rect.size.y;
@@ -1707,6 +1711,25 @@ Rect2 Control::get_anchorable_rect() const {
 	return Rect2(Point2(), get_size());
 }
 
+Point2 Control::get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) const {
+	ERR_READ_THREAD_GUARD_V(Point2());
+	ERR_FAIL_COND_V_MSG(!is_inside_tree(), get_position(), "The node must be inside the scene tree to be aligned.");
+	ERR_FAIL_COND_V_MSG(Object::cast_to<Container>(get_parent()), get_position(), "A child of a Container is placed by the Container and can't be aligned.");
+	Vector2 offset;
+	if (!_get_layout_align_offset(Rect2(Point2(), get_size()), p_horizontal, p_vertical, p_margin, offset)) {
+		return get_position();
+	}
+	return get_position() + offset;
+}
+
+void Control::align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(!is_inside_tree(), "The node must be inside the scene tree to be aligned.");
+	ERR_FAIL_COND_MSG(Object::cast_to<Container>(get_parent()), "A child of a Container is placed by the Container and can't be aligned.");
+	// The anchors stay as they are and the offsets change, so a Control anchored to its parent keeps following it.
+	set_position(get_aligned_position(p_horizontal, p_vertical, p_margin));
+}
+
 void Control::set_scale(const Vector2 &p_scale) {
 	ERR_MAIN_THREAD_GUARD;
 	if (data.scale == p_scale) {
@@ -2288,9 +2311,11 @@ void Control::_size_changed() {
 
 	real_t edge_pos[4];
 
+	// Anchors are measured from the parent rectangle's position, which is not the origin for a Node2D parent whose box has an
+	// origin, or whose content (a centered sprite, a polygon) does not start at the origin. A Control parent's is always zero.
 	for (int i = 0; i < 4; i++) {
 		real_t area = parent_rect.size[i & 1];
-		edge_pos[i] = data.offset[i] + (data.anchor[i] * area);
+		edge_pos[i] = data.offset[i] + (data.anchor[i] * area) + parent_rect.position[i & 1];
 	}
 
 	Point2 new_pos_cache = Point2(edge_pos[0], edge_pos[1]);
@@ -5163,6 +5188,8 @@ void Control::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_custom_maximum_size"), &Control::get_custom_maximum_size);
 	ClassDB::bind_method(D_METHOD("get_custom_minimum_size"), &Control::get_custom_minimum_size);
 	ClassDB::bind_method(D_METHOD("get_parent_area_size"), &Control::get_parent_area_size);
+	ClassDB::bind_method(D_METHOD("get_aligned_position", "horizontal", "vertical", "margin"), &Control::get_aligned_position, DEFVAL(Vector2()));
+	ClassDB::bind_method(D_METHOD("align_in_parent", "horizontal", "vertical", "margin"), &Control::align_in_parent, DEFVAL(Vector2()));
 	ClassDB::bind_method(D_METHOD("get_global_position"), &Control::get_global_position);
 	ClassDB::bind_method(D_METHOD("get_screen_position"), &Control::get_screen_position);
 	ClassDB::bind_method(D_METHOD("get_rect"), &Control::get_rect);

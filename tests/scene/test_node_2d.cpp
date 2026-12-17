@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_node_2d)
 #include "scene/2d/node_2d.h"
 #include "scene/2d/polygon_2d.h"
 #include "scene/2d/sprite_2d.h"
+#include "scene/gui/box_container.h"
 #include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -388,6 +389,84 @@ TEST_CASE("[SceneTree][Node2D] Alignment") {
 	}
 
 	memdelete(panel);
+}
+
+TEST_CASE("[SceneTree][Node2D] Controls inside a Node2D") {
+	Node2D *box = memnew(Node2D);
+	SceneTree::get_singleton()->get_root()->add_child(box);
+	box->set_position(Point2(500, 500));
+	box->set_layout_size(Size2(200, 100));
+
+	Control *control = memnew(Control);
+	box->add_child(control);
+
+	SUBCASE("Anchors stretch over the box and follow its size and origin") {
+		control->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		CHECK(control->get_rect().is_equal_approx(Rect2(0, 0, 200, 100)));
+		box->set_layout_size(Size2(300, 120));
+		CHECK(control->get_rect().is_equal_approx(Rect2(0, 0, 300, 120)));
+		box->set_layout_origin(Vector2(0.5, 0.5));
+		CHECK(control->get_rect().is_equal_approx(Rect2(-150, -60, 300, 120)));
+	}
+
+	SUBCASE("Presets, offsets and grow directions work as under a Control") {
+		control->set_size(Size2(40, 20));
+		control->set_anchors_and_offsets_preset(Control::PRESET_BOTTOM_RIGHT, Control::PRESET_MODE_KEEP_SIZE, 10);
+		CHECK(control->get_rect().is_equal_approx(Rect2(150, 70, 40, 20)));
+		control->set_anchors_and_offsets_preset(Control::PRESET_CENTER, Control::PRESET_MODE_KEEP_SIZE);
+		CHECK(control->get_rect().is_equal_approx(Rect2(80, 40, 40, 20)));
+		box->set_layout_size(Size2(400, 100));
+		CHECK(control->get_rect().is_equal_approx(Rect2(180, 40, 40, 20)));
+	}
+
+	SUBCASE("A node's content is anchored to, and followed when it changes") {
+		Polygon2D *polygon = memnew(Polygon2D);
+		box->add_child(polygon);
+		polygon->set_polygon({ Vector2(10, 10), Vector2(110, 10), Vector2(110, 60) });
+		Control *label = memnew(Control);
+		polygon->add_child(label);
+		label->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		CHECK(label->get_rect().is_equal_approx(Rect2(10, 10, 100, 50)));
+		polygon->set_polygon({ Vector2(0, 0), Vector2(60, 0), Vector2(60, 30) });
+		CHECK(label->get_rect().is_equal_approx(Rect2(0, 0, 60, 30)));
+
+		Line2D *line = memnew(Line2D);
+		box->add_child(line);
+		Control *tag = memnew(Control);
+		line->add_child(tag);
+		tag->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		line->set_points({ Vector2(0, 0), Vector2(100, 0) });
+		line->set_width(10);
+		CHECK(tag->get_rect().is_equal_approx(Rect2(-5, -5, 110, 10)));
+	}
+
+	SUBCASE("align_in_parent() lines a Control up inside a Node2D and keeps its anchors") {
+		control->set_size(Size2(40, 20));
+		control->align_in_parent(Control::LAYOUT_ALIGN_END, Control::LAYOUT_ALIGN_END, Vector2(5, 5));
+		CHECK(control->get_position().is_equal_approx(Point2(155, 75)));
+		control->align_in_parent(Control::LAYOUT_ALIGN_CENTER, Control::LAYOUT_ALIGN_KEEP);
+		CHECK(control->get_position().is_equal_approx(Point2(80, 75)));
+		CHECK(control->get_anchor(SIDE_LEFT) == 0);
+
+		// Scaled and rotated Controls align by their visible edges.
+		control->set_rotation(Math::PI / 2);
+		control->align_in_parent(Control::LAYOUT_ALIGN_BEGIN, Control::LAYOUT_ALIGN_BEGIN);
+		const Rect2 bounds = control->get_transform().xform(Rect2(Point2(), control->get_size()));
+		CHECK(bounds.position.is_equal_approx(Point2()));
+	}
+
+	SUBCASE("A Control in a Container is not aligned") {
+		HBoxContainer *container = memnew(HBoxContainer);
+		box->add_child(container);
+		control->reparent(container, false);
+		const Point2 position = control->get_position();
+		ERR_PRINT_OFF;
+		control->align_in_parent(Control::LAYOUT_ALIGN_END, Control::LAYOUT_ALIGN_END);
+		ERR_PRINT_ON;
+		CHECK(control->get_position() == position);
+	}
+
+	memdelete(box);
 }
 
 } // namespace TestNode2D

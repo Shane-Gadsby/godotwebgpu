@@ -620,6 +620,9 @@ public:
 	Rect2 get_screen_rect() const;
 	Rect2 get_anchorable_rect() const override;
 
+	Point2 get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2()) const;
+	void align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2());
+
 	void set_scale(const Vector2 &p_scale);
 	Vector2 get_scale() const;
 	void set_rotation(real_t p_radians);
