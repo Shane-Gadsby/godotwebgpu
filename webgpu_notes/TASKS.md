@@ -9802,6 +9802,13 @@ shipped on main: a shader error only prints. Before a mechanical edit, leave out
 `[BakeShaders] every code shader compiles` and `[HeightmapTerrain3D] The shader compiles` now catch it for those two modules; a new
 shader written as C++ text should get the same check (through a `Shader` resource when it uses `#define`).
 
+152. **The default web shell decides the canvas size, not the project's stretch settings** (2026-12-18, task 421). From
+  September (a5d49b2ceca) to December 2026 `misc/dist/html/full-size.html` forced `canvasResizePolicy = 1` (Project) and scaled the
+  fixed canvas with a fractional CSS transform, whatever the preset said. Every export was drawn at the project's base size and
+  enlarged by the browser, so `stretch/mode`, `aspect` and `scale_mode=integer` changed nothing visible: soft text, uneven pixel
+  art. A web "it looks blurry" report: read `canvas.width` against `innerWidth * devicePixelRatio` first. Test fixtures that said
+  `canvas_resize_policy=2` had in fact run as Project, so they now say 1, keeping their measured sizes.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
@@ -13222,6 +13229,14 @@ purpose.
 - Nothing new is stored in a scene unless a box is used.
 - Tests: the `[Node2D]` unit tests and `tests/node_2d_layout/run.sh` (real clicks and a handle drag). Clicks pushed into a native
   popup window never hover its buttons, so they do nothing: set `gui_embed_subwindows` on the root window and push to that.
+
+### 4.136 The web shell follows the preset's canvas resize policy again (December 2026) *(board task 421)*
+
+The default shell's forced Project sizing (§3 trap 152) is gone: Adaptive, the preset default, sizes the canvas buffer to the page in
+device pixels, and the CSS fit-to-window now runs only for Project. Found on a 480x270 pixel-art jam game: in real-GPU Chrome at
+2560x1300, the shipped shell gave a 1280x772 canvas stretched 1.68x; with the fix, a 2560x1300 canvas, exact 4x pixels
+(`canvas_items` + `integer`) and HtmlView text at full resolution. The 35 test fixtures that asked for Adaptive were pinned to Project,
+their effective setting all along. Docs: class XML, the docs site's web export page and differences page, the wiki's Web Platform page.
 
 ## 5. References: retired docs
 

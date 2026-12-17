@@ -27,8 +27,8 @@
 		<member name="html/canvas_resize_policy" type="int" setter="" getter="">
 			Determines how the canvas should be resized by Godot.
 			- [b]None:[/b] The canvas is not automatically resized.
-			- [b]Project:[/b] The size of the canvas is dependent on the [ProjectSettings].
-			- [b]Adaptive:[/b] The canvas is automatically resized to fit as much of the web page as possible.
+			- [b]Project:[/b] The size of the canvas is dependent on the [ProjectSettings]. The default HTML shell then scales the canvas with a CSS transform to fill as much of the browser window as possible, keeping its aspect ratio. The browser enlarges the picture, so text and pixel art are not drawn at the screen's resolution.
+			- [b]Adaptive:[/b] The canvas is automatically resized to fit as much of the web page as possible, in device pixels. The project's stretch settings ([member ProjectSettings.display/window/stretch/mode], [member ProjectSettings.display/window/stretch/scale_mode]) then decide how the game fills it, as in a native window. Use this for sharp text and pixel art.
 		</member>
 		<member name="html/custom_html_shell" type="String" setter="" getter="">
 			The custom HTML page that wraps the exported web build. If left empty, the default HTML shell is used.

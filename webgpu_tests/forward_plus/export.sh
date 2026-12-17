@@ -40,7 +40,7 @@ custom_template/release="$TEMPLATE"
 variant/extensions_support=false
 variant/thread_support=false
 html/export_icon=false
-html/canvas_resize_policy=2
+html/canvas_resize_policy=1
 PRESET
 
 mkdir -p "$OUT"
