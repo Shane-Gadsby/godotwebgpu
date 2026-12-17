@@ -152,6 +152,36 @@ func _run() -> void:
 	popup.hide()
 	await _shot("4_child_in_box")
 
+	# Controls under Node2D parents: the align button, and the anchor presets with a parent that is not a Control.
+	var card: Control = box.get_node("Card")
+	await _select(card)
+	align = _button(base, ALIGN)
+	_check("toolbar shown for a Control under a Node2D", align != null)
+	if align:
+		await _click(align)
+		popup = align.get_child(0, true)
+		await _click(_button(popup, "Top Right"))
+		_check("Control aligned in the box", card.position.is_equal_approx(Vector2(160, 0)), card.position)
+		popup.hide()
+	await _select(box.get_node("Row/Item"))
+	_check("toolbar hidden for a Control in a Container", _button(base, ALIGN) == null)
+
+	var shape: Polygon2D = root.get_node("Shape")
+	var fill: Control = shape.get_node("Fill")
+	await _select(fill)
+	var anchors := _button(base, "Presets for the anchor")
+	_check("anchor presets shown under a Polygon2D", anchors != null)
+	if anchors:
+		await _click(anchors)
+		var anchors_popup: Node = anchors.get_child(0, true)
+		await _click(_button(anchors_popup, "Full Rect"))
+		anchors_popup.hide()
+	_check("Full Rect covers the polygon", fill.get_rect().is_equal_approx(Rect2(20, 10, 160, 100)), fill.get_rect())
+	shape.polygon = PackedVector2Array([Vector2(0, 0), Vector2(240, 0), Vector2(240, 60), Vector2(0, 60)])
+	await _frames()
+	_check("and follows a new polygon", fill.get_rect().is_equal_approx(Rect2(0, 0, 240, 60)), fill.get_rect())
+	await _shot("5a_control_fills_polygon")
+
 	# Drag the box's bottom right handle.
 	await _select(box)
 	_check("a box has an origin in the inspector", _inspector_editor("layout_origin") != null)

@@ -78,6 +78,13 @@ public:
 		CLIP_CHILDREN_MAX,
 	};
 
+	enum LayoutAlign {
+		LAYOUT_ALIGN_KEEP,
+		LAYOUT_ALIGN_BEGIN,
+		LAYOUT_ALIGN_CENTER,
+		LAYOUT_ALIGN_END,
+	};
+
 	enum OversamplingWithScale {
 		OVERSAMPLING_WITH_SCALE_PARENT_NODE,
 		OVERSAMPLING_WITH_SCALE_DISABLED,
@@ -227,6 +234,9 @@ protected:
 	void _validate_property(PropertyInfo &p_property) const;
 
 	Rect2 _get_viewport_anchorable_rect() const;
+	// How far, in the parent's coordinates, p_local_rect (in this item's own coordinates) must move to sit at the requested
+	// place inside the closest ancestor with a size (get_anchorable_rect()), or else the viewport. False if it cannot be done.
+	bool _get_layout_align_offset(const Rect2 &p_local_rect, LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin, Vector2 &r_offset) const;
 
 	_FORCE_INLINE_ void set_hide_clip_children(bool p_value) { hide_clip_children = p_value; }
 
@@ -436,7 +446,8 @@ public:
 	OversamplingWithScale get_oversampling_with_scale() const;
 	void set_oversampling_with_scale(OversamplingWithScale p_mode);
 
-	// Used by control nodes to retrieve the parent's anchorable area
+	// The area Control children anchor to, and that Node2D::align_in_parent() and Control::align_in_parent() line children up
+	// inside of. Empty for an item without a size.
 	virtual Rect2 get_anchorable_rect() const { return Rect2(0, 0, 0, 0); }
 
 	int get_canvas_layer() const;
@@ -452,6 +463,7 @@ VARIANT_ENUM_CAST(CanvasItem::TextureFilter)
 VARIANT_ENUM_CAST(CanvasItem::TextureRepeat)
 VARIANT_ENUM_CAST(CanvasItem::ClipChildrenMode)
 VARIANT_ENUM_CAST(CanvasItem::OversamplingWithScale)
+VARIANT_ENUM_CAST(CanvasItem::LayoutAlign)
 
 class CanvasTexture : public Texture2D {
 	GDCLASS(CanvasTexture, Texture2D);

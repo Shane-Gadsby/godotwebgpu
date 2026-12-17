@@ -583,54 +583,26 @@ Rect2 Node2D::get_layout_rect() const {
 }
 
 Rect2 Node2D::get_anchorable_rect() const {
-	// Classes with content decide for themselves whether Control children anchor to it.
-	return _is_layout_box_used() ? _get_layout_box() : Rect2();
+	// Control children anchor to the node's box, or to its content (a polygon, a line, a mesh, a shape): the same rectangle
+	// they are aligned inside of, so a Node2D is used the way a Control parent is.
+	return get_layout_rect();
+}
+
+void Node2D::_layout_content_changed() {
+	queue_redraw();
+	if (is_inside_tree()) {
+		item_rect_changed();
+	}
 }
 
 Point2 Node2D::get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) const {
 	ERR_READ_THREAD_GUARD_V(Point2());
 	ERR_FAIL_COND_V_MSG(!is_inside_tree(), get_position(), "The node must be inside the scene tree to be aligned.");
-
-	// Align to the closest ancestor that has a size, or else to the viewport.
-	Rect2 target;
-	Transform2D parent_to_target;
-	const CanvasItem *item = get_parent_item();
-	while (item) {
-		const Node2D *node_2d = Object::cast_to<Node2D>(item);
-		target = node_2d ? node_2d->get_layout_rect() : item->get_anchorable_rect();
-		if (target.has_area()) {
-			break;
-		}
-		parent_to_target = item->get_transform() * parent_to_target;
-		item = item->get_parent_item();
-	}
-	if (!item) {
-		target = _get_viewport_anchorable_rect();
-	}
-	ERR_FAIL_COND_V_MSG(Math::is_zero_approx(parent_to_target.determinant()), get_position(), "Can't align a node whose parent has a scale of zero.");
-
-	// The bounds of the node as the target sees it, so rotated and flipped nodes align by their visible edges.
-	const Rect2 bounds = (parent_to_target * get_transform()).xform(get_layout_rect());
-
-	const LayoutAlign align[2] = { p_horizontal, p_vertical };
 	Vector2 offset;
-	for (int i = 0; i < 2; i++) {
-		switch (align[i]) {
-			case LAYOUT_ALIGN_KEEP: {
-			} break;
-			case LAYOUT_ALIGN_BEGIN: {
-				offset[i] = target.position[i] + p_margin[i] - bounds.position[i];
-			} break;
-			case LAYOUT_ALIGN_CENTER: {
-				offset[i] = target.get_center()[i] - bounds.get_center()[i];
-			} break;
-			case LAYOUT_ALIGN_END: {
-				offset[i] = target.get_end()[i] - p_margin[i] - bounds.get_end()[i];
-			} break;
-		}
+	if (!_get_layout_align_offset(get_layout_rect(), p_horizontal, p_vertical, p_margin, offset)) {
+		return get_position();
 	}
-
-	return get_position() + parent_to_target.affine_inverse().basis_xform(offset);
+	return get_position() + offset;
 }
 
 void Node2D::align_in_parent(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin) {
@@ -749,11 +721,6 @@ void Node2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_origin", PROPERTY_HINT_RANGE, "0,1,0.01,or_less,or_greater"), "set_layout_origin", "get_layout_origin");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NONE), "set_layout_size", "get_layout_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_box_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NO_EDITOR), "set_layout_box_size", "get_layout_box_size");
-
-	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_KEEP);
-	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_BEGIN);
-	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_CENTER);
-	BIND_ENUM_CONSTANT(LAYOUT_ALIGN_END);
 }
 
 Node2D::Node2D() {

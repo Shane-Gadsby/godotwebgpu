@@ -41,7 +41,7 @@
 #include "servers/physics_2d/physics_server_2d.h"
 
 void CollisionShape2D::_shape_changed() {
-	queue_redraw();
+	_layout_content_changed();
 }
 
 void CollisionShape2D::_update_in_shape_owner(bool p_xform_only) {
@@ -147,7 +147,7 @@ void CollisionShape2D::set_shape(const Ref<Shape2D> &p_shape) {
 		shape->disconnect_changed(callable_mp(this, &CollisionShape2D::_shape_changed));
 	}
 	shape = p_shape;
-	queue_redraw();
+	_layout_content_changed();
 	if (collision_object) {
 		collision_object->shape_owner_clear_shapes(owner_id);
 		if (shape.is_valid()) {

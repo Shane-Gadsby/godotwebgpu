@@ -35,6 +35,7 @@
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/2d/node_2d.h"
 #include "scene/gui/button.h"
 #include "scene/gui/check_box.h"
 #include "scene/gui/check_button.h"
@@ -56,7 +57,12 @@ void ControlPositioningWarning::_update_warning() {
 	}
 
 	Node *parent_node = control_node->get_parent_control();
-	if (!parent_node) {
+	const Node2D *parent_node_2d = Object::cast_to<Node2D>(control_node->get_parent());
+	if (parent_node_2d && parent_node_2d->get_anchorable_rect().has_area()) {
+		title_icon->set_texture(get_editor_theme_icon(SNAME("ControlLayout")));
+		title_label->set_text(TTRC("This node is a child of a Node2D with a size."));
+		hint_label->set_text(TTRC("Use anchors and the rectangle for positioning, as with a Control parent."));
+	} else if (!parent_node) {
 		title_icon->set_texture(get_editor_theme_icon(SNAME("SubViewport")));
 		title_label->set_text(TTRC("This node doesn't have a control parent."));
 		hint_label->set_text(TTRC("Use the appropriate layout properties depending on where you are going to put it."));

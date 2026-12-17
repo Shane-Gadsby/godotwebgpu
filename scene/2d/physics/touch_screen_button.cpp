@@ -54,7 +54,7 @@ void TouchScreenButton::set_texture_normal(const Ref<Texture2D> &p_texture) {
 	if (texture_normal.is_valid()) {
 		texture_normal->connect(CoreStringName(changed), callable_mp((CanvasItem *)this, &CanvasItem::queue_redraw), CONNECT_REFERENCE_COUNTED);
 	}
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Ref<Texture2D> TouchScreenButton::get_texture_normal() const {

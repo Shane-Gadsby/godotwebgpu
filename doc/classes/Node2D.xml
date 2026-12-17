@@ -14,11 +14,11 @@
 	<methods>
 		<method name="align_in_parent">
 			<return type="void" />
-			<param index="0" name="horizontal" type="int" enum="Node2D.LayoutAlign" />
-			<param index="1" name="vertical" type="int" enum="Node2D.LayoutAlign" />
+			<param index="0" name="horizontal" type="int" enum="CanvasItem.LayoutAlign" />
+			<param index="1" name="vertical" type="int" enum="CanvasItem.LayoutAlign" />
 			<param index="2" name="margin" type="Vector2" default="Vector2(0, 0)" />
 			<description>
-				Moves the node once so that it lines up with the edges or the center of its closest ancestor that has a size (a [Node2D] with a layout size, or a [Control]), or of the viewport if there is none. Use [constant LAYOUT_ALIGN_KEEP] to leave an axis alone.
+				Moves the node once so that it lines up with the edges or the center of its closest ancestor that has a size (a [Node2D] with a layout size or content, or a [Control]), or of the viewport if there is none. Use [constant CanvasItem.LAYOUT_ALIGN_KEEP] to leave an axis alone.
 				[param margin] is the distance to keep from the edge, in the ancestor's pixels. It is ignored on an axis that is centered.
 				Rotated, skewed and flipped nodes are aligned by their visible bounds. The node does not follow later changes to the ancestor's size; call this method again for that.
 				[codeblock]
@@ -37,8 +37,8 @@
 		</method>
 		<method name="get_aligned_position" qualifiers="const">
 			<return type="Vector2" />
-			<param index="0" name="horizontal" type="int" enum="Node2D.LayoutAlign" />
-			<param index="1" name="vertical" type="int" enum="Node2D.LayoutAlign" />
+			<param index="0" name="horizontal" type="int" enum="CanvasItem.LayoutAlign" />
+			<param index="1" name="vertical" type="int" enum="CanvasItem.LayoutAlign" />
 			<param index="2" name="margin" type="Vector2" default="Vector2(0, 0)" />
 			<description>
 				Returns the [member position] that [method align_in_parent] would give the node, without moving it. This is useful to animate the move with a [Tween].
@@ -162,6 +162,7 @@
 			- Nodes that draw something with a size, such as [Sprite2D], [Polygon2D] and [MeshInstance2D], change their [member scale]. This fails with an error while there is nothing to scale, for example on a [Sprite2D] without a texture.
 			- Nodes whose size comes from other properties, such as [CollisionShape2D] and [VisibleOnScreenNotifier2D], are read-only.
 			- All other nodes, such as a plain [Node2D], resize a box of their own (see [member layout_box_size]) and keep their scale. The box draws nothing, but children can be aligned inside it and [Control] children anchor to it.
+			[Control] children anchor to the layout rectangle of every [Node2D] (see [method get_layout_rect]), so a [Label] child of a [Polygon2D] can fill the polygon, and they follow it when it changes size, as they would follow a [Control] parent.
 		</member>
 		<member name="position" type="Vector2" setter="set_position" getter="get_position" default="Vector2(0, 0)">
 			Position, relative to the node's parent. See also [member global_position].
@@ -186,18 +187,4 @@
 			The node's [Transform2D], relative to the node's parent. See also [member global_transform].
 		</member>
 	</members>
-	<constants>
-		<constant name="LAYOUT_ALIGN_KEEP" value="0" enum="LayoutAlign">
-			Keep the current position on this axis.
-		</constant>
-		<constant name="LAYOUT_ALIGN_BEGIN" value="1" enum="LayoutAlign">
-			Align to the left edge (horizontal) or the top edge (vertical).
-		</constant>
-		<constant name="LAYOUT_ALIGN_CENTER" value="2" enum="LayoutAlign">
-			Align to the center.
-		</constant>
-		<constant name="LAYOUT_ALIGN_END" value="3" enum="LayoutAlign">
-			Align to the right edge (horizontal) or the bottom edge (vertical).
-		</constant>
-	</constants>
 </class>

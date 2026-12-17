@@ -449,7 +449,7 @@ void Polygon2D::_notification(int p_what) {
 void Polygon2D::set_polygon(const Vector<Vector2> &p_polygon) {
 	polygon = p_polygon;
 	rect_cache_dirty = true;
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Vector<Vector2> Polygon2D::get_polygon() const {
@@ -566,7 +566,7 @@ real_t Polygon2D::get_invert_border() const {
 void Polygon2D::set_offset(const Vector2 &p_offset) {
 	offset = p_offset;
 	rect_cache_dirty = true;
-	queue_redraw();
+	_layout_content_changed();
 }
 
 Vector2 Polygon2D::get_offset() const {

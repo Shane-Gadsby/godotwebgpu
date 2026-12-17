@@ -832,5 +832,17 @@
 		<constant name="OVERSAMPLING_WITH_SCALE_MAX" value="3" enum="OversamplingWithScale">
 			Represents the size of the [enum OversamplingWithScale] enum.
 		</constant>
+		<constant name="LAYOUT_ALIGN_KEEP" value="0" enum="LayoutAlign">
+			Keep the current position on this axis. Used by [method Node2D.align_in_parent] and [method Control.align_in_parent].
+		</constant>
+		<constant name="LAYOUT_ALIGN_BEGIN" value="1" enum="LayoutAlign">
+			Align to the left edge (horizontal) or the top edge (vertical).
+		</constant>
+		<constant name="LAYOUT_ALIGN_CENTER" value="2" enum="LayoutAlign">
+			Align to the center.
+		</constant>
+		<constant name="LAYOUT_ALIGN_END" value="3" enum="LayoutAlign">
+			Align to the right edge (horizontal) or the bottom edge (vertical).
+		</constant>
 	</constants>
 </class>

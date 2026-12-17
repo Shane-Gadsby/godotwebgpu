@@ -35,14 +35,6 @@
 class Node2D : public CanvasItem {
 	GDCLASS(Node2D, CanvasItem);
 
-public:
-	enum LayoutAlign {
-		LAYOUT_ALIGN_KEEP,
-		LAYOUT_ALIGN_BEGIN,
-		LAYOUT_ALIGN_CENTER,
-		LAYOUT_ALIGN_END,
-	};
-
 private:
 	mutable MTFlag xform_dirty;
 	mutable Point2 position;
@@ -76,6 +68,9 @@ protected:
 
 	// The local rectangle of what the node draws or covers, for the layout properties.
 	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const { return LAYOUT_CONTENT_NONE; }
+	// Call when what _get_layout_content() measures has changed: redraws, and lets anchored Control children and the
+	// editor follow the new rectangle.
+	void _layout_content_changed();
 
 	void _notification(int p_notification);
 	void _validate_property(PropertyInfo &p_property) const;
@@ -170,5 +165,3 @@ public:
 
 	Node2D();
 };
-
-VARIANT_ENUM_CAST(Node2D::LayoutAlign);

@@ -198,7 +198,7 @@ void CollisionPolygon2D::set_polygon(const Vector<Point2> &p_polygon) {
 		_build_polygon();
 		_update_in_shape_owner();
 	}
-	queue_redraw();
+	_layout_content_changed();
 	update_configuration_warnings();
 }
 

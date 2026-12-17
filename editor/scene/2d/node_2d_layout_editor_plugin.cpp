@@ -36,6 +36,7 @@
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "scene/debugger/canvas_item_manipulator.h"
+#include "scene/gui/container.h"
 #include "scene/gui/label.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/spin_box.h"
@@ -56,21 +57,21 @@ HBoxContainer *Node2DAlignPicker::_add_row(VBoxContainer *p_box) {
 void Node2DAlignPicker::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_THEME_CHANGED: {
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignTopLeft")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterTop")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignTopRight")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterLeft")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenter")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterRight")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignBottomLeft")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterBottom")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignBottomRight")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_KEEP)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignLeftWide")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_KEEP)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignVCenterWide")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_KEEP)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignRightWide")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_KEEP, Node2D::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignTopWide")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_KEEP, Node2D::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignHCenterWide")));
-			preset_buttons[make_preset(Node2D::LAYOUT_ALIGN_KEEP, Node2D::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignBottomWide")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignTopLeft")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterTop")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignTopRight")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterLeft")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenter")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterRight")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignBottomLeft")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignCenterBottom")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignBottomRight")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_KEEP)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignLeftWide")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_KEEP)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignVCenterWide")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_KEEP)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignRightWide")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_KEEP, CanvasItem::LAYOUT_ALIGN_BEGIN)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignTopWide")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_KEEP, CanvasItem::LAYOUT_ALIGN_CENTER)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignHCenterWide")));
+			preset_buttons[make_preset(CanvasItem::LAYOUT_ALIGN_KEEP, CanvasItem::LAYOUT_ALIGN_END)]->set_button_icon(get_editor_theme_icon(SNAME("ControlAlignBottomWide")));
 		} break;
 	}
 }
@@ -85,60 +86,75 @@ Node2DAlignPicker::Node2DAlignPicker() {
 	add_child(main_vb);
 
 	HBoxContainer *row_0 = _add_row(main_vb);
-	_add_row_button(row_0, make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_BEGIN), TTRC("Top Left"));
-	_add_row_button(row_0, make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_BEGIN), TTRC("Center Top"));
-	_add_row_button(row_0, make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_BEGIN), TTRC("Top Right"));
+	_add_row_button(row_0, make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_BEGIN), TTRC("Top Left"));
+	_add_row_button(row_0, make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_BEGIN), TTRC("Center Top"));
+	_add_row_button(row_0, make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_BEGIN), TTRC("Top Right"));
 
 	HBoxContainer *row_1 = _add_row(main_vb);
-	_add_row_button(row_1, make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_CENTER), TTRC("Center Left"));
-	_add_row_button(row_1, make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_CENTER), TTRC("Center"));
-	_add_row_button(row_1, make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_CENTER), TTRC("Center Right"));
+	_add_row_button(row_1, make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_CENTER), TTRC("Center Left"));
+	_add_row_button(row_1, make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_CENTER), TTRC("Center"));
+	_add_row_button(row_1, make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_CENTER), TTRC("Center Right"));
 
 	HBoxContainer *row_2 = _add_row(main_vb);
-	_add_row_button(row_2, make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_END), TTRC("Bottom Left"));
-	_add_row_button(row_2, make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_END), TTRC("Center Bottom"));
-	_add_row_button(row_2, make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_END), TTRC("Bottom Right"));
+	_add_row_button(row_2, make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_END), TTRC("Bottom Left"));
+	_add_row_button(row_2, make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_END), TTRC("Center Bottom"));
+	_add_row_button(row_2, make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_END), TTRC("Bottom Right"));
 
 	_add_separator(main_vb, memnew(HSeparator));
 
 	HBoxContainer *axis_row_0 = _add_row(main_vb);
-	_add_row_button(axis_row_0, make_preset(Node2D::LAYOUT_ALIGN_BEGIN, Node2D::LAYOUT_ALIGN_KEEP), TTRC("Left Edge (Horizontal Only)"));
-	_add_row_button(axis_row_0, make_preset(Node2D::LAYOUT_ALIGN_CENTER, Node2D::LAYOUT_ALIGN_KEEP), TTRC("Horizontal Center (Horizontal Only)"));
-	_add_row_button(axis_row_0, make_preset(Node2D::LAYOUT_ALIGN_END, Node2D::LAYOUT_ALIGN_KEEP), TTRC("Right Edge (Horizontal Only)"));
+	_add_row_button(axis_row_0, make_preset(CanvasItem::LAYOUT_ALIGN_BEGIN, CanvasItem::LAYOUT_ALIGN_KEEP), TTRC("Left Edge (Horizontal Only)"));
+	_add_row_button(axis_row_0, make_preset(CanvasItem::LAYOUT_ALIGN_CENTER, CanvasItem::LAYOUT_ALIGN_KEEP), TTRC("Horizontal Center (Horizontal Only)"));
+	_add_row_button(axis_row_0, make_preset(CanvasItem::LAYOUT_ALIGN_END, CanvasItem::LAYOUT_ALIGN_KEEP), TTRC("Right Edge (Horizontal Only)"));
 
 	HBoxContainer *axis_row_1 = _add_row(main_vb);
-	_add_row_button(axis_row_1, make_preset(Node2D::LAYOUT_ALIGN_KEEP, Node2D::LAYOUT_ALIGN_BEGIN), TTRC("Top Edge (Vertical Only)"));
-	_add_row_button(axis_row_1, make_preset(Node2D::LAYOUT_ALIGN_KEEP, Node2D::LAYOUT_ALIGN_CENTER), TTRC("Vertical Center (Vertical Only)"));
-	_add_row_button(axis_row_1, make_preset(Node2D::LAYOUT_ALIGN_KEEP, Node2D::LAYOUT_ALIGN_END), TTRC("Bottom Edge (Vertical Only)"));
+	_add_row_button(axis_row_1, make_preset(CanvasItem::LAYOUT_ALIGN_KEEP, CanvasItem::LAYOUT_ALIGN_BEGIN), TTRC("Top Edge (Vertical Only)"));
+	_add_row_button(axis_row_1, make_preset(CanvasItem::LAYOUT_ALIGN_KEEP, CanvasItem::LAYOUT_ALIGN_CENTER), TTRC("Vertical Center (Vertical Only)"));
+	_add_row_button(axis_row_1, make_preset(CanvasItem::LAYOUT_ALIGN_KEEP, CanvasItem::LAYOUT_ALIGN_END), TTRC("Bottom Edge (Vertical Only)"));
 }
 
 void Node2DLayoutToolbar::_align_selected(int p_horizontal, int p_vertical) {
-	const Node2D::LayoutAlign horizontal_align = (Node2D::LayoutAlign)p_horizontal;
-	const Node2D::LayoutAlign vertical_align = (Node2D::LayoutAlign)p_vertical;
+	const CanvasItem::LayoutAlign horizontal_align = (CanvasItem::LayoutAlign)p_horizontal;
+	const CanvasItem::LayoutAlign vertical_align = (CanvasItem::LayoutAlign)p_vertical;
 	const Vector2 margin = Vector2(margin_spin_box->get_value(), margin_spin_box->get_value());
 
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-	undo_redo->create_action(TTR("Align Node2D"));
+	undo_redo->create_action(TTR("Align Nodes"));
 	for (Node *E : editor_selection->get_top_selected_node_list()) {
-		Node2D *node = Object::cast_to<Node2D>(E);
-		if (!node || !node->is_inside_tree() || CanvasItemManipulator::is_node_locked(node)) {
+		if (!Object::cast_to<CanvasItem>(E) || !E->is_inside_tree() || CanvasItemManipulator::is_node_locked(E)) {
 			continue;
 		}
-		undo_redo->add_do_property(node, "position", node->get_aligned_position(horizontal_align, vertical_align, margin));
-		undo_redo->add_undo_property(node, "position", node->get_position());
+		if (Node2D *node_2d = Object::cast_to<Node2D>(E)) {
+			undo_redo->add_do_property(node_2d, "position", node_2d->get_aligned_position(horizontal_align, vertical_align, margin));
+			undo_redo->add_undo_property(node_2d, "position", node_2d->get_position());
+		} else if (Control *control = Object::cast_to<Control>(E); control && _is_alignable_control(control)) {
+			// Moving keeps the anchors, so the offsets are what changes.
+			const Point2 new_position = control->get_aligned_position(horizontal_align, vertical_align, margin);
+			undo_redo->add_do_method(control, "set_position", new_position, false);
+			for (int i = 0; i < 4; i++) {
+				undo_redo->add_undo_method(control, "set_offset", i, control->get_offset((Side)i));
+			}
+		}
 	}
 	undo_redo->commit_action();
 }
 
+bool Node2DLayoutToolbar::_is_alignable_control(const Control *p_control) {
+	// A Container places its children itself.
+	return !Object::cast_to<Container>(p_control->get_parent());
+}
+
 void Node2DLayoutToolbar::_selection_changed() {
-	bool has_node_2d = false;
+	bool has_alignable = false;
 	for (const KeyValue<ObjectID, Object *> &E : editor_selection->get_selection()) {
-		if (ObjectDB::get_instance<Node2D>(E.key)) {
-			has_node_2d = true;
+		Object *object = ObjectDB::get_instance(E.key);
+		const Control *control = Object::cast_to<Control>(object);
+		if (Object::cast_to<Node2D>(object) || (control && _is_alignable_control(control))) {
+			has_alignable = true;
 			break;
 		}
 	}
-	set_visible(has_node_2d);
+	set_visible(has_alignable);
 }
 
 void Node2DLayoutToolbar::_notification(int p_what) {
@@ -151,8 +167,8 @@ void Node2DLayoutToolbar::_notification(int p_what) {
 
 Node2DLayoutToolbar::Node2DLayoutToolbar() {
 	align_button = memnew(ControlEditorPopupButton);
-	align_button->set_tooltip_text(TTRC("Align the selected Node2D nodes inside their closest parent that has a size, or inside the viewport."));
-	align_button->set_accessibility_name(TTRC("Align Node2D"));
+	align_button->set_tooltip_text(TTRC("Align the selected Node2D and Control nodes inside their closest parent that has a size, or inside the viewport."));
+	align_button->set_accessibility_name(TTRC("Align Nodes"));
 	add_child(align_button);
 
 	Label *align_label = memnew(Label);
