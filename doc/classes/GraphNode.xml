@@ -19,6 +19,7 @@
 			<param index="2" name="left" type="bool" />
 			<param index="3" name="color" type="Color" />
 			<description>
+				Override this method to draw the ports of the node yourself, instead of the default port icon. Called for each port when the node is drawn. [param slot_index] is the index of the slot, [param position] is the center of the port in the node's local coordinates, [param left] is [code]true[/code] for the port on the left side, and [param color] is the color of the port.
 			</description>
 		</method>
 		<method name="clear_all_slots">

@@ -15,12 +15,14 @@
 			<param index="0" name="to_canvas_item" type="RID" />
 			<param index="1" name="rect" type="Rect2" />
 			<description>
+				Virtual method to be implemented by the user. Should draw the style box to the canvas item with the given [RID], inside of the given [param rect]. Use the [code]canvas_item_add_*[/code] methods of the [RenderingServer] to draw.
 			</description>
 		</method>
 		<method name="_get_draw_rect" qualifiers="virtual const">
 			<return type="Rect2" />
 			<param index="0" name="rect" type="Rect2" />
 			<description>
+				Virtual method to be implemented by the user. Should return the area that the style box covers when it is drawn with the given [param rect]. Override this method if the style box draws outside of [param rect], for example to add a shadow. If not overridden, [param rect] is returned.
 			</description>
 		</method>
 		<method name="_get_minimum_size" qualifiers="virtual const">
@@ -34,6 +36,7 @@
 			<param index="0" name="point" type="Vector2" />
 			<param index="1" name="rect" type="Rect2" />
 			<description>
+				Virtual method to be implemented by the user. Should return [code]true[/code] if [param point] is inside of the style box, when drawn with the given [param rect]. This determines where a control that uses the style box can be clicked. If not overridden, always returns [code]true[/code]. See also [method test_mask].
 			</description>
 		</method>
 		<method name="draw" qualifiers="const">

@@ -104,20 +104,28 @@
 	</methods>
 	<constants>
 		<constant name="INTERNAL_IMPORT_CATEGORY_NODE" value="0" enum="InternalImportCategory">
+			Options and processing for the nodes of the scene that have no category of their own.
 		</constant>
 		<constant name="INTERNAL_IMPORT_CATEGORY_MESH_3D_NODE" value="1" enum="InternalImportCategory">
+			Options and processing for the nodes that display a mesh.
 		</constant>
 		<constant name="INTERNAL_IMPORT_CATEGORY_MESH" value="2" enum="InternalImportCategory">
+			Options and processing for mesh resources.
 		</constant>
 		<constant name="INTERNAL_IMPORT_CATEGORY_MATERIAL" value="3" enum="InternalImportCategory">
+			Options and processing for material resources.
 		</constant>
 		<constant name="INTERNAL_IMPORT_CATEGORY_ANIMATION" value="4" enum="InternalImportCategory">
+			Options and processing for [Animation] resources.
 		</constant>
 		<constant name="INTERNAL_IMPORT_CATEGORY_ANIMATION_NODE" value="5" enum="InternalImportCategory">
+			Options and processing for [AnimationPlayer] nodes.
 		</constant>
 		<constant name="INTERNAL_IMPORT_CATEGORY_SKELETON_3D_NODE" value="6" enum="InternalImportCategory">
+			Options and processing for [Skeleton3D] nodes.
 		</constant>
 		<constant name="INTERNAL_IMPORT_CATEGORY_MAX" value="7" enum="InternalImportCategory">
+			Represents the size of the [enum InternalImportCategory] enum.
 		</constant>
 	</constants>
 </class>

@@ -33,6 +33,7 @@
 			This action provides a [Vector2] value and can be bound to embedded trackpads and joysticks.
 		</constant>
 		<constant name="OPENXR_ACTION_POSE" value="3" enum="ActionType">
+			This action provides a pose, which is the position and orientation of a tracked object, such as a controller or a hand.
 		</constant>
 	</constants>
 </class>

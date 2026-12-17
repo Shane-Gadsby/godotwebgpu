@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="GLTFSkin" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Represents a glTF skin.
 	</brief_description>
 	<description>
+		Defines how a mesh of a glTF file is bound to the nodes that deform it, which are called joints. When a file is imported, the joints become the bones of a [GLTFSkeleton], and the skin is converted to a [Skin]. See also [method GLTFState.get_skins].
 	</description>
 	<tutorials>
 		<link title="Runtime file loading and saving">$DOCS_URL/tutorials/io/runtime_file_loading_and_saving.html</link>
@@ -11,51 +13,64 @@
 		<method name="get_inverse_binds">
 			<return type="Transform3D[]" />
 			<description>
+				Returns the inverse bind matrices of the skin, in the same order as [member joints_original].
 			</description>
 		</method>
 		<method name="get_joint_i_to_bone_i">
 			<return type="Dictionary" />
 			<description>
+				Returns a [Dictionary] that maps the index of each joint in [member joints_original] to the index of its bone in the [Skeleton3D].
 			</description>
 		</method>
 		<method name="get_joint_i_to_name">
 			<return type="Dictionary" />
 			<description>
+				Returns a [Dictionary] that maps the index of each joint in [member joints_original] to a name.
 			</description>
 		</method>
 		<method name="set_inverse_binds">
 			<return type="void" />
 			<param index="0" name="inverse_binds" type="Transform3D[]" />
 			<description>
+				Sets the inverse bind matrices of the skin. See [method get_inverse_binds].
 			</description>
 		</method>
 		<method name="set_joint_i_to_bone_i">
 			<return type="void" />
 			<param index="0" name="joint_i_to_bone_i" type="Dictionary" />
 			<description>
+				Sets the bone of each joint. See [method get_joint_i_to_bone_i].
 			</description>
 		</method>
 		<method name="set_joint_i_to_name">
 			<return type="void" />
 			<param index="0" name="joint_i_to_name" type="Dictionary" />
 			<description>
+				Sets the name of each joint. See [method get_joint_i_to_name].
 			</description>
 		</method>
 	</methods>
 	<members>
 		<member name="godot_skin" type="Skin" setter="set_godot_skin" getter="get_godot_skin">
+			The [Skin] resource generated from this skin.
 		</member>
 		<member name="joints" type="PackedInt32Array" setter="set_joints" getter="get_joints" default="PackedInt32Array()">
+			The indices of the glTF nodes that are the joints of this skin, along with the joints of other skins that are between them in the hierarchy. See also [member joints_original].
 		</member>
 		<member name="joints_original" type="PackedInt32Array" setter="set_joints_original" getter="get_joints_original" default="PackedInt32Array()">
+			The indices of the glTF nodes listed in the skin's [code skip-lint]joints[/code] array in the glTF file.
 		</member>
 		<member name="non_joints" type="PackedInt32Array" setter="set_non_joints" getter="get_non_joints" default="PackedInt32Array()">
+			The indices of the glTF nodes that are between the joints in the hierarchy, but are not joints themselves.
 		</member>
 		<member name="roots" type="PackedInt32Array" setter="set_roots" getter="get_roots" default="PackedInt32Array()">
+			The indices of the glTF nodes at the root of the skin. If there are several, they have the same parent.
 		</member>
 		<member name="skeleton" type="int" setter="set_skeleton" getter="get_skeleton" default="-1">
+			The index of the [GLTFSkeleton] used by this skin, or [code]-1[/code] if it has not been determined yet. See [method GLTFState.get_skeletons].
 		</member>
 		<member name="skin_root" type="int" setter="set_skin_root" getter="get_skin_root" default="-1">
+			The index of the glTF node set in the skin's [code skip-lint]skeleton[/code] property in the glTF file, or [code]-1[/code] if there is none.
 		</member>
 	</members>
 </class>

@@ -4,6 +4,7 @@
 		A class used to provide [method PhysicsServer3DExtension._soft_body_update_rendering_server] with a rendering handler for soft bodies.
 	</brief_description>
 	<description>
+		The physics server receives an instance of this class each time the mesh of a [SoftBody3D] has to be updated, and uses it to write the simulated vertices, normals, and bounding box back to the mesh. Custom physics servers should call [method set_vertex], [method set_normal], and [method set_aabb] from [method PhysicsServer3DExtension._soft_body_update_rendering_server].
 	</description>
 	<tutorials>
 	</tutorials>

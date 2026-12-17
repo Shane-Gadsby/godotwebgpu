@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="WebRTCPeerConnectionExtension" inherits="WebRTCPeerConnection" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Provides virtual methods that can be overridden to create custom [WebRTCPeerConnection] implementations.
 	</brief_description>
 	<description>
+		This class extends [WebRTCPeerConnection] by providing additional virtual methods that can be overridden. When these methods are overridden, they will be called instead of the internal methods of [WebRTCPeerConnection].
+		Intended for use with GDExtension to create custom implementations of [WebRTCPeerConnection].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -13,11 +16,13 @@
 			<param index="1" name="sdp_mline_index" type="int" />
 			<param index="2" name="sdp_name" type="String" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.add_ice_candidate].
 			</description>
 		</method>
 		<method name="_close" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.close].
 			</description>
 		</method>
 		<method name="_create_data_channel" qualifiers="virtual required">
@@ -25,37 +30,44 @@
 			<param index="0" name="label" type="String" />
 			<param index="1" name="config" type="Dictionary" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.create_data_channel].
 			</description>
 		</method>
 		<method name="_create_offer" qualifiers="virtual required">
 			<return type="int" enum="Error" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.create_offer].
 			</description>
 		</method>
 		<method name="_get_connection_state" qualifiers="virtual required const">
 			<return type="int" enum="WebRTCPeerConnection.ConnectionState" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.get_connection_state].
 			</description>
 		</method>
 		<method name="_get_gathering_state" qualifiers="virtual required const">
 			<return type="int" enum="WebRTCPeerConnection.GatheringState" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.get_gathering_state].
 			</description>
 		</method>
 		<method name="_get_signaling_state" qualifiers="virtual required const">
 			<return type="int" enum="WebRTCPeerConnection.SignalingState" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.get_signaling_state].
 			</description>
 		</method>
 		<method name="_initialize" qualifiers="virtual required">
 			<return type="int" enum="Error" />
 			<param index="0" name="config" type="Dictionary" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.initialize].
 			</description>
 		</method>
 		<method name="_poll" qualifiers="virtual required">
 			<return type="int" enum="Error" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.poll].
 			</description>
 		</method>
 		<method name="_set_local_description" qualifiers="virtual required">
@@ -63,6 +75,7 @@
 			<param index="0" name="type" type="String" />
 			<param index="1" name="sdp" type="String" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.set_local_description].
 			</description>
 		</method>
 		<method name="_set_remote_description" qualifiers="virtual required">
@@ -70,6 +83,7 @@
 			<param index="0" name="type" type="String" />
 			<param index="1" name="sdp" type="String" />
 			<description>
+				Overridable version of [method WebRTCPeerConnection.set_remote_description].
 			</description>
 		</method>
 	</methods>

@@ -2027,10 +2027,10 @@
 			VRAM-compressed unsigned floating-point data format with normalized value and nonlinear sRGB encoding, packed in 12×10 blocks. Values are in the [code][0.0, 1.0][/code] range. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_12x12_UNORM_BLOCK" value="182" enum="DataFormat">
-			VRAM-compressed unsigned floating-point data format with normalized value, packed in 12 blocks (lowest quality). Values are in the [code][0.0, 1.0][/code] range. Using ASTC compression.
+			VRAM-compressed unsigned floating-point data format with normalized value, packed in 12×12 blocks (lowest quality). Values are in the [code][0.0, 1.0][/code] range. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_12x12_SRGB_BLOCK" value="183" enum="DataFormat">
-			VRAM-compressed unsigned floating-point data format with normalized value and nonlinear sRGB encoding, packed in 12 blocks (lowest quality). Values are in the [code][0.0, 1.0][/code] range. Using ASTC compression.
+			VRAM-compressed unsigned floating-point data format with normalized value and nonlinear sRGB encoding, packed in 12×12 blocks (lowest quality). Values are in the [code][0.0, 1.0][/code] range. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_G8B8G8R8_422_UNORM" value="184" enum="DataFormat">
 			8-bit-per-channel unsigned floating-point green/blue/red channel data format with normalized value. Values are in the [code][0.0, 1.0][/code] range. Blue and red channel data is stored at halved horizontal resolution (i.e. 2 horizontally adjacent pixels will share the same value for the blue/red channel).
@@ -2135,32 +2135,46 @@
 			16-bit-per-channel unsigned floating-point green/blue/red channel data with normalized value, plus 6 unused bits after each channel. Stored across 3 separate planes (green + blue + red). Values are in the [code][0.0, 1.0][/code] range.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_4x4_SFLOAT_BLOCK" value="218" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 4×4 blocks (highest quality). Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_5x4_SFLOAT_BLOCK" value="219" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 5×4 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_5x5_SFLOAT_BLOCK" value="220" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 5×5 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_6x5_SFLOAT_BLOCK" value="221" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 6×5 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_6x6_SFLOAT_BLOCK" value="222" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 6×6 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_8x5_SFLOAT_BLOCK" value="223" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 8×5 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_8x6_SFLOAT_BLOCK" value="224" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 8×6 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_8x8_SFLOAT_BLOCK" value="225" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 8×8 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_10x5_SFLOAT_BLOCK" value="226" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 10×5 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_10x6_SFLOAT_BLOCK" value="227" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 10×6 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_10x8_SFLOAT_BLOCK" value="228" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 10×8 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_10x10_SFLOAT_BLOCK" value="229" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 10×10 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_12x10_SFLOAT_BLOCK" value="230" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 12×10 blocks. Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_ASTC_12x12_SFLOAT_BLOCK" value="231" enum="DataFormat">
+			VRAM-compressed signed floating-point data format, packed in 12×12 blocks (lowest quality). Values can be outside of the [code][0.0, 1.0][/code] range, which makes this format suited to HDR textures. Using ASTC compression.
 		</constant>
 		<constant name="DATA_FORMAT_MAX" value="232" enum="DataFormat">
 			Represents the size of the [enum DataFormat] enum.
@@ -2361,6 +2375,7 @@
 			Index buffer in 32-bit unsigned integer format. This limits the maximum index that can be specified to [code]4294967295[/code].
 		</constant>
 		<constant name="STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT" value="1" enum="StorageBufferUsage" is_bitfield="true">
+			The buffer can hold the parameters for [method compute_list_dispatch_indirect] and [method draw_list_draw_indirect].
 		</constant>
 		<constant name="BUFFER_CREATION_DEVICE_ADDRESS_BIT" value="1" enum="BufferCreationBits" is_bitfield="true">
 			Optionally, set this flag if you wish to use [method buffer_get_device_address] functionality. You must first check the GPU supports it:
@@ -2713,14 +2728,19 @@
 			Allows dynamically changing the depth bias.
 		</constant>
 		<constant name="DYNAMIC_STATE_BLEND_CONSTANTS" value="4" enum="PipelineDynamicStateFlags" is_bitfield="true">
+			Allows dynamically changing the blend constants. See [method draw_list_set_blend_constants].
 		</constant>
 		<constant name="DYNAMIC_STATE_DEPTH_BOUNDS" value="8" enum="PipelineDynamicStateFlags" is_bitfield="true">
+			Allows dynamically changing the depth bounds.
 		</constant>
 		<constant name="DYNAMIC_STATE_STENCIL_COMPARE_MASK" value="16" enum="PipelineDynamicStateFlags" is_bitfield="true">
+			Allows dynamically changing the compare mask of the stencil test.
 		</constant>
 		<constant name="DYNAMIC_STATE_STENCIL_WRITE_MASK" value="32" enum="PipelineDynamicStateFlags" is_bitfield="true">
+			Allows dynamically changing the write mask of the stencil test.
 		</constant>
 		<constant name="DYNAMIC_STATE_STENCIL_REFERENCE" value="64" enum="PipelineDynamicStateFlags" is_bitfield="true">
+			Allows dynamically changing the reference value of the stencil test.
 		</constant>
 		<constant name="INITIAL_ACTION_LOAD" value="0" enum="InitialAction" deprecated="Initial actions are solved automatically by RenderingDevice.">
 			Load the previous contents of the framebuffer.

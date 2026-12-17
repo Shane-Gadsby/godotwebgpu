@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="EditorSceneFormatImporterGLTF" inherits="EditorSceneFormatImporter" api_type="editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Importer for the [code].gltf[/code] and [code].glb[/code] scene file formats.
 	</brief_description>
 	<description>
+		Imports glTF 2.0 scenes in the editor, using [GLTFDocument]. To load glTF files at runtime, use [GLTFDocument] directly.
 	</description>
 	<tutorials>
 	</tutorials>

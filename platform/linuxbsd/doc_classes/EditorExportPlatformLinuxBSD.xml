@@ -4,6 +4,7 @@
 		Exporter for Linux/BSD.
 	</brief_description>
 	<description>
+		The Linux exporter customizes how a Linux build is handled. In the editor's "Export" window, it is created when adding a new "Linux" preset.
 	</description>
 	<tutorials>
 		<link title="Exporting for Linux">$DOCS_URL/tutorials/export/exporting_for_linux.html</link>

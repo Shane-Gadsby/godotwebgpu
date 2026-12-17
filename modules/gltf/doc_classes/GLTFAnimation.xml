@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="GLTFAnimation" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Represents a glTF animation.
 	</brief_description>
 	<description>
+		Holds an animation of a glTF file while it is being imported. It is converted to an [Animation] when the scene is generated. See [method GLTFState.get_animations].
 	</description>
 	<tutorials>
 		<link title="Runtime file loading and saving">$DOCS_URL/tutorials/io/runtime_file_loading_and_saving.html</link>
@@ -28,6 +30,7 @@
 	</methods>
 	<members>
 		<member name="loop" type="bool" setter="set_loop" getter="get_loop" default="false">
+			If [code]true[/code], the generated [Animation] loops. When importing a file, this is set for animations whose name starts or ends with [code skip-lint]loop[/code] or [code]cycle[/code].
 		</member>
 		<member name="original_name" type="String" setter="set_original_name" getter="get_original_name" default="&quot;&quot;">
 			The original name of the animation.

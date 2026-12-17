@@ -4,6 +4,7 @@
 		Exporter for visionOS.
 	</brief_description>
 	<description>
+		The visionOS exporter customizes how a visionOS build is handled. In the editor's "Export" window, it is created when adding a new "visionOS" preset.
 	</description>
 	<tutorials>
 		<link title="Exporting for iOS">$DOCS_URL/tutorials/export/exporting_for_ios.html</link>
@@ -51,6 +52,7 @@
 			Initial immersion style, only applicable if you have chosen the [code]Immersive[/code] app role. It can be [code]Full[/code] for a VR experience; [code]Mixed[/code] for a mixed reality experience where the rendered content is displayed along with the real environment; or [code]Progressive[/code] for a portal style experience where the user controls the immersion level. Change it at runtime with [member VisionOSXRInterface.immersion_style].
 		</member>
 		<member name="application/min_visionos_version" type="String" setter="" getter="">
+			Minimum version of visionOS required for this application to run in the [code]major.minor.patch[/code] or [code]major.minor[/code] format, can only contain numeric characters ([code]0-9[/code]) and periods ([code].[/code]).
 		</member>
 		<member name="application/provisioning_profile_specifier_debug" type="String" setter="" getter="">
 			Name of the provisioning profile. Sets Xcode [code]PROVISIONING_PROFILE_SPECIFIER[/code] for debug. [url=https://developer.apple.com/documentation/xcode/build-settings-reference#Provisioning-Profile]Used for manual provisioning[/url].

@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="PolygonPathFinder" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
+		Finds paths between points inside of a 2D polygon.
 	</brief_description>
 	<description>
+		Finds the shortest path between two points that stays inside of a polygon. The polygon does not need to be convex, and can have holes. Define it with [method setup], then call [method find_path].
+		[b]Note:[/b] This class does not use the navigation servers, and cannot avoid moving obstacles. To move characters in a level, see [NavigationServer2D] and [NavigationAgent2D] instead.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -12,17 +15,20 @@
 			<param index="0" name="from" type="Vector2" />
 			<param index="1" name="to" type="Vector2" />
 			<description>
+				Returns the points of the path between [param from] and [param to], both included. If a point is outside of the polygon, the closest point on its edges is used instead. Returns an empty array if there is no path.
 			</description>
 		</method>
 		<method name="get_bounds" qualifiers="const">
 			<return type="Rect2" />
 			<description>
+				Returns the smallest rectangle that contains all the points of the polygon.
 			</description>
 		</method>
 		<method name="get_closest_point" qualifiers="const">
 			<return type="Vector2" />
 			<param index="0" name="point" type="Vector2" />
 			<description>
+				Returns the point on the edges of the polygon that is closest to [param point].
 			</description>
 		</method>
 		<method name="get_intersections" qualifiers="const">
@@ -30,12 +36,14 @@
 			<param index="0" name="from" type="Vector2" />
 			<param index="1" name="to" type="Vector2" />
 			<description>
+				Returns the points at which the segment between [param from] and [param to] crosses the edges of the polygon. The points are not sorted.
 			</description>
 		</method>
 		<method name="get_point_penalty" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="idx" type="int" />
 			<description>
+				Returns the penalty of the point with the given index. See [method set_point_penalty].
 			</description>
 		</method>
 		<method name="is_point_inside" qualifiers="const">
@@ -73,6 +81,7 @@
 			<param index="0" name="idx" type="int" />
 			<param index="1" name="penalty" type="float" />
 			<description>
+				Sets the penalty of the point with the given index. The penalty is added to the cost of going through this point, so that [method find_path] tends to avoid it. By default, the penalty of all points is [code]0.0[/code].
 			</description>
 		</method>
 		<method name="setup">

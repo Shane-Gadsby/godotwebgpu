@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="ScriptLanguage" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
+		Abstract base class for scripting languages.
 	</brief_description>
 	<description>
+		Represents a scripting language that is available in the engine. Each [Script] belongs to one language. Use [method Engine.get_script_language] to get the registered languages. To add your own language with GDExtension, extend [ScriptLanguageExtension] instead.
 	</description>
 	<tutorials>
 	</tutorials>

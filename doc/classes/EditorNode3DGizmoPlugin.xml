@@ -17,6 +17,9 @@
 			<param index="1" name="handle_id" type="int" />
 			<param index="2" name="secondary" type="bool" />
 			<description>
+				Called when the user starts to drag a handle (handles must have been previously added by [method EditorNode3DGizmo.add_handles] during [method _redraw]). Override this method to prepare for the changes that follow in [method _set_handle].
+				The [param secondary] argument is [code]true[/code] when the handle is secondary (see [method EditorNode3DGizmo.add_handles] for more information).
+				Called for this plugin's active gizmos.
 			</description>
 		</method>
 		<method name="_can_be_hidden" qualifiers="virtual const">

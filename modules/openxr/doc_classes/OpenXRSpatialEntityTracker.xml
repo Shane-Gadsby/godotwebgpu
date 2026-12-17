@@ -63,6 +63,7 @@
 		<signal name="spatial_tracking_state_changed">
 			<param index="0" name="spatial_tracking_state" type="int" />
 			<description>
+				Emitted when the [member spatial_tracking_state] changes. [param spatial_tracking_state] is one of the [enum EntityTrackingState] constants.
 			</description>
 		</signal>
 	</signals>

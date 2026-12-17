@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="WebRTCDataChannelExtension" inherits="WebRTCDataChannel" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Provides virtual methods that can be overridden to create custom [WebRTCDataChannel] implementations.
 	</brief_description>
 	<description>
+		This class extends [WebRTCDataChannel] by providing additional virtual methods that can be overridden. When these methods are overridden, they will be called instead of the internal methods of [WebRTCDataChannel].
+		Intended for use with GDExtension to create custom implementations of [WebRTCDataChannel].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -10,41 +13,49 @@
 		<method name="_close" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.close].
 			</description>
 		</method>
 		<method name="_get_available_packet_count" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Overridable version of [method PacketPeer.get_available_packet_count].
 			</description>
 		</method>
 		<method name="_get_buffered_amount" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.get_buffered_amount].
 			</description>
 		</method>
 		<method name="_get_id" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.get_id].
 			</description>
 		</method>
 		<method name="_get_label" qualifiers="virtual required const">
 			<return type="String" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.get_label].
 			</description>
 		</method>
 		<method name="_get_max_packet_life_time" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.get_max_packet_life_time].
 			</description>
 		</method>
 		<method name="_get_max_packet_size" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Should return the maximum size of a packet, in bytes, that can be sent with [method _put_packet].
 			</description>
 		</method>
 		<method name="_get_max_retransmits" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.get_max_retransmits].
 			</description>
 		</method>
 		<method name="_get_packet" qualifiers="virtual">
@@ -52,36 +63,43 @@
 			<param index="0" name="r_buffer" type="const uint8_t **" />
 			<param index="1" name="r_buffer_size" type="int32_t*" />
 			<description>
+				Overridable version of [method PacketPeer.get_packet]. Should point [param r_buffer] to the data of the next packet, write its size in bytes to [param r_buffer_size], and return an [enum Error] code.
 			</description>
 		</method>
 		<method name="_get_protocol" qualifiers="virtual required const">
 			<return type="String" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.get_protocol].
 			</description>
 		</method>
 		<method name="_get_ready_state" qualifiers="virtual required const">
 			<return type="int" enum="WebRTCDataChannel.ChannelState" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.get_ready_state].
 			</description>
 		</method>
 		<method name="_get_write_mode" qualifiers="virtual required const">
 			<return type="int" enum="WebRTCDataChannel.WriteMode" />
 			<description>
+				Implement to override the behavior of [member WebRTCDataChannel.write_mode] and its respective getter.
 			</description>
 		</method>
 		<method name="_is_negotiated" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.is_negotiated].
 			</description>
 		</method>
 		<method name="_is_ordered" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.is_ordered].
 			</description>
 		</method>
 		<method name="_poll" qualifiers="virtual required">
 			<return type="int" enum="Error" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.poll].
 			</description>
 		</method>
 		<method name="_put_packet" qualifiers="virtual">
@@ -89,17 +107,20 @@
 			<param index="0" name="buffer" type="const uint8_t*" />
 			<param index="1" name="buffer_size" type="int" />
 			<description>
+				Overridable version of [method PacketPeer.put_packet]. Should send [param buffer_size] bytes from [param buffer] as a single packet, and return an [enum Error] code.
 			</description>
 		</method>
 		<method name="_set_write_mode" qualifiers="virtual required">
 			<return type="void" />
 			<param index="0" name="write_mode" type="int" enum="WebRTCDataChannel.WriteMode" />
 			<description>
+				Implement to override the behavior of [member WebRTCDataChannel.write_mode] and its respective setter.
 			</description>
 		</method>
 		<method name="_was_string_packet" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Overridable version of [method WebRTCDataChannel.was_string_packet].
 			</description>
 		</method>
 	</methods>

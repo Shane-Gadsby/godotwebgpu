@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="OggPacketSequencePlayback" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
 	<brief_description>
+		Reads the packets of an [OggPacketSequence].
 	</brief_description>
 	<description>
-	</description>
+		Keeps track of the current position in an [OggPacketSequence] while its packets are read. It is used internally by the audio streams that are stored in the Ogg format, such as [AudioStreamOggVorbis]. Its methods are only available in C++ code.	</description>
 	<tutorials>
 	</tutorials>
 </class>

@@ -4,6 +4,7 @@
 		A base class to draw a 3D line in space.
 	</brief_description>
 	<description>
+		This is the base class for nodes that draw a flat line in 3D space, such as [Trail3D]. It provides the enums that determine how the line is aligned, textured, and blended. This class cannot be instantiated.
 	</description>
 	<tutorials>
 	</tutorials>

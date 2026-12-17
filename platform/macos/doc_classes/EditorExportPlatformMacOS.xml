@@ -4,6 +4,7 @@
 		Exporter for macOS.
 	</brief_description>
 	<description>
+		The macOS exporter customizes how a macOS build is handled. In the editor's "Export" window, it is created when adding a new "macOS" preset.
 	</description>
 	<tutorials>
 		<link title="Exporting for macOS">$DOCS_URL/tutorials/export/exporting_for_macos.html</link>

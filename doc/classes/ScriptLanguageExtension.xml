@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="ScriptLanguageExtension" inherits="ScriptLanguage" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
+		Provides virtual methods that can be overridden to create custom [ScriptLanguage] implementations.
 	</brief_description>
 	<description>
+		This class extends [ScriptLanguage] by providing virtual methods that can be overridden. These methods tell the engine and the editor how to create, check, complete, debug, and profile scripts of the language. The scripts themselves are implemented by [ScriptExtension].
+		Intended for use with GDExtension to create custom implementations of [ScriptLanguage]. To make the language available, pass an instance of your class to [method Engine.register_script_language].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -12,6 +15,7 @@
 			<param index="0" name="name" type="StringName" />
 			<param index="1" name="value" type="Variant" />
 			<description>
+				Called to make [param value] available to all scripts of this language under the given [param name].
 			</description>
 		</method>
 		<method name="_add_named_global_constant" qualifiers="virtual required">
@@ -19,6 +23,7 @@
 			<param index="0" name="name" type="StringName" />
 			<param index="1" name="value" type="Variant" />
 			<description>
+				Called to add a global constant that can be removed again with [method _remove_named_global_constant]. Used in the editor for autoloads. See also [method _add_global_constant].
 			</description>
 		</method>
 		<method name="_auto_indent_code" qualifiers="virtual required const">
@@ -27,16 +32,19 @@
 			<param index="1" name="from_line" type="int" />
 			<param index="2" name="to_line" type="int" />
 			<description>
+				Should return the given [param code] with the lines between [param from_line] and [param to_line] indented correctly.
 			</description>
 		</method>
 		<method name="_can_inherit_from_file" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if a script can inherit from another script using the path to its file. If so, the script creation dialog accepts a path as the parent class.
 			</description>
 		</method>
 		<method name="_can_make_function" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if the editor can add new functions to a script with [method _make_function]. This is done when connecting a signal to a method that does not exist yet.
 			</description>
 		</method>
 		<method name="_complete_code" qualifiers="virtual required const">
@@ -45,6 +53,11 @@
 			<param index="1" name="path" type="String" />
 			<param index="2" name="owner" type="Object" />
 			<description>
+				Should return the code completion options for the given [param code]. The position of the text cursor is marked with the character [code]U+FFFF[/code]. [param path] is the path to the script, and [param owner] is the node the script is attached to in the edited scene, if any. The returned [Dictionary] must contain the following keys:
+				- [code]result[/code] is an [enum Error] code;
+				- [code]force[/code] is [code]true[/code] if the options should be shown even if the user has not typed anything yet;
+				- [code]call_hint[/code] is the hint shown for the function call that the cursor is in, as a [String];
+				- [code]options[/code] is an array with one [Dictionary] per option. Its keys are [code]kind[/code] (see [enum CodeCompletionKind]), [code]display[/code], [code]insert_text[/code], [code]default_value[/code], and [code]location[/code] (see [enum CodeCompletionLocation]). All of them are required.
 			</description>
 		</method>
 		<method name="_create_script" qualifiers="virtual const" deprecated="This method is not called by the engine.">
@@ -55,11 +68,13 @@
 		<method name="_debug_get_current_stack_info" qualifiers="virtual required">
 			<return type="Dictionary[]" />
 			<description>
+				Should return the current call stack, as an array with one [Dictionary] per stack level. The dictionaries have the keys [code]file[/code], [code]func[/code], and [code]line[/code].
 			</description>
 		</method>
 		<method name="_debug_get_error" qualifiers="virtual required const">
 			<return type="String" />
 			<description>
+				Should return the message of the error that the debugger is currently stopped at.
 			</description>
 		</method>
 		<method name="_debug_get_globals" qualifiers="virtual required">
@@ -67,29 +82,34 @@
 			<param index="0" name="max_subitems" type="int" />
 			<param index="1" name="max_depth" type="int" />
 			<description>
+				Should return the global variables, as a [Dictionary] with two keys: [code]globals[/code] is a [PackedStringArray] of their names, and [code]values[/code] is an [Array] of their values in the same order. [param max_subitems] and [param max_depth] limit the size of the values, with [code]-1[/code] meaning no limit.
 			</description>
 		</method>
 		<method name="_debug_get_stack_level_count" qualifiers="virtual required const">
 			<return type="int" />
 			<description>
+				Should return the number of stack levels while the debugger is stopped. Level [code]0[/code] is the function that is currently running.
 			</description>
 		</method>
 		<method name="_debug_get_stack_level_function" qualifiers="virtual required const">
 			<return type="String" />
 			<param index="0" name="level" type="int" />
 			<description>
+				Should return the name of the function at the given stack [param level].
 			</description>
 		</method>
 		<method name="_debug_get_stack_level_instance" qualifiers="virtual required">
 			<return type="void*" />
 			<param index="0" name="level" type="int" />
 			<description>
+				Should return a pointer to the script instance at the given stack [param level], or [code]null[/code] if there is none.
 			</description>
 		</method>
 		<method name="_debug_get_stack_level_line" qualifiers="virtual required const">
 			<return type="int" />
 			<param index="0" name="level" type="int" />
 			<description>
+				Should return the line that is being run at the given stack [param level].
 			</description>
 		</method>
 		<method name="_debug_get_stack_level_locals" qualifiers="virtual required">
@@ -98,6 +118,7 @@
 			<param index="1" name="max_subitems" type="int" />
 			<param index="2" name="max_depth" type="int" />
 			<description>
+				Should return the local variables at the given stack [param level], as a [Dictionary] with two keys: [code]locals[/code] is a [PackedStringArray] of their names, and [code]values[/code] is an [Array] of their values in the same order. [param max_subitems] and [param max_depth] limit the size of the values, with [code]-1[/code] meaning no limit.
 			</description>
 		</method>
 		<method name="_debug_get_stack_level_members" qualifiers="virtual required">
@@ -106,6 +127,7 @@
 			<param index="1" name="max_subitems" type="int" />
 			<param index="2" name="max_depth" type="int" />
 			<description>
+				Should return the member variables at the given stack [param level], as a [Dictionary] with two keys: [code]members[/code] is a [PackedStringArray] of their names, and [code]values[/code] is an [Array] of their values in the same order. [param max_subitems] and [param max_depth] limit the size of the values, with [code]-1[/code] meaning no limit.
 			</description>
 		</method>
 		<method name="_debug_get_stack_level_source" qualifiers="virtual required const">
@@ -122,6 +144,7 @@
 			<param index="2" name="max_subitems" type="int" />
 			<param index="3" name="max_depth" type="int" />
 			<description>
+				Should evaluate [param expression] at the given stack [param level] and return the result as a string. [param max_subitems] and [param max_depth] limit the size of the values, with [code]-1[/code] meaning no limit.
 			</description>
 		</method>
 		<method name="_find_function" qualifiers="virtual required const">
@@ -135,58 +158,75 @@
 		<method name="_finish" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called when the engine shuts down, or when the language is unregistered, to finalize the language.
 			</description>
 		</method>
 		<method name="_frame" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called once per frame by the main loop, after all nodes have been processed.
 			</description>
 		</method>
 		<method name="_get_built_in_templates" qualifiers="virtual required const">
 			<return type="Dictionary[]" />
 			<param index="0" name="object" type="StringName" />
 			<description>
+				Should return the built-in templates for scripts that inherit from the class with the name [param object]. Each template is a [Dictionary] with the following keys, all of which are required:
+				- [code]inherit[/code] is the name of the class the template is for, as a [String];
+				- [code]name[/code] is the name of the template, as a [String];
+				- [code]description[/code] is the description of the template, as a [String];
+				- [code]content[/code] is the source code of the template, as a [String];
+				- [code]id[/code] is the index of the template, as an [int];
+				- [code]origin[/code] is the place the template comes from, as an [int]. This should be [code]0[/code] for built-in templates.
 			</description>
 		</method>
 		<method name="_get_comment_delimiters" qualifiers="virtual required const">
 			<return type="PackedStringArray" />
 			<description>
+				Should return the delimiters of the comments of the language. Each string contains the start delimiter, followed by a space and the end delimiter for comments that can span several lines. For example: [code]["#", "/* */"][/code].
 			</description>
 		</method>
 		<method name="_get_doc_comment_delimiters" qualifiers="virtual const">
 			<return type="PackedStringArray" />
 			<description>
+				Should return the delimiters of the documentation comments of the language, in the same format as [method _get_comment_delimiters]. For example, GDScript returns [code]["##"][/code].
 			</description>
 		</method>
 		<method name="_get_extension" qualifiers="virtual required const">
 			<return type="String" />
 			<description>
+				Should return the main file extension for the scripts of this language, without the leading dot. For example, GDScript returns [code]"gd"[/code].
 			</description>
 		</method>
 		<method name="_get_global_class_name" qualifiers="virtual required const">
 			<return type="Dictionary" />
 			<param index="0" name="path" type="String" />
 			<description>
+				Should return information about the global class defined in the script at the given [param path], or an empty [Dictionary] if the script does not define one. The dictionary must contain the [code]name[/code] of the class. It can also contain the keys [code]base_type[/code], [code]icon_path[/code], [code]is_abstract[/code], and [code]is_tool[/code].
 			</description>
 		</method>
 		<method name="_get_name" qualifiers="virtual required const">
 			<return type="String" />
 			<description>
+				Should return the name of the language, as shown in the editor. For example, GDScript returns [code]"GDScript"[/code].
 			</description>
 		</method>
 		<method name="_get_public_annotations" qualifiers="virtual required const">
 			<return type="Dictionary[]" />
 			<description>
+				Should return the annotations of the language, as an array of dictionaries in the format used by [method Object.get_method_list]. They are listed in the documentation of the language.
 			</description>
 		</method>
 		<method name="_get_public_constants" qualifiers="virtual required const">
 			<return type="Dictionary" />
 			<description>
+				Should return the constants that the language adds to the global scope, as a [Dictionary]. The keys are consecutive integers that start at [code]0[/code], and each value is a [Dictionary] with the keys [code]name[/code] and [code]value[/code].
 			</description>
 		</method>
 		<method name="_get_public_functions" qualifiers="virtual required const">
 			<return type="Dictionary[]" />
 			<description>
+				Should return the functions that the language adds to the global scope, as an array of dictionaries in the format used by [method Object.get_method_list]. They are listed in the documentation of the language.
 			</description>
 		</method>
 		<method name="_get_recognized_extensions" qualifiers="virtual const" deprecated="This method is not called by the engine.">
@@ -197,22 +237,26 @@
 		<method name="_get_reserved_words" qualifiers="virtual required const">
 			<return type="PackedStringArray" />
 			<description>
+				Should return all the reserved words of the language. They are highlighted in the script editor.
 			</description>
 		</method>
 		<method name="_get_string_delimiters" qualifiers="virtual required const">
 			<return type="PackedStringArray" />
 			<description>
+				Should return the delimiters of the strings of the language. Each string contains the start delimiter and the end delimiter, separated by a space. For example: [code]["\" \"", "' '"][/code].
 			</description>
 		</method>
 		<method name="_get_type" qualifiers="virtual required const">
 			<return type="String" />
 			<description>
+				Should return the name of the class that represents the scripts of this language. This is the name of your [ScriptExtension] class. For example, GDScript returns [code]"GDScript"[/code].
 			</description>
 		</method>
 		<method name="_handles_global_class_type" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="type" type="String" />
 			<description>
+				Should return [code]true[/code] if the language can register global classes from resources of the given [param type]. See also [method _get_type] and [method _get_global_class_name].
 			</description>
 		</method>
 		<method name="_has_named_classes" qualifiers="virtual const" deprecated="This method is not called by the engine.">
@@ -223,17 +267,20 @@
 		<method name="_init" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called when the language is initialized, before any script is loaded.
 			</description>
 		</method>
 		<method name="_is_control_flow_keyword" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="keyword" type="String" />
 			<description>
+				Should return [code]true[/code] if the given reserved word is used for control flow, such as [code]if[/code] or [code]return[/code]. These words are highlighted in a different color in the script editor.
 			</description>
 		</method>
 		<method name="_is_using_templates" qualifiers="virtual required">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if the language supports script templates. If so, the script creation dialog lets the user choose one of them.
 			</description>
 		</method>
 		<method name="_lookup_code" qualifiers="virtual required const">
@@ -243,6 +290,11 @@
 			<param index="2" name="path" type="String" />
 			<param index="3" name="owner" type="Object" />
 			<description>
+				Should find the definition of the given [param symbol] in [param code]. The position of the symbol is marked with the character [code]U+FFFF[/code]. [param path] is the path to the script, and [param owner] is the node the script is attached to in the edited scene, if any. The returned [Dictionary] must contain a [code]result[/code] key with an [enum Error] code, and a [code]type[/code] key with one of the [enum LookupResultType] constants. Depending on the type, it can also contain the following keys:
+				- [code]class_name[/code] and [code]class_member[/code] are the names of the class and of the member to show in the documentation;
+				- [code]script_path[/code] and [code]location[/code] are the path to the script and the line in which the symbol is defined;
+				- [code]description[/code], [code]doc_type[/code], [code]enumeration[/code], [code]is_bitfield[/code], and [code]value[/code] describe a local variable or constant;
+				- [code]is_deprecated[/code], [code]deprecated_message[/code], [code]is_experimental[/code], and [code]experimental_message[/code] describe the state of the symbol.
 			</description>
 		</method>
 		<method name="_make_function" qualifiers="virtual required const">
@@ -251,6 +303,7 @@
 			<param index="1" name="function_name" type="String" />
 			<param index="2" name="function_args" type="PackedStringArray" />
 			<description>
+				Should return the source code of a new, empty function named [param function_name]. [param class_name] is the name of the class the function is added to, and [param function_args] contains the arguments, each in the [code]name:type[/code] format.
 			</description>
 		</method>
 		<method name="_make_template" qualifiers="virtual required const">
@@ -259,6 +312,7 @@
 			<param index="1" name="class_name" type="String" />
 			<param index="2" name="base_class_name" type="String" />
 			<description>
+				Should return a new [Script] with the source code of the given [param template], in which the placeholders have been replaced with [param class_name] and [param base_class_name].
 			</description>
 		</method>
 		<method name="_open_in_external_editor" qualifiers="virtual required">
@@ -267,16 +321,19 @@
 			<param index="1" name="line" type="int" />
 			<param index="2" name="column" type="int" />
 			<description>
+				Called to open the given [param script] at the given [param line] and [param column] in the editor of the language, if [method _overrides_external_editor] returns [code]true[/code]. Should return [constant OK] if the script was opened, or another [enum Error] code otherwise.
 			</description>
 		</method>
 		<method name="_overrides_external_editor" qualifiers="virtual required">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if scripts of this language are always opened with [method _open_in_external_editor], instead of the built-in script editor or the external editor selected in the Editor Settings.
 			</description>
 		</method>
 		<method name="_preferred_file_name_casing" qualifiers="virtual const">
 			<return type="int" enum="ScriptLanguage.ScriptNameCasing" />
 			<description>
+				Should return the casing used for the names of new script files, as one of the [enum ScriptLanguage.ScriptNameCasing] constants. If not overridden, file names use [constant ScriptLanguage.SCRIPT_NAME_CASING_SNAKE_CASE].
 			</description>
 		</method>
 		<method name="_profiling_get_accumulated_data" qualifiers="virtual required">
@@ -284,6 +341,7 @@
 			<param index="0" name="info_array" type="ScriptLanguageExtensionProfilingInfo*" />
 			<param index="1" name="info_max" type="int" />
 			<description>
+				Should write the data measured since the profiler was started to [param info_array], with one element per function and at most [param info_max] elements. Should return the number of elements written.
 			</description>
 		</method>
 		<method name="_profiling_get_frame_data" qualifiers="virtual required">
@@ -291,27 +349,32 @@
 			<param index="0" name="info_array" type="ScriptLanguageExtensionProfilingInfo*" />
 			<param index="1" name="info_max" type="int" />
 			<description>
+				Should write the data measured in the last frame to [param info_array], with one element per function and at most [param info_max] elements. Should return the number of elements written.
 			</description>
 		</method>
 		<method name="_profiling_set_save_native_calls" qualifiers="virtual required">
 			<return type="void" />
 			<param index="0" name="enable" type="bool" />
 			<description>
+				Called when the profiler is started, to set whether calls to native functions should be measured as well.
 			</description>
 		</method>
 		<method name="_profiling_start" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called when the profiler is started. The language should start measuring the time spent in its functions.
 			</description>
 		</method>
 		<method name="_profiling_stop" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called when the profiler is stopped.
 			</description>
 		</method>
 		<method name="_reload_all_scripts" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called to reload all scripts of this language.
 			</description>
 		</method>
 		<method name="_reload_scripts" qualifiers="virtual required">
@@ -336,26 +399,31 @@
 			<return type="void" />
 			<param index="0" name="name" type="StringName" />
 			<description>
+				Called to remove a global constant that was added with [method _add_named_global_constant].
 			</description>
 		</method>
 		<method name="_supports_builtin_mode" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if scripts of this language can be built into a scene, instead of being saved to their own file.
 			</description>
 		</method>
 		<method name="_supports_documentation" qualifiers="virtual required const">
 			<return type="bool" />
 			<description>
+				Should return [code]true[/code] if the language can generate documentation from its scripts. See also [method ScriptExtension._get_documentation].
 			</description>
 		</method>
 		<method name="_thread_enter" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called from a thread of the engine when it starts, before it runs any code. Use it to prepare the language to be used from that thread, if necessary.
 			</description>
 		</method>
 		<method name="_thread_exit" qualifiers="virtual required">
 			<return type="void" />
 			<description>
+				Called from a thread of the engine just before it ends. Use it to undo what was done in [method _thread_enter].
 			</description>
 		</method>
 		<method name="_validate" qualifiers="virtual required const">
@@ -367,39 +435,56 @@
 			<param index="4" name="validate_warnings" type="bool" />
 			<param index="5" name="validate_safe_lines" type="bool" />
 			<description>
+				Should check the source code of the given [param script], which is stored at [param path], and return the result as a [Dictionary]. The dictionary must contain a [code]valid[/code] key, which is [code]true[/code] if the script has no errors. It can also contain the following keys, if the matching parameter is [code]true[/code]:
+				- [code]functions[/code] is a [PackedStringArray] of the functions of the script, each in the [code]name:line[/code] format;
+				- [code]errors[/code] is an array with one [Dictionary] per error, with the keys [code]line[/code], [code]column[/code], and [code]message[/code], and optionally [code skip-lint]path[/code] if the error is in another file;
+				- [code]warnings[/code] is an array with one [Dictionary] per warning, with the keys [code]start_line[/code], [code]end_line[/code], [code]string_code[/code], and [code]message[/code];
+				- [code]safe_lines[/code] is a [PackedInt32Array] of the lines that are type-safe.
 			</description>
 		</method>
 		<method name="_validate_path" qualifiers="virtual required const">
 			<return type="String" />
 			<param index="0" name="path" type="String" />
 			<description>
+				Should check whether a script of this language can be created at the given [param path]. Return an empty string if it can, or a message for the user that explains the problem.
 			</description>
 		</method>
 	</methods>
 	<constants>
 		<constant name="LOOKUP_RESULT_SCRIPT_LOCATION" value="0" enum="LookupResultType">
+			The symbol is defined at a location in a script. Use this if none of the other constants apply.
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS" value="1" enum="LookupResultType">
+			The symbol is a class.
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS_CONSTANT" value="2" enum="LookupResultType">
+			The symbol is a constant of a class.
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS_PROPERTY" value="3" enum="LookupResultType">
+			The symbol is a property of a class.
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS_METHOD" value="4" enum="LookupResultType">
+			The symbol is a method of a class.
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS_SIGNAL" value="5" enum="LookupResultType">
+			The symbol is a signal of a class.
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS_ENUM" value="6" enum="LookupResultType">
+			The symbol is an enum of a class.
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS_TBD_GLOBALSCOPE" value="7" enum="LookupResultType" deprecated="">
 		</constant>
 		<constant name="LOOKUP_RESULT_CLASS_ANNOTATION" value="8" enum="LookupResultType">
+			The symbol is an annotation.
 		</constant>
 		<constant name="LOOKUP_RESULT_LOCAL_CONSTANT" value="9" enum="LookupResultType">
+			The symbol is a local constant.
 		</constant>
 		<constant name="LOOKUP_RESULT_LOCAL_VARIABLE" value="10" enum="LookupResultType">
+			The symbol is a local variable.
 		</constant>
 		<constant name="LOOKUP_RESULT_MAX" value="11" enum="LookupResultType">
+			Represents the size of the [enum LookupResultType] enum.
 		</constant>
 		<constant name="LOCATION_LOCAL" value="0" enum="CodeCompletionLocation">
 			The option is local to the location of the code completion query - e.g. a local variable. Subsequent value of location represent options from the outer class, the exact value represent how far they are (in terms of inner classes).
@@ -414,28 +499,40 @@
 			The option is from other engine code, not covered by the other enum constants - e.g. built-in classes.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_CLASS" value="0" enum="CodeCompletionKind">
+			The code completion option is a class.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_FUNCTION" value="1" enum="CodeCompletionKind">
+			The code completion option is a function.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_SIGNAL" value="2" enum="CodeCompletionKind">
+			The code completion option is a signal.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_VARIABLE" value="3" enum="CodeCompletionKind">
+			The code completion option is a variable.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_MEMBER" value="4" enum="CodeCompletionKind">
+			The code completion option is a member of a class.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_ENUM" value="5" enum="CodeCompletionKind">
+			The code completion option is an enum.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_CONSTANT" value="6" enum="CodeCompletionKind">
+			The code completion option is a constant.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_NODE_PATH" value="7" enum="CodeCompletionKind">
+			The code completion option is a path to a node.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_FILE_PATH" value="8" enum="CodeCompletionKind">
+			The code completion option is a path to a file.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_PLAIN_TEXT" value="9" enum="CodeCompletionKind">
+			The code completion option is plain text.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_KEYWORD" value="10" enum="CodeCompletionKind">
+			The code completion option is a keyword of the language.
 		</constant>
 		<constant name="CODE_COMPLETION_KIND_MAX" value="11" enum="CodeCompletionKind">
+			Represents the size of the [enum CodeCompletionKind] enum.
 		</constant>
 	</constants>
 </class>

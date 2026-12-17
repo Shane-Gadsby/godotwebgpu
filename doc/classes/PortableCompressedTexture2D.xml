@@ -66,18 +66,25 @@
 	</members>
 	<constants>
 		<constant name="COMPRESSION_MODE_LOSSLESS" value="0" enum="CompressionMode">
+			The image is stored with lossless WebP or PNG compression. It takes less space on disk, but is not compressed in video memory.
 		</constant>
 		<constant name="COMPRESSION_MODE_LOSSY" value="1" enum="CompressionMode">
+			The image is stored with lossy WebP compression. It takes much less space on disk, but is not compressed in video memory.
 		</constant>
 		<constant name="COMPRESSION_MODE_BASIS_UNIVERSAL" value="2" enum="CompressionMode">
+			The image is stored in the Basis Universal format, which is converted to a VRAM-compressed format supported by the device when the texture is loaded.
 		</constant>
 		<constant name="COMPRESSION_MODE_S3TC" value="3" enum="CompressionMode">
+			The image is VRAM-compressed with S3TC, which is supported by desktop devices.
 		</constant>
 		<constant name="COMPRESSION_MODE_ETC2" value="4" enum="CompressionMode">
+			The image is VRAM-compressed with ETC2, which is supported by mobile devices.
 		</constant>
 		<constant name="COMPRESSION_MODE_BPTC" value="5" enum="CompressionMode">
+			The image is VRAM-compressed with BPTC, which is supported by desktop devices and has a higher quality than S3TC.
 		</constant>
 		<constant name="COMPRESSION_MODE_ASTC" value="6" enum="CompressionMode">
+			The image is VRAM-compressed with ASTC, which is supported by recent mobile devices and has a higher quality than ETC2.
 		</constant>
 	</constants>
 </class>

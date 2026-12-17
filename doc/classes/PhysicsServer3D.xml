@@ -171,6 +171,7 @@
 			<param index="0" name="area" type="RID" />
 			<param index="1" name="monitorable" type="bool" />
 			<description>
+				Sets whether the area is monitorable or not. If [param monitorable] is [code]true[/code], the area monitoring callback of other areas will be called when this area enters or exits them.
 			</description>
 		</method>
 		<method name="area_set_param">
@@ -205,6 +206,7 @@
 			<param index="1" name="shape_idx" type="int" />
 			<param index="2" name="disabled" type="bool" />
 			<description>
+				Sets the disabled property of the area's shape with the given index. If [param disabled] is [code]true[/code], then the shape will not detect any other shapes entering or exiting it.
 			</description>
 		</method>
 		<method name="area_set_shape_transform">
@@ -472,6 +474,7 @@
 			<param index="0" name="body" type="RID" />
 			<param index="1" name="axis" type="int" enum="PhysicsServer3D.BodyAxis" />
 			<description>
+				Returns [code]true[/code] if the given [param axis] of the body is locked. See [method body_set_axis_lock].
 			</description>
 		</method>
 		<method name="body_is_continuous_collision_detection_enabled" qualifiers="const">
@@ -518,6 +521,7 @@
 			<param index="1" name="axis" type="int" enum="PhysicsServer3D.BodyAxis" />
 			<param index="2" name="lock" type="bool" />
 			<description>
+				Locks or unlocks the given linear or angular [param axis] of the body. A locked body does not move along, or rotate around, that axis.
 			</description>
 		</method>
 		<method name="body_set_axis_velocity">
@@ -650,6 +654,7 @@
 			<param index="1" name="shape_idx" type="int" />
 			<param index="2" name="disabled" type="bool" />
 			<description>
+				Sets the disabled property of the body's shape with the given index. If [param disabled] is [code]true[/code], then the shape will be ignored in all collision detection.
 			</description>
 		</method>
 		<method name="body_set_shape_transform">
@@ -865,11 +870,14 @@
 			<return type="void" />
 			<param index="0" name="joint" type="RID" />
 			<description>
+				Destroys the joint with the given [RID], creates a new uninitialized joint, and makes the [RID] refer to this new joint.
 			</description>
 		</method>
 		<method name="joint_create">
 			<return type="RID" />
 			<description>
+				Creates a 3D joint in the physics server, and returns the [RID] that identifies it. To set the joint type, use [method joint_make_cone_twist], [method joint_make_generic_6dof], [method joint_make_hinge], [method joint_make_pin], or [method joint_make_slider].
+				Once finished with your RID, you will want to free the RID using the PhysicsServer3D's [method free_rid] method.
 			</description>
 		</method>
 		<method name="joint_disable_collisions_between_bodies">
@@ -910,6 +918,7 @@
 			<param index="3" name="body_B" type="RID" />
 			<param index="4" name="local_ref_B" type="Transform3D" />
 			<description>
+				Makes the joint a cone twist joint. [param local_ref_A] and [param local_ref_B] are the transforms of the joint, in the local space of [param body_A] and [param body_B] respectively. If [param body_B] is an empty [RID], [param body_A] is attached to the world instead. Use [method cone_twist_joint_set_param] to set the joint's parameters.
 			</description>
 		</method>
 		<method name="joint_make_generic_6dof">
@@ -931,6 +940,7 @@
 			<param index="3" name="body_B" type="RID" />
 			<param index="4" name="hinge_B" type="Transform3D" />
 			<description>
+				Makes the joint a hinge joint. [param hinge_A] and [param hinge_B] are the transforms of the joint, in the local space of [param body_A] and [param body_B] respectively. The bodies rotate around the Z axis of these transforms. If [param body_B] is an empty [RID], [param body_A] is attached to the world instead. Use [method hinge_joint_set_flag] and [method hinge_joint_set_param] to set the joint's flags and parameters respectively.
 			</description>
 		</method>
 		<method name="joint_make_pin">
@@ -941,6 +951,7 @@
 			<param index="3" name="body_B" type="RID" />
 			<param index="4" name="local_B" type="Vector3" />
 			<description>
+				Makes the joint a pin joint. [param local_A] and [param local_B] are the positions of the pin, in the local space of [param body_A] and [param body_B] respectively. If [param body_B] is an empty [RID], [param body_A] is attached to the world instead. Use [method pin_joint_set_param] to set the joint's parameters.
 			</description>
 		</method>
 		<method name="joint_make_slider">
@@ -951,6 +962,7 @@
 			<param index="3" name="body_B" type="RID" />
 			<param index="4" name="local_ref_B" type="Transform3D" />
 			<description>
+				Makes the joint a slider joint. [param local_ref_A] and [param local_ref_B] are the transforms of the joint, in the local space of [param body_A] and [param body_B] respectively. The bodies slide along the X axis of these transforms. If [param body_B] is an empty [RID], [param body_A] is attached to the world instead. Use [method slider_joint_set_param] to set the joint's parameters.
 			</description>
 		</method>
 		<method name="joint_set_solver_priority">
@@ -1654,10 +1666,16 @@
 			The maximum force that the linear motor can apply while trying to reach the target velocity.
 		</constant>
 		<constant name="G6DOF_JOINT_LINEAR_SPRING_STIFFNESS" value="7" enum="G6DOFJointAxisParam">
+			The stiffness of the linear spring along an axis. The higher the stiffness, the stronger the force pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_LINEAR_SPRING_DAMPING" value="8" enum="G6DOFJointAxisParam">
+			The damping of the linear spring along an axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_LINEAR_SPRING_EQUILIBRIUM_POINT" value="9" enum="G6DOFJointAxisParam">
+			The offset at which the linear spring along an axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_ANGULAR_LOWER_LIMIT" value="10" enum="G6DOFJointAxisParam">
 			The minimum rotation in negative direction to break loose and rotate around the axes.
@@ -1692,10 +1710,16 @@
 			Maximum acceleration for the motor at the axes.
 		</constant>
 		<constant name="G6DOF_JOINT_ANGULAR_SPRING_STIFFNESS" value="19" enum="G6DOFJointAxisParam">
+			The stiffness of the angular spring around an axis. The higher the stiffness, the stronger the torque pulling the bodies back to the equilibrium point.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_ANGULAR_SPRING_DAMPING" value="20" enum="G6DOFJointAxisParam">
+			The damping of the angular spring around an axis. The higher the damping, the faster the oscillation of the spring dies out.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_ANGULAR_SPRING_EQUILIBRIUM_POINT" value="21" enum="G6DOFJointAxisParam">
+			The rotation, in radians, at which the angular spring around an axis is at rest.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_LINEAR_DRIVE_FORCE_LIMIT" value="22" enum="G6DOFJointAxisParam">
 			The maximum force the joint can apply along this linear axis.
@@ -1717,8 +1741,12 @@
 			If set, rotational motion is possible.
 		</constant>
 		<constant name="G6DOF_JOINT_FLAG_ENABLE_ANGULAR_SPRING" value="2" enum="G6DOFJointAxisFlag">
+			If [code]true[/code], enables an angular spring around an axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_FLAG_ENABLE_LINEAR_SPRING" value="3" enum="G6DOFJointAxisFlag">
+			If [code]true[/code], enables a linear spring along an axis.
+			[b]Note:[/b] Springs are only supported when using Jolt Physics. Box3D Physics and GodotPhysics3D ignore them.
 		</constant>
 		<constant name="G6DOF_JOINT_FLAG_ENABLE_ANGULAR_MOTOR" value="4" enum="G6DOFJointAxisFlag">
 			If set, there is a rotational or angular motor across these axes.
@@ -1931,16 +1959,22 @@
 			Constant to set/get the number of solver iterations for contacts and constraints. The greater the number of iterations, the more accurate the collisions and constraints will be. However, a greater number of iterations requires more CPU power, which can decrease performance.
 		</constant>
 		<constant name="BODY_AXIS_LINEAR_X" value="1" enum="BodyAxis">
+			Movement along the global X axis. Used by [method body_set_axis_lock].
 		</constant>
 		<constant name="BODY_AXIS_LINEAR_Y" value="2" enum="BodyAxis">
+			Movement along the global Y axis. Used by [method body_set_axis_lock].
 		</constant>
 		<constant name="BODY_AXIS_LINEAR_Z" value="4" enum="BodyAxis">
+			Movement along the global Z axis. Used by [method body_set_axis_lock].
 		</constant>
 		<constant name="BODY_AXIS_ANGULAR_X" value="8" enum="BodyAxis">
+			Rotation around the global X axis. Used by [method body_set_axis_lock].
 		</constant>
 		<constant name="BODY_AXIS_ANGULAR_Y" value="16" enum="BodyAxis">
+			Rotation around the global Y axis. Used by [method body_set_axis_lock].
 		</constant>
 		<constant name="BODY_AXIS_ANGULAR_Z" value="32" enum="BodyAxis">
+			Rotation around the global Z axis. Used by [method body_set_axis_lock].
 		</constant>
 	</constants>
 </class>
