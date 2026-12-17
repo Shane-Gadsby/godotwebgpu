@@ -10,6 +10,20 @@ This is [Godot WebGPU](https://github.com/Shane-Gadsby/godotwebgpu) (started as 
 
 This fork's history was detached from upstream's by a past rewrite and has since been **repaired** (`webgpu_notes/TASKS.md` §4.18): `webgpu-4.8`, `webgpu-4.7.2` and `main` are grafted back onto upstream's real lineage, so `git merge-base` against `godotengine/godot` is correct and an upstream sync replays the ~2,800 commits it should rather than ~85,000. Nothing special is needed any more: merge upstream normally. Before a sync, run `misc/scripts/upstream_sync_report.py` and follow the playbook in `webgpu_notes/TASKS.md` §3 trap 114. The pre-repair tips are kept on `origin` as `backup/pre-lineage-repair/*`, alongside the `backup/pre-claude-author-strip*` branches that made the repair possible; **do not delete either set.**
 
+## Keep the docs current (standing rule)
+
+A change a user could notice (feature, setting, default, API, export option, build flag, command line argument, removal) is not
+done until the docs that describe it say so. Update them as part of the same piece of work, and put this in every worker brief:
+
+- **Class XML** (`doc/classes`, `modules/*/doc_classes`): in the same commit; every new entry gets a description.
+- **The documentation site** (`../godotwebgpu-docs`): the manual page it belongs to, plus the migration and differences pages when
+  it differs from official Godot. Commit there locally (never push: its remote is upstream's), then run
+  `./godot-webgpu-site.sh all` there once the class XML is committed, which rebuilds and publishes the site.
+- **The wiki** (`../godotwebgpu.wiki`): Braced GDScript, Box3D, engine additions, HTML and CSS UI.
+- **The HTML UI agent guide** (`modules/html_ui/docs/HTML-UI-Agent-Guide.md`): any `modules/html_ui` change, in the same commit.
+
+Details of each are under "HTML + CSS UI" and "Where to look first".
+
 ## Build Commands
 
 Two build targets matter here: the **native editor** (fast, no Emscripten needed: use this to validate that changes to shared engine code compile, since it exercises everything except the actual WebGPU driver) and the **web WebGPU template** (the real target, requires Emscripten).
