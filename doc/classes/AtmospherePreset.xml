@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		An [AtmospherePreset] holds what makes one planet's sky different from another's: its size, how much its air and its aerosols scatter and in which colors, how the density falls with height, and what its ozone layer absorbs. Set it as [member Environment.atmosphere_preset] and it replaces the environment's own medium properties, so one resource can be shared by every scene on a planet. Three are built in: [constant PRESET_EARTH] (the environment's defaults), [constant PRESET_MARS_DUST] (a thin atmosphere with red dust: a butterscotch sky and a blue sunset) and [constant PRESET_ALIEN_GREEN] (a bigger planet with a green sky and teal sunsets). Pick one with [method load_preset] and tweak from there, or save the resource as it is.
-		Only the Forward+ renderer on a native desktop driver has the atmosphere; see [member Environment.atmosphere_enabled].
+		Only the Forward+ renderer has the atmosphere; see [member Environment.atmosphere_enabled].
 	</description>
 	<tutorials>
 	</tutorials>

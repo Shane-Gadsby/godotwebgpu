@@ -1220,7 +1220,7 @@ enum WebNativeOnlyFeature {
 	WEB_COMPAT_SCREEN_EFFECTS, // SSR, SSAO, SSIL.
 	WEB_COMPAT_FOG, // Volumetric fog, FogVolume.
 	WEB_COMPAT_COMPUTE, // RenderingDevice (compute shaders in scripts).
-	WEB_COMPAT_QUALITY, // TAA, FSR 2 and other temporal or compute upscalers, occlusion culling.
+	WEB_COMPAT_QUALITY, // TAA, FSR 1 and FSR 2.
 	WEB_SCAN_MAX,
 };
 
@@ -1409,7 +1409,6 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 	// Compatibility's own gaps, from the project settings.
 	if (plan.webgl_build) {
 		check_setting(WEB_COMPAT_QUALITY, "rendering/anti_aliasing/quality/use_taa");
-		check_setting(WEB_COMPAT_QUALITY, "rendering/occlusion_culling/use_occlusion_culling");
 		if (scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2) {
 			found[WEB_COMPAT_QUALITY].push_back("project setting \"rendering/scaling_3d/mode\"");
 		}
@@ -1475,7 +1474,7 @@ void EditorExportPlatformWeb::_warn_native_only_features(const Ref<EditorExportP
 				message = TTR("RenderingDevice compute shaders (used in %s) do not exist in the Compatibility renderer. In a WebGL 2 export the script gets no RenderingDevice.");
 				break;
 			case WEB_COMPAT_QUALITY:
-				message = TTR("TAA, FSR 1 and 2 upscaling and occlusion culling (used in %s) are features of Forward+ and Mobile. In a WebGL 2 export the viewport renders without them (FSR upscaling falls back to bilinear).");
+				message = TTR("TAA and FSR 1 and 2 upscaling (used in %s) are features of Forward+. In a WebGL 2 export the viewport renders without them (FSR upscaling falls back to bilinear).");
 				break;
 			case WEB_SCAN_MAX:
 				break;

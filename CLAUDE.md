@@ -435,6 +435,13 @@ upstream change to these files is tagged `// GDB`. Rules that cost time:
   names, or the check finds no release.
 - **Project Boards**, https://project-boards.shanegadsby.com/#/godotwebgpu: the live task board and every question for the user (the user's own server on 192.168.1.3, shared with other projects). CLI `/media/media-server-storage/servers/project-boards/bin/pb`; `pb inbox` for answers; `pb settings` for `maxSubagents` (never exceed it). Session instructions: https://project-boards.shanegadsby.com/onboard/godotwebgpu. See `webgpu_notes/work/README.md` "The board".
 - **The wiki**, https://github.com/Shane-Gadsby/godotwebgpu/wiki: the user documentation: Braced GDScript (7 pages), Box3D Physics (6), Engine Additions (12). Local clone `/mnt/109313D2109313D2/godot-editors/godotwebgpu.wiki`, a separate git repo (branch `master`) pushed on its own; the user allows pushing it, unlike this repo. User-facing docs for those three areas go there; `docs/braced_gdscript/` stays the developer reference. `README.md` links into it.
+- **The documentation site**, `/mnt/109313D2109313D2/godot-editors/godotwebgpu-docs` (branch `webgpu-4.8`, a local clone of
+  godotengine/godot-docs), served at https://apps.gakkle.com/godot-docs/: the Godot 4.8 manual and class reference changed for
+  this fork, in Godot's style and American English. **Keep it current**: a user-visible change (feature, setting, default, export
+  option, build flag, command line argument) updates the manual page it belongs to, and
+  `tutorials/migrating/moving_from_official_godot.rst` or `about/differences_from_official_godot.rst` when it differs from
+  official Godot. `./godot-webgpu-site.sh classes|build|deploy` there regenerates the class pages from committed XML, builds
+  (about 9 minutes from scratch, faster after) and publishes. New class XML needs a description for every entry.
 - `webgpu_tests/screenshot_comparison/LIVE_REPRO_METHODOLOGY.md`: how to test a specific reported bug against a real Godot project (not this repo's own fixtures): scratch-copy setup, native-Vulkan screen-recording capture, WebGPU screenshot/console capture via Playwright, export-freshness verification, and reading numeric data back out of the engine for non-visual comparisons. Use this before improvising a one-off repro script.
 
 ## Godot Coding Conventions
