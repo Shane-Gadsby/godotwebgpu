@@ -1,3 +1,5 @@
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder instead: it is checked against the engine, and parts of this page are older.
+
 Ten things a game UI needs, as snippets to paste. Every one is used in the `jam_ui` example project
 (`modules/html_ui/examples/jam_ui/`), where you can see it working.
 

@@ -1,3 +1,5 @@
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder instead: it is checked against the engine, and parts of this page are older.
+
 How GDScript reads and changes an HTML UI: the `HtmlView`, the `HtmlElement` handles it gives you, and the events that
 come back.
 

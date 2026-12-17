@@ -1,3 +1,5 @@
+> **Coding agent?** Work from `HTML-UI-Agent-Guide.md` in this folder instead: it is checked against the engine, and parts of this page are older.
+
 Build game UI in HTML and CSS, drawn and driven by the engine, with no browser inside it.
 
 `html_ui` is a module of this fork. An `HtmlView` node loads an `.html` file and its `.css` files, runs the style
