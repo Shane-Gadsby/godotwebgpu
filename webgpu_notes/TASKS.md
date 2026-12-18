@@ -13374,6 +13374,27 @@ Focus", the migration page ("Clicks on Controls and z_index") and the difference
   raised Buttons 2.15-2.20 (load 3). The werror build passes, and the windowed editor tests that click through the editor's
   own UI (`tests/node_2d_layout`, `tests/scene_tree_toggle_drag`) pass with the editor always following z_index.
 
+### 4.141 The editor lost .gdb class names after saves outside it (board task 424, December 2026)
+
+Seen in the jam game: `Could not find type "Food"` and `global_script_class_cache.cfg` saved as `list=[]` after a save in
+Rider. Three faults in `EditorFileSystem`, repeated by `tests/editor_class_cache/run.sh` (a headless editor with a checking
+plugin, ~15 s; before the fix 4 of its 6 checks failed, and turning off the modification time rule alone fails its two):
+
+- **Startup (ours, `// GDB`)**: `_first_scan_process_scripts()` took a file as a script only when its extension was a
+  language's `get_extension()` (`gd`), so `.gdb` class names were missing from the first scan, `_remove_invalid_global_class_names()`
+  dropped them and saved the empty list, and plugins, autoloads and scenes opened at startup compiled without them until the
+  full scan re-queued them. It now asks `ResourceLoader::get_recognized_extensions_for_type("Script")`.
+- **Second-resolution modification times (upstream)**: a file or folder that changed again in the second a scan looked at it
+  kept its time, so no later scan looked again. Rider's default safe write (temp file, original renamed away, temp renamed
+  in) with Godot's focus-in scan at the moment Rider saves on losing focus: a scan in the gap dropped the file, and the
+  rename-in left the folder's time unchanged, so the file and its class stayed gone for the session. `_settled_modified_time()`
+  records a time not yet in the past as 0, so the next scan looks again (git's "racy" entries).
+- **Unloaded scripts (upstream)**: a rescan re-read only resources already loaded, so a class_name changed outside the editor
+  in a script nothing had loaded never reached the global list. Changed scripts are now re-read too.
+
+Left: a scan that lands inside a safe write's gap still sees no file, so a script saved before the next scan reports the
+class missing once; the class comes back at the next scan (focus in).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

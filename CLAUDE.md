@@ -156,6 +156,10 @@ tests/scene_tree_toggle_drag/run.sh
 # Editor default folders (editor/default_folders/*): drives the create/save dialogs and their check boxes under Xvfb:
 tests/default_folders/run.sh
 
+# The editor's global class list against saves outside it (.gdb class names at startup, a save caught half done by a scan,
+# a safe write's rename gap, a class renamed in an unloaded script); headless, ~15 s (TASKS.md 4.141):
+tests/editor_class_cache/run.sh
+
 
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);

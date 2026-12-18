@@ -325,12 +325,20 @@ void EditorFileSystem::_first_scan_filesystem() {
 	// for each files in _first_scan_process_scripts.
 	List<String> gdextension_extensions;
 	ResourceLoader::get_recognized_extensions_for_type("GDExtension", &gdextension_extensions);
+	// Every extension a script loader takes, not only each language's main one (a GDScript language also loads .gdb, whose
+	// class names were otherwise missing from startup until the full scan put them back). // GDB
+	List<String> script_extension_list;
+	ResourceLoader::get_recognized_extensions_for_type("Script", &script_extension_list);
+	HashSet<String> script_extensions;
+	for (const String &ext : script_extension_list) {
+		script_extensions.insert(ext.to_lower());
+	}
 
 	// This loads the global class names from the scripts and ensures that even if the
 	// global_script_class_cache.cfg was missing or invalid, the global class names are valid in ScriptServer.
 	// At the same time, to prevent looping multiple times in all files, it looks for extensions.
 	ep.step(TTR("Loading global class names..."), 1, true);
-	_first_scan_process_scripts(first_scan_root_dir, gdextension_extensions, existing_class_names, extensions);
+	_first_scan_process_scripts(first_scan_root_dir, gdextension_extensions, script_extensions, existing_class_names, extensions);
 
 	// Removing invalid global class to prevent having invalid paths in ScriptServer.
 	bool save_scripts = _remove_invalid_global_class_names(existing_class_names);
@@ -359,9 +367,18 @@ void EditorFileSystem::_first_scan_filesystem() {
 	ep.step(TTR("Starting file scan..."), 5, true);
 }
 
-void EditorFileSystem::_first_scan_process_scripts(const ScannedDirectory *p_scan_dir, List<String> &p_gdextension_extensions, HashSet<String> &p_existing_class_names, HashSet<String> &p_extensions) {
+// Modification times have a resolution of one second, so a file or folder that changes again later in the second it was
+// looked at keeps the same time, and no scan would look at it again: a save that writes a file in two steps (or an editor's
+// safe write, which renames the new file in) caught half done by a scan was lost until the editor restarted, and with it a
+// script's class_name. A time that is not yet in the past is therefore recorded as 0, so the next scan looks again.
+static uint64_t _settled_modified_time(uint64_t p_modified_time) {
+	const uint64_t now = (uint64_t)OS::get_singleton()->get_unix_time();
+	return p_modified_time >= now ? 0 : p_modified_time;
+}
+
+void EditorFileSystem::_first_scan_process_scripts(const ScannedDirectory *p_scan_dir, List<String> &p_gdextension_extensions, const HashSet<String> &p_script_extensions, HashSet<String> &p_existing_class_names, HashSet<String> &p_extensions) {
 	for (ScannedDirectory *scan_sub_dir : p_scan_dir->subdirs) {
-		_first_scan_process_scripts(scan_sub_dir, p_gdextension_extensions, p_existing_class_names, p_extensions);
+		_first_scan_process_scripts(scan_sub_dir, p_gdextension_extensions, p_script_extensions, p_existing_class_names, p_extensions);
 	}
 
 	for (const String &scan_file : p_scan_dir->files) {
@@ -369,14 +386,7 @@ void EditorFileSystem::_first_scan_process_scripts(const ScannedDirectory *p_sca
 		// that are not scripts. Some loader get_resource_type methods read the file
 		// which can be very slow on large projects.
 		const String ext = scan_file.get_extension().to_lower();
-		bool is_script = false;
-		for (int i = 0; i < ScriptServer::get_language_count(); i++) {
-			if (ScriptServer::get_language(i)->get_extension() == ext) {
-				is_script = true;
-				break;
-			}
-		}
-		if (is_script) {
+		if (p_script_extensions.has(ext)) {
 			const String path = p_scan_dir->full_path.path_join(scan_file);
 			const String type = ResourceLoader::get_resource_type(path);
 
@@ -1002,7 +1012,7 @@ bool EditorFileSystem::_update_scan_actions() {
 				} else {
 					// Must not reimport, all was good.
 					// Update modified times, md5 and destination paths, to avoid reimport.
-					ia.dir->files[idx]->modified_time = FileAccess::get_modified_time(full_path);
+					ia.dir->files[idx]->modified_time = _settled_modified_time(FileAccess::get_modified_time(full_path));
 					ia.dir->files[idx]->import_modified_time = FileAccess::get_modified_time(full_path + ".import");
 					if (ia.dir->files[idx]->import_md5.is_empty()) {
 						ia.dir->files[idx]->import_md5 = FileAccess::get_md5(full_path + ".import");
@@ -1016,8 +1026,9 @@ bool EditorFileSystem::_update_scan_actions() {
 				int idx = ia.dir->find_file_index(ia.file);
 				ERR_CONTINUE(idx == -1);
 
-				// Only reloads the resources that are already loaded.
-				if (ResourceCache::has(ia.dir->get_file_path(idx))) {
+				// Only reloads the resources that are already loaded, and scripts: a class_name changed outside the editor in a
+				// script nothing has loaded must still reach the global class list.
+				if (ResourceCache::has(ia.dir->get_file_path(idx)) || ClassDB::is_parent_class(ia.dir->files[idx]->type, SNAME("Script"))) {
 					reloads.push_back(ia.dir->get_file_path(idx));
 				}
 			} break;
@@ -1224,7 +1235,7 @@ int EditorFileSystem::_scan_new_dir(ScannedDirectory *p_dir, Ref<DirAccess> &da)
 }
 
 void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, EditorFileSystemDirectory *p_dir, ScanProgress &p_progress, HashSet<String> *r_processed_files) {
-	p_dir->modified_time = FileAccess::get_modified_time(p_scan_dir->full_path);
+	p_dir->modified_time = _settled_modified_time(FileAccess::get_modified_time(p_scan_dir->full_path));
 
 	for (ScannedDirectory *scan_sub_dir : p_scan_dir->subdirs) {
 		EditorFileSystemDirectory *sub_dir = memnew(EditorFileSystemDirectory);
@@ -1361,7 +1372,7 @@ void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, 
 				fi->uid = ResourceLoader::get_resource_uid(path);
 				fi->class_info = _get_global_script_class(fi->type, path);
 				fi->deps = _get_dependencies(path);
-				fi->modified_time = mt;
+				fi->modified_time = _settled_modified_time(mt);
 				fi->import_modified_time = 0;
 				fi->import_md5 = "";
 				fi->import_dest_paths = Vector<String>();
@@ -1435,7 +1446,7 @@ void EditorFileSystem::_scan_fs_changes(EditorFileSystemDirectory *p_dir, ScanPr
 
 	if (current_mtime != p_dir->modified_time || using_fat32_or_exfat) {
 		updated_dir = true;
-		p_dir->modified_time = current_mtime;
+		p_dir->modified_time = _settled_modified_time(current_mtime);
 		//ooooops, dir changed, see what's going on
 
 		//first mark everything as verified
@@ -1594,7 +1605,7 @@ void EditorFileSystem::_scan_fs_changes(EditorFileSystemDirectory *p_dir, ScanPr
 			uint64_t mt = FileAccess::get_modified_time(path);
 
 			if (mt != p_dir->files[i]->modified_time) {
-				p_dir->files[i]->modified_time = mt; //save new time, but test for reload
+				p_dir->files[i]->modified_time = _settled_modified_time(mt); //save new time, but test for reload
 
 				ItemAction ia;
 				ia.action = ItemAction::ACTION_FILE_RELOAD;
@@ -2514,7 +2525,7 @@ void EditorFileSystem::update_files(const Vector<String> &p_script_paths) {
 			fi->uid = uid;
 			fi->class_info = _get_global_script_class(type, file);
 			fi->import_group_file = ResourceLoader::get_import_group_file(file);
-			fi->modified_time = FileAccess::get_modified_time(file);
+			fi->modified_time = _settled_modified_time(FileAccess::get_modified_time(file));
 			fi->deps = _get_dependencies(file);
 			fi->import_valid = (type == "TextFile" || type == "OtherFile") ? true : ResourceLoader::is_import_valid(file);
 

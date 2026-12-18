@@ -1,0 +1,9 @@
+config_version=5
+
+[application]
+
+config/name="class_cache_test"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/class_cache_test/plugin.cfg")
