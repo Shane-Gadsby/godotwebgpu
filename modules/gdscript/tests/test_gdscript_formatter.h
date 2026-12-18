@@ -554,6 +554,38 @@ TEST_CASE("[Modules][GDScript] Script editor hooks for braced GDScript") {
 				"}\n");
 	}
 
+	SUBCASE("A signal's callback is found and written in the file's own form") {
+		const String code =
+				"extends Node\n"
+				"\n"
+				"// It's a comment.\n"
+				"class Inner {\n"
+				"\tfunc _on_pressed() {\n"
+				"\t}\n"
+				"}\n"
+				"\n"
+				"func _ready() -> void {\n"
+				"\tvar d = { \"a\": 1 }\n"
+				"}\n"
+				"\n"
+				"func _on_timeout() -> void {\n"
+				"\tpass\n"
+				"}\n";
+		CHECK(language->find_function_for_path("_ready", code, "res://a.gdb") == 9);
+		CHECK(language->find_function_for_path("_on_timeout", code, "res://a.gdb") == 13);
+		CHECK(language->find_function_for_path("_on_pressed", code, "res://a.gdb") == -1); // Not top level.
+		CHECK(language->find_function_for_path("_ready", "func _ready():\n\tpass\n", "res://a.gd") == 1);
+
+		// What GDScriptLanguage::make_function() writes (it reads the editor settings, which tests do not have).
+		const String func = "func _on_button_pressed() -> void:\n\tpass # Replace with function body.\n";
+		const String braced = language->adapt_template_for_path(func, "res://a.gdb");
+		CHECK(braced.begins_with("func _on_button_pressed()"));
+		CHECK(braced.contains("{"));
+		CHECK(braced.strip_edges().ends_with("}"));
+		CHECK(language->adapt_template_for_path(func, "res://a.gd") == func);
+		CHECK(language->find_function_for_path("_on_button_pressed", code + "\n" + braced, "res://a.gdb") == 17);
+	}
+
 	SUBCASE("Path strings follow a conversion") {
 		HashMap<String, String> renames;
 		renames["res://scripts/a.gd"] = "res://scripts/a.gdb";

@@ -445,13 +445,26 @@ void ScriptTextEditor::add_callback(const String &p_function, const PackedString
 	code_editor->get_text_editor()->remove_secondary_carets();
 	code_editor->get_text_editor()->deselect();
 	String code = code_editor->get_text_editor()->get_text();
-	int32_t pos = language->get_editor_language()->find_function(p_function, code);
+	EditorLanguage *editor_language = language->get_editor_language();
+	const String path = script->get_path();
+	int32_t pos = editor_language->find_function_for_path(p_function, code, path); // GDB
 	if (pos == -1) {
 		// Function does not exist, create it at the end of the file.
 		int last_line = code_editor->get_text_editor()->get_line_count() - 1;
-		String func = language->make_function("", p_function, p_args);
+		// GDB: In the file's own form (a braced `.gdb` file gets braces).
+		String func = editor_language->adapt_template_for_path(language->make_function("", p_function, p_args), path);
 		code_editor->get_text_editor()->insert_text("\n\n" + func, last_line, code_editor->get_text_editor()->get_line(last_line).length());
-		pos = last_line + 3;
+		// The caret goes on the function's first body line: the line after the one that opens the block.
+		const Vector<String> func_lines = func.split("\n");
+		int body = 1;
+		for (int i = 0; i < func_lines.size(); i++) {
+			const String stripped = func_lines[i].strip_edges();
+			if (stripped.ends_with(":") || stripped.ends_with("{")) {
+				body = i + 1;
+				break;
+			}
+		}
+		pos = last_line + 2 + body;
 	}
 	// Put caret on the line after the function, after the indent.
 	int indent_column = 1;
