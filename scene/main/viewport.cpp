@@ -2414,9 +2414,9 @@ bool Viewport::_pointer2d_perform_drop() {
 		return false;
 	}
 	Viewport *section_root = get_section_root_viewport();
-	const Variant data = section_root->gui.drag_data;
+	const Variant dropped = section_root->gui.drag_data;
 	const Point2 local = node->get_global_transform_with_canvas().affine_inverse().xform(gui.last_mouse_pos);
-	node->drop_data(local, data);
+	node->drop_data(local, dropped);
 	gui.drag_successful = true;
 	_gui_end_drag();
 	return true;
