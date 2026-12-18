@@ -149,6 +149,10 @@ webgpu_tests/html_rider_format/run.sh
 # (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:
 tests/node_2d_layout/run.sh
 
+# Scene dock: a click on an unlocked row's empty lock slot locks it, and dragging a visibility, lock or group icon over
+# other rows gives them all the new state in one undo action (windowed editor under Xvfb, ~20 s; SHOTS=<dir>):
+tests/scene_tree_toggle_drag/run.sh
+
 # Editor default folders (editor/default_folders/*): drives the create/save dialogs and their check boxes under Xvfb:
 tests/default_folders/run.sh
 

@@ -190,10 +190,12 @@ class SceneTreeEditor : public Control {
 	bool pending_selection_update = false;
 	Timer *update_node_tooltip_delay = nullptr;
 
-	bool visibility_drag_value = false;
-	Vector2 visibility_drag_start_pos;
-	ObjectID visibility_drag_start_node;
-	LocalVector<ObjectID> visibility_drag_nodes;
+	// Pressing a visibility, lock or group button and dragging over other rows gives them all the new state.
+	int toggle_drag_button = -1;
+	bool toggle_drag_value = false;
+	Vector2 toggle_drag_start_pos;
+	ObjectID toggle_drag_start_node;
+	LocalVector<ObjectID> toggle_drag_nodes;
 
 	static void _bind_methods();
 
@@ -211,7 +213,13 @@ class SceneTreeEditor : public Control {
 	void _update_node_tooltip(Node *p_node, TreeItem *p_item);
 	void _queue_update_node_tooltip(Node *p_node, TreeItem *p_item);
 	void _tree_scroll_to_item(ObjectID p_item_id, bool p_center_on_item);
-	void _reset_visibility_drag();
+	void _reset_toggle_drag();
+	static bool _is_toggle_button(int p_id);
+	static bool _can_lock(const Node *p_node);
+	bool _get_toggle_state(Node *p_node, int p_id) const;
+	void _set_toggle_state_live(Node *p_node, int p_id, bool p_value);
+	void _update_meta_toggle_button(TreeItem *p_item, int p_id, bool p_on);
+	void _commit_toggle(const LocalVector<Node *> &p_nodes, int p_id, bool p_value, bool p_revert_live);
 
 	void _selection_changed();
 	Node *get_scene_node() const;

@@ -105,38 +105,42 @@ void SceneTreeEditor::_gui_input(const Ref<InputEvent> &p_event) {
 			if (mb->is_pressed()) {
 				Vector2 tree_mouse_pos = tree->get_transform().xform_inv(mb->get_position());
 				int tree_button_id = tree->get_button_id_at_position(tree_mouse_pos);
-				if (tree_button_id == BUTTON_VISIBILITY) {
+				if (_is_toggle_button(tree_button_id)) {
 					TreeItem *tree_item = tree->get_item_at_position(tree_mouse_pos);
 					ERR_FAIL_NULL(tree_item);
 					NodePath node_path = tree_item->get_metadata(0);
 					Node *node = get_scene_node()->get_node_or_null(node_path);
 					if (node != nullptr) {
-						visibility_drag_value = !node->call(SceneStringName(is_visible));
-						visibility_drag_start_pos = tree_mouse_pos;
-						visibility_drag_start_node = node->get_instance_id();
+						toggle_drag_button = tree_button_id;
+						toggle_drag_value = !_get_toggle_state(node, tree_button_id);
+						toggle_drag_start_pos = tree_mouse_pos;
+						toggle_drag_start_node = node->get_instance_id();
 					}
 				}
-			} else if (mb->is_released() && visibility_drag_start_node.is_valid()) {
-				if (!visibility_drag_nodes.is_empty()) {
-					EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
-					undo_redo->create_action(vformat(TTR("Toggle Visibility of %d Nodes"), visibility_drag_nodes.size()));
-
-					for (ObjectID id : visibility_drag_nodes) {
+			} else if (mb->is_released() && toggle_drag_start_node.is_valid()) {
+				if (!toggle_drag_nodes.is_empty()) {
+					LocalVector<Node *> nodes;
+					for (ObjectID id : toggle_drag_nodes) {
 						Node *node = ObjectDB::get_instance<Node>(id);
 						if (node != nullptr) {
-							undo_redo->add_do_method(node, "set_visible", visibility_drag_value);
-							undo_redo->add_undo_method(node, "set_visible", !visibility_drag_value);
+							nodes.push_back(node);
 						}
 					}
-
-					undo_redo->commit_action(false);
+					_commit_toggle(nodes, toggle_drag_button, toggle_drag_value, true);
 				}
 
 				// Defer this so that `_cell_button_pressed` can still react to the dragging.
-				callable_mp(this, &SceneTreeEditor::_reset_visibility_drag).call_deferred();
+				callable_mp(this, &SceneTreeEditor::_reset_toggle_drag).call_deferred();
 			}
-		} else if (mb->get_button_index() == MouseButton::RIGHT && visibility_drag_start_node.is_valid()) {
-			_reset_visibility_drag();
+		} else if (mb->get_button_index() == MouseButton::RIGHT && toggle_drag_start_node.is_valid()) {
+			// Cancel: put back what the drag changed.
+			for (ObjectID id : toggle_drag_nodes) {
+				Node *node = ObjectDB::get_instance<Node>(id);
+				if (node != nullptr) {
+					_set_toggle_state_live(node, toggle_drag_button, !toggle_drag_value);
+				}
+			}
+			_reset_toggle_drag();
 			accept_event();
 		}
 
@@ -145,24 +149,24 @@ void SceneTreeEditor::_gui_input(const Ref<InputEvent> &p_event) {
 
 	Ref<InputEventMouseMotion> mm = p_event;
 	if (mm.is_valid()) {
-		if (visibility_drag_start_node.is_valid()) {
+		if (toggle_drag_start_node.is_valid()) {
 			Vector2 tree_mouse_pos = tree->get_transform().xform_inv(mm->get_position());
 			int tree_button_id = tree->get_button_id_at_position(tree_mouse_pos);
-			bool crossed_drag_threshold = visibility_drag_start_pos.distance_to(tree_mouse_pos) > get_viewport()->get_drag_threshold();
-			if (tree_button_id == BUTTON_VISIBILITY && (crossed_drag_threshold || !visibility_drag_nodes.is_empty())) {
-				Node *start_node = ObjectDB::get_instance<Node>(visibility_drag_start_node);
-				if (start_node != nullptr && (bool)start_node->call(SceneStringName(is_visible)) != visibility_drag_value) {
-					start_node->call("set_visible", visibility_drag_value);
-					visibility_drag_nodes.push_back(visibility_drag_start_node);
+			bool crossed_drag_threshold = toggle_drag_start_pos.distance_to(tree_mouse_pos) > get_viewport()->get_drag_threshold();
+			if (tree_button_id == toggle_drag_button && (crossed_drag_threshold || !toggle_drag_nodes.is_empty())) {
+				Node *start_node = ObjectDB::get_instance<Node>(toggle_drag_start_node);
+				if (start_node != nullptr && _get_toggle_state(start_node, toggle_drag_button) != toggle_drag_value) {
+					_set_toggle_state_live(start_node, toggle_drag_button, toggle_drag_value);
+					toggle_drag_nodes.push_back(toggle_drag_start_node);
 				}
 
 				TreeItem *tree_item = tree->get_item_at_position(tree_mouse_pos);
 				ERR_FAIL_NULL(tree_item);
 				NodePath node_path = tree_item->get_metadata(0);
 				Node *node = get_scene_node()->get_node_or_null(node_path);
-				if (node != nullptr && (bool)node->call(SceneStringName(is_visible)) != visibility_drag_value) {
-					node->call("set_visible", visibility_drag_value);
-					visibility_drag_nodes.push_back(node->get_instance_id());
+				if (node != nullptr && _get_toggle_state(node, toggle_drag_button) != toggle_drag_value) {
+					_set_toggle_state_live(node, toggle_drag_button, toggle_drag_value);
+					toggle_drag_nodes.push_back(node->get_instance_id());
 				}
 			}
 		}
@@ -171,11 +175,134 @@ void SceneTreeEditor::_gui_input(const Ref<InputEvent> &p_event) {
 	}
 
 	if (p_event->is_action_type()) {
-		if (p_event->is_action_pressed(SNAME("ui_cancel")) && visibility_drag_start_node.is_valid()) {
-			_reset_visibility_drag();
+		if (p_event->is_action_pressed(SNAME("ui_cancel")) && toggle_drag_start_node.is_valid()) {
+			for (ObjectID id : toggle_drag_nodes) {
+				Node *node = ObjectDB::get_instance<Node>(id);
+				if (node != nullptr) {
+					_set_toggle_state_live(node, toggle_drag_button, !toggle_drag_value);
+				}
+			}
+			_reset_toggle_drag();
 			accept_event();
 		}
 	}
+}
+
+bool SceneTreeEditor::_is_toggle_button(int p_id) {
+	return p_id == BUTTON_VISIBILITY || p_id == BUTTON_LOCK || p_id == BUTTON_GROUP;
+}
+
+bool SceneTreeEditor::_can_lock(const Node *p_node) {
+	return Object::cast_to<CanvasItem>(p_node) || Object::cast_to<Node3D>(p_node);
+}
+
+bool SceneTreeEditor::_get_toggle_state(Node *p_node, int p_id) const {
+	switch (p_id) {
+		case BUTTON_VISIBILITY:
+			return p_node->call(SceneStringName(is_visible));
+		case BUTTON_LOCK:
+			return p_node->has_meta("_edit_lock_");
+		case BUTTON_GROUP:
+			return p_node->has_meta("_edit_group_");
+	}
+	return false;
+}
+
+void SceneTreeEditor::_set_toggle_state_live(Node *p_node, int p_id, bool p_value) {
+	if (p_id == BUTTON_VISIBILITY) {
+		p_node->call("set_visible", p_value);
+		return;
+	}
+	const StringName meta = p_id == BUTTON_LOCK ? StringName("_edit_lock_") : StringName("_edit_group_");
+	if (p_value) {
+		p_node->set_meta(meta, true);
+	} else {
+		p_node->remove_meta(meta);
+	}
+	// The committed action rebuilds the row; until then only the button's look changes.
+	TreeItem *item = _find(tree->get_root(), _get_node_path(p_node));
+	if (item) {
+		_update_meta_toggle_button(item, p_id, p_value);
+	}
+}
+
+void SceneTreeEditor::_update_meta_toggle_button(TreeItem *p_item, int p_id, bool p_on) {
+	int idx = p_item->get_button_by_id(0, p_id);
+	if (idx == -1) {
+		return;
+	}
+	// An unlocked node keeps an empty lock slot: clicking it locks the node.
+	p_item->set_button_color(0, idx, Color(1, 1, 1, p_on ? 1.0 : 0.0));
+	if (p_id == BUTTON_LOCK) {
+		p_item->set_button_tooltip_text(0, idx, p_on ? TTR("Node is locked.\nClick to unlock it.") : TTR("Click to lock this node.\nDrag over other rows to lock them too."));
+	}
+}
+
+void SceneTreeEditor::_commit_toggle(const LocalVector<Node *> &p_nodes, int p_id, bool p_value, bool p_revert_live) {
+	if (p_nodes.is_empty()) {
+		return;
+	}
+	if (p_revert_live) {
+		// A drag changed the nodes as it went; put them back so the action does it once, with its side effects.
+		for (Node *node : p_nodes) {
+			_set_toggle_state_live(node, p_id, !p_value);
+		}
+	}
+
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	const int count = p_nodes.size();
+	String action_name;
+	switch (p_id) {
+		case BUTTON_VISIBILITY:
+			action_name = count == 1 ? TTR("Toggle Visible") : vformat(TTR("Toggle Visibility of %d Nodes"), count);
+			break;
+		case BUTTON_LOCK:
+			action_name = p_value ? (count == 1 ? TTR("Lock Node") : vformat(TTR("Lock %d Nodes"), count)) : (count == 1 ? TTR("Unlock Node") : vformat(TTR("Unlock %d Nodes"), count));
+			break;
+		default:
+			action_name = p_value ? (count == 1 ? TTR("Group Children") : vformat(TTR("Group Children of %d Nodes"), count)) : (count == 1 ? TTR("Ungroup Children") : vformat(TTR("Ungroup Children of %d Nodes"), count));
+			break;
+	}
+	undo_redo->create_action(action_name);
+
+	bool has_canvas_item = false;
+	bool has_node_3d = false;
+	for (Node *node : p_nodes) {
+		if (p_id == BUTTON_VISIBILITY) {
+			undo_redo->add_do_method(node, "set_visible", p_value);
+			undo_redo->add_undo_method(node, "set_visible", !p_value);
+			continue;
+		}
+		const StringName meta = p_id == BUTTON_LOCK ? StringName("_edit_lock_") : StringName("_edit_group_");
+		if (p_value) {
+			undo_redo->add_do_method(node, "set_meta", meta, true);
+			undo_redo->add_undo_method(node, "remove_meta", meta);
+		} else {
+			undo_redo->add_do_method(node, "remove_meta", meta);
+			undo_redo->add_undo_method(node, "set_meta", meta, true);
+		}
+		has_canvas_item |= Object::cast_to<CanvasItem>(node) != nullptr;
+		has_node_3d |= Object::cast_to<Node3D>(node) != nullptr;
+	}
+
+	if (p_id != BUTTON_VISIBILITY) {
+		undo_redo->add_do_method(this, "emit_signal", "node_changed");
+		undo_redo->add_undo_method(this, "emit_signal", "node_changed");
+		if (has_canvas_item) {
+			undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "emit_signal", "item_lock_status_changed");
+			undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "emit_signal", "item_lock_status_changed");
+		}
+		if (has_node_3d) {
+			Node3DEditor *node_3d_editor = Node3DEditor::get_singleton();
+			undo_redo->add_do_method(node_3d_editor, "emit_signal", "item_lock_status_changed");
+			undo_redo->add_undo_method(node_3d_editor, "emit_signal", "item_lock_status_changed");
+			undo_redo->add_do_method(node_3d_editor, "_refresh_menu_icons");
+			undo_redo->add_undo_method(node_3d_editor, "_refresh_menu_icons");
+			undo_redo->add_do_method(node_3d_editor, "update_transform_gizmo");
+			undo_redo->add_undo_method(node_3d_editor, "update_transform_gizmo");
+		}
+	}
+	undo_redo->commit_action();
 }
 
 void SceneTreeEditor::_cell_button_pressed(Object *p_item, int p_column, int p_id, MouseButton p_button) {
@@ -211,7 +338,7 @@ void SceneTreeEditor::_cell_button_pressed(Object *p_item, int p_column, int p_i
 		}
 
 	} else if (p_id == BUTTON_VISIBILITY) {
-		if (!visibility_drag_nodes.is_empty()) {
+		if (!toggle_drag_nodes.is_empty()) {
 			return;
 		}
 
@@ -228,43 +355,30 @@ void SceneTreeEditor::_cell_button_pressed(Object *p_item, int p_column, int p_i
 			}
 		}
 		undo_redo->commit_action();
-	} else if (p_id == BUTTON_LOCK) {
-		undo_redo->create_action(TTR("Unlock Node"));
-		undo_redo->add_do_method(n, "remove_meta", "_edit_lock_");
-		undo_redo->add_undo_method(n, "set_meta", "_edit_lock_", true);
-		undo_redo->add_do_method(this, "emit_signal", "node_changed");
-		undo_redo->add_undo_method(this, "emit_signal", "node_changed");
-		if (Object::cast_to<CanvasItem>(n)) {
-			undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "emit_signal", "item_lock_status_changed");
-			undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "emit_signal", "item_lock_status_changed");
-		} else if (Object::cast_to<Node3D>(n)) {
-			Node3DEditor *node_3d_editor = Node3DEditor::get_singleton();
-			undo_redo->add_do_method(node_3d_editor, "emit_signal", "item_lock_status_changed");
-			undo_redo->add_undo_method(node_3d_editor, "emit_signal", "item_lock_status_changed");
-			undo_redo->add_do_method(node_3d_editor, "_refresh_menu_icons");
-			undo_redo->add_undo_method(node_3d_editor, "_refresh_menu_icons");
-			undo_redo->add_do_method(node_3d_editor, "update_transform_gizmo");
-			undo_redo->add_undo_method(node_3d_editor, "update_transform_gizmo");
+	} else if (p_id == BUTTON_LOCK || p_id == BUTTON_GROUP) {
+		if (!toggle_drag_nodes.is_empty()) {
+			return;
 		}
-		undo_redo->commit_action();
+
+		// Clicking a row that is part of a multiple selection gives every selected node the new state.
+		const bool value = !_get_toggle_state(n, p_id);
+		LocalVector<Node *> nodes;
+		nodes.push_back(n);
+		List<Node *> selection = editor_selection->get_top_selected_node_list();
+		if (selection.size() > 1 && selection.find(n) != nullptr) {
+			for (Node *ns : selection) {
+				if (ns != n && (p_id != BUTTON_LOCK || _can_lock(ns) || ns->has_meta("_edit_lock_")) && _get_toggle_state(ns, p_id) != value) {
+					nodes.push_back(ns);
+				}
+			}
+		}
+		_commit_toggle(nodes, p_id, value, false);
 	} else if (p_id == BUTTON_PIN) {
 		if (n->is_class("AnimationMixer")) {
 			AnimationPlayerEditor::get_singleton()->unpin();
 			_update_tree();
 		}
 
-	} else if (p_id == BUTTON_GROUP) {
-		undo_redo->create_action(TTR("Ungroup Children"));
-
-		if (n->is_class("CanvasItem") || n->is_class("Node3D")) {
-			undo_redo->add_do_method(n, "remove_meta", "_edit_group_");
-			undo_redo->add_undo_method(n, "set_meta", "_edit_group_", true);
-			undo_redo->add_do_method(this, "emit_signal", "node_changed");
-			undo_redo->add_undo_method(this, "emit_signal", "node_changed");
-			undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "emit_signal", "item_lock_status_changed");
-			undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "emit_signal", "item_lock_status_changed");
-		}
-		undo_redo->commit_action();
 	} else if (p_id == BUTTON_WARNING) {
 		PackedStringArray warnings = _get_node_configuration_warnings(n);
 		if (accessibility_warnings) {
@@ -713,8 +827,10 @@ void SceneTreeEditor::_update_node(Node *p_node, TreeItem *p_item, bool p_part_o
 			p_item->set_button_color(0, p_item->get_button_count(0) - 1, button_color);
 		}
 
-		if (p_node->has_meta("_edit_lock_")) {
-			p_item->add_button(0, get_editor_theme_icon(SNAME("Lock")), BUTTON_LOCK, false, TTR("Node is locked.\nClick to unlock it."));
+		const bool locked = p_node->has_meta("_edit_lock_");
+		if (locked || _can_lock(p_node)) {
+			p_item->add_button(0, get_editor_theme_icon(SNAME("Lock")), BUTTON_LOCK);
+			_update_meta_toggle_button(p_item, BUTTON_LOCK, locked);
 		}
 		if (p_node->has_meta("_edit_group_")) {
 			p_item->add_button(0, get_editor_theme_icon(SNAME("Group")), BUTTON_GROUP, false, TTR("Children are not selectable.\nClick to make them selectable."));
@@ -1497,11 +1613,12 @@ void SceneTreeEditor::_tree_scroll_to_item(ObjectID p_item_id, bool p_center_on_
 	}
 }
 
-void SceneTreeEditor::_reset_visibility_drag() {
-	visibility_drag_value = false;
-	visibility_drag_start_pos = Vector2();
-	visibility_drag_start_node = ObjectID();
-	visibility_drag_nodes.clear();
+void SceneTreeEditor::_reset_toggle_drag() {
+	toggle_drag_button = -1;
+	toggle_drag_value = false;
+	toggle_drag_start_pos = Vector2();
+	toggle_drag_start_node = ObjectID();
+	toggle_drag_nodes.clear();
 }
 
 void SceneTreeEditor::_notification(int p_what) {
@@ -1570,7 +1687,7 @@ void SceneTreeEditor::_notification(int p_what) {
 
 		case NOTIFICATION_APPLICATION_FOCUS_OUT:
 		case NOTIFICATION_WM_WINDOW_FOCUS_OUT: {
-			_reset_visibility_drag();
+			_reset_toggle_drag();
 		} break;
 	}
 }

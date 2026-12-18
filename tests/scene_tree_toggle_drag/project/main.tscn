@@ -1,0 +1,13 @@
+[gd_scene format=3]
+
+[node name="Root" type="Node3D"]
+
+[node name="A" type="Node3D" parent="."]
+
+[node name="B" type="Node3D" parent="."]
+
+[node name="C" type="Node3D" parent="."]
+
+[node name="D" type="Node3D" parent="."]
+
+[node name="Plain" type="Node" parent="."]
