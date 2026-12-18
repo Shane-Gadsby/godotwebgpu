@@ -72,6 +72,9 @@
 			The texture's drawing offset.
 			[b]Note:[/b] When you increase [member offset].y in Sprite2D, the sprite moves downward on screen (i.e., +Y is down).
 		</member>
+		<member name="pointer_pixel_perfect" type="bool" setter="set_pointer_pixel_perfect" getter="is_pointer_pixel_perfect" default="false">
+			If [code]true[/code], pointer input (see [member Node2D.pointer_filter]) hits this sprite only where its texture is opaque, rather than anywhere in its rectangle. Flipping is taken into account. The pixels are read on the CPU, so a texture that keeps no image data, such as a [ViewportTexture], is never hit.
+		</member>
 		<member name="region_enabled" type="bool" setter="set_region_enabled" getter="is_region_enabled" default="false">
 			If [code]true[/code], texture is cut from a larger atlas texture. See [member region_rect].
 			[b]Note:[/b] When using a custom [Shader] on a [Sprite2D], the [code]UV[/code] shader built-in will refer to the entire texture space. Use the [code]REGION_RECT[/code] built-in to get the currently visible region defined in [member region_rect] instead. See [url=$DOCS_URL/tutorials/shaders/shader_reference/canvas_item_shader.html]CanvasItem shaders[/url] for details.

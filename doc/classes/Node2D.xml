@@ -13,6 +13,43 @@
 		<link title="All 2D Demos">https://github.com/godotengine/godot-demo-projects/tree/master/2d</link>
 	</tutorials>
 	<methods>
+		<method name="_can_drop_data" qualifiers="virtual const">
+			<return type="bool" />
+			<param index="0" name="at_position" type="Vector2" />
+			<param index="1" name="data" type="Variant" />
+			<description>
+				Override to accept data dragged over this node: return [code]true[/code] if [method _drop_data] should receive [param data] at [param at_position], in this node's local coordinates. Works like [method Control._can_drop_data], and needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]. The data may come from a [Control] or another [Node2D].
+			</description>
+		</method>
+		<method name="_drop_data" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="at_position" type="Vector2" />
+			<param index="1" name="data" type="Variant" />
+			<description>
+				Override to receive data dropped on this node, after [method _can_drop_data] returned [code]true[/code] for it. [param at_position] is in this node's local coordinates. Works like [method Control._drop_data].
+			</description>
+		</method>
+		<method name="_focused_input" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+				Override to receive the keys, gamepad buttons and actions this node gets while it has the input focus (see [member input_focus_mode]), after the [signal focused_input] signal. Call [method Viewport.set_input_as_handled] to keep an event from moving the focus or going further.
+			</description>
+		</method>
+		<method name="_get_drag_data" qualifiers="virtual">
+			<return type="Variant" />
+			<param index="0" name="at_position" type="Vector2" />
+			<description>
+				Override to start a drag from this node: called when the left mouse button, pressed on the node, has moved a few pixels. Return the data to drag, or [code]null[/code] to keep the motion as ordinary pointer input. [param at_position] is where the button was pressed, in this node's local coordinates. Call [method set_drag_preview] from here to show a preview. Works like [method Control._get_drag_data], and needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE].
+			</description>
+		</method>
+		<method name="_get_pointer_tooltip" qualifiers="virtual const">
+			<return type="String" />
+			<param index="0" name="at_position" type="Vector2" />
+			<description>
+				Override to give a tooltip that depends on the pointer's position [param at_position], in this node's local coordinates. Return an empty string for no tooltip. When not overridden, [member pointer_tooltip_text] is used.
+			</description>
+		</method>
 		<method name="_pointer_has_point" qualifiers="virtual const">
 			<return type="bool" />
 			<param index="0" name="point" type="Vector2" />
@@ -93,6 +130,13 @@
 				Returns the rectangle that the node's layout size and alignment are measured from, in the node's local coordinates (before [member scale] is applied). For nodes that draw something, such as [Sprite2D], it is the rectangle of their content. For other nodes it is the box made of [member layout_box_size] and [member layout_origin].
 			</description>
 		</method>
+		<method name="get_pointer_tooltip" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="at_position" type="Vector2" />
+			<description>
+				Returns the tooltip shown with the pointer at [param at_position], in this node's local coordinates: the result of [method _get_pointer_tooltip] when it is overridden, otherwise [member pointer_tooltip_text].
+			</description>
+		</method>
 		<method name="get_relative_transform_to_parent" qualifiers="const">
 			<return type="Transform2D" />
 			<param index="0" name="parent" type="Node" />
@@ -105,6 +149,18 @@
 			<param index="0" name="offset" type="Vector2" />
 			<description>
 				Adds the [param offset] vector to the node's global position.
+			</description>
+		</method>
+		<method name="grab_input_focus">
+			<return type="void" />
+			<description>
+				Gives this node the keyboard and gamepad focus, taking it from any [Control] or [Node2D] in the same window that has it. The node must be inside the tree with [member input_focus_mode] other than [constant Control.FOCUS_NONE].
+			</description>
+		</method>
+		<method name="has_input_focus" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this node has the keyboard and gamepad focus.
 			</description>
 		</method>
 		<method name="is_pointer_hovered" qualifiers="const">
@@ -144,11 +200,24 @@
 				Returns [code]true[/code] if [param point], in the node's local coordinates, is inside the area that takes pointer input: what [method _pointer_has_point] returns when a script overrides it, otherwise whether [param point] is inside the layout rectangle (see [method get_layout_rect]).
 			</description>
 		</method>
+		<method name="release_input_focus">
+			<return type="void" />
+			<description>
+				Gives up the keyboard and gamepad focus, if this node has it. Nothing has the focus afterwards.
+			</description>
+		</method>
 		<method name="rotate">
 			<return type="void" />
 			<param index="0" name="radians" type="float" />
 			<description>
 				Applies a rotation to the node, in radians, starting from its current rotation. This is equivalent to [code]rotation += radians[/code].
+			</description>
+		</method>
+		<method name="set_drag_preview">
+			<return type="void" />
+			<param index="0" name="control" type="Control" />
+			<description>
+				Shows [param control] under the pointer while a drag started by this node lasts. Call it from [method _get_drag_data]. [param control] must not be in the tree; it is freed when the drag ends. Works like [method Control.set_drag_preview].
 			</description>
 		</method>
 		<method name="set_layout_anchor">
@@ -248,6 +317,9 @@
 		<member name="global_transform" type="Transform2D" setter="set_global_transform" getter="get_global_transform">
 			Global [Transform2D]. See also [member transform].
 		</member>
+		<member name="input_focus_mode" type="int" setter="set_input_focus_mode" getter="get_input_focus_mode" enum="Control.FocusMode" default="0">
+			How this node takes the keyboard and gamepad focus. With [constant Control.FOCUS_CLICK], a click on the node gives it the focus (this needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]). With [constant Control.FOCUS_ALL], the [code]ui_left[/code], [code]ui_right[/code], [code]ui_up[/code], [code]ui_down[/code], [code]ui_focus_next[/code] and [code]ui_focus_prev[/code] actions also move the focus between such nodes, to the nearest one in that direction or the next one in tree order. The focused node gets keys, gamepad buttons and actions through [signal focused_input] and [method _focused_input]. One focus is shared with the [Control]s of the window.
+		</member>
 		<member name="layout_anchor_bottom" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
 			Anchors the bottom edge of the node to the top (0.0), the center (0.5) or the bottom (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
 		</member>
@@ -332,6 +404,9 @@
 			Nodes that take pointer input share one order with the GUI: whichever is drawn on top, a [Control] or a [Node2D], gets the event, by canvas layer, [member CanvasItem.z_index], tree order, [member CanvasItem.y_sort_enabled] and [member CanvasItem.show_behind_parent]. A mouse button or touch pressed on the node keeps sending it that pointer's events until it is released, even outside the node. The events come after [method Node._input] and before [method Node._unhandled_input]. A [Control] parent that clips its contents also clips the node.
 			[b]Note:[/b] [CollisionObject2D] keeps its own [signal CollisionObject2D.input_event] and [signal CollisionObject2D.mouse_entered], from physics picking; these are separate.
 		</member>
+		<member name="pointer_tooltip_text" type="String" setter="set_pointer_tooltip_text" getter="get_pointer_tooltip_text" default="&quot;&quot;">
+			The tooltip shown when the pointer rests on this node for [member ProjectSettings.gui/timers/tooltip_delay_sec], in the same popup a [Control]'s tooltip uses. Needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]. A parent set to [constant Control.MOUSE_FILTER_PASS] shows its tooltip over children that have none. See also [method _get_pointer_tooltip].
+		</member>
 		<member name="position" type="Vector2" setter="set_position" getter="get_position" default="Vector2(0, 0)">
 			Position, relative to the node's parent. See also [member global_position].
 		</member>
@@ -356,6 +431,22 @@
 		</member>
 	</members>
 	<signals>
+		<signal name="focused_input">
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+				Emitted for each key, gamepad button and action this node gets while it has the input focus, before [method _focused_input] is called.
+			</description>
+		</signal>
+		<signal name="input_focus_entered">
+			<description>
+				Emitted when this node gets the keyboard and gamepad focus.
+			</description>
+		</signal>
+		<signal name="input_focus_exited">
+			<description>
+				Emitted when this node loses the keyboard and gamepad focus.
+			</description>
+		</signal>
 		<signal name="pointer_entered">
 			<description>
 				Emitted when the mouse moves over this node, or over a child that passes its events to it, and nothing drawn on top of it takes pointer input. Only emitted when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE].

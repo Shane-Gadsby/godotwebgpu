@@ -468,6 +468,10 @@ public:
 	virtual bool is_layout_fitting_children() const { return false; }
 	// A child moved, resized, appeared or disappeared: a parent that fits its children measures them again.
 	virtual void _layout_child_changed() {}
+	virtual void _pointer_bounds_changed() {}
+	// Set on a Node2D that takes pointer input: _pointer_bounds_changed() then hears when its global transform or rectangle
+	// may have changed, for the viewport's spatial index.
+	bool pointer_bounds_notify = false;
 	void _notify_layout_parent() {
 		CanvasItem *parent = get_parent_item();
 		if (parent) {

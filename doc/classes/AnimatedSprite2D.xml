@@ -99,6 +99,9 @@
 		<member name="offset" type="Vector2" setter="set_offset" getter="get_offset" default="Vector2(0, 0)">
 			The texture's drawing offset.
 		</member>
+		<member name="pointer_pixel_perfect" type="bool" setter="set_pointer_pixel_perfect" getter="is_pointer_pixel_perfect" default="false">
+			If [code]true[/code], pointer input (see [member Node2D.pointer_filter]) hits this sprite only where its current frame is opaque, rather than anywhere in its rectangle. Flipping is taken into account. The pixels are read on the CPU, so a texture that keeps no image data, such as a [ViewportTexture], is never hit.
+		</member>
 		<member name="speed_scale" type="float" setter="set_speed_scale" getter="get_speed_scale" default="1.0">
 			The speed scaling ratio. For example, if this value is [code]1[/code], then the animation plays at normal speed. If it's [code]0.5[/code], then it plays at half speed. If it's [code]2[/code], then it plays at double speed.
 			If set to a negative value, the animation is played in reverse. If set to [code]0[/code], the animation will not advance.

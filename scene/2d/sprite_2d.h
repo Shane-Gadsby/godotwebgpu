@@ -47,6 +47,7 @@ class Sprite2D : public Node2D {
 
 	bool hflip = false;
 	bool vflip = false;
+	bool pointer_pixel_perfect = false;
 	bool region_enabled = false;
 	Rect2 region_rect;
 	bool region_filter_clip_enabled = false;
@@ -66,11 +67,14 @@ protected:
 	void _notification(int p_what);
 
 	static void _bind_methods();
+	virtual bool _pointer_has_point_default(const Point2 &p_point) const override;
 	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
 
 	void _validate_property(PropertyInfo &p_property) const;
 
 public:
+	void set_pointer_pixel_perfect(bool p_enabled);
+	bool is_pointer_pixel_perfect() const;
 #ifdef DEBUG_ENABLED
 	virtual Dictionary _edit_get_state() const override;
 	virtual void _edit_set_state(const Dictionary &p_state) override;

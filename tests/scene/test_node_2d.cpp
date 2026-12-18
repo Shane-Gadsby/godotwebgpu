@@ -32,6 +32,8 @@
 
 TEST_FORCE_LINK(test_node_2d)
 
+#include "core/config/project_settings.h"
+#include "core/input/input_map.h"
 #include "core/object/callable_mp.h"
 #include "scene/2d/line_2d.h"
 #include "scene/2d/node_2d.h"
@@ -39,9 +41,13 @@ TEST_FORCE_LINK(test_node_2d)
 #include "scene/2d/sprite_2d.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/control.h"
+#include "scene/gui/label.h"
+#include "scene/gui/popup.h"
+#include "scene/main/canvas_layer.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/placeholder_textures.h"
 #include "tests/display_server_mock.h"
@@ -1104,6 +1110,292 @@ TEST_CASE("[SceneTree][Node2D] Pointer input") {
 	}
 
 	log.clear();
+}
+
+class DragNode2D : public PointerNode2D {
+	GDCLASS(DragNode2D, PointerNode2D);
+
+public:
+	Variant offered;
+	Variant received;
+	Point2 received_at;
+	String accepts;
+	void _focused(const Ref<InputEvent> &p_event) {
+		Ref<InputEventKey> key = p_event;
+		if (key.is_valid() && key->is_pressed()) {
+			log.push_back(String(get_name()) + ":key");
+		}
+	}
+	virtual Variant get_drag_data(const Point2 &p_point) override { return offered; }
+	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override { return !accepts.is_empty() && p_data == Variant(accepts); }
+	virtual void drop_data(const Point2 &p_point, const Variant &p_data) override {
+		received = p_data;
+		received_at = p_point;
+	}
+};
+
+class DragControl : public Control {
+	GDCLASS(DragControl, Control);
+
+public:
+	Variant offered;
+	Variant received;
+	String accepts;
+	virtual Variant get_drag_data(const Point2 &p_point) override { return offered; }
+	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override { return !accepts.is_empty() && p_data == Variant(accepts); }
+	virtual void drop_data(const Point2 &p_point, const Variant &p_data) override { received = p_data; }
+};
+
+static DragNode2D *_make_drag_node(const String &p_name, const Rect2 &p_rect) {
+	DragNode2D *node = memnew(DragNode2D);
+	node->set_name(p_name);
+	node->set_position(p_rect.position);
+	node->set_layout_box_size(p_rect.size);
+	node->set_pointer_filter(Control::MOUSE_FILTER_STOP);
+	return node;
+}
+
+TEST_CASE("[SceneTree][Node2D] Pointer input: pixels, tooltips, drag and drop, focus") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	Vector<String> &log = PointerNode2D::log;
+	log.clear();
+	SEND_GUI_MOUSE_MOTION_EVENT(Point2i(900, 500), MouseButtonMask::NONE, Key::NONE);
+
+	SUBCASE("A sprite can be hit on its opaque pixels only") {
+		Ref<Image> image = memnew(Image(8, 8, false, Image::FORMAT_RGBA8));
+		image->fill(Color(1, 1, 1, 0));
+		image->set_pixel(6, 6, Color(1, 1, 1, 1));
+		Sprite2D *sprite = memnew(Sprite2D);
+		sprite->set_texture(ImageTexture::create_from_image(image));
+		sprite->set_centered(false);
+		sprite->set_pointer_filter(Control::MOUSE_FILTER_STOP);
+		root->add_child(sprite);
+		CHECK(sprite->pointer_has_point(Vector2(1, 1)));
+		sprite->set_pointer_pixel_perfect(true);
+		CHECK_FALSE(sprite->pointer_has_point(Vector2(1, 1)));
+		CHECK(sprite->pointer_has_point(Vector2(6.5, 6.5)));
+		sprite->set_flip_h(true);
+		CHECK_FALSE(sprite->pointer_has_point(Vector2(6.5, 6.5)));
+		CHECK(sprite->pointer_has_point(Vector2(1.5, 6.5)));
+		memdelete(sprite);
+	}
+
+	SUBCASE("A tooltip appears over a node after the delay") {
+		DragNode2D *node = _make_drag_node("a", Rect2(10, 10, 100, 100));
+		node->set_pointer_tooltip_text("Hello");
+		root->add_child(node);
+		CHECK(node->get_pointer_tooltip(Vector2()) == "Hello");
+		// The delay runs on the unscaled process step, which unit tests do not advance.
+		const Variant old_delay = GLOBAL_GET("gui/timers/tooltip_delay_sec");
+		ProjectSettings::get_singleton()->set_setting("gui/timers/tooltip_delay_sec", 0.0);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(50, 50), MouseButtonMask::NONE, Key::NONE);
+		SceneTree::get_singleton()->process(0.1);
+		Label *label = nullptr;
+		for (int i = 0; i < node->get_child_count(true); i++) {
+			if (PopupPanel *panel = Object::cast_to<PopupPanel>(node->get_child(i, true))) {
+				label = Object::cast_to<Label>(panel->get_child(0, false));
+			}
+		}
+		CHECK(label != nullptr);
+		CHECK((label && label->get_text() == "Hello"));
+		// Leaving the node takes it away.
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(500, 500), MouseButtonMask::NONE, Key::NONE);
+		SceneTree::get_singleton()->process(0.1);
+		bool still_there = false;
+		for (int i = 0; i < node->get_child_count(true); i++) {
+			PopupPanel *panel = Object::cast_to<PopupPanel>(node->get_child(i, true));
+			still_there = still_there || (panel && !panel->is_queued_for_deletion());
+		}
+		CHECK_FALSE(still_there);
+		ProjectSettings::get_singleton()->set_setting("gui/timers/tooltip_delay_sec", old_delay);
+		memdelete(node);
+	}
+
+	SUBCASE("Dragging from one node onto another") {
+		DragNode2D *source = _make_drag_node("source", Rect2(0, 0, 100, 100));
+		DragNode2D *target = _make_drag_node("target", Rect2(200, 0, 100, 100));
+		source->offered = "apple";
+		target->accepts = "apple";
+		root->add_child(source);
+		root->add_child(target);
+
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(root->gui_is_dragging());
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(250, 60), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(250, 60), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(root->gui_is_dragging());
+		CHECK(root->gui_is_drag_successful());
+		CHECK(target->received == Variant("apple"));
+		CHECK(target->received_at.is_equal_approx(Vector2(50, 60)));
+
+		// Data the target refuses is not dropped.
+		target->received = Variant();
+		source->offered = "pear";
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(250, 60), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(250, 60), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(root->gui_is_drag_successful());
+		CHECK(target->received == Variant());
+
+		// Between a Node2D and a Control, both ways.
+		DragControl *control = memnew(DragControl);
+		control->set_position(Vector2(400, 0));
+		control->set_size(Vector2(100, 100));
+		control->accepts = "apple";
+		control->offered = "plum";
+		root->add_child(control);
+		source->offered = "apple";
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(450, 50), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(450, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(control->received == Variant("apple"));
+		target->accepts = "plum";
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(450, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(470, 50), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(root->gui_is_dragging());
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(250, 50), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(250, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(root->gui_is_drag_successful());
+		CHECK(target->received == Variant("plum"));
+		memdelete(control);
+
+		// No data: no drag, the node keeps getting the motion.
+		source->offered = Variant();
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(80, 50), MouseButtonMask::LEFT, Key::NONE);
+		CHECK_FALSE(root->gui_is_dragging());
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(80, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+
+		memdelete(source);
+		memdelete(target);
+	}
+
+	SUBCASE("Keyboard and gamepad focus, by click and by direction") {
+		DragNode2D *a = _make_drag_node("a", Rect2(0, 0, 50, 50));
+		DragNode2D *b = _make_drag_node("b", Rect2(200, 0, 50, 50));
+		DragNode2D *c = _make_drag_node("c", Rect2(0, 200, 50, 50));
+		for (DragNode2D *n : { a, b, c }) {
+			n->set_input_focus_mode(Control::FOCUS_ALL);
+			n->connect(SNAME("focused_input"), callable_mp(n, &DragNode2D::_focused));
+			root->add_child(n);
+		}
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(25, 25), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(25, 25), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(a->has_input_focus());
+		log.clear();
+
+		SEND_GUI_ACTION("ui_right");
+		CHECK(b->has_input_focus());
+		CHECK_FALSE(a->has_input_focus());
+		SEND_GUI_ACTION("ui_down");
+		CHECK(c->has_input_focus());
+		SEND_GUI_ACTION("ui_focus_next");
+		CHECK(a->has_input_focus());
+		CHECK(log.has("a:key")); // The focused node sees the keys first.
+
+		// A Control taking the focus takes it from the node, and the other way round.
+		Control *control = memnew(Control);
+		control->set_focus_mode(Control::FOCUS_ALL);
+		root->add_child(control);
+		control->grab_focus();
+		CHECK_FALSE(a->has_input_focus());
+		b->grab_input_focus();
+		CHECK(b->has_input_focus());
+		CHECK_FALSE(control->has_focus());
+		memdelete(control);
+
+		// Leaving the tree drops it.
+		root->remove_child(b);
+		CHECK_FALSE(b->has_input_focus());
+		memdelete(b);
+		memdelete(a);
+		memdelete(c);
+	}
+
+	log.clear();
+}
+
+TEST_CASE("[SceneTree][Node2D] Pointer input: the spatial index for many targets") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	SEND_GUI_MOUSE_MOTION_EVENT(Point2i(900, 500), MouseButtonMask::NONE, Key::NONE);
+	Node2D *holder = memnew(Node2D);
+	root->add_child(holder);
+	Vector<DragNode2D *> grid;
+	// 10 x 10 cells of 20 x 20, 40 apart.
+	for (int y = 0; y < 10; y++) {
+		for (int x = 0; x < 10; x++) {
+			DragNode2D *n = _make_drag_node(vformat("n%d_%d", x, y), Rect2(x * 40, y * 40, 20, 20));
+			holder->add_child(n);
+			grid.push_back(n);
+		}
+	}
+	auto settle = [&]() {
+		for (int i = 0; i < 4; i++) {
+			SEND_GUI_MOUSE_MOTION_EVENT(Point2i(900, 500 + i), MouseButtonMask::NONE, Key::NONE);
+		}
+	};
+	settle();
+	CHECK(root->pointer2d_get_indexed_count() == 100);
+	CHECK(root->pointer_find_node_2d(Vector2(45, 85)) == grid[2 * 10 + 1]);
+	CHECK(root->pointer_find_node_2d(Vector2(30, 30)) == nullptr);
+
+	SUBCASE("A target that moves is found at once, and goes back into the index when it keeps still") {
+		DragNode2D *n = grid[0];
+		n->set_position(Vector2(500, 500));
+		CHECK(root->pointer2d_get_indexed_count() == 99);
+		CHECK(root->pointer_find_node_2d(Vector2(505, 505)) == n);
+		CHECK(root->pointer_find_node_2d(Vector2(5, 5)) == nullptr);
+		settle();
+		CHECK(root->pointer2d_get_indexed_count() == 100);
+		CHECK(root->pointer_find_node_2d(Vector2(505, 505)) == n);
+		// Moving the parent moves every child's bounds.
+		holder->set_position(Vector2(1000, 0));
+		CHECK(root->pointer_find_node_2d(Vector2(1045, 85)) == grid[2 * 10 + 1]);
+		settle();
+		CHECK(root->pointer_find_node_2d(Vector2(1045, 85)) == grid[2 * 10 + 1]);
+		CHECK(root->pointer_find_node_2d(Vector2(45, 85)) == nullptr);
+	}
+
+	SUBCASE("A bigger rectangle is hit at once") {
+		DragNode2D *n = grid[0];
+		n->set_layout_box_size(Vector2(35, 35));
+		CHECK(root->pointer_find_node_2d(Vector2(30, 30)) == n);
+		settle();
+		CHECK(root->pointer_find_node_2d(Vector2(30, 30)) == n);
+	}
+
+	SUBCASE("Targets on a canvas layer are found through the layer's transform, which may change freely") {
+		CanvasLayer *layer = memnew(CanvasLayer);
+		root->add_child(layer);
+		DragNode2D *n = grid[5];
+		n->reparent(layer, false);
+		layer->set_offset(Vector2(0, 600));
+		settle();
+		CHECK(root->pointer2d_get_indexed_count() == 100);
+		CHECK(root->pointer_find_node_2d(Vector2(205, 605)) == n);
+		layer->set_offset(Vector2(0, 700));
+		CHECK(root->pointer_find_node_2d(Vector2(205, 705)) == n);
+		CHECK(root->pointer_find_node_2d(Vector2(205, 605)) == nullptr);
+		memdelete(layer);
+	}
+
+	SUBCASE("Freeing targets keeps the index consistent") {
+		for (int i = 0; i < 60; i++) {
+			memdelete(grid[i * 3 % 100 == 0 ? i : (i * 7) % 100]);
+			grid.write[i * 3 % 100 == 0 ? i : (i * 7) % 100] = nullptr;
+		}
+		settle();
+		for (int i = 0; i < 100; i++) {
+			const Vector2 center(i % 10 * 40 + 10, i / 10 * 40 + 10);
+			CHECK(root->pointer_find_node_2d(center) == grid[i]);
+		}
+	}
+
+	memdelete(holder);
+	CHECK(root->pointer2d_get_indexed_count() == 0);
 }
 
 } // namespace TestNode2D

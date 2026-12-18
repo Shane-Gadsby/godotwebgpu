@@ -36,6 +36,7 @@
 
 class Node2D : public CanvasItem {
 	GDCLASS(Node2D, CanvasItem);
+	friend class Viewport; // The pointer target slot and hit rules.
 
 public:
 	enum LayoutMode {
@@ -85,7 +86,14 @@ private:
 	// Ignore by default, which keeps the node out of the viewport's list, so it costs nothing.
 	Control::MouseFilter pointer_filter = Control::MOUSE_FILTER_IGNORE;
 	Control::CursorShape pointer_cursor_shape = Control::CURSOR_ARROW;
+	String pointer_tooltip_text;
+	// Keyboard and gamepad focus (Viewport::pointer2d.focus_node). Prefixed: scripts often declare focus_mode or has_focus.
+	Control::FocusMode input_focus_mode = Control::FOCUS_NONE;
+	Viewport *focus_viewport = nullptr;
+	void _input_focus_register();
+	void _input_focus_unregister();
 	Viewport *pointer_viewport = nullptr;
+	uint32_t pointer_target_slot = 0; // Index in Viewport::pointer2d.targets while pointer_viewport is set.
 	void _pointer_register();
 	void _pointer_unregister();
 
@@ -123,11 +131,21 @@ protected:
 
 	// What pointer_has_point() tests when no script overrides _pointer_has_point(): the layout rectangle.
 	virtual bool _pointer_has_point_default(const Point2 &p_point) const;
+	// True when every point _pointer_has_point_default() accepts lies inside get_layout_rect(), so the viewport's spatial
+	// index may skip the node when the pointer is outside it. A C++ subclass with a hit shape that reaches outside its
+	// rectangle overrides this to return false.
+	virtual bool _pointer_hits_within_layout_rect() const;
+	virtual void _pointer_bounds_changed() override;
 	// For engine subclasses, called after the signal and the script's _pointer_input().
 	virtual void pointer_input(const Ref<InputEvent> &p_event) {}
 
 	GDVIRTUAL1(_pointer_input, RequiredParam<InputEvent>)
 	GDVIRTUAL1RC(bool, _pointer_has_point, Vector2)
+	GDVIRTUAL1RC(String, _get_pointer_tooltip, Vector2)
+	GDVIRTUAL1R(Variant, _get_drag_data, Vector2)
+	GDVIRTUAL2RC(bool, _can_drop_data, Vector2, Variant)
+	GDVIRTUAL2(_drop_data, Vector2, Variant)
+	GDVIRTUAL1(_focused_input, RequiredParam<InputEvent>)
 
 	void _notification(int p_notification);
 	void _validate_property(PropertyInfo &p_property) const;
@@ -248,6 +266,22 @@ public:
 	void set_pointer_cursor_shape(Control::CursorShape p_shape);
 	Control::CursorShape get_pointer_cursor_shape() const;
 	bool pointer_has_point(const Point2 &p_point) const;
+	void set_pointer_tooltip_text(const String &p_text);
+	String get_pointer_tooltip_text() const;
+	virtual String get_pointer_tooltip(const Point2 &p_point) const;
+	// Drag and drop, as on a Control (pointer_filter must not be Ignore).
+	virtual Variant get_drag_data(const Point2 &p_point);
+	virtual bool can_drop_data(const Point2 &p_point, const Variant &p_data) const;
+	virtual void drop_data(const Point2 &p_point, const Variant &p_data);
+	void set_drag_preview(Control *p_control);
+
+	void set_input_focus_mode(Control::FocusMode p_mode);
+	Control::FocusMode get_input_focus_mode() const;
+	void grab_input_focus();
+	void release_input_focus();
+	bool has_input_focus() const;
+	// Called by the viewport with the keys, gamepad buttons and actions the node gets while it has the focus.
+	void _call_focused_input(const Ref<InputEvent> &p_event);
 	bool is_pointer_hovered() const;
 	// Called by the viewport: the signal, then _pointer_input(), then pointer_input().
 	void _call_pointer_input(const Ref<InputEvent> &p_event);

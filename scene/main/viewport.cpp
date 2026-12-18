@@ -1594,6 +1594,7 @@ void Viewport::_gui_sort_roots() {
 
 void Viewport::_gui_cancel_tooltip() {
 	gui.tooltip_control = nullptr;
+	pointer2d.tooltip_node = ObjectID();
 	gui.tooltip_text = "";
 
 	if (gui.tooltip_timer.is_valid()) {
@@ -1698,6 +1699,11 @@ void Viewport::_gui_show_tooltip_at(const Point2i &p_pos) {
 	if (!tooltip_owner) {
 		return;
 	}
+	_gui_popup_tooltip(tooltip_owner, base_tooltip, tooltip_owner->get_tooltip_auto_translate_mode_at(tooltip_owner->get_global_transform_with_canvas().affine_inverse().xform(gui.last_mouse_pos)));
+}
+
+void Viewport::_gui_popup_tooltip(Node *p_owner, Control *p_custom, Node::AutoTranslateMode p_auto_translate_mode) {
+	Control *base_tooltip = p_custom;
 
 	// Popup window which houses the tooltip content.
 	PopupPanel *panel = memnew(PopupPanel);
@@ -1708,7 +1714,7 @@ void Viewport::_gui_show_tooltip_at(const Point2i &p_pos) {
 		gui.tooltip_label = memnew(Label);
 		gui.tooltip_label->set_theme_type_variation(SNAME("TooltipLabel"));
 		gui.tooltip_label->set_text(gui.tooltip_text);
-		gui.tooltip_label->set_auto_translate_mode(tooltip_owner->get_tooltip_auto_translate_mode_at(tooltip_owner->get_global_transform_with_canvas().affine_inverse().xform(gui.last_mouse_pos)));
+		gui.tooltip_label->set_auto_translate_mode(p_auto_translate_mode);
 		base_tooltip = gui.tooltip_label;
 		panel->connect(SceneStringName(mouse_entered), callable_mp(this, &Viewport::_gui_cancel_tooltip));
 	}
@@ -1726,7 +1732,7 @@ void Viewport::_gui_show_tooltip_at(const Point2i &p_pos) {
 
 	gui.tooltip_popup = panel;
 
-	tooltip_owner->add_child(gui.tooltip_popup);
+	p_owner->add_child(gui.tooltip_popup);
 
 	Window *window = Object::cast_to<Window>(gui.tooltip_popup->get_embedder());
 	if (!window) { // Not embedded.
@@ -2017,9 +2023,84 @@ bool Viewport::canvas_item_draws_above(const CanvasItem *p_a, const CanvasItem *
 }
 
 void Viewport::_pointer2d_add_target(Node2D *p_node) {
-	if (!pointer2d.targets.has(p_node)) {
-		pointer2d.targets.push_back(p_node);
+	const uint32_t slot = pointer2d.targets.size();
+	Pointer2D::Target t;
+	t.node = p_node;
+	t.changed_at = pointer2d.event_serial;
+	t.loose_pos = pointer2d.loose.size();
+	pointer2d.targets.push_back(t);
+	pointer2d.loose.push_back(slot);
+	p_node->pointer_target_slot = slot;
+}
+
+void Viewport::_pointer2d_loose_remove(uint32_t p_slot) {
+	Pointer2D::Target &t = pointer2d.targets[p_slot];
+	const uint32_t pos = t.loose_pos;
+	const uint32_t last = pointer2d.loose[pointer2d.loose.size() - 1];
+	pointer2d.loose[pos] = last;
+	pointer2d.targets[last].loose_pos = pos;
+	pointer2d.loose.resize(pointer2d.loose.size() - 1);
+	t.loose = false;
+}
+
+void Viewport::_pointer2d_unindex(uint32_t p_slot) {
+	Pointer2D::Target &t = pointer2d.targets[p_slot];
+	if (t.loose) {
+		return;
 	}
+	Pointer2D::CanvasIndex **found = pointer2d.canvases.getptr(t.canvas);
+	if (found) {
+		Pointer2D::CanvasIndex *index = *found;
+		index->bvh.remove(t.leaf);
+		index->count--;
+		if (index->count == 0) {
+			memdelete(index);
+			pointer2d.canvases.erase(t.canvas);
+		} else if (index->any == t.node) {
+			index->any = nullptr;
+			for (const Pointer2D::Target &other : pointer2d.targets) {
+				if (!other.loose && other.node != t.node && other.canvas == t.canvas) {
+					index->any = other.node;
+					break;
+				}
+			}
+		}
+	}
+	t.leaf = DynamicBVH::ID();
+	t.loose = true;
+	t.loose_pos = pointer2d.loose.size();
+	pointer2d.loose.push_back(p_slot);
+}
+
+bool Viewport::_pointer2d_index(uint32_t p_slot) {
+	Pointer2D::Target &t = pointer2d.targets[p_slot];
+	Node2D *node = t.node;
+	if (!node->is_inside_tree() || !node->_pointer_hits_within_layout_rect()) {
+		return false;
+	}
+	Rect2 bounds = node->get_global_transform().xform(node->get_layout_rect());
+	bounds = bounds.grow(1); // Float slack: the exact test decides.
+	const RID canvas = node->get_canvas();
+	Pointer2D::CanvasIndex **found = pointer2d.canvases.getptr(canvas);
+	Pointer2D::CanvasIndex *index = found ? *found : nullptr;
+	if (!index) {
+		index = memnew(Pointer2D::CanvasIndex);
+		pointer2d.canvases.insert(canvas, index);
+	}
+	_pointer2d_loose_remove(p_slot);
+	t.canvas = canvas;
+	t.leaf = index->bvh.insert(AABB(Vector3(bounds.position.x, bounds.position.y, 0), Vector3(bounds.size.x, bounds.size.y, 0)), node);
+	index->count++;
+	if (!index->any) {
+		index->any = node;
+	}
+	return true;
+}
+
+void Viewport::_pointer2d_target_changed(uint32_t p_slot) {
+	ERR_FAIL_UNSIGNED_INDEX(p_slot, pointer2d.targets.size());
+	pointer2d.targets[p_slot].changed_at = pointer2d.event_serial;
+	_pointer2d_unindex(p_slot);
 }
 
 void Viewport::_pointer2d_clear_capture_for(const ObjectID &p_id) {
@@ -2035,7 +2116,20 @@ void Viewport::_pointer2d_clear_capture_for(const ObjectID &p_id) {
 }
 
 void Viewport::_pointer2d_remove_target(Node2D *p_node) {
-	pointer2d.targets.erase(p_node);
+	const uint32_t slot = p_node->pointer_target_slot;
+	ERR_FAIL_COND(slot >= pointer2d.targets.size() || pointer2d.targets[slot].node != p_node);
+	_pointer2d_unindex(slot);
+	_pointer2d_loose_remove(slot);
+	const uint32_t last = pointer2d.targets.size() - 1;
+	if (slot != last) {
+		pointer2d.targets[slot] = pointer2d.targets[last];
+		Pointer2D::Target &moved = pointer2d.targets[slot];
+		moved.node->pointer_target_slot = slot;
+		if (moved.loose) {
+			pointer2d.loose[moved.loose_pos] = slot;
+		}
+	}
+	pointer2d.targets.resize(last);
 	const ObjectID id = p_node->get_instance_id();
 	_pointer2d_clear_capture_for(id);
 	const int64_t hovered = pointer2d.hover_hierarchy.find(id);
@@ -2074,16 +2168,56 @@ bool Viewport::_pointer2d_target_hit(Node2D *p_node, const Point2 &p_pos) const 
 	return true;
 }
 
-Node2D *Viewport::_pointer2d_find_target(const Point2 &p_pos) const {
+Node2D *Viewport::_pointer2d_find_target(const Point2 &p_pos) {
 	Node2D *best = nullptr;
-	// By index: a script's _pointer_has_point() may add or remove targets.
-	for (uint32_t i = 0; i < pointer2d.targets.size(); i++) {
-		Node2D *node = pointer2d.targets[i];
-		if (!_pointer2d_target_hit(node, p_pos)) {
+	auto consider = [&](Node2D *p_node) {
+		if (p_node->is_inside_tree() && _pointer2d_target_hit(p_node, p_pos) && (!best || canvas_item_draws_above(p_node, best))) {
+			best = p_node;
+		}
+	};
+	// By index, re-read each time: a script's _pointer_has_point() may add, remove or move targets.
+	if (pointer2d.targets.size() < Pointer2D::INDEX_MIN_TARGETS) {
+		for (uint32_t i = 0; i < pointer2d.targets.size(); i++) {
+			consider(pointer2d.targets[i].node);
+		}
+		return best;
+	}
+
+	// Targets that have kept still go into their canvas's tree.
+	for (int64_t i = (int64_t)pointer2d.loose.size() - 1; i >= 0; i--) {
+		const uint32_t slot = pointer2d.loose[i];
+		if (pointer2d.event_serial - pointer2d.targets[slot].changed_at >= Pointer2D::INDEX_QUIET_EVENTS) {
+			_pointer2d_index(slot); // Swaps a later, already visited, entry into place i.
+		}
+	}
+	// The tree hits are gathered before any is tested, as testing may change the trees.
+	LocalVector<ObjectID> indexed;
+	struct Collect {
+		LocalVector<ObjectID> *out;
+		bool operator()(void *p_data) {
+			out->push_back(static_cast<Node2D *>(p_data)->get_instance_id());
+			return false; // Keep going.
+		}
+	} collect{ &indexed };
+	for (const KeyValue<RID, Pointer2D::CanvasIndex *> &E : pointer2d.canvases) {
+		Node2D *any = E.value->any;
+		if (!any || !any->is_inside_tree()) {
 			continue;
 		}
-		if (!best || canvas_item_draws_above(node, best)) {
-			best = node;
+		const Transform2D canvas_xform = any->get_canvas_transform();
+		if (canvas_xform.determinant() == 0.0f) {
+			continue;
+		}
+		const Point2 p = canvas_xform.affine_inverse().xform(p_pos);
+		E.value->bvh.aabb_query(AABB(Vector3(p.x, p.y, 0), Vector3()), collect);
+	}
+	for (uint32_t i = 0; i < pointer2d.loose.size(); i++) {
+		consider(pointer2d.targets[pointer2d.loose[i]].node);
+	}
+	for (const ObjectID &id : indexed) {
+		Node2D *node = ObjectDB::get_instance<Node2D>(id);
+		if (node) {
+			consider(node);
 		}
 	}
 	return best;
@@ -2140,6 +2274,9 @@ void Viewport::_pointer2d_set_hover(Node2D *p_node) {
 
 	LocalVector<ObjectID> old_hierarchy(pointer2d.hover_hierarchy);
 	pointer2d.hover_hierarchy = hierarchy;
+	if (pointer2d.tooltip_node.is_valid() && !hierarchy.has(pointer2d.tooltip_node)) {
+		_gui_cancel_tooltip();
+	}
 	pointer2d.sending_hover_signals = true;
 	// Exits from the innermost node out, then enters from the outermost node in.
 	for (const ObjectID &id : old_hierarchy) {
@@ -2187,6 +2324,295 @@ void Viewport::_pointer2d_call_input(Node2D *p_node, const Ref<InputEvent> &p_ev
 			break; // Controls are the GUI's.
 		}
 	}
+}
+
+void Viewport::_pointer2d_set_drag_preview(Node2D *p_node, Control *p_control) {
+	ERR_FAIL_NULL(p_control);
+	ERR_FAIL_COND(p_control->is_inside_tree());
+	ERR_FAIL_COND(p_control->get_parent() != nullptr);
+	Control *drag_preview = _gui_get_drag_preview();
+	if (drag_preview) {
+		memdelete(drag_preview);
+	}
+	p_control->set_as_top_level(true);
+	p_control->set_position(gui.last_mouse_pos);
+	p_node->add_child(p_control);
+	p_control->set_z_index(RSE::CANVAS_ITEM_Z_MAX);
+	gui.drag_preview_id = p_control->get_instance_id();
+}
+
+bool Viewport::_pointer2d_try_drag(Node2D *p_node) {
+	// The pressed node, then the ancestors that get its events, as Controls try their parents.
+	Viewport *section_root = get_section_root_viewport();
+	CanvasItem *ci = p_node;
+	while (ci) {
+		Node2D *node = Object::cast_to<Node2D>(ci);
+		if (node && node->get_pointer_filter() != Control::MOUSE_FILTER_IGNORE) {
+			section_root->gui.global_dragging = true;
+			const Point2 local = node->get_global_transform_with_canvas().affine_inverse().xform(pointer2d.drag_press_pos);
+			section_root->gui.drag_data = node->get_drag_data(local);
+			if (section_root->gui.drag_data.get_type() != Variant::NIL) {
+				gui.dragging = true;
+				pointer2d.capture.erase(-1);
+				Viewport::_propagate_drag_notification(section_root, NOTIFICATION_DRAG_BEGIN);
+				return true;
+			}
+			Control *drag_preview = _gui_get_drag_preview();
+			if (drag_preview) {
+				ERR_PRINT("Don't set a drag preview and return null data. Preview was deleted and drag request ignored.");
+				memdelete(drag_preview);
+				gui.drag_preview_id = ObjectID();
+			}
+			section_root->gui.global_dragging = false;
+			if (node->get_pointer_filter() == Control::MOUSE_FILTER_STOP) {
+				break;
+			}
+		}
+		if (ci->is_set_as_top_level()) {
+			break;
+		}
+		ci = ci->get_parent_item();
+		if (Object::cast_to<Control>(ci)) {
+			break;
+		}
+	}
+	return false;
+}
+
+void Viewport::_pointer2d_update_drop(Node2D *p_node, const Point2 &p_pos) {
+	pointer2d.drop_node = ObjectID();
+	Viewport *section_root = get_section_root_viewport();
+	if (!p_node || !section_root->gui.global_dragging) {
+		return;
+	}
+	for (CanvasItem *ci = p_node; ci;) {
+		Node2D *node = Object::cast_to<Node2D>(ci);
+		if (node && node->get_pointer_filter() != Control::MOUSE_FILTER_IGNORE) {
+			const Point2 local = node->get_global_transform_with_canvas().affine_inverse().xform(p_pos);
+			if (node->can_drop_data(local, section_root->gui.drag_data)) {
+				pointer2d.drop_node = node->get_instance_id();
+				return;
+			}
+			if (node->get_pointer_filter() == Control::MOUSE_FILTER_STOP) {
+				return;
+			}
+		}
+		if (ci->is_set_as_top_level()) {
+			return;
+		}
+		ci = ci->get_parent_item();
+		if (Object::cast_to<Control>(ci)) {
+			return;
+		}
+	}
+}
+
+bool Viewport::_pointer2d_perform_drop() {
+	Node2D *node = ObjectDB::get_instance<Node2D>(pointer2d.drop_node);
+	pointer2d.drop_node = ObjectID();
+	if (!node || !node->is_inside_tree()) {
+		return false;
+	}
+	Viewport *section_root = get_section_root_viewport();
+	const Variant data = section_root->gui.drag_data;
+	const Point2 local = node->get_global_transform_with_canvas().affine_inverse().xform(gui.last_mouse_pos);
+	node->drop_data(local, data);
+	gui.drag_successful = true;
+	_gui_end_drag();
+	return true;
+}
+
+void Viewport::_pointer2d_add_focusable(Node2D *p_node) {
+	if (!pointer2d.focusables.has(p_node)) {
+		pointer2d.focusables.push_back(p_node);
+	}
+}
+
+void Viewport::_pointer2d_remove_focusable(Node2D *p_node) {
+	pointer2d.focusables.erase(p_node);
+	if (pointer2d.focus_node == p_node->get_instance_id()) {
+		pointer2d.focus_node = ObjectID();
+		p_node->emit_signal(SNAME("input_focus_exited"));
+	}
+}
+
+void Viewport::_pointer2d_grab_focus(Node2D *p_node) {
+	if (pointer2d.focus_node == p_node->get_instance_id()) {
+		return;
+	}
+	gui_release_focus(); // One focus for the GUI and the 2D nodes.
+	_pointer2d_release_focus();
+	pointer2d.focus_node = p_node->get_instance_id();
+	p_node->emit_signal(SNAME("input_focus_entered"));
+}
+
+void Viewport::_pointer2d_release_focus() {
+	Node2D *node = ObjectDB::get_instance<Node2D>(pointer2d.focus_node);
+	pointer2d.focus_node = ObjectID();
+	if (node) {
+		node->emit_signal(SNAME("input_focus_exited"));
+	}
+}
+
+static Vector2 _pointer2d_focus_center(const Node2D *p_node) {
+	const Rect2 rect = p_node->get_layout_rect();
+	return p_node->get_global_transform_with_canvas().xform(rect.get_center());
+}
+
+static bool _pointer2d_can_navigate_to(const Node2D *p_node) {
+	return p_node->get_input_focus_mode() == Control::FOCUS_ALL && p_node->is_visible_in_tree() && p_node->can_process();
+}
+
+Node2D *Viewport::_pointer2d_find_focus_neighbor(Node2D *p_from, const Vector2 &p_direction) const {
+	// The closest focusable node in that direction, distance across the direction counting double.
+	const Vector2 from = _pointer2d_focus_center(p_from);
+	Node2D *best = nullptr;
+	real_t best_score = 0;
+	for (Node2D *node : pointer2d.focusables) {
+		if (node == p_from || !_pointer2d_can_navigate_to(node)) {
+			continue;
+		}
+		const Vector2 d = _pointer2d_focus_center(node) - from;
+		const real_t along = d.dot(p_direction);
+		if (along <= (real_t)CMP_EPSILON) {
+			continue;
+		}
+		const real_t across = Math::abs(d.cross(p_direction));
+		const real_t score = along + across * 2;
+		if (!best || score < best_score) {
+			best = node;
+			best_score = score;
+		}
+	}
+	return best;
+}
+
+Node2D *Viewport::_pointer2d_find_focus_next(Node2D *p_from, bool p_previous) const {
+	// Tree order, wrapping around.
+	Node2D *first = nullptr;
+	Node2D *next = nullptr;
+	for (Node2D *node : pointer2d.focusables) {
+		if (node == p_from || !_pointer2d_can_navigate_to(node)) {
+			continue;
+		}
+		const bool after = p_previous ? p_from->is_greater_than(node) : node->is_greater_than(p_from);
+		if (after && (!next || (p_previous ? node->is_greater_than(next) : next->is_greater_than(node)))) {
+			next = node;
+		}
+		if (!first || (p_previous ? node->is_greater_than(first) : first->is_greater_than(node))) {
+			first = node;
+		}
+	}
+	return next ? next : first;
+}
+
+bool Viewport::_pointer2d_focus_input(const Ref<InputEvent> &p_event) {
+	Node2D *node = ObjectDB::get_instance<Node2D>(pointer2d.focus_node);
+	if (!node || !node->is_inside_tree()) {
+		return false;
+	}
+	if (Ref<InputEventMouse>(p_event).is_valid() || Ref<InputEventScreenTouch>(p_event).is_valid() || Ref<InputEventScreenDrag>(p_event).is_valid() || Ref<InputEventGesture>(p_event).is_valid()) {
+		return false; // Pointer events go by position.
+	}
+	if (node->can_process()) {
+		node->_call_focused_input(p_event);
+	}
+	if (is_input_handled()) {
+		return true;
+	}
+	if (!p_event->is_pressed() || !node->is_inside_tree()) {
+		return false;
+	}
+	Node2D *target = nullptr;
+	if (p_event->is_action_pressed(SNAME("ui_focus_next"), true, true)) {
+		target = _pointer2d_find_focus_next(node, false);
+	} else if (p_event->is_action_pressed(SNAME("ui_focus_prev"), true, true)) {
+		target = _pointer2d_find_focus_next(node, true);
+	} else if (p_event->is_action_pressed(SNAME("ui_left"), true, true)) {
+		target = _pointer2d_find_focus_neighbor(node, Vector2(-1, 0));
+	} else if (p_event->is_action_pressed(SNAME("ui_right"), true, true)) {
+		target = _pointer2d_find_focus_neighbor(node, Vector2(1, 0));
+	} else if (p_event->is_action_pressed(SNAME("ui_up"), true, true)) {
+		target = _pointer2d_find_focus_neighbor(node, Vector2(0, -1));
+	} else if (p_event->is_action_pressed(SNAME("ui_down"), true, true)) {
+		target = _pointer2d_find_focus_neighbor(node, Vector2(0, 1));
+	} else {
+		return false;
+	}
+	if (target) {
+		_pointer2d_grab_focus(target);
+	}
+	set_input_as_handled();
+	return true;
+}
+
+Node2D *Viewport::_pointer2d_tooltip_owner(Node2D *p_node, const Point2 &p_pos, String &r_text) const {
+	// The hit node's tooltip, or else the first one of the ancestors that get its events, as with Controls.
+	for (const ObjectID &id : pointer2d.hover_hierarchy) {
+		Node2D *node = ObjectDB::get_instance<Node2D>(id);
+		if (!node) {
+			continue;
+		}
+		r_text = node->get_pointer_tooltip(node->get_global_transform_with_canvas().affine_inverse().xform(p_pos)).strip_edges();
+		if (!r_text.is_empty()) {
+			return node;
+		}
+	}
+	r_text = String();
+	return nullptr;
+}
+
+void Viewport::_pointer2d_update_tooltip(Node2D *p_node, const Point2 &p_pos) {
+	String text;
+	Node2D *owner = _pointer2d_tooltip_owner(p_node, p_pos, text);
+	bool shown = false;
+	if (gui.tooltip_popup || gui.tooltip_control) {
+		if (owner && pointer2d.tooltip_node == owner->get_instance_id() && text == gui.tooltip_text && gui.tooltip_popup) {
+			shown = true;
+		} else if (gui.tooltip_popup || gui.tooltip_control) {
+			_gui_cancel_tooltip();
+		}
+	}
+	if (shown) {
+		return;
+	}
+	if (!owner || !owner->can_process()) {
+		if (pointer2d.tooltip_node.is_valid()) {
+			_gui_cancel_tooltip();
+		}
+		return;
+	}
+	// Restart the delay when the mouse enters another node or moves more than 5 pixels.
+	const Vector2 screen_pos = p_node->get_screen_transform().xform(p_node->get_global_transform_with_canvas().affine_inverse().xform(p_pos));
+	if (pointer2d.tooltip_node != owner->get_instance_id() || gui.tooltip_pos.distance_squared_to(screen_pos) > 25) {
+		if (gui.tooltip_timer.is_valid()) {
+			gui.tooltip_timer->release_connections();
+		}
+		pointer2d.tooltip_node = owner->get_instance_id();
+		gui.tooltip_text = text;
+		gui.tooltip_pos = screen_pos;
+		gui.tooltip_timer = get_tree()->create_timer(GLOBAL_GET("gui/timers/tooltip_delay_sec")); // Read here, so a change at run time applies.
+		gui.tooltip_timer->set_ignore_time_scale(true);
+		gui.tooltip_timer->connect("timeout", callable_mp(this, &Viewport::_pointer2d_show_tooltip));
+	}
+}
+
+void Viewport::_pointer2d_show_tooltip() {
+	Node2D *owner = ObjectDB::get_instance<Node2D>(pointer2d.tooltip_node);
+	if (!owner || !owner->is_inside_tree() || !pointer2d.hover_hierarchy.has(pointer2d.tooltip_node)) {
+		return;
+	}
+	gui.tooltip_text = owner->get_pointer_tooltip(owner->get_global_transform_with_canvas().affine_inverse().xform(gui.last_mouse_pos)).strip_edges();
+	if (gui.tooltip_text.is_empty()) {
+		return;
+	}
+	if (gui.tooltip_popup) {
+		memdelete(gui.tooltip_popup);
+		gui.tooltip_popup = nullptr;
+	}
+	const ObjectID id = pointer2d.tooltip_node;
+	_gui_popup_tooltip(owner, nullptr, Node::AUTO_TRANSLATE_MODE_INHERIT);
+	pointer2d.tooltip_node = id;
 }
 
 void Viewport::_pointer2d_update_cursor(Node2D *p_node) {
@@ -2249,6 +2675,15 @@ bool Viewport::_pointer2d_input_event(const Ref<InputEvent> &p_event, bool p_han
 				return false;
 			}
 			if (node && node->is_inside_tree()) {
+				if (mm.is_valid() && !pointer2d.drag_attempted && mm->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+					pointer2d.drag_accum += mm->get_relative();
+					if (pointer2d.drag_accum.length() > gui.drag_threshold) {
+						pointer2d.drag_attempted = true;
+						if (_pointer2d_try_drag(node)) {
+							return true; // The GUI's drag and drop takes over.
+						}
+					}
+				}
 				if (mm.is_valid()) {
 					_pointer2d_update_cursor(node);
 				}
@@ -2278,10 +2713,39 @@ bool Viewport::_pointer2d_input_event(const Ref<InputEvent> &p_event, bool p_han
 	if (!node) {
 		return false;
 	}
+	if (is_press && mb.is_valid()) {
+		// The first node in the chain that takes focus by click, as with Controls.
+		for (CanvasItem *ci = node; ci;) {
+			Node2D *focus = Object::cast_to<Node2D>(ci);
+			if (focus && focus->get_input_focus_mode() != Control::FOCUS_NONE) {
+				if (focus->is_inside_tree()) {
+					_pointer2d_grab_focus(focus);
+				}
+				break;
+			}
+			if (focus && focus->get_pointer_filter() == Control::MOUSE_FILTER_STOP) {
+				break;
+			}
+			if (ci->is_set_as_top_level()) {
+				break;
+			}
+			ci = ci->get_parent_item();
+			if (Object::cast_to<Control>(ci)) {
+				break;
+			}
+		}
+	}
 	if (is_press && !gui.touch_focus.has(pointer)) {
 		pointer2d.capture[pointer] = node->get_instance_id();
+		if (mb.is_valid() && mb->get_button_index() == MouseButton::LEFT) {
+			pointer2d.drag_accum = Vector2();
+			pointer2d.drag_press_pos = pos;
+			pointer2d.drag_attempted = false;
+		}
 	}
-	if (mb.is_valid() || mm.is_valid() || ge.is_valid()) {
+	if (mm.is_valid() && mm->get_button_mask().is_empty()) {
+		_pointer2d_update_tooltip(node, pos);
+	} else if (mb.is_valid() || mm.is_valid() || ge.is_valid()) {
 		_gui_cancel_tooltip();
 	}
 	if (mm.is_valid()) {
@@ -2418,7 +2882,9 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 			_gui_cancel_tooltip();
 		} else {
 			if (gui.dragging && mb->get_button_index() == MouseButton::LEFT) {
-				_perform_drop(gui.drag_mouse_over);
+				if (gui.drag_mouse_over || !_pointer2d_perform_drop()) {
+					_perform_drop(gui.drag_mouse_over);
+				}
 			}
 
 			gui.mouse_focus_mask.clear_flag(mouse_button_to_mask(mb->get_button_index())); // Remove from mask.
@@ -2548,7 +3014,7 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 						}
 						gui.tooltip_control = over;
 						gui.tooltip_pos = new_tooltip_pos;
-						gui.tooltip_timer = get_tree()->create_timer(gui.tooltip_delay);
+						gui.tooltip_timer = get_tree()->create_timer(GLOBAL_GET("gui/timers/tooltip_delay_sec")); // Read here, so a change at run time applies.
 						gui.tooltip_timer->set_ignore_time_scale(true);
 						gui.tooltip_timer->connect("timeout", callable_mp(this, &Viewport::_gui_show_tooltip));
 					}
@@ -2598,6 +3064,9 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 			}
 
 			gui.drag_mouse_over = section_root->gui.target_control;
+			if (!gui.drag_mouse_over && pointer2d.drop_node.is_valid()) {
+				ds_cursor_shape = DisplayServerEnums::CURSOR_CAN_DROP;
+			}
 			if (gui.drag_mouse_over) {
 				if (!_gui_drop(gui.drag_mouse_over, gui.drag_mouse_over->get_local_mouse_position(), true)) {
 					gui.drag_mouse_over = nullptr;
@@ -2854,7 +3323,10 @@ void Viewport::gui_perform_drop_at(const Point2 &p_pos, Control *p_control) {
 	} else {
 		gui.drag_successful = false;
 	}
+	_gui_end_drag();
+}
 
+void Viewport::_gui_end_drag() {
 	Control *drag_preview = _gui_get_drag_preview();
 	if (drag_preview) {
 		memdelete(drag_preview);
@@ -3152,6 +3624,7 @@ void Viewport::_gui_control_grab_focus(Control *p_control, bool p_hide_focus) {
 	}
 
 	get_tree()->call_group("_viewports", "_gui_remove_focus_for_window", get_base_window());
+	_pointer2d_release_focus(); // One focus for the GUI and the 2D nodes.
 	if (p_control->is_inside_tree() && p_control->get_viewport() == this) {
 		gui.key_focus = p_control;
 		if (_can_hide_focus_state()) {
@@ -3825,6 +4298,7 @@ void Viewport::_update_mouse_over(Vector2 p_pos) {
 	if (over_node_2d) {
 		_pointer2d_set_hover(over_node_2d); // Enters after the Control's exit.
 	}
+	_pointer2d_update_drop(over_node_2d, p_pos);
 
 	if (over) {
 		SubViewportContainer *c = Object::cast_to<SubViewportContainer>(over);
@@ -3927,6 +4401,8 @@ void Viewport::push_input(RequiredParam<InputEvent> p_event, bool p_local_coords
 		return;
 	}
 
+	pointer2d.event_serial++; // Pointer targets that keep still for a few events go into the spatial index.
+
 	local_input_handled = false;
 	if (!handle_input_locally) {
 		Viewport *vp = this;
@@ -3966,7 +4442,10 @@ void Viewport::push_input(RequiredParam<InputEvent> p_event, bool p_local_coords
 	}
 
 	// Node2Ds that take pointer input go first, when they are on top of the Control under the pointer.
-	const bool taken_by_node_2d = _pointer2d_input_event(ev, is_input_handled());
+	bool taken_by_node_2d = _pointer2d_input_event(ev, is_input_handled());
+	if (!taken_by_node_2d && !is_input_handled() && pointer2d.focus_node.is_valid()) {
+		taken_by_node_2d = _pointer2d_focus_input(ev);
+	}
 
 	if (!is_input_handled() && !taken_by_node_2d) {
 		ERR_FAIL_COND(!is_inside_tree());
@@ -6587,7 +7066,6 @@ Viewport::Viewport() {
 	unhandled_key_input_group = "_vp_unhandled_key_input" + id;
 
 	// Window tooltip.
-	gui.tooltip_delay = GLOBAL_GET("gui/timers/tooltip_delay_sec");
 
 #ifndef _3D_DISABLED
 	set_scaling_3d_mode((Viewport::Scaling3DMode)(int)GLOBAL_GET("rendering/scaling_3d/mode"));

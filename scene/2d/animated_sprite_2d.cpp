@@ -644,7 +644,42 @@ bool AnimatedSprite2D::_set(const StringName &p_name, const Variant &p_value) {
 	return false;
 }
 #endif
+void AnimatedSprite2D::set_pointer_pixel_perfect(bool p_enabled) {
+	pointer_pixel_perfect = p_enabled;
+}
+
+bool AnimatedSprite2D::is_pointer_pixel_perfect() const {
+	return pointer_pixel_perfect;
+}
+
+bool AnimatedSprite2D::_pointer_has_point_default(const Point2 &p_point) const {
+	if (!pointer_pixel_perfect) {
+		return Node2D::_pointer_has_point_default(p_point);
+	}
+	// Only the opaque pixels of the current frame.
+	if (frames.is_null() || !frames->has_animation(animation) || frame < 0 || frame >= frames->get_frame_count(animation)) {
+		return false;
+	}
+	Ref<Texture2D> t = frames->get_frame_texture(animation, frame);
+	const Rect2 rect = _get_rect();
+	if (t.is_null() || !rect.has_point(p_point) || t->get_size().x <= 0 || t->get_size().y <= 0) {
+		return false;
+	}
+	Vector2 q = (p_point - rect.position) / rect.size;
+	if (hflip) {
+		q.x = 1.0f - q.x;
+	}
+	if (vflip) {
+		q.y = 1.0f - q.y;
+	}
+	q *= t->get_size();
+	return t->is_pixel_opaque(CLAMP((int)q.x, 0, (int)t->get_size().x - 1), CLAMP((int)q.y, 0, (int)t->get_size().y - 1));
+}
+
 void AnimatedSprite2D::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_pointer_pixel_perfect", "enabled"), &AnimatedSprite2D::set_pointer_pixel_perfect);
+	ClassDB::bind_method(D_METHOD("is_pointer_pixel_perfect"), &AnimatedSprite2D::is_pointer_pixel_perfect);
+
 	ClassDB::bind_method(D_METHOD("set_sprite_frames", "sprite_frames"), &AnimatedSprite2D::set_sprite_frames);
 	ClassDB::bind_method(D_METHOD("get_sprite_frames"), &AnimatedSprite2D::get_sprite_frames);
 
@@ -702,6 +737,8 @@ void AnimatedSprite2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "offset", PROPERTY_HINT_NONE, "suffix:px"), "set_offset", "get_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "flip_h"), "set_flip_h", "is_flipped_h");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "flip_v"), "set_flip_v", "is_flipped_v");
+	ADD_GROUP("Pointer", "pointer_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "pointer_pixel_perfect"), "set_pointer_pixel_perfect", "is_pointer_pixel_perfect");
 }
 
 AnimatedSprite2D::AnimatedSprite2D() {

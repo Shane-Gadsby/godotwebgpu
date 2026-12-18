@@ -843,6 +843,9 @@ void CanvasItem::item_rect_changed(bool p_size_changed) {
 	}
 	emit_signal(SceneStringName(item_rect_changed));
 	_notify_layout_parent();
+	if (pointer_bounds_notify) {
+		_pointer_bounds_changed();
+	}
 }
 
 void CanvasItem::set_z_index(int p_z) {
@@ -1261,6 +1264,9 @@ void CanvasItem::_notify_transform(CanvasItem *p_node) {
 	}
 
 	p_node->_set_global_invalid(true);
+	if (p_node->pointer_bounds_notify) {
+		p_node->_pointer_bounds_changed();
+	}
 
 	if (p_node->notify_transform && !p_node->xform_change.in_list()) {
 		if (!p_node->block_transform_notify) {

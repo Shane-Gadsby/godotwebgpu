@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/dynamic_bvh.h"
 #include "scene/main/node.h"
 #include "scene/resources/texture.h"
 #include "servers/display/display_server_enums.h"
@@ -514,7 +515,6 @@ private:
 		ObjectID drag_preview_id;
 		String drag_description;
 		Ref<SceneTreeTimer> tooltip_timer;
-		double tooltip_delay = 0.0;
 		bool roots_order_dirty = false;
 		List<Control *> roots;
 		HashSet<ObjectID> canvas_parents_with_dirty_order;
@@ -543,16 +543,49 @@ private:
 	// ancestors that receive the same events), and which node each pressed pointer is captured by (-1 is the mouse,
 	// otherwise a touch index).
 	struct Pointer2D {
-		LocalVector<Node2D *> targets;
+		// Node2Ds whose pointer_filter is not Ignore. With many of them, the ones that have kept still are found through a
+		// bounding volume tree per canvas (bounds in canvas coordinates, so a moving camera costs nothing); a target that
+		// moves leaves its tree, is tested directly, and goes back after a few quiet input events.
+		struct Target {
+			Node2D *node = nullptr;
+			DynamicBVH::ID leaf;
+			RID canvas;
+			uint64_t changed_at = 0; // event_serial when its bounds last changed.
+			uint32_t loose_pos = 0; // Its place in loose, when not in a tree.
+			bool loose = true;
+		};
+		struct CanvasIndex {
+			DynamicBVH bvh;
+			Node2D *any = nullptr; // A target in it, to find the canvas's transform.
+			uint32_t count = 0;
+		};
+		static constexpr uint32_t INDEX_MIN_TARGETS = 64;
+		static constexpr uint64_t INDEX_QUIET_EVENTS = 3;
+		LocalVector<Target> targets;
+		LocalVector<uint32_t> loose; // Slots of targets in no tree.
+		HashMap<RID, CanvasIndex *> canvases;
+		uint64_t event_serial = 0;
 		LocalVector<ObjectID> hover_hierarchy; // The hit node first, then its ancestors.
 		HashMap<int, ObjectID> capture;
 		bool sending_hover_signals = false;
+		ObjectID tooltip_node; // The Node2D whose tooltip is pending or shown (the GUI's gui.tooltip_control is then null).
+		// Dragging from a Node2D: the left button's travel since it was pressed on the captured node.
+		Vector2 drag_accum;
+		Point2 drag_press_pos;
+		bool drag_attempted = true;
+		ObjectID drop_node; // The Node2D under the pointer that accepts the data being dragged.
+		LocalVector<Node2D *> focusables; // Node2Ds with an input_focus_mode other than None.
+		ObjectID focus_node; // The Node2D with the keyboard and gamepad focus; the GUI's gui.key_focus is then null.
 	} pointer2d;
 
 	friend class Node2D;
 	void _pointer2d_add_target(Node2D *p_node);
 	void _pointer2d_remove_target(Node2D *p_node);
-	Node2D *_pointer2d_find_target(const Point2 &p_pos) const;
+	Node2D *_pointer2d_find_target(const Point2 &p_pos);
+	void _pointer2d_target_changed(uint32_t p_slot);
+	void _pointer2d_unindex(uint32_t p_slot);
+	bool _pointer2d_index(uint32_t p_slot);
+	void _pointer2d_loose_remove(uint32_t p_slot);
 	bool _pointer2d_target_hit(Node2D *p_node, const Point2 &p_pos) const;
 	// Returns the Node2D that gets a pointer event at p_pos, or nullptr when a Control is on top, or nothing is hit.
 	// r_control is the Control under the pointer, or nullptr when the Node2D is on top of it.
@@ -563,6 +596,28 @@ private:
 	// p_handled: the event was handled before the GUI (in _input()); then only a release of a captured pointer is noted.
 	bool _pointer2d_input_event(const Ref<InputEvent> &p_event, bool p_handled);
 	void _pointer2d_update_cursor(Node2D *p_node);
+	Node2D *_pointer2d_tooltip_owner(Node2D *p_node, const Point2 &p_pos, String &r_text) const;
+	void _pointer2d_update_tooltip(Node2D *p_node, const Point2 &p_pos);
+	void _pointer2d_show_tooltip();
+	bool _pointer2d_try_drag(Node2D *p_node);
+	void _pointer2d_update_drop(Node2D *p_node, const Point2 &p_pos);
+	bool _pointer2d_perform_drop();
+	void _gui_end_drag(); // Clears the drag (preview, data, state) and sends NOTIFICATION_DRAG_END; gui.drag_successful is kept.
+
+public:
+	// For tests and profiling: how many pointer targets the spatial index holds.
+	int pointer2d_get_indexed_count() const { return (int)(pointer2d.targets.size() - pointer2d.loose.size()); }
+
+private:
+	void _pointer2d_set_drag_preview(Node2D *p_node, Control *p_control);
+	void _pointer2d_add_focusable(Node2D *p_node);
+	void _pointer2d_remove_focusable(Node2D *p_node);
+	void _pointer2d_grab_focus(Node2D *p_node);
+	void _pointer2d_release_focus();
+	Node2D *_pointer2d_find_focus_neighbor(Node2D *p_from, const Vector2 &p_direction) const;
+	Node2D *_pointer2d_find_focus_next(Node2D *p_from, bool p_previous) const;
+	// Keys, gamepad buttons and ui_* actions for the focused Node2D, then focus navigation. True when handled.
+	bool _pointer2d_focus_input(const Ref<InputEvent> &p_event);
 	void _pointer2d_clear_capture_for(const ObjectID &p_id);
 
 	DefaultCanvasItemTextureFilter default_canvas_item_texture_filter = DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR;
@@ -601,6 +656,8 @@ private:
 	void _gui_cancel_tooltip();
 	void _gui_show_tooltip();
 	void _gui_show_tooltip_at(const Point2i &p_pos);
+	// Shows gui.tooltip_text (or p_custom) at gui.tooltip_pos, in a popup that is a child of p_owner.
+	void _gui_popup_tooltip(Node *p_owner, Control *p_custom, Node::AutoTranslateMode p_auto_translate_mode);
 
 	void _gui_remove_control(Control *p_control);
 	void _gui_hide_control(Control *p_control);

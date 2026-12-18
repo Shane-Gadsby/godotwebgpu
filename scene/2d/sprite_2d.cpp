@@ -495,7 +495,22 @@ void Sprite2D::_emit_region_rect_enabled() {
 	}
 }
 
+void Sprite2D::set_pointer_pixel_perfect(bool p_enabled) {
+	pointer_pixel_perfect = p_enabled;
+}
+
+bool Sprite2D::is_pointer_pixel_perfect() const {
+	return pointer_pixel_perfect;
+}
+
+bool Sprite2D::_pointer_has_point_default(const Point2 &p_point) const {
+	return pointer_pixel_perfect ? is_pixel_opaque(p_point) : Node2D::_pointer_has_point_default(p_point);
+}
+
 void Sprite2D::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_pointer_pixel_perfect", "enabled"), &Sprite2D::set_pointer_pixel_perfect);
+	ClassDB::bind_method(D_METHOD("is_pointer_pixel_perfect"), &Sprite2D::is_pointer_pixel_perfect);
+
 	ClassDB::bind_method(D_METHOD("set_texture", "texture"), &Sprite2D::set_texture);
 	ClassDB::bind_method(D_METHOD("get_texture"), &Sprite2D::get_texture);
 
@@ -545,6 +560,8 @@ void Sprite2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "offset", PROPERTY_HINT_NONE, "suffix:px"), "set_offset", "get_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "flip_h"), "set_flip_h", "is_flipped_h");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "flip_v"), "set_flip_v", "is_flipped_v");
+	ADD_GROUP("Pointer", "pointer_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "pointer_pixel_perfect"), "set_pointer_pixel_perfect", "is_pointer_pixel_perfect");
 	ADD_GROUP("Animation", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "hframes", PROPERTY_HINT_RANGE, "1,16384,1"), "set_hframes", "get_hframes");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "vframes", PROPERTY_HINT_RANGE, "1,16384,1"), "set_vframes", "get_vframes");

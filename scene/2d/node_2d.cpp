@@ -501,6 +501,7 @@ void Node2D::_notification(int p_notification) {
 				get_parent()->connect(SNAME("child_order_changed"), callable_mp(get_viewport(), &Viewport::gui_set_root_order_dirty), CONNECT_REFERENCE_COUNTED);
 			}
 			_pointer_register();
+			_input_focus_register();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			ERR_MAIN_THREAD_GUARD;
@@ -509,9 +510,11 @@ void Node2D::_notification(int p_notification) {
 				get_parent()->disconnect(SNAME("child_order_changed"), callable_mp(get_viewport(), &Viewport::gui_set_root_order_dirty));
 			}
 			_pointer_unregister();
+			_input_focus_unregister();
 		} break;
 
 		case NOTIFICATION_ENTER_CANVAS: {
+			_pointer_bounds_changed(); // Another canvas: another coordinate space for the spatial index.
 			if (layout_mode == LAYOUT_MODE_ANCHORS) {
 				_layout_anchors_connect();
 				_layout_anchors_apply();
@@ -542,6 +545,19 @@ void Node2D::_pointer_register() {
 	pointer_viewport = get_viewport();
 	if (pointer_viewport) {
 		pointer_viewport->_pointer2d_add_target(this);
+		pointer_bounds_notify = true;
+		// A script attached later may bring its own hit shape.
+		connect(CoreStringName(script_changed), callable_mp(this, &Node2D::_pointer_bounds_changed));
+	}
+}
+
+bool Node2D::_pointer_hits_within_layout_rect() const {
+	return !GDVIRTUAL_IS_OVERRIDDEN(_pointer_has_point);
+}
+
+void Node2D::_pointer_bounds_changed() {
+	if (pointer_viewport) {
+		pointer_viewport->_pointer2d_target_changed(pointer_target_slot);
 	}
 }
 
@@ -550,8 +566,10 @@ void Node2D::_pointer_unregister() {
 		return;
 	}
 	Viewport *vp = pointer_viewport;
-	pointer_viewport = nullptr;
+	pointer_bounds_notify = false;
+	disconnect(CoreStringName(script_changed), callable_mp(this, &Node2D::_pointer_bounds_changed));
 	vp->_pointer2d_remove_target(this);
+	pointer_viewport = nullptr;
 }
 
 void Node2D::set_pointer_filter(Control::MouseFilter p_filter) {
@@ -580,6 +598,113 @@ void Node2D::set_pointer_cursor_shape(Control::CursorShape p_shape) {
 
 Control::CursorShape Node2D::get_pointer_cursor_shape() const {
 	return pointer_cursor_shape;
+}
+
+void Node2D::set_pointer_tooltip_text(const String &p_text) {
+	ERR_MAIN_THREAD_GUARD;
+	pointer_tooltip_text = p_text;
+}
+
+String Node2D::get_pointer_tooltip_text() const {
+	return pointer_tooltip_text;
+}
+
+String Node2D::get_pointer_tooltip(const Point2 &p_point) const {
+	ERR_READ_THREAD_GUARD_V(String());
+	String ret;
+	if (GDVIRTUAL_CALL(_get_pointer_tooltip, p_point, ret)) {
+		return ret;
+	}
+	return pointer_tooltip_text;
+}
+
+void Node2D::_input_focus_register() {
+	if (focus_viewport || input_focus_mode == Control::FOCUS_NONE || !is_inside_tree() || is_part_of_edited_scene()) {
+		return;
+	}
+	focus_viewport = get_viewport();
+	if (focus_viewport) {
+		focus_viewport->_pointer2d_add_focusable(this);
+	}
+}
+
+void Node2D::_input_focus_unregister() {
+	if (!focus_viewport) {
+		return;
+	}
+	Viewport *vp = focus_viewport;
+	focus_viewport = nullptr;
+	vp->_pointer2d_remove_focusable(this);
+}
+
+void Node2D::set_input_focus_mode(Control::FocusMode p_mode) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(int(p_mode), int(Control::FOCUS_ACCESSIBILITY));
+	if (input_focus_mode == p_mode) {
+		return;
+	}
+	input_focus_mode = p_mode;
+	if (input_focus_mode == Control::FOCUS_NONE) {
+		_input_focus_unregister();
+	} else {
+		_input_focus_register();
+	}
+}
+
+Control::FocusMode Node2D::get_input_focus_mode() const {
+	return input_focus_mode;
+}
+
+void Node2D::grab_input_focus() {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(!focus_viewport, "The node must be inside the tree, with an input_focus_mode other than None, to grab the focus.");
+	focus_viewport->_pointer2d_grab_focus(this);
+}
+
+void Node2D::release_input_focus() {
+	ERR_MAIN_THREAD_GUARD;
+	if (has_input_focus()) {
+		focus_viewport->_pointer2d_release_focus();
+	}
+}
+
+bool Node2D::has_input_focus() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return focus_viewport && focus_viewport->pointer2d.focus_node == get_instance_id();
+}
+
+void Node2D::_call_focused_input(const Ref<InputEvent> &p_event) {
+	emit_signal(SNAME("focused_input"), p_event);
+	if (!is_inside_tree() || get_viewport()->is_input_handled()) {
+		return;
+	}
+	GDVIRTUAL_CALL(_focused_input, p_event);
+}
+
+Variant Node2D::get_drag_data(const Point2 &p_point) {
+	ERR_READ_THREAD_GUARD_V(Variant());
+	Variant ret;
+	GDVIRTUAL_CALL(_get_drag_data, p_point, ret);
+	return ret;
+}
+
+bool Node2D::can_drop_data(const Point2 &p_point, const Variant &p_data) const {
+	ERR_READ_THREAD_GUARD_V(false);
+	bool ret = false;
+	GDVIRTUAL_CALL(_can_drop_data, p_point, p_data, ret);
+	return ret;
+}
+
+void Node2D::drop_data(const Point2 &p_point, const Variant &p_data) {
+	ERR_MAIN_THREAD_GUARD;
+	GDVIRTUAL_CALL(_drop_data, p_point, p_data);
+}
+
+void Node2D::set_drag_preview(Control *p_control) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_COND(!is_inside_tree());
+	ERR_FAIL_COND(!get_viewport()->gui_is_dragging());
+	get_viewport()->_pointer2d_set_drag_preview(this, p_control);
 }
 
 bool Node2D::_pointer_has_point_default(const Point2 &p_point) const {
@@ -1371,9 +1496,26 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_pointer_cursor_shape"), &Node2D::get_pointer_cursor_shape);
 	ClassDB::bind_method(D_METHOD("pointer_has_point", "point"), &Node2D::pointer_has_point);
 	ClassDB::bind_method(D_METHOD("is_pointer_hovered"), &Node2D::is_pointer_hovered);
+	ClassDB::bind_method(D_METHOD("set_pointer_tooltip_text", "text"), &Node2D::set_pointer_tooltip_text);
+	ClassDB::bind_method(D_METHOD("get_pointer_tooltip_text"), &Node2D::get_pointer_tooltip_text);
+	ClassDB::bind_method(D_METHOD("get_pointer_tooltip", "at_position"), &Node2D::get_pointer_tooltip);
 
 	GDVIRTUAL_BIND(_pointer_input, "event");
 	GDVIRTUAL_BIND(_pointer_has_point, "point");
+	GDVIRTUAL_BIND(_get_pointer_tooltip, "at_position");
+	GDVIRTUAL_BIND(_get_drag_data, "at_position");
+	GDVIRTUAL_BIND(_can_drop_data, "at_position", "data");
+	GDVIRTUAL_BIND(_drop_data, "at_position", "data");
+	ClassDB::bind_method(D_METHOD("set_drag_preview", "control"), &Node2D::set_drag_preview);
+	ClassDB::bind_method(D_METHOD("set_input_focus_mode", "mode"), &Node2D::set_input_focus_mode);
+	ClassDB::bind_method(D_METHOD("get_input_focus_mode"), &Node2D::get_input_focus_mode);
+	ClassDB::bind_method(D_METHOD("grab_input_focus"), &Node2D::grab_input_focus);
+	ClassDB::bind_method(D_METHOD("release_input_focus"), &Node2D::release_input_focus);
+	ClassDB::bind_method(D_METHOD("has_input_focus"), &Node2D::has_input_focus);
+	GDVIRTUAL_BIND(_focused_input, "event");
+	ADD_SIGNAL(MethodInfo("input_focus_entered"));
+	ADD_SIGNAL(MethodInfo("input_focus_exited"));
+	ADD_SIGNAL(MethodInfo("focused_input", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, InputEvent::get_class_static())));
 
 	ADD_SIGNAL(MethodInfo("pointer_input", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, InputEvent::get_class_static())));
 	ADD_SIGNAL(MethodInfo("pointer_entered"));
@@ -1452,6 +1594,10 @@ void Node2D::_bind_methods() {
 	ADD_GROUP("Pointer", "pointer_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "pointer_filter", PROPERTY_HINT_ENUM, "Stop,Pass,Ignore"), "set_pointer_filter", "get_pointer_filter");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "pointer_cursor_shape", PROPERTY_HINT_ENUM, "Arrow,I-Beam,Pointing Hand,Cross,Wait,Busy,Drag,Can Drop,Forbidden,Vertical Resize,Horizontal Resize,Secondary Diagonal Resize,Main Diagonal Resize,Move,Vertical Split,Horizontal Split,Help"), "set_pointer_cursor_shape", "get_pointer_cursor_shape");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "pointer_tooltip_text", PROPERTY_HINT_MULTILINE_TEXT), "set_pointer_tooltip_text", "get_pointer_tooltip_text");
+
+	ADD_GROUP("Input Focus", "input_focus_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "input_focus_mode", PROPERTY_HINT_ENUM, "None,Click,All"), "set_input_focus_mode", "get_input_focus_mode");
 
 	BIND_ENUM_CONSTANT(LAYOUT_MODE_POSITION);
 	BIND_ENUM_CONSTANT(LAYOUT_MODE_ANCHORS);

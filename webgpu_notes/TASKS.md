@@ -13318,6 +13318,34 @@ the wiki page of the same name. Tests: `--test-case="*layout_fit_children*"` (fa
   a change from one deferred `_layout_fit_update()` per node, which calls `_layout_content_changed()` only when the box
   really changed.
 
+### 4.139 Node2D pointer input, the follow-ups: tooltips, drag and drop, focus, opaque pixels, a spatial index (December 2026)
+
+The follow-ups 4.137 left. Docs: the manual's "Pointer input on 2D nodes", the wiki page of the same name, the differences
+page. Tests: `--test-case="*drag and drop*"` and `--test-case="*spatial index*"`; each feature was broken on purpose once and
+its checks failed.
+
+- **Tooltips**: `pointer_tooltip_text` / `_get_pointer_tooltip()`. The popup code is `Viewport::_gui_popup_tooltip()`, shared
+  with Controls; `pointer2d.tooltip_node` marks a Node2D's tooltip (the GUI's `tooltip_control` is then null). Both kinds read
+  `gui/timers/tooltip_delay_sec` when the timer starts rather than once per viewport: the timer ignores time scale, so it runs
+  on `Engine::get_process_step()`, which unit tests never advance, and the test sets the delay to 0.
+- **Drag and drop**: `_get_drag_data()`, `_can_drop_data()`, `_drop_data()`, `set_drag_preview()` on Node2D, through the GUI's
+  own drag state (`gui.dragging`, `drag_data`, `NOTIFICATION_DRAG_BEGIN/END`), so drags cross between Node2D and Control.
+  The drop happens before `_gui_end_drag()` sends DRAG_END, so `is_drag_successful()` is right in DRAG_END handlers.
+- **Focus**: `input_focus_mode` (None, Click, All; a separate name so scripts' `focus_mode` and `has_focus()` keep working),
+  `grab_input_focus()` and friends, `focused_input`. One focus per window: `_gui_control_grab_focus()` releases a Node2D's and
+  the other way round. Navigation is among Node2Ds only (nearest in the direction, cross distance counted double).
+- **Opaque pixels**: `Sprite2D/AnimatedSprite2D.pointer_pixel_perfect` override `_pointer_has_point_default()`.
+- **Spatial index**: from 64 targets, a `DynamicBVH` per canvas in canvas coordinates (a camera or canvas layer moving costs
+  nothing). `CanvasItem::_pointer_bounds_changed()` fires from `_notify_transform()` (where the global transform is
+  invalidated: if it is already invalid, the earlier invalidation already reported it) and `item_rect_changed()`; a moved
+  target leaves its tree and is tested directly until 3 input events (`pointer2d.event_serial`, counted in `push_input`)
+  pass without a change, so all-moving scenes cost what the plain scan did. Script hit shapes never go in a tree
+  (`_pointer_hits_within_layout_rect()`; a script attached later is caught through `script_changed`). Targets are kept in
+  slots (`Node2D::pointer_target_slot`) so adding and removing are O(1); before, freeing 10,000 targets was quadratic.
+  Measured headless on the optimised editor, per pointer event (a hover resolve and a dispatch), before -> after: still
+  targets 100: 3.2 -> 1.0 us, 1,000: 27 -> 2.5 us, 10,000: 213 -> 18 us; every target moved before every event 286 -> 339 us at
+  10,000 (+5% to move them, from the hook). A busy machine (load 15), two interleaved rounds.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
