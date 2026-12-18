@@ -534,6 +534,8 @@ public:
 	Iterable<ChildrenIterator> iterate_children() const;
 
 	int get_child_count(bool p_include_internal = true) const;
+	// While the node is setting up its children (entering the tree, readying), add_child() fails: defer it then.
+	bool is_setting_up_children() const { return data.blocked > 0; }
 	Node *get_child(int p_index, bool p_include_internal = true) const;
 	TypedArray<Node> get_children(bool p_include_internal = true) const;
 	bool has_node(const NodePath &p_path) const;

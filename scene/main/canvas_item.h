@@ -35,6 +35,9 @@
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/text/text_server.h"
 
+class AudioOneShotSettings;
+class AudioStream;
+class AudioStreamPlayer2D;
 class CanvasLayer;
 class Font;
 class Material;
@@ -405,6 +408,9 @@ public:
 	virtual Transform2D get_transform() const = 0;
 
 	virtual Transform2D get_global_transform() const;
+	// Plays p_stream once through a new AudioStreamPlayer2D, which frees itself when it finishes. p_position is a Vector2 in
+	// the world, or null for where this item is drawn.
+	AudioStreamPlayer2D *play_audio_one_shot(const Ref<AudioStream> &p_stream, const StringName &p_bus, const Variant &p_position, const Ref<AudioOneShotSettings> &p_settings);
 	virtual Transform2D get_global_transform_const() const;
 	virtual Transform2D get_global_transform_with_canvas() const;
 	virtual Transform2D get_screen_transform() const;

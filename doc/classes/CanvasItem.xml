@@ -606,6 +606,30 @@
 				Moves this node below its siblings, usually causing the node to draw on top of its siblings. Does nothing if this node does not have a parent. See also [method Node.move_child].
 			</description>
 		</method>
+		<method name="play_audio_one_shot">
+			<return type="AudioStreamPlayer2D" />
+			<param index="0" name="stream" type="AudioStream" />
+			<param index="1" name="bus" type="StringName" default="&amp;&quot;Master&quot;" />
+			<param index="2" name="position" type="Variant" default="null" />
+			<param index="3" name="settings" type="AudioOneShotSettings" default="null" />
+			<description>
+				Plays [param stream] once, through a new [AudioStreamPlayer2D] that frees itself when the sound finishes, and returns that player (to stop it early, for instance). Only [param stream] is required:
+				- [param bus] is the name of the audio bus to play on. A bus that does not exist plays on [code]"Master"[/code], as with any player.
+				- [param position] is a [Vector2] in world coordinates, or [code]null[/code] for where this item is drawn (for a [Control], its top-left corner; in a [CanvasLayer], the point of the world that shows at that place on screen).
+				- [param settings] sets the volume, pitch, random variation, distance and more; [code]null[/code] uses the defaults. See [AudioOneShotSettings].
+				[codeblock]
+				# The sound alone, from here:
+				play_audio_one_shot(preload("res://sfx/coin.ogg"))
+				# On the Effects bus, somewhere else, a little quieter:
+				var settings = AudioOneShotSettings.new()
+				settings.volume_db = -6.0
+				play_audio_one_shot(preload("res://sfx/explosion.ogg"), &amp;"Effects", Vector2(400, 200), settings)
+				[/codeblock]
+				The player is added under this node's [Viewport], so the sound stays where it started and plays on if this node is freed, unless [member AudioOneShotSettings.follow] is enabled. It runs while the game is paused if this node does. Called while the parent is still setting up its children (from a [method Node._ready] as the scene is added), the player is added and started at the end of the frame.
+				[b]Note:[/b] A stream that loops never finishes, so its player is never freed: stop and free the returned player yourself.
+				[b]Note:[/b] The node must be inside the scene tree.
+			</description>
+		</method>
 		<method name="queue_redraw">
 			<return type="void" />
 			<description>

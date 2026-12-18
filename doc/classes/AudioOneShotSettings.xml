@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="AudioOneShotSettings" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Options for a sound played with [method CanvasItem.play_audio_one_shot] or [method Node3D.play_audio_one_shot].
+	</brief_description>
+	<description>
+		How a one-shot sound plays. Every property has the default of the player it sets, so a one-shot without settings plays as a new [AudioStreamPlayer2D] or [AudioStreamPlayer3D] would. Keep one settings resource and reuse it for every play of the same kind of sound, or save it as a [code].tres[/code] file and export it.
+		[codeblock]
+		var footstep_settings = AudioOneShotSettings.new()
+
+		func _ready():
+		    footstep_settings.volume_db = -6.0
+		    footstep_settings.random_pitch = 1.1
+
+		func step():
+		    play_audio_one_shot(preload("res://sfx/step.ogg"), &amp;"Effects", null, footstep_settings)
+		[/codeblock]
+		Properties under [b]Distance[/b] apply to one kind of player only: [member attenuation] to [AudioStreamPlayer2D]; [member unit_size], [member max_db] and [member attenuation_model] to [AudioStreamPlayer3D].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="area_mask" type="int" setter="set_area_mask" getter="get_area_mask" default="1">
+			Which [Area2D] or [Area3D] audio bus overrides apply to the sound. See [member AudioStreamPlayer2D.area_mask].
+		</member>
+		<member name="attenuation" type="float" setter="set_attenuation" getter="get_attenuation" default="1.0">
+			How fast a 2D sound fades with distance, as [member AudioStreamPlayer2D.attenuation]. Not used in 3D.
+		</member>
+		<member name="attenuation_model" type="int" setter="set_attenuation_model" getter="get_attenuation_model" default="0">
+			How a 3D sound fades with distance, as [member AudioStreamPlayer3D.attenuation_model] (a value of [enum AudioStreamPlayer3D.AttenuationModel]). Not used in 2D.
+		</member>
+		<member name="follow" type="bool" setter="set_follow" getter="is_follow" default="false">
+			If [code]true[/code], the player is added under the node that plays the sound, so the sound moves with it and stops if that node is freed. If [code]false[/code], it is added under the node's [Viewport] and stays where it started, playing on after the node is freed.
+		</member>
+		<member name="from_position" type="float" setter="set_from_position" getter="get_from_position" default="0.0">
+			Where in the stream playback starts, in seconds.
+		</member>
+		<member name="max_db" type="float" setter="set_max_db" getter="get_max_db" default="3.0">
+			The loudest a 3D sound can be, as [member AudioStreamPlayer3D.max_db]. Not used in 2D.
+		</member>
+		<member name="max_distance" type="float" setter="set_max_distance" getter="get_max_distance" default="0.0">
+			The distance past which the sound is not heard, as [member AudioStreamPlayer2D.max_distance] (pixels) or [member AudioStreamPlayer3D.max_distance] (meters). [code]0.0[/code] keeps the player's default: 2000 pixels in 2D, no limit in 3D.
+		</member>
+		<member name="panning_strength" type="float" setter="set_panning_strength" getter="get_panning_strength" default="1.0">
+			How much the sound pans between the speakers by its position, as [member AudioStreamPlayer2D.panning_strength].
+		</member>
+		<member name="pitch_scale" type="float" setter="set_pitch_scale" getter="get_pitch_scale" default="1.0">
+			The pitch and tempo of the sound, as [member AudioStreamPlayer2D.pitch_scale].
+		</member>
+		<member name="playback_type" type="int" setter="set_playback_type" getter="get_playback_type" enum="AudioServer.PlaybackType" default="0">
+			Whether the sound plays as a stream or a sample, as [member AudioStreamPlayer2D.playback_type].
+		</member>
+		<member name="random_pitch" type="float" setter="set_random_pitch" getter="get_random_pitch" default="1.0">
+			A random change of pitch for each play: up to this many times higher or lower, evenly in octaves, as [member AudioStreamRandomizer.random_pitch]. [code]1.0[/code] plays at [member pitch_scale] every time. Must be [code]1.0[/code] or more.
+		</member>
+		<member name="random_volume_offset_db" type="float" setter="set_random_volume_offset_db" getter="get_random_volume_offset_db" default="0.0">
+			A random change of volume for each play, up to this many decibels louder or quieter than [member volume_db].
+		</member>
+		<member name="unit_size" type="float" setter="set_unit_size" getter="get_unit_size" default="10.0">
+			The distance at which a 3D sound starts to fade, as [member AudioStreamPlayer3D.unit_size]. Not used in 2D.
+		</member>
+		<member name="volume_db" type="float" setter="set_volume_db" getter="get_volume_db" default="0.0">
+			The volume of the sound, in decibels.
+		</member>
+	</members>
+</class>

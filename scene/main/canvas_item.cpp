@@ -36,7 +36,10 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/audio/audio_one_shot_settings.h"
+#include "scene/resources/audio/audio_stream.h"
 #ifndef _2D_DISABLED
+#include "scene/2d/audio_stream_player_2d.h"
 #include "scene/2d/canvas_group.h"
 #endif // _2D_DISABLED
 #include "scene/gui/control.h"
@@ -311,6 +314,48 @@ void CanvasItem::_enter_canvas() {
 
 	notification(NOTIFICATION_ENTER_CANVAS);
 	_update_gui_z_raised(true);
+}
+
+AudioStreamPlayer2D *CanvasItem::play_audio_one_shot(const Ref<AudioStream> &p_stream, const StringName &p_bus, const Variant &p_position, const Ref<AudioOneShotSettings> &p_settings) {
+	ERR_MAIN_THREAD_GUARD_V(nullptr);
+	ERR_FAIL_COND_V_MSG(p_stream.is_null(), nullptr, "play_audio_one_shot() needs an AudioStream to play.");
+	ERR_FAIL_COND_V_MSG(!is_inside_tree(), nullptr, "play_audio_one_shot() can only be called on a node inside the scene tree.");
+	ERR_FAIL_COND_V_MSG(p_position.get_type() != Variant::NIL && p_position.get_type() != Variant::VECTOR2 && p_position.get_type() != Variant::VECTOR2I, nullptr, "The position of play_audio_one_shot() must be a Vector2, or null for the node's own position.");
+	Ref<AudioOneShotSettings> settings = p_settings;
+	if (settings.is_null()) {
+		settings.instantiate();
+	}
+
+	// In world coordinates: where this item is drawn, mapped back through the viewport's canvas transform, so a sound from
+	// a HUD in a CanvasLayer plays where it appears on screen.
+	const Point2 world_position = p_position.get_type() == Variant::NIL
+			? get_viewport()->get_canvas_transform().affine_inverse().xform(get_global_transform_with_canvas().get_origin())
+			: Point2(p_position);
+
+	Node::ProcessMode process_mode;
+	Node *parent = AudioOneShotSettings::get_one_shot_parent(this, settings->is_follow(), process_mode);
+	ERR_FAIL_NULL_V(parent, nullptr);
+	AudioStreamPlayer2D *player = memnew(AudioStreamPlayer2D);
+	player->set_name("AudioOneShot2D");
+	player->set_stream(p_stream);
+	player->set_bus(p_bus);
+	player->set_volume_db(settings->pick_volume_db());
+	player->set_pitch_scale(settings->pick_pitch_scale());
+	if (settings->get_max_distance() > 0) {
+		player->set_max_distance(settings->get_max_distance());
+	}
+	player->set_attenuation(settings->get_attenuation());
+	player->set_panning_strength(settings->get_panning_strength());
+	player->set_area_mask(settings->get_area_mask());
+	player->set_playback_type(settings->get_playback_type());
+	player->set_process_mode(process_mode);
+	if (parent == this) {
+		player->set_position(p_position.get_type() == Variant::NIL ? Point2() : get_global_transform().affine_inverse().xform(world_position));
+	} else {
+		player->set_position(world_position); // Under the viewport, local is global.
+	}
+	AudioOneShotSettings::start_one_shot(parent, player, callable_mp(player, &AudioStreamPlayer2D::play).bind(settings->get_from_position()));
+	return player;
 }
 
 void CanvasItem::_update_gui_z_raised(bool p_in_canvas) {
@@ -1646,6 +1691,7 @@ void CanvasItem::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("draw_end_animation"), &CanvasItem::draw_end_animation);
 	ClassDB::bind_method(D_METHOD("get_transform"), &CanvasItem::get_transform);
 	ClassDB::bind_method(D_METHOD("get_global_transform"), &CanvasItem::get_global_transform);
+	ClassDB::bind_method(D_METHOD("play_audio_one_shot", "stream", "bus", "position", "settings"), &CanvasItem::play_audio_one_shot, DEFVAL(SNAME("Master")), DEFVAL(Variant()), DEFVAL(Ref<AudioOneShotSettings>()));
 	ClassDB::bind_method(D_METHOD("get_global_transform_with_canvas"), &CanvasItem::get_global_transform_with_canvas);
 	ClassDB::bind_method(D_METHOD("get_viewport_transform"), &CanvasItem::get_viewport_transform);
 	ClassDB::bind_method(D_METHOD("get_viewport_rect"), &CanvasItem::get_viewport_rect);

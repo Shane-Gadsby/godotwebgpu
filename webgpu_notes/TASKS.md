@@ -13395,6 +13395,25 @@ plugin, ~15 s; before the fix 4 of its 6 checks failed, and turning off the modi
 Left: a scan that lands inside a safe write's gap still sees no file, so a script saved before the next scan reports the
 class missing once; the class comes back at the next scan (focus in).
 
+### 4.142 Audio one-shots: play_audio_one_shot() on 2D, Control and 3D nodes (December 2026)
+
+`CanvasItem.play_audio_one_shot(stream, bus = &"Master", position = null, settings = null)` and the same on `Node3D` make an
+`AudioStreamPlayer2D`/`3D`, play the clip and free the player on `finished`; they return the player. `AudioOneShotSettings`
+(a Resource, so it can be saved and exported) holds volume, pitch, `random_volume_offset_db`, `random_pitch`
+(AudioStreamRandomizer's octave rule), `from_position`, `follow`, `playback_type` and the distance options, each with the
+player's default (`max_distance` 0 keeps 2D's 2000 px). Docs: the manual's "Audio streams" ("Playing a sound once"), the
+differences page, the wiki's "Audio One-Shots". Tests: `--test-case="*AudioOneShot*"` (each part broken once; the
+`[SceneTree]` setup makes no AudioServer, so the test starts a dummy one).
+
+- On CanvasItem rather than Node2D so a Control (a button's click) has it too. Its default position is where the item is
+  drawn, mapped back through the viewport's canvas transform, so a HUD in a CanvasLayer pans where it shows on screen.
+- The player goes under the caller's viewport (it outlives the caller), or under the caller with `follow`. It copies a
+  process mode set between the caller and the viewport, so a pause menu's sounds play while paused.
+- A parent that is readying its children refuses `add_child()`; `Node::is_setting_up_children()` (C++ only) lets
+  `AudioOneShotSettings::start_one_shot()` defer both the add and the play to the end of the frame then.
+- The name was checked against the user's projects: GDScript's `NATIVE_METHOD_OVERRIDE` is an error by default, so a script
+  with its own `play_audio_one_shot()` would stop compiling; Dialogic defines `play_sound`, hence the longer name.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
