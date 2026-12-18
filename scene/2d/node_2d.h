@@ -56,7 +56,16 @@ private:
 	Size2 layout_box_size;
 	Vector2 layout_origin;
 
-	Rect2 _get_layout_box() const { return Rect2(-layout_box_size * layout_origin, layout_box_size); }
+	Rect2 _get_layout_box() const;
+
+	// The box is the extent of the children instead (layout_fit_children): those placed by their position, not anchored.
+	bool layout_fit_children = false;
+	mutable bool layout_fit_dirty = true;
+	mutable Rect2 layout_fit_rect;
+	Rect2 layout_fit_notified_rect;
+	bool layout_fit_update_queued = false;
+	Rect2 _compute_layout_fit_rect() const;
+	void _layout_fit_update();
 	bool _is_layout_box_used() const;
 	void _set_layout_length(Vector2::Axis p_axis, real_t p_length);
 
@@ -202,6 +211,11 @@ public:
 
 	void set_layout_box_size(const Size2 &p_size);
 	Size2 get_layout_box_size() const;
+	void set_layout_fit_children(bool p_enabled);
+	bool is_layout_fit_children() const;
+	virtual bool is_layout_fitting_children() const override;
+	virtual void _layout_child_changed() override;
+
 	void set_layout_origin(const Vector2 &p_origin);
 	Vector2 get_layout_origin() const;
 

@@ -313,8 +313,9 @@ TEST_CASE("[SceneTree][Node2D] Layout size") {
 				checked++;
 			}
 		}
-		// Size, origin and box (5), the anchors preset (1), anchors, offsets and the aspect hidden without anchors (11).
-		CHECK(checked == 17);
+		// Size, origin and box (5), fitting the children (1), the anchors preset (1), anchors, offsets and the aspect hidden
+		// without anchors (11).
+		CHECK(checked == 18);
 		memdelete(sprite);
 	}
 }
@@ -704,6 +705,113 @@ TEST_CASE("[SceneTree][Node2D] Anchors to the viewport") {
 	}
 
 	memdelete(viewport);
+}
+
+TEST_CASE("[SceneTree][Node2D] Size from the children (layout_fit_children)") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	Node2D *group = memnew(Node2D);
+	group->set_position(Vector2(100, 100));
+	root->add_child(group);
+
+	Node2D *a = memnew(Node2D);
+	a->set_position(Vector2(10, 20));
+	a->set_layout_box_size(Size2(30, 40));
+	group->add_child(a);
+	Sprite2D *b = memnew(Sprite2D);
+	Ref<PlaceholderTexture2D> texture;
+	texture.instantiate();
+	texture->set_size(Size2(20, 20));
+	b->set_texture(texture); // Centered: (-10, -10) to (10, 10) around its position.
+	b->set_position(Vector2(100, 0));
+	group->add_child(b);
+
+	SUBCASE("Off by default: a box without a size") {
+		CHECK(group->get_layout_rect() == Rect2());
+	}
+
+	SUBCASE("The box covers the children that have a size, and follows them") {
+		group->set_layout_fit_children(true);
+		CHECK(group->get_layout_rect() == Rect2(10, -10, 100, 70));
+		CHECK(group->get_layout_size() == Size2(100, 70));
+
+		b->set_scale(Vector2(2, 2));
+		CHECK(group->get_layout_rect() == Rect2(10, -20, 110, 80));
+		b->hide();
+		CHECK(group->get_layout_rect() == Rect2(10, 20, 30, 40));
+		b->show();
+		a->set_position(Vector2(-50, 0));
+		CHECK(group->get_layout_rect() == Rect2(-50, -20, 170, 60));
+
+		// A child without a size takes no room.
+		Node2D *empty = memnew(Node2D);
+		empty->set_position(Vector2(-500, -500));
+		group->add_child(empty);
+		CHECK(group->get_layout_rect() == Rect2(-50, -20, 170, 60));
+		memdelete(empty);
+
+		// Nested: a fitting child is measured by what it covers.
+		Node2D *inner = memnew(Node2D);
+		inner->set_layout_fit_children(true);
+		inner->set_position(Vector2(0, 100));
+		Node2D *leaf = memnew(Node2D);
+		leaf->set_layout_box_size(Size2(10, 10));
+		inner->add_child(leaf);
+		group->add_child(inner);
+		CHECK(group->get_layout_rect() == Rect2(-50, -20, 170, 130));
+		leaf->set_position(Vector2(0, 20));
+		CHECK(group->get_layout_rect() == Rect2(-50, -20, 170, 150));
+		memdelete(inner);
+
+		// The size is read-only while it comes from the children.
+		ERR_PRINT_OFF;
+		group->set_layout_width(5);
+		ERR_PRINT_ON;
+		CHECK(group->get_layout_size() == Size2(170, 60));
+	}
+
+	SUBCASE("Top-left Controls are measured from the origin; anchored children fill the result") {
+		group->set_layout_fit_children(true);
+		Control *label = memnew(Control);
+		label->set_position(Vector2(0, 100));
+		label->set_size(Size2(50, 10));
+		group->add_child(label);
+		CHECK(label->get_position() == Vector2(0, 100));
+		CHECK(group->get_layout_rect() == Rect2(0, -10, 110, 120));
+		// Placing it from the box's corner would move it with every measure; it stays put.
+		MessageQueue::get_singleton()->flush();
+		CHECK(label->get_position() == Vector2(0, 100));
+
+		Control *background = memnew(Control);
+		group->add_child(background);
+		background->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		MessageQueue::get_singleton()->flush();
+		CHECK(group->get_layout_rect() == Rect2(0, -10, 110, 120));
+		CHECK(background->get_rect() == Rect2(0, -10, 110, 120));
+
+		Node2D *panel = memnew(Node2D);
+		group->add_child(panel);
+		panel->set_layout_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+		MessageQueue::get_singleton()->flush();
+		CHECK(panel->get_layout_rect().size.is_equal_approx(Size2(110, 120)));
+		CHECK(group->get_layout_rect() == Rect2(0, -10, 110, 120));
+
+		// The anchored children follow when the measured children change.
+		a->set_layout_box_size(Size2(30, 200));
+		MessageQueue::get_singleton()->flush();
+		CHECK(group->get_layout_rect() == Rect2(0, -10, 110, 230));
+		CHECK(background->get_rect() == Rect2(0, -10, 110, 230));
+		CHECK(panel->get_layout_rect().size.is_equal_approx(Size2(110, 230)));
+	}
+
+	SUBCASE("Pointer input hits the whole group") {
+		group->set_layout_fit_children(true);
+		group->set_pointer_filter(Control::MOUSE_FILTER_STOP);
+		// (50, 0) in the group is outside both children but inside their extent.
+		CHECK(group->pointer_has_point(Vector2(50, 0)));
+		CHECK(root->pointer_find_node_2d(Vector2(150, 100)) == group);
+	}
+
+	memdelete(group);
 }
 
 // Pointer input on Node2D (pointer_filter): hover, clicks, touches and capture, in one hit order with the GUI.

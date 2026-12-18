@@ -17,7 +17,7 @@
 			<return type="bool" />
 			<param index="0" name="point" type="Vector2" />
 			<description>
-			Override to choose which points of the node take pointer input, instead of its layout rectangle (see [method get_layout_rect]). [param point] is in the node's local coordinates. Return [code]true[/code] if [param point] is inside the node.
+				Override to choose which points of the node take pointer input, instead of its layout rectangle (see [method get_layout_rect]). [param point] is in the node's local coordinates. Return [code]true[/code] if [param point] is inside the node.
 				[codeblock]
 				func _pointer_has_point(point):
 					return point.length() &lt; 32.0 # A circle around the origin.
@@ -28,7 +28,7 @@
 			<return type="void" />
 			<param index="0" name="event" type="InputEvent" />
 			<description>
-			Called when this node receives a pointer event: a mouse button or motion, a touch, a drag or a gesture over it, or any of these for a pointer that was pressed on it. The event's position is in this node's local coordinates. Only called when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE]. See [signal pointer_input].
+				Called when this node receives a pointer event: a mouse button or motion, a touch, a drag or a gesture over it, or any of these for a pointer that was pressed on it. The event's position is in this node's local coordinates. Only called when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE]. See [signal pointer_input].
 				To stop the event from reaching the parent nodes and [method Node._unhandled_input], call [method Viewport.set_input_as_handled]. With [constant Control.MOUSE_FILTER_STOP] this happens on its own.
 			</description>
 		</method>
@@ -110,7 +110,7 @@
 		<method name="is_pointer_hovered" qualifiers="const">
 			<return type="bool" />
 			<description>
-			Returns [code]true[/code] if the mouse is over this node, or over a child that passes its events to it (see [member pointer_filter]), and nothing drawn on top of it takes pointer input. Between [signal pointer_entered] and [signal pointer_exited], this is [code]true[/code].
+				Returns [code]true[/code] if the mouse is over this node, or over a child that passes its events to it (see [member pointer_filter]), and nothing drawn on top of it takes pointer input. Between [signal pointer_entered] and [signal pointer_exited], this is [code]true[/code].
 			</description>
 		</method>
 		<method name="look_at">
@@ -141,7 +141,7 @@
 			<return type="bool" />
 			<param index="0" name="point" type="Vector2" />
 			<description>
-			Returns [code]true[/code] if [param point], in the node's local coordinates, is inside the area that takes pointer input: what [method _pointer_has_point] returns when a script overrides it, otherwise whether [param point] is inside the layout rectangle (see [method get_layout_rect]).
+				Returns [code]true[/code] if [param point], in the node's local coordinates, is inside the area that takes pointer input: what [method _pointer_has_point] returns when a script overrides it, otherwise whether [param point] is inside the layout rectangle (see [method get_layout_rect]).
 			</description>
 		</method>
 		<method name="rotate">
@@ -281,6 +281,13 @@
 		<member name="layout_box_size" type="Vector2" setter="set_layout_box_size" getter="get_layout_box_size" default="Vector2(0, 0)">
 			The size of the node's own box before [member scale] is applied. This is the value saved with the scene. It is only used by nodes without content of their own, such as a plain [Node2D], and is not shown in the inspector. Use [member layout_size] to set the size in the parent's pixels.
 		</member>
+		<member name="layout_fit_children" type="bool" setter="set_layout_fit_children" getter="is_layout_fit_children" default="false">
+			If [code]true[/code], the node's box is the extent of its children instead of a size you set: the bounds of every visible child that has a size and is placed by its position, as the node's parent sees them. [member layout_width] and [member layout_height] are then read-only, and the box follows the children as they move, resize, appear or disappear. A box that fits its children can be aligned, anchored and clicked (see [member pointer_filter]) as one block.
+			- [Node2D] children in [constant LAYOUT_MODE_POSITION] count with their layout rectangle (see [method get_layout_rect]), including children that fit their own children.
+			- [Control] children count when all their anchors are [code]0[/code] (the [b]Top Left[/b] preset). They are placed from the node's origin rather than from the box's corner, so measuring them cannot move them.
+			- Anchored children ([Node2D] in [constant LAYOUT_MODE_ANCHORS], [Control] with any other anchors) are not counted, and fill the measured box instead, like a background behind the rest.
+			Hidden children, top-level children and children without a size take no room. Only a node without content of its own (a box) can fit its children: a [Sprite2D] or a [Polygon2D] keeps the size of what it draws.
+		</member>
 		<member name="layout_height" type="float" setter="set_layout_height" getter="get_layout_height" default="0.0">
 			The height of the node in its parent's pixels, with [member scale] applied and [member rotation] ignored. See [member layout_width].
 		</member>
@@ -351,18 +358,18 @@
 	<signals>
 		<signal name="pointer_entered">
 			<description>
-			Emitted when the mouse moves over this node, or over a child that passes its events to it, and nothing drawn on top of it takes pointer input. Only emitted when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE].
+				Emitted when the mouse moves over this node, or over a child that passes its events to it, and nothing drawn on top of it takes pointer input. Only emitted when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE].
 			</description>
 		</signal>
 		<signal name="pointer_exited">
 			<description>
-			Emitted when the mouse leaves this node, something drawn on top of it starts taking the pointer input, the node is hidden or removed from the tree, or [member pointer_filter] is set to [constant Control.MOUSE_FILTER_IGNORE].
+				Emitted when the mouse leaves this node, something drawn on top of it starts taking the pointer input, the node is hidden or removed from the tree, or [member pointer_filter] is set to [constant Control.MOUSE_FILTER_IGNORE].
 			</description>
 		</signal>
 		<signal name="pointer_input">
 			<param index="0" name="event" type="InputEvent" />
 			<description>
-			Emitted when this node receives a pointer event, before [method _pointer_input] is called. The event's position is in this node's local coordinates.
+				Emitted when this node receives a pointer event, before [method _pointer_input] is called. The event's position is in this node's local coordinates.
 			</description>
 		</signal>
 	</signals>

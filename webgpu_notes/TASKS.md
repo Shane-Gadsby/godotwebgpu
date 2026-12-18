@@ -13302,6 +13302,22 @@ comparison removed).
   with a higher z can lose to a Control later in the tree, and then the Node2D may win over both.
 - Left for later: alpha (pixel) hit tests for sprites, gamepad focus on Node2D, tooltips and drag and drop, a spatial index.
 
+### 4.138 A Node2D can take its size from its children (December 2026)
+
+`Node2D.layout_fit_children`: a box node's `_get_layout_box()` becomes the bounds of its visible, sized children placed by
+their position (Node2D in Position mode, Controls with all anchors 0). Docs: the manual's "Size and alignment of 2D nodes" and
+the wiki page of the same name. Tests: `--test-case="*layout_fit_children*"` (fails 10 checks without the Control rule below).
+
+- **No feedback loops.** Anchored children are left out and fill the result. A top-left Control under a fitting parent is
+  placed from the parent's origin (`Control::get_parent_anchorable_rect()` returns an empty rect), because the usual
+  "anchors start at the box's corner" would move it by every measure and drift.
+- **Change tracking** goes through `CanvasItem::_layout_child_changed()` on the parent item, called from
+  `item_rect_changed()`, `set_visible()`, `Node2D::_update_transform()`, `Control::_update_canvas_item_transform()`,
+  `Control::set_anchor()`, `Node2D::set_layout_mode()` and `NOTIFICATION_CHILD_ORDER_CHANGED`. The size is measured lazily
+  when asked for (dirty flag, marked up through fitting ancestors at once); anchored children and Control children hear of
+  a change from one deferred `_layout_fit_update()` per node, which calls `_layout_content_changed()` only when the box
+  really changed.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

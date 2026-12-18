@@ -91,6 +91,7 @@ void CanvasItem::set_visible(bool p_visible) {
 	}
 
 	visible = p_visible;
+	_notify_layout_parent(); // Hidden children take no room in a parent that fits its children.
 
 	if (!parent_visible_in_tree) {
 		notification(NOTIFICATION_VISIBILITY_CHANGED);
@@ -841,6 +842,7 @@ void CanvasItem::item_rect_changed(bool p_size_changed) {
 		queue_redraw();
 	}
 	emit_signal(SceneStringName(item_rect_changed));
+	_notify_layout_parent();
 }
 
 void CanvasItem::set_z_index(int p_z) {

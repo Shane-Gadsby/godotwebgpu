@@ -809,6 +809,11 @@ Rect2 Control::get_parent_anchorable_rect() const {
 
 	Rect2 parent_rect;
 	if (data.parent_canvas_item) {
+		if (data.parent_canvas_item->is_layout_fitting_children() && data.anchor[SIDE_LEFT] == 0 && data.anchor[SIDE_TOP] == 0 && data.anchor[SIDE_RIGHT] == 0 && data.anchor[SIDE_BOTTOM] == 0) {
+			// The parent's size is measured from this Control, so it is placed from the parent's origin, as under a Node2D
+			// without a size. Its anchors could not use that size anyway.
+			return Rect2();
+		}
 		parent_rect = data.parent_canvas_item->get_anchorable_rect();
 		if (data.follows_viewport_size) {
 			// A parent without a size (a Node2D): stretched anchors take the viewport's size on that axis, from the parent's origin.
@@ -847,6 +852,7 @@ Transform2D Control::_get_internal_transform() const {
 }
 
 void Control::_update_canvas_item_transform() {
+	_notify_layout_parent(); // Rotated or scaled, it covers another part of a parent that fits its children.
 	Transform2D xform = _get_internal_transform();
 	xform[2] += get_position();
 
@@ -910,6 +916,7 @@ void Control::set_anchor(Side p_side, real_t p_anchor, bool p_keep_offset, bool 
 	if (is_inside_tree()) {
 		_size_changed();
 	}
+	_notify_layout_parent(); // Anchored or not, it is measured by a parent that fits its children, or fills it.
 
 	queue_redraw();
 }

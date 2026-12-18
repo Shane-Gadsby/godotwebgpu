@@ -463,6 +463,17 @@ public:
 	// The area Control children anchor to, and that Node2D::align_in_parent() and Control::align_in_parent() line children up
 	// inside of. Empty for an item without a size.
 	virtual Rect2 get_anchorable_rect() const { return Rect2(0, 0, 0, 0); }
+	// A Node2D whose size is the extent of its children (Node2D::layout_fit_children). Control children anchored to its
+	// top left are placed from its origin, so that measuring them cannot move them.
+	virtual bool is_layout_fitting_children() const { return false; }
+	// A child moved, resized, appeared or disappeared: a parent that fits its children measures them again.
+	virtual void _layout_child_changed() {}
+	void _notify_layout_parent() {
+		CanvasItem *parent = get_parent_item();
+		if (parent) {
+			parent->_layout_child_changed();
+		}
+	}
 
 	int get_canvas_layer() const;
 	CanvasLayer *get_canvas_layer_node() const;

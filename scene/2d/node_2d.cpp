@@ -115,6 +115,9 @@ void Node2D::_edit_set_rect(const Rect2 &p_edit_rect) {
 
 	Rect2 r = _edit_get_rect();
 
+	if (layout_fit_children && _is_layout_box_used()) {
+		return; // The children decide the size.
+	}
 	if (_is_layout_box_used() && r == _get_layout_box()) {
 		// Resize the box itself, so that children keep their scale.
 		const Rect2 box = p_edit_rect.abs();
@@ -190,6 +193,7 @@ void Node2D::_update_transform() {
 
 	// Moving or scaling an anchored node keeps its anchors and changes its offsets, as with a Control.
 	_layout_anchors_store_offsets();
+	_notify_layout_parent();
 }
 
 void Node2D::reparent(RequiredParam<Node> p_parent, bool p_keep_global_transform) {
@@ -521,6 +525,10 @@ void Node2D::_notification(int p_notification) {
 			// An ancestor between this node and the rectangle it is anchored to may have moved.
 			_layout_anchors_apply();
 		} break;
+
+		case NOTIFICATION_CHILD_ORDER_CHANGED: {
+			_layout_child_changed(); // A child was added, removed or moved.
+		} break;
 	}
 }
 
@@ -604,7 +612,111 @@ void Node2D::_call_pointer_input(const Ref<InputEvent> &p_event) {
 	pointer_input(p_event);
 }
 
+Rect2 Node2D::_get_layout_box() const {
+	if (layout_fit_children) {
+		if (layout_fit_dirty) {
+			layout_fit_rect = _compute_layout_fit_rect();
+			layout_fit_dirty = false;
+		}
+		return layout_fit_rect;
+	}
+	return Rect2(-layout_box_size * layout_origin, layout_box_size);
+}
+
+Rect2 Node2D::_compute_layout_fit_rect() const {
+	// The bounds, in this node's coordinates, of the visible children that have a size and are placed by their position.
+	// Anchored children are left out: they fill the result instead, so measuring them would feed back.
+	Rect2 extent;
+	bool found = false;
+	for (int i = 0; i < get_child_count(false); i++) {
+		CanvasItem *item = Object::cast_to<CanvasItem>(get_child(i, false));
+		if (!item || !item->is_visible() || item->is_set_as_top_level()) {
+			continue;
+		}
+		Rect2 bounds;
+		if (const Node2D *node = Object::cast_to<Node2D>(item)) {
+			if (node->layout_mode == LAYOUT_MODE_ANCHORS) {
+				continue;
+			}
+			const Rect2 rect = node->get_layout_rect();
+			if (rect.size == Size2()) {
+				continue;
+			}
+			bounds = node->get_transform().xform(rect);
+		} else if (const Control *control = Object::cast_to<Control>(item)) {
+			if (control->get_anchor(SIDE_LEFT) != 0 || control->get_anchor(SIDE_TOP) != 0 || control->get_anchor(SIDE_RIGHT) != 0 || control->get_anchor(SIDE_BOTTOM) != 0) {
+				continue;
+			}
+			if (control->get_size() == Size2()) {
+				continue;
+			}
+			bounds = control->get_transform().xform(Rect2(Point2(), control->get_size()));
+		} else {
+			continue;
+		}
+		extent = found ? extent.merge(bounds) : bounds;
+		found = true;
+	}
+	return extent;
+}
+
+void Node2D::_layout_child_changed() {
+	if (!layout_fit_children) {
+		return;
+	}
+	layout_fit_dirty = true;
+	// A fitting parent measures this node, so its size is stale now too (it is measured again when asked for).
+	_notify_layout_parent();
+	if (!layout_fit_update_queued && is_inside_tree()) {
+		layout_fit_update_queued = true;
+		// Deferred, so that a frame's many changes measure once, and anchored children never move while being measured.
+		callable_mp(this, &Node2D::_layout_fit_update).call_deferred();
+	}
+}
+
+void Node2D::_layout_fit_update() {
+	layout_fit_update_queued = false;
+	if (!layout_fit_children) {
+		return;
+	}
+	const Rect2 rect = _get_layout_box();
+	if (rect == layout_fit_notified_rect) {
+		return;
+	}
+	layout_fit_notified_rect = rect;
+	_layout_content_changed();
+}
+
+void Node2D::set_layout_fit_children(bool p_enabled) {
+	ERR_THREAD_GUARD;
+	if (layout_fit_children == p_enabled) {
+		return;
+	}
+	layout_fit_children = p_enabled;
+	layout_fit_dirty = true;
+	layout_fit_notified_rect = _get_layout_box();
+	// Also makes top-left Control children switch between placing from the box's corner and from the origin.
+	_layout_content_changed();
+	notify_property_list_changed();
+}
+
+bool Node2D::is_layout_fit_children() const {
+	return layout_fit_children;
+}
+
+bool Node2D::is_layout_fitting_children() const {
+	if (!layout_fit_children) {
+		return false;
+	}
+	Rect2 content;
+	return _get_layout_content(content) == LAYOUT_CONTENT_NONE;
+}
+
 bool Node2D::_is_layout_box_used() const {
+	if (layout_fit_children) {
+		Rect2 content;
+		return _get_layout_content(content) == LAYOUT_CONTENT_NONE && _get_layout_box().size != Size2();
+	}
 	if (layout_box_size == Size2()) {
 		return false;
 	}
@@ -618,6 +730,7 @@ void Node2D::_set_layout_length(Vector2::Axis p_axis, real_t p_length) {
 	Rect2 content;
 	switch (_get_layout_content(content)) {
 		case LAYOUT_CONTENT_NONE: {
+			ERR_FAIL_COND_MSG(layout_fit_children, vformat("The layout size of %s comes from its children (layout_fit_children). Turn that off to set it.", get_description()));
 			const real_t axis_scale = Math::abs(get_scale()[p_axis]);
 			Size2 box_size = layout_box_size;
 			box_size[p_axis] = axis_scale > (real_t)CMP_EPSILON ? p_length / axis_scale : p_length;
@@ -910,6 +1023,7 @@ void Node2D::set_layout_mode(LayoutMode p_mode) {
 	} else {
 		_layout_anchors_disconnect();
 	}
+	_notify_layout_parent(); // Anchored nodes are not measured by a parent that fits its children.
 	notify_property_list_changed();
 }
 
@@ -1136,9 +1250,18 @@ void Node2D::_validate_property(PropertyInfo &p_property) const {
 	Rect2 content;
 	const LayoutContent content_type = _get_layout_content(content);
 	if (content_type == LAYOUT_CONTENT_NONE) {
+		if (layout_fit_children) {
+			if (p_property.name == "layout_box_size" || p_property.name == "layout_origin") {
+				p_property.usage = PROPERTY_USAGE_NONE;
+			} else if (p_property.name == "layout_width" || p_property.name == "layout_height") {
+				p_property.usage |= PROPERTY_USAGE_READ_ONLY;
+			}
+		}
 		return;
 	}
-	if (p_property.name == "layout_box_size" || p_property.name == "layout_origin") {
+	if (p_property.name == "layout_fit_children") {
+		p_property.usage = PROPERTY_USAGE_NONE; // Only a box can fit its children: content has a size of its own.
+	} else if (p_property.name == "layout_box_size" || p_property.name == "layout_origin") {
 		p_property.usage = PROPERTY_USAGE_NONE;
 	} else if (content_type == LAYOUT_CONTENT_FIXED && (p_property.name == "layout_width" || p_property.name == "layout_height")) {
 		p_property.usage |= PROPERTY_USAGE_READ_ONLY;
@@ -1146,6 +1269,9 @@ void Node2D::_validate_property(PropertyInfo &p_property) const {
 }
 
 bool Node2D::_property_can_revert(const StringName &p_name) const {
+	if (layout_fit_children) {
+		return false;
+	}
 	return p_name == SNAME("layout_width") || p_name == SNAME("layout_height");
 }
 
@@ -1211,6 +1337,8 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_layout_size"), &Node2D::get_layout_size);
 	ClassDB::bind_method(D_METHOD("set_layout_box_size", "size"), &Node2D::set_layout_box_size);
 	ClassDB::bind_method(D_METHOD("get_layout_box_size"), &Node2D::get_layout_box_size);
+	ClassDB::bind_method(D_METHOD("set_layout_fit_children", "enabled"), &Node2D::set_layout_fit_children);
+	ClassDB::bind_method(D_METHOD("is_layout_fit_children"), &Node2D::is_layout_fit_children);
 	ClassDB::bind_method(D_METHOD("set_layout_origin", "origin"), &Node2D::set_layout_origin);
 	ClassDB::bind_method(D_METHOD("get_layout_origin"), &Node2D::get_layout_origin);
 	ClassDB::bind_method(D_METHOD("get_layout_rect"), &Node2D::get_layout_rect);
@@ -1270,6 +1398,7 @@ void Node2D::_bind_methods() {
 	ADD_GROUP("Layout", "layout_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_width", PROPERTY_HINT_RANGE, "0,99999,0.01,or_greater,hide_control,suffix:px", PROPERTY_USAGE_EDITOR), "set_layout_width", "get_layout_width");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_height", PROPERTY_HINT_RANGE, "0,99999,0.01,or_greater,hide_control,suffix:px", PROPERTY_USAGE_EDITOR), "set_layout_height", "get_layout_height");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "layout_fit_children"), "set_layout_fit_children", "is_layout_fit_children");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_origin", PROPERTY_HINT_RANGE, "0,1,0.01,or_less,or_greater"), "set_layout_origin", "get_layout_origin");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NONE), "set_layout_size", "get_layout_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_box_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NO_EDITOR), "set_layout_box_size", "get_layout_box_size");
