@@ -43,6 +43,7 @@ class CanvasItem;
 class CanvasLayer;
 class Control;
 class Label;
+class Node2D;
 class SceneTreeTimer;
 class Viewport;
 class Window;
@@ -538,6 +539,32 @@ private:
 		Vector<SubWindow> sub_windows; // Don't obtain references or pointers to the elements, as their location can change.
 	} gui;
 
+	// Node2D pointer input (Node2D::pointer_filter): the nodes that opted in, which one the mouse is over (and its
+	// ancestors that receive the same events), and which node each pressed pointer is captured by (-1 is the mouse,
+	// otherwise a touch index).
+	struct Pointer2D {
+		LocalVector<Node2D *> targets;
+		LocalVector<ObjectID> hover_hierarchy; // The hit node first, then its ancestors.
+		HashMap<int, ObjectID> capture;
+		bool sending_hover_signals = false;
+	} pointer2d;
+
+	friend class Node2D;
+	void _pointer2d_add_target(Node2D *p_node);
+	void _pointer2d_remove_target(Node2D *p_node);
+	Node2D *_pointer2d_find_target(const Point2 &p_pos) const;
+	bool _pointer2d_target_hit(Node2D *p_node, const Point2 &p_pos) const;
+	// Returns the Node2D that gets a pointer event at p_pos, or nullptr when a Control is on top, or nothing is hit.
+	// r_control is the Control under the pointer, or nullptr when the Node2D is on top of it.
+	Node2D *_pointer2d_resolve(const Point2 &p_pos, Control *&r_control);
+	void _pointer2d_set_hover(Node2D *p_node);
+	void _pointer2d_call_input(Node2D *p_node, const Ref<InputEvent> &p_event);
+	// Returns true when a Node2D took the event, so the GUI must not dispatch it.
+	// p_handled: the event was handled before the GUI (in _input()); then only a release of a captured pointer is noted.
+	bool _pointer2d_input_event(const Ref<InputEvent> &p_event, bool p_handled);
+	void _pointer2d_update_cursor(Node2D *p_node);
+	void _pointer2d_clear_capture_for(const ObjectID &p_id);
+
 	DefaultCanvasItemTextureFilter default_canvas_item_texture_filter = DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR;
 	mutable RenderingServerEnums::CanvasItemTextureFilter default_canvas_item_texture_filter_cache = RenderingServerEnums::CANVAS_ITEM_TEXTURE_FILTER_LINEAR;
 	void _refresh_texture_filter_cache() const;
@@ -865,6 +892,8 @@ public:
 	void gui_perform_drop_at(const Point2 &p_pos, Control *p_control = nullptr);
 
 	Control *gui_find_control(const Point2 &p_global);
+	Node2D *pointer_find_node_2d(const Point2 &p_global);
+	static bool canvas_item_draws_above(const CanvasItem *p_a, const CanvasItem *p_b);
 
 	void play_theme_sound(const Ref<AudioStream> &p_stream);
 

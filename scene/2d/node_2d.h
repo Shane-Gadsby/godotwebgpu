@@ -72,6 +72,14 @@ private:
 	bool layout_anchors_enabled_notify_transform = false;
 	LocalVector<ObjectID> layout_anchors_watched;
 
+	// Pointer input (hover, clicks, touches) hit-tested against the layout rectangle; see Viewport::_pointer2d_*.
+	// Ignore by default, which keeps the node out of the viewport's list, so it costs nothing.
+	Control::MouseFilter pointer_filter = Control::MOUSE_FILTER_IGNORE;
+	Control::CursorShape pointer_cursor_shape = Control::CURSOR_ARROW;
+	Viewport *pointer_viewport = nullptr;
+	void _pointer_register();
+	void _pointer_unregister();
+
 	bool _get_layout_anchor_target(Rect2 &r_target) const;
 	Rect2 _get_layout_placed_rect() const;
 	void _layout_anchors_connect();
@@ -103,6 +111,14 @@ protected:
 	// Call when what _get_layout_content() measures has changed: redraws, and lets anchored Control children and the
 	// editor follow the new rectangle.
 	void _layout_content_changed();
+
+	// What pointer_has_point() tests when no script overrides _pointer_has_point(): the layout rectangle.
+	virtual bool _pointer_has_point_default(const Point2 &p_point) const;
+	// For engine subclasses, called after the signal and the script's _pointer_input().
+	virtual void pointer_input(const Ref<InputEvent> &p_event) {}
+
+	GDVIRTUAL1(_pointer_input, RequiredParam<InputEvent>)
+	GDVIRTUAL1RC(bool, _pointer_has_point, Vector2)
 
 	void _notification(int p_notification);
 	void _validate_property(PropertyInfo &p_property) const;
@@ -212,6 +228,15 @@ public:
 	real_t get_layout_aspect_ratio() const;
 	void set_layout_aspect_alignment(const Vector2 &p_alignment);
 	Vector2 get_layout_aspect_alignment() const;
+
+	void set_pointer_filter(Control::MouseFilter p_filter);
+	Control::MouseFilter get_pointer_filter() const;
+	void set_pointer_cursor_shape(Control::CursorShape p_shape);
+	Control::CursorShape get_pointer_cursor_shape() const;
+	bool pointer_has_point(const Point2 &p_point) const;
+	bool is_pointer_hovered() const;
+	// Called by the viewport: the signal, then _pointer_input(), then pointer_input().
+	void _call_pointer_input(const Ref<InputEvent> &p_event);
 
 	Node2D();
 };

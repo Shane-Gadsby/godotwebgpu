@@ -13278,6 +13278,30 @@ device pixels, and the CSS fit-to-window now runs only for Project. Found on a 4
 (`canvas_items` + `integer`) and HtmlView text at full resolution. The 35 test fixtures that asked for Adaptive were pinned to Project,
 their effective setting all along. Docs: class XML, the docs site's web export page and differences page, the wiki's Web Platform page.
 
+### 4.137 Pointer input on any Node2D, in one hit order with the GUI (December 2026) *(board task 425)*
+
+`Node2D.pointer_filter` (`Control.MouseFilter`, **Ignore** by default), `pointer_cursor_shape`, the `pointer_input`,
+`pointer_entered` and `pointer_exited` signals, `_pointer_input()`, `_pointer_has_point()`, `pointer_has_point()` and
+`is_pointer_hovered()`. The hit area is `get_layout_rect()` (4.135). Docs: the manual's "Pointer input on 2D nodes", the wiki's
+Engine Additions page of the same name. Tests: `--test --test-case="*Pointer input*"` (shown to fail with the draw-order
+comparison removed).
+
+- **Not inside Control's dispatch.** `gui.mouse_focus`, tooltips, drag and drop and focus are all `Control *`; making them
+  `CanvasItem *` touches much of the editor. Instead `Viewport::_pointer2d_resolve()` finds the topmost Node2D target and the
+  Control `gui_find_control()` returns, and `Viewport::canvas_item_draws_above()` (canvas layer, effective z, tree order,
+  `show_behind_parent`, y-sort) picks one. It is used in `_update_mouse_over()` (hover: exits go before the Control's enter,
+  enters after its exit) and in `push_input()` just before `_gui_input_event()`: when a Node2D takes the event the GUI does not
+  see it at all, even with **Pass**, matching Control's rule that Pass goes to parents, never to what is underneath.
+- **Zero cost when unused:** only nodes with a filter other than Ignore are in `Viewport::pointer2d.targets`; both paths return
+  at once when it and the capture map are empty. Each event otherwise tests every target (no spatial index yet).
+- **Named `pointer_*`** because `CollisionObject2D` (a Node2D) has `mouse_entered`, `mouse_exited` and `input_event` already,
+  and a signal name may not repeat down the class chain.
+- **Capture:** a press (not a wheel) captures the pointer (-1 the mouse, else the touch index) until release; a release
+  handled in `_input()` still clears it. A Control holding `gui.mouse_focus` or a drag keeps the mouse from Node2Ds.
+- **Known gap:** the GUI's own order among Controls ignores `z_index` (`Control::CComparator`), so a Control inside a Node2D
+  with a higher z can lose to a Control later in the tree, and then the Node2D may win over both.
+- Left for later: alpha (pixel) hit tests for sprites, gamepad focus on Node2D, tooltips and drag and drop, a spatial index.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

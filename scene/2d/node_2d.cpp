@@ -30,6 +30,7 @@
 
 #include "node_2d.h"
 
+#include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/main/viewport.h"
@@ -495,6 +496,7 @@ void Node2D::_notification(int p_notification) {
 			if (get_viewport()) {
 				get_parent()->connect(SNAME("child_order_changed"), callable_mp(get_viewport(), &Viewport::gui_set_root_order_dirty), CONNECT_REFERENCE_COUNTED);
 			}
+			_pointer_register();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			ERR_MAIN_THREAD_GUARD;
@@ -502,6 +504,7 @@ void Node2D::_notification(int p_notification) {
 			if (get_viewport()) {
 				get_parent()->disconnect(SNAME("child_order_changed"), callable_mp(get_viewport(), &Viewport::gui_set_root_order_dirty));
 			}
+			_pointer_unregister();
 		} break;
 
 		case NOTIFICATION_ENTER_CANVAS: {
@@ -519,6 +522,86 @@ void Node2D::_notification(int p_notification) {
 			_layout_anchors_apply();
 		} break;
 	}
+}
+
+void Node2D::_pointer_register() {
+	if (pointer_viewport || pointer_filter == Control::MOUSE_FILTER_IGNORE || !is_inside_tree()) {
+		return;
+	}
+	if (is_part_of_edited_scene()) {
+		return; // The editor's own input goes to the canvas editor, never to the edited scene.
+	}
+	pointer_viewport = get_viewport();
+	if (pointer_viewport) {
+		pointer_viewport->_pointer2d_add_target(this);
+	}
+}
+
+void Node2D::_pointer_unregister() {
+	if (!pointer_viewport) {
+		return;
+	}
+	Viewport *vp = pointer_viewport;
+	pointer_viewport = nullptr;
+	vp->_pointer2d_remove_target(this);
+}
+
+void Node2D::set_pointer_filter(Control::MouseFilter p_filter) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(p_filter, 3);
+	if (pointer_filter == p_filter) {
+		return;
+	}
+	pointer_filter = p_filter;
+	if (pointer_filter == Control::MOUSE_FILTER_IGNORE) {
+		_pointer_unregister();
+	} else {
+		_pointer_register();
+	}
+}
+
+Control::MouseFilter Node2D::get_pointer_filter() const {
+	return pointer_filter;
+}
+
+void Node2D::set_pointer_cursor_shape(Control::CursorShape p_shape) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX(int(p_shape), Control::CURSOR_MAX);
+	pointer_cursor_shape = p_shape;
+}
+
+Control::CursorShape Node2D::get_pointer_cursor_shape() const {
+	return pointer_cursor_shape;
+}
+
+bool Node2D::_pointer_has_point_default(const Point2 &p_point) const {
+	return get_layout_rect().has_point(p_point);
+}
+
+bool Node2D::pointer_has_point(const Point2 &p_point) const {
+	ERR_READ_THREAD_GUARD_V(false);
+	bool ret;
+	if (GDVIRTUAL_CALL(_pointer_has_point, p_point, ret)) {
+		return ret;
+	}
+	return _pointer_has_point_default(p_point);
+}
+
+bool Node2D::is_pointer_hovered() const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return pointer_viewport && pointer_viewport->pointer2d.hover_hierarchy.has(get_instance_id());
+}
+
+void Node2D::_call_pointer_input(const Ref<InputEvent> &p_event) {
+	emit_signal(SNAME("pointer_input"), p_event); // First, so a connection can accept the event before the script sees it.
+	if (!is_inside_tree() || get_viewport()->is_input_handled()) {
+		return;
+	}
+	GDVIRTUAL_CALL(_pointer_input, p_event);
+	if (!is_inside_tree() || get_viewport()->is_input_handled()) {
+		return;
+	}
+	pointer_input(p_event);
 }
 
 bool Node2D::_is_layout_box_used() const {
@@ -1154,6 +1237,20 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_set_layout_anchors_preset", "preset"), &Node2D::_set_layout_anchors_preset_property);
 	ClassDB::bind_method(D_METHOD("_get_layout_anchors_preset"), &Node2D::_get_layout_anchors_preset_property);
 
+	ClassDB::bind_method(D_METHOD("set_pointer_filter", "filter"), &Node2D::set_pointer_filter);
+	ClassDB::bind_method(D_METHOD("get_pointer_filter"), &Node2D::get_pointer_filter);
+	ClassDB::bind_method(D_METHOD("set_pointer_cursor_shape", "shape"), &Node2D::set_pointer_cursor_shape);
+	ClassDB::bind_method(D_METHOD("get_pointer_cursor_shape"), &Node2D::get_pointer_cursor_shape);
+	ClassDB::bind_method(D_METHOD("pointer_has_point", "point"), &Node2D::pointer_has_point);
+	ClassDB::bind_method(D_METHOD("is_pointer_hovered"), &Node2D::is_pointer_hovered);
+
+	GDVIRTUAL_BIND(_pointer_input, "event");
+	GDVIRTUAL_BIND(_pointer_has_point, "point");
+
+	ADD_SIGNAL(MethodInfo("pointer_input", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, InputEvent::get_class_static())));
+	ADD_SIGNAL(MethodInfo("pointer_entered"));
+	ADD_SIGNAL(MethodInfo("pointer_exited"));
+
 	ADD_GROUP("Transform", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "position", PROPERTY_HINT_RANGE, "-99999,99999,or_less,or_greater,hide_control,suffix:px"), "set_position", "get_position");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rotation", PROPERTY_HINT_RANGE, "-360,360,0.1,or_less,or_greater,radians_as_degrees"), "set_rotation", "get_rotation");
@@ -1221,6 +1318,11 @@ void Node2D::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_offset_top", PROPERTY_HINT_RANGE, "-4096,4096,1,or_less,or_greater,suffix:px"), "set_layout_offset", "get_layout_offset", SIDE_TOP);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_offset_right", PROPERTY_HINT_RANGE, "-4096,4096,1,or_less,or_greater,suffix:px"), "set_layout_offset", "get_layout_offset", SIDE_RIGHT);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "layout_offset_bottom", PROPERTY_HINT_RANGE, "-4096,4096,1,or_less,or_greater,suffix:px"), "set_layout_offset", "get_layout_offset", SIDE_BOTTOM);
+
+	// Named pointer_* rather than mouse_*, which CollisionObject2D (a Node2D) already uses for physics picking.
+	ADD_GROUP("Pointer", "pointer_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "pointer_filter", PROPERTY_HINT_ENUM, "Stop,Pass,Ignore"), "set_pointer_filter", "get_pointer_filter");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "pointer_cursor_shape", PROPERTY_HINT_ENUM, "Arrow,I-Beam,Pointing Hand,Cross,Wait,Busy,Drag,Can Drop,Forbidden,Vertical Resize,Horizontal Resize,Secondary Diagonal Resize,Main Diagonal Resize,Move,Vertical Split,Horizontal Split,Help"), "set_pointer_cursor_shape", "get_pointer_cursor_shape");
 
 	BIND_ENUM_CONSTANT(LAYOUT_MODE_POSITION);
 	BIND_ENUM_CONSTANT(LAYOUT_MODE_ANCHORS);

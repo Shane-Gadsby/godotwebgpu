@@ -13,6 +13,25 @@
 		<link title="All 2D Demos">https://github.com/godotengine/godot-demo-projects/tree/master/2d</link>
 	</tutorials>
 	<methods>
+		<method name="_pointer_has_point" qualifiers="virtual const">
+			<return type="bool" />
+			<param index="0" name="point" type="Vector2" />
+			<description>
+			Override to choose which points of the node take pointer input, instead of its layout rectangle (see [method get_layout_rect]). [param point] is in the node's local coordinates. Return [code]true[/code] if [param point] is inside the node.
+				[codeblock]
+				func _pointer_has_point(point):
+					return point.length() &lt; 32.0 # A circle around the origin.
+				[/codeblock]
+			</description>
+		</method>
+		<method name="_pointer_input" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+			Called when this node receives a pointer event: a mouse button or motion, a touch, a drag or a gesture over it, or any of these for a pointer that was pressed on it. The event's position is in this node's local coordinates. Only called when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE]. See [signal pointer_input].
+				To stop the event from reaching the parent nodes and [method Node._unhandled_input], call [method Viewport.set_input_as_handled]. With [constant Control.MOUSE_FILTER_STOP] this happens on its own.
+			</description>
+		</method>
 		<method name="align_in_parent">
 			<return type="void" />
 			<param index="0" name="horizontal" type="int" enum="CanvasItem.LayoutAlign" />
@@ -88,6 +107,12 @@
 				Adds the [param offset] vector to the node's global position.
 			</description>
 		</method>
+		<method name="is_pointer_hovered" qualifiers="const">
+			<return type="bool" />
+			<description>
+			Returns [code]true[/code] if the mouse is over this node, or over a child that passes its events to it (see [member pointer_filter]), and nothing drawn on top of it takes pointer input. Between [signal pointer_entered] and [signal pointer_exited], this is [code]true[/code].
+			</description>
+		</method>
 		<method name="look_at">
 			<return type="void" />
 			<param index="0" name="point" type="Vector2" />
@@ -110,6 +135,13 @@
 			<param index="1" name="scaled" type="bool" default="false" />
 			<description>
 				Applies a local translation on the node's Y axis with the amount specified in [param delta]. If [param scaled] is [code]false[/code], normalizes the movement to occur independently of the node's [member scale].
+			</description>
+		</method>
+		<method name="pointer_has_point" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="point" type="Vector2" />
+			<description>
+			Returns [code]true[/code] if [param point], in the node's local coordinates, is inside the area that takes pointer input: what [method _pointer_has_point] returns when a script overrides it, otherwise whether [param point] is inside the layout rectangle (see [method get_layout_rect]).
 			</description>
 		</method>
 		<method name="rotate">
@@ -282,6 +314,17 @@
 			- All other nodes, such as a plain [Node2D], resize a box of their own (see [member layout_box_size]) and keep their scale. The box draws nothing, but children can be aligned inside it and [Control] children anchor to it.
 			[Control] children anchor to the layout rectangle of every [Node2D] (see [method get_layout_rect]), so a [Label] child of a [Polygon2D] can fill the polygon, and they follow it when it changes size, as they would follow a [Control] parent.
 		</member>
+		<member name="pointer_cursor_shape" type="int" setter="set_pointer_cursor_shape" getter="get_pointer_cursor_shape" enum="Control.CursorShape" default="0">
+			The mouse cursor shown while the mouse is over this node, or while a mouse button pressed on it is held. Only used when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE]. A child shows its own shape unless it is [constant Control.CURSOR_ARROW].
+		</member>
+		<member name="pointer_filter" type="int" setter="set_pointer_filter" getter="get_pointer_filter" enum="Control.MouseFilter" default="2">
+			Whether this node takes pointer input (mouse buttons and motion, touches, drags and gestures over it), as [member Control.mouse_filter] does for a [Control]. The area is the layout rectangle (see [method get_layout_rect]): the texture of a [Sprite2D], the bounds of a [Polygon2D], or the box set by [member layout_width] and [member layout_height] on a plain [Node2D]. Override [method _pointer_has_point] for another shape.
+			- [constant Control.MOUSE_FILTER_IGNORE] (the default): the node takes no pointer input and costs nothing.
+			- [constant Control.MOUSE_FILTER_STOP]: the node receives the events over it and marks them as handled, so its parents, [method Node._unhandled_input] and physics picking do not get them.
+			- [constant Control.MOUSE_FILTER_PASS]: the node receives the events, then passes them to its parent nodes that take pointer input, up to the first one that stops them.
+			Nodes that take pointer input share one order with the GUI: whichever is drawn on top, a [Control] or a [Node2D], gets the event, by canvas layer, [member CanvasItem.z_index], tree order, [member CanvasItem.y_sort_enabled] and [member CanvasItem.show_behind_parent]. A mouse button or touch pressed on the node keeps sending it that pointer's events until it is released, even outside the node. The events come after [method Node._input] and before [method Node._unhandled_input]. A [Control] parent that clips its contents also clips the node.
+			[b]Note:[/b] [CollisionObject2D] keeps its own [signal CollisionObject2D.input_event] and [signal CollisionObject2D.mouse_entered], from physics picking; these are separate.
+		</member>
 		<member name="position" type="Vector2" setter="set_position" getter="get_position" default="Vector2(0, 0)">
 			Position, relative to the node's parent. See also [member global_position].
 		</member>
@@ -305,6 +348,24 @@
 			The node's [Transform2D], relative to the node's parent. See also [member global_transform].
 		</member>
 	</members>
+	<signals>
+		<signal name="pointer_entered">
+			<description>
+			Emitted when the mouse moves over this node, or over a child that passes its events to it, and nothing drawn on top of it takes pointer input. Only emitted when [member pointer_filter] is not [constant Control.MOUSE_FILTER_IGNORE].
+			</description>
+		</signal>
+		<signal name="pointer_exited">
+			<description>
+			Emitted when the mouse leaves this node, something drawn on top of it starts taking the pointer input, the node is hidden or removed from the tree, or [member pointer_filter] is set to [constant Control.MOUSE_FILTER_IGNORE].
+			</description>
+		</signal>
+		<signal name="pointer_input">
+			<param index="0" name="event" type="InputEvent" />
+			<description>
+			Emitted when this node receives a pointer event, before [method _pointer_input] is called. The event's position is in this node's local coordinates.
+			</description>
+		</signal>
+	</signals>
 	<constants>
 		<constant name="LAYOUT_MODE_POSITION" value="0" enum="LayoutMode">
 			The node is placed by its [member position] alone, as in upstream Godot.

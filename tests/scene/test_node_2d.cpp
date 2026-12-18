@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_node_2d)
 
+#include "core/object/callable_mp.h"
 #include "scene/2d/line_2d.h"
 #include "scene/2d/node_2d.h"
 #include "scene/2d/polygon_2d.h"
@@ -43,6 +44,7 @@ TEST_FORCE_LINK(test_node_2d)
 #include "scene/main/window.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/placeholder_textures.h"
+#include "tests/display_server_mock.h"
 
 namespace TestNode2D {
 
@@ -702,6 +704,298 @@ TEST_CASE("[SceneTree][Node2D] Anchors to the viewport") {
 	}
 
 	memdelete(viewport);
+}
+
+// Pointer input on Node2D (pointer_filter): hover, clicks, touches and capture, in one hit order with the GUI.
+
+class PointerNode2D : public Node2D {
+	GDCLASS(PointerNode2D, Node2D);
+
+public:
+	static inline Vector<String> log;
+	Ref<InputEvent> last_event;
+
+	void _entered() { log.push_back(String(get_name()) + ":enter"); }
+	void _exited() { log.push_back(String(get_name()) + ":exit"); }
+	void watch() {
+		connect(SNAME("pointer_entered"), callable_mp(this, &PointerNode2D::_entered));
+		connect(SNAME("pointer_exited"), callable_mp(this, &PointerNode2D::_exited));
+	}
+
+protected:
+	virtual void pointer_input(const Ref<InputEvent> &p_event) override {
+		last_event = p_event;
+		String kind = "other";
+		Ref<InputEventMouseButton> mb = p_event;
+		Ref<InputEventScreenTouch> st = p_event;
+		if (mb.is_valid()) {
+			kind = mb->is_pressed() ? "press" : "release";
+		} else if (Ref<InputEventMouseMotion>(p_event).is_valid()) {
+			kind = "motion";
+		} else if (st.is_valid()) {
+			kind = st->is_pressed() ? "touch" : "untouch";
+		}
+		log.push_back(String(get_name()) + ":" + kind);
+	}
+};
+
+class PointerControl : public Control {
+	GDCLASS(PointerControl, Control);
+
+public:
+	void _entered() { PointerNode2D::log.push_back(String(get_name()) + ":enter"); }
+	void _exited() { PointerNode2D::log.push_back(String(get_name()) + ":exit"); }
+	virtual void gui_input(const Ref<InputEvent> &p_event) override {
+		Ref<InputEventMouseButton> mb = p_event;
+		if (mb.is_valid() && mb->is_pressed()) {
+			PointerNode2D::log.push_back(String(get_name()) + ":press");
+		}
+	}
+};
+
+static PointerNode2D *_make_pointer_node(const String &p_name, const Rect2 &p_rect, Control::MouseFilter p_filter = Control::MOUSE_FILTER_STOP) {
+	PointerNode2D *node = memnew(PointerNode2D);
+	node->set_name(p_name);
+	node->set_position(p_rect.position);
+	node->set_layout_box_size(p_rect.size);
+	node->set_pointer_filter(p_filter);
+	node->watch();
+	return node;
+}
+
+TEST_CASE("[SceneTree][Node2D] Pointer input") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	Vector<String> &log = PointerNode2D::log;
+	log.clear();
+	SEND_GUI_MOUSE_MOTION_EVENT(Point2i(500, 500), MouseButtonMask::NONE, Key::NONE);
+
+	SUBCASE("Ignore by default, so nothing is hit") {
+		PointerNode2D *node = _make_pointer_node("a", Rect2(10, 10, 100, 100), Control::MOUSE_FILTER_IGNORE);
+		root->add_child(node);
+		CHECK_EQ(node->get_pointer_filter(), Control::MOUSE_FILTER_IGNORE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(50, 50), MouseButtonMask::NONE, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(log.is_empty());
+		CHECK_FALSE(node->is_pointer_hovered());
+		memdelete(node);
+	}
+
+	SUBCASE("Hover, click in local coordinates, and leave") {
+		PointerNode2D *node = _make_pointer_node("a", Rect2(10, 10, 100, 100));
+		root->add_child(node);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(50, 60), MouseButtonMask::NONE, Key::NONE);
+		CHECK(node->is_pointer_hovered());
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 60), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		Ref<InputEventMouseButton> mb = node->last_event;
+		REQUIRE(mb.is_valid());
+		CHECK(mb->get_position().is_equal_approx(Vector2(40, 50)));
+		CHECK(mb->get_global_position().is_equal_approx(Vector2(50, 60)));
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 60), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(300, 300), MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(node->is_pointer_hovered());
+		CHECK_EQ(log, Vector<String>({ "a:enter", "a:motion", "a:press", "a:release", "a:exit" }));
+		memdelete(node);
+	}
+
+	SUBCASE("A rotated and scaled node is hit in its own space") {
+		PointerNode2D *node = _make_pointer_node("a", Rect2(100, 100, 50, 10));
+		node->set_rotation(Math::PI / 2.0);
+		node->set_scale(Vector2(2, 2));
+		root->add_child(node);
+		// Local (0..50, 0..10) becomes x in 80..100, y in 100..200.
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(90, 150), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(90, 150), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(130, 105), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(130, 105), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:enter", "a:press", "a:release", "a:exit" }));
+		memdelete(node);
+	}
+
+	SUBCASE("The node drawn on top gets the click, Control or Node2D") {
+		PointerControl *control = memnew(PointerControl);
+		control->set_name("c");
+		control->set_position(Point2(0, 0));
+		control->set_size(Size2(200, 200));
+		root->add_child(control);
+		PointerNode2D *node = _make_pointer_node("a", Rect2(10, 10, 100, 100));
+		root->add_child(node);
+
+		// The Node2D comes after the Control, so it is drawn over it.
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:enter", "a:press", "a:release" }));
+		log.clear();
+
+		// Outside the Node2D, the Control.
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(150, 150), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(150, 150), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:exit", "c:press" }));
+		log.clear();
+
+		// Moved before the Control, it is drawn under it.
+		root->move_child(node, control->get_index());
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "c:press" }));
+		log.clear();
+
+		// A higher z_index draws it over the Control again.
+		node->set_z_index(1);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:enter", "a:press", "a:release" }));
+		log.clear();
+		node->set_z_index(0);
+		root->move_child(node, -1);
+
+		// A Control inside the Node2D is drawn over it.
+		PointerControl *inner = memnew(PointerControl);
+		inner->set_name("inner");
+		inner->set_position(Point2(0, 0));
+		inner->set_size(Size2(20, 20));
+		node->add_child(inner);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(15, 15), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(15, 15), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:exit", "inner:press" }));
+		log.clear();
+
+		// Hovering: only the one on top is hovered.
+		control->connect(SceneStringName(mouse_entered), callable_mp(control, &PointerControl::_entered));
+		control->connect(SceneStringName(mouse_exited), callable_mp(control, &PointerControl::_exited));
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(150, 150), MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(node->is_pointer_hovered());
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(60, 60), MouseButtonMask::NONE, Key::NONE);
+		CHECK(node->is_pointer_hovered());
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(150, 150), MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(node->is_pointer_hovered());
+		CHECK_EQ(log, Vector<String>({ "c:enter", "c:exit", "a:enter", "a:motion", "a:exit", "c:enter" }));
+		log.clear();
+
+		memdelete(node);
+		memdelete(control);
+	}
+
+	SUBCASE("Overlapping nodes: later siblings, y-sort and drawn behind the parent") {
+		Node2D *parent = memnew(Node2D);
+		root->add_child(parent);
+		PointerNode2D *a = _make_pointer_node("a", Rect2(0, 0, 100, 100));
+		PointerNode2D *b = _make_pointer_node("b", Rect2(50, 0, 100, 100));
+		parent->add_child(a);
+		parent->add_child(b);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(75, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(75, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "b:enter", "b:press", "b:release" }));
+		log.clear();
+
+		// Y-sorted: the lower one (larger y) is drawn on top.
+		parent->set_y_sort_enabled(true);
+		a->set_position(Vector2(0, 10));
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(75, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(75, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "b:exit", "a:enter", "a:press", "a:release" }));
+		log.clear();
+		parent->set_y_sort_enabled(false);
+
+		// A child drawn behind its parent is under it.
+		PointerNode2D *child = _make_pointer_node("child", Rect2(0, 0, 50, 50));
+		b->add_child(child);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(75, 25), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(75, 25), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:exit", "child:enter", "child:press", "child:release" }));
+		log.clear();
+		child->set_draw_behind_parent(true);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(75, 25), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(75, 25), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "child:exit", "b:enter", "b:press", "b:release" }));
+
+		memdelete(parent);
+	}
+
+	SUBCASE("Pass goes to the parent, Stop ends it") {
+		PointerNode2D *outer = _make_pointer_node("outer", Rect2(0, 0, 200, 200));
+		PointerNode2D *inner = _make_pointer_node("inner", Rect2(10, 10, 50, 50), Control::MOUSE_FILTER_PASS);
+		root->add_child(outer);
+		outer->add_child(inner);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(20, 20), MouseButtonMask::NONE, Key::NONE);
+		CHECK(inner->is_pointer_hovered());
+		CHECK(outer->is_pointer_hovered());
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(20, 20), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "outer:enter", "inner:enter", "inner:motion", "outer:motion", "inner:press", "outer:press" }));
+		Ref<InputEventMouseButton> mb = outer->last_event;
+		REQUIRE(mb.is_valid());
+		CHECK(mb->get_position().is_equal_approx(Vector2(20, 20)));
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(20, 20), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		log.clear();
+
+		inner->set_pointer_filter(Control::MOUSE_FILTER_STOP);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(20, 20), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(20, 20), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "outer:exit", "inner:press", "inner:release" }));
+		memdelete(outer);
+	}
+
+	SUBCASE("A pressed pointer stays with the node until it is released") {
+		PointerNode2D *node = _make_pointer_node("a", Rect2(10, 10, 100, 100));
+		root->add_child(node);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(300, 300), MouseButtonMask::LEFT, Key::NONE);
+		Ref<InputEventMouseMotion> mm = node->last_event;
+		REQUIRE(mm.is_valid());
+		CHECK(mm->get_position().is_equal_approx(Vector2(290, 290)));
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(300, 300), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(310, 310), MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:enter", "a:press", "a:exit", "a:motion", "a:release" }));
+		memdelete(node);
+	}
+
+	SUBCASE("Touch") {
+		PointerNode2D *node = _make_pointer_node("a", Rect2(10, 10, 100, 100));
+		root->add_child(node);
+		SEND_GUI_TOUCH_EVENT(Point2i(50, 50), true, false);
+		CHECK(log.has("a:touch"));
+		SEND_GUI_TOUCH_EVENT(Point2i(300, 300), false, false);
+		CHECK(log.has("a:untouch")); // Captured: released outside, still delivered.
+		memdelete(node);
+	}
+
+	SUBCASE("A Control that clips its contents clips the Node2D") {
+		Control *clip = memnew(Control);
+		clip->set_size(Size2(50, 50));
+		clip->set_clip_contents(true);
+		clip->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+		root->add_child(clip);
+		PointerNode2D *node = _make_pointer_node("a", Rect2(0, 0, 100, 100));
+		clip->add_child(node);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(75, 75), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(75, 75), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(log.is_empty());
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(25, 25), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(25, 25), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:enter", "a:press", "a:release" }));
+		memdelete(clip);
+	}
+
+	SUBCASE("Removing or hiding a hovered, pressed node") {
+		PointerNode2D *node = _make_pointer_node("a", Rect2(10, 10, 100, 100));
+		root->add_child(node);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(50, 50), MouseButtonMask::NONE, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		root->remove_child(node);
+		CHECK_FALSE(node->is_pointer_hovered());
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_EQ(log, Vector<String>({ "a:enter", "a:motion", "a:press", "a:exit" }));
+		log.clear();
+
+		root->add_child(node);
+		node->hide();
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(log.is_empty());
+		memdelete(node);
+	}
+
+	log.clear();
 }
 
 } // namespace TestNode2D
