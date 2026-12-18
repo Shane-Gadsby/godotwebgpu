@@ -8787,6 +8787,7 @@ HashMap<String, Variant> EditorNode::get_initial_settings() {
 	settings["display/window/stretch/aspect"] = "expand";
 	settings["display/window/stretch/mode"] = "canvas_items";
 	settings["gui/common/auto_focus_strategy"] = Control::AutoFocusStrategy::STRATEGY_BALLOON;
+	settings["gui/common/input_follows_z_index"] = true;
 	settings["input_devices/joypads/ignore_joypad_on_unfocused_application"] = true;
 	// This fork ships Box3D as the default 3D physics engine (see CLAUDE.md), so a
 	// new project is written with it where the module is present. 4.8 introduced

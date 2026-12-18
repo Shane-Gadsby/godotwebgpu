@@ -89,6 +89,9 @@ private:
 	String pointer_tooltip_text;
 	// Keyboard and gamepad focus (Viewport::pointer2d.focus_node). Prefixed: scripts often declare focus_mode or has_focus.
 	Control::FocusMode input_focus_mode = Control::FOCUS_NONE;
+	NodePath input_focus_neighbor[4];
+	NodePath input_focus_next;
+	NodePath input_focus_previous;
 	Viewport *focus_viewport = nullptr;
 	void _input_focus_register();
 	void _input_focus_unregister();
@@ -277,6 +280,14 @@ public:
 
 	void set_input_focus_mode(Control::FocusMode p_mode);
 	Control::FocusMode get_input_focus_mode() const;
+	// Where ui_left, ui_up, ui_right, ui_down, ui_focus_next and ui_focus_prev move the focus: a Node2D or a Control, which
+	// takes the place of the nearest one.
+	void set_input_focus_neighbor(Side p_side, const NodePath &p_neighbor);
+	NodePath get_input_focus_neighbor(Side p_side) const;
+	void set_input_focus_next(const NodePath &p_next);
+	NodePath get_input_focus_next() const;
+	void set_input_focus_previous(const NodePath &p_previous);
+	NodePath get_input_focus_previous() const;
 	void grab_input_focus();
 	void release_input_focus();
 	bool has_input_focus() const;

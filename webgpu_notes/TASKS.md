@@ -13346,6 +13346,32 @@ its checks failed.
   targets 100: 3.2 -> 1.0 us, 1,000: 27 -> 2.5 us, 10,000: 213 -> 18 us; every target moved before every event 286 -> 339 us at
   10,000 (+5% to move them, from the hook). A busy machine (load 15), two interleaved rounds.
 
+### 4.140 Clicks follow z_index among Controls; focus moves between Node2Ds and Controls (December 2026)
+
+The two items 4.139 left on purpose. Docs: the manual's "Pointer input on 2D nodes", "Keyboard/Controller Navigation and
+Focus", the migration page ("Clicks on Controls and z_index") and the differences page; the wiki's pointer input page. Tests:
+`--test-case="*Clicks follow z_index*,*Focus moves between*"`; each part was broken on purpose once and its checks failed.
+
+- **Clicks by z_index**: `gui/common/input_follows_z_index`, off by default so a project from official Godot keeps the tree
+  order (a decorative `ColorRect`/`Panel` with a `z_index` stops clicks by default and would start eating them), written as
+  on into new projects (`EditorNode::get_initial_settings()`, like `auto_focus_strategy`), and always on in the editor's own
+  UI. `Viewport::_gui_find_control_by_z()`: the roots are walked as before, but a walk skips the canvas items listed as
+  raised, which are then searched as subtrees of their own; the topmost hit wins by `canvas_item_draws_above()`. Within one
+  walk z cannot change, so a walk still stops at its first hit. Raised means a z_index of its own (or not relative) inside a
+  tree of Controls, so a Node2D between Controls counts (the Controls under it are not roots: `NOTIFICATION_ENTER_CANVAS`
+  climbs past it), while a game's z-indexed sprites stay off the list. `CanvasItem::_update_gui_z_raised()` keeps it, from
+  enter/exit canvas and the two z setters. A raised item is reachable only through its ancestors' clipping and visibility.
+- **Focus across both kinds**: `Viewport::_focus_*`. From a Node2D: the nearest focusable Node2D or Control on the same
+  canvas (`get_canvas()`), or the next in tree order, wrapping. From a Control: the GUI's own pick stands unless a focusable
+  Node2D on that canvas is nearer (same score as 4.139) or comes first; nothing changes while a viewport has no focusable
+  Node2D. When the GUI finds nothing, or answers with the Control itself (what `find_next_valid_focus()` returns for a
+  Control alone under a plain Node), the shared search's Control is taken. Neighbor paths cross anywhere:
+  `Node2D.input_focus_neighbor_*`, `input_focus_next/previous`, and Control's `focus_neighbor_*` now accept a Node2D
+  (Control's own finders return null for one instead of erroring, so `find_valid_focus_neighbor()` stays Control-only).
+  Node2D to Node2D navigation is now limited to one canvas as well.
+- **Cost**: not measured yet. The benchmark is a 2,000-Button grid with the setting off, on, and on with 20 raised Controls
+  (board task 429 has the script's path).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

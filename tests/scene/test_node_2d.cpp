@@ -1398,4 +1398,198 @@ TEST_CASE("[SceneTree][Node2D] Pointer input: the spatial index for many targets
 	CHECK(root->pointer2d_get_indexed_count() == 0);
 }
 
+static Control *_make_z_control(Node *p_parent, const String &p_name, const Rect2 &p_rect) {
+	Control *c = memnew(Control);
+	c->set_name(p_name);
+	c->set_position(p_rect.position);
+	c->set_size(p_rect.size);
+	p_parent->add_child(c);
+	return c;
+}
+
+TEST_CASE("[SceneTree][Viewport][Control] Clicks follow z_index (gui/common/input_follows_z_index)") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	const Variant old_setting = ProjectSettings::get_singleton()->get_setting("gui/common/input_follows_z_index");
+	Control *base = memnew(Control);
+	base->set_size(Size2(400, 400));
+	base->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+	root->add_child(base);
+	Control *a = _make_z_control(base, "a", Rect2(0, 0, 100, 100));
+	Control *b = _make_z_control(base, "b", Rect2(0, 0, 100, 100));
+	a->set_z_index(1); // Drawn over b, though b comes later in the tree.
+
+	SUBCASE("Off: the tree decides, as in official Godot") {
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", false);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+	}
+
+	SUBCASE("On: the Control drawn on top gets the click") {
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", true);
+		CHECK(root->gui_find_control(Point2(50, 50)) == a);
+		a->set_z_index(0);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+		a->set_z_index(1);
+		CHECK(root->gui_find_control(Point2(50, 50)) == a);
+		a->hide();
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+		a->show();
+		a->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+		a->set_mouse_filter(Control::MOUSE_FILTER_STOP);
+		// Leaving the tree and coming back keeps the viewport's list right.
+		base->remove_child(a);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+		base->add_child(a);
+		CHECK(root->gui_find_control(Point2(50, 50)) == a);
+		CHECK(root->gui_find_control(Point2(150, 150)) == nullptr);
+		// z_as_relative off puts it at its own z, whatever the parent's.
+		base->set_z_index(-5);
+		CHECK(root->gui_find_control(Point2(50, 50)) == a);
+		a->set_z_as_relative(false);
+		a->set_z_index(-10);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+		base->set_z_index(0);
+	}
+
+	SUBCASE("A child drawn behind its parent loses to it") {
+		a->set_z_index(0);
+		Control *d = _make_z_control(b, "d", Rect2(0, 0, 100, 100));
+		d->set_z_index(-1);
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", false);
+		CHECK(root->gui_find_control(Point2(50, 50)) == d);
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", true);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+	}
+
+	SUBCASE("A Control that clips its contents still clips a raised child") {
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", true);
+		Control *clipper = _make_z_control(base, "clipper", Rect2(200, 200, 50, 50));
+		clipper->set_clip_contents(true);
+		Control *r = _make_z_control(clipper, "r", Rect2(0, 0, 100, 100));
+		r->set_z_index(5);
+		CHECK(root->gui_find_control(Point2(240, 240)) == r);
+		CHECK(root->gui_find_control(Point2(280, 280)) == nullptr);
+	}
+
+	SUBCASE("A Control under a Node2D with a z_index of its own, between Controls") {
+		a->set_z_index(0);
+		Node2D *holder = memnew(Node2D);
+		holder->set_z_index(3);
+		base->add_child(holder);
+		base->move_child(holder, 0);
+		Control *e = _make_z_control(holder, "e", Rect2(0, 0, 100, 100));
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", false);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", true);
+		CHECK(root->gui_find_control(Point2(50, 50)) == e);
+		holder->set_z_index(0);
+		CHECK(root->gui_find_control(Point2(50, 50)) == b);
+	}
+
+	SUBCASE("A real click goes to the Control on top") {
+		ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", true);
+		static Vector<String> pressed;
+		pressed.clear();
+		a->connect(SceneStringName(gui_input), callable_mp_static(+[](const Ref<InputEvent> &p_event, const String &p_name) {
+			if (Ref<InputEventMouseButton>(p_event).is_valid() && p_event->is_pressed()) {
+				pressed.push_back(p_name);
+			}
+		}).bind("a"));
+		b->connect(SceneStringName(gui_input), callable_mp_static(+[](const Ref<InputEvent> &p_event, const String &p_name) {
+			if (Ref<InputEventMouseButton>(p_event).is_valid() && p_event->is_pressed()) {
+				pressed.push_back(p_name);
+			}
+		}).bind("b"));
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(pressed == Vector<String>({ "a" }));
+	}
+
+	memdelete(base);
+	ProjectSettings::get_singleton()->set_setting("gui/common/input_follows_z_index", old_setting);
+}
+
+TEST_CASE("[SceneTree][Node2D] Focus moves between Node2Ds and Controls") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	Node *holder = memnew(Node);
+	root->add_child(holder);
+	auto make_control = [&](const String &p_name, const Rect2 &p_rect, Node *p_parent) {
+		Control *c = _make_z_control(p_parent, p_name, p_rect);
+		c->set_focus_mode(Control::FOCUS_ALL);
+		return c;
+	};
+	auto make_node = [&](const String &p_name, const Rect2 &p_rect, Node *p_parent) {
+		DragNode2D *n = _make_drag_node(p_name, p_rect);
+		n->set_input_focus_mode(Control::FOCUS_ALL);
+		p_parent->add_child(n);
+		return n;
+	};
+
+	SUBCASE("By direction, both ways, to whichever is nearer") {
+		Control *c1 = make_control("c1", Rect2(0, 0, 50, 50), holder);
+		DragNode2D *n = make_node("n", Rect2(150, 0, 50, 50), holder);
+		Control *c2 = make_control("c2", Rect2(300, 0, 50, 50), holder);
+		c1->grab_focus();
+		SEND_GUI_ACTION("ui_right");
+		CHECK(n->has_input_focus());
+		CHECK_FALSE(c1->has_focus());
+		SEND_GUI_ACTION("ui_right");
+		CHECK(c2->has_focus());
+		CHECK_FALSE(n->has_input_focus());
+		SEND_GUI_ACTION("ui_left");
+		CHECK(n->has_input_focus());
+		SEND_GUI_ACTION("ui_left");
+		CHECK(c1->has_focus());
+	}
+
+	SUBCASE("Next and previous in tree order, wrapping around") {
+		Control *c1 = make_control("c1", Rect2(0, 0, 50, 50), holder);
+		DragNode2D *n = make_node("n", Rect2(0, 100, 50, 50), holder);
+		Control *c2 = make_control("c2", Rect2(0, 200, 50, 50), holder);
+		c1->grab_focus();
+		SEND_GUI_ACTION("ui_focus_next");
+		CHECK(n->has_input_focus());
+		SEND_GUI_ACTION("ui_focus_next");
+		CHECK(c2->has_focus());
+		SEND_GUI_ACTION("ui_focus_next");
+		CHECK(c1->has_focus());
+		SEND_GUI_ACTION("ui_focus_prev");
+		CHECK(c2->has_focus());
+		SEND_GUI_ACTION("ui_focus_prev");
+		CHECK(n->has_input_focus());
+	}
+
+	SUBCASE("Not into another canvas by itself, but a neighbor path crosses anywhere") {
+		CanvasLayer *layer = memnew(CanvasLayer);
+		holder->add_child(layer);
+		Control *hud = make_control("hud", Rect2(200, 0, 50, 50), layer);
+		DragNode2D *n = make_node("n", Rect2(0, 0, 50, 50), holder);
+		n->grab_input_focus();
+		SEND_GUI_ACTION("ui_right");
+		CHECK(n->has_input_focus());
+		SEND_GUI_ACTION("ui_focus_next");
+		CHECK(n->has_input_focus());
+		hud->grab_focus();
+		SEND_GUI_ACTION("ui_left");
+		CHECK(hud->has_focus());
+
+		n->set_input_focus_neighbor(SIDE_RIGHT, n->get_path_to(hud));
+		hud->set_focus_neighbor(SIDE_LEFT, hud->get_path_to(n));
+		hud->set_focus_next(hud->get_path_to(n));
+		n->grab_input_focus();
+		SEND_GUI_ACTION("ui_right");
+		CHECK(hud->has_focus());
+		ERR_PRINT_OFF; // A Node2D neighbor is no error (it used to be "not a control").
+		SEND_GUI_ACTION("ui_left");
+		ERR_PRINT_ON;
+		CHECK(n->has_input_focus());
+		hud->grab_focus();
+		SEND_GUI_ACTION("ui_focus_next");
+		CHECK(n->has_input_focus());
+		CHECK(hud->find_valid_focus_neighbor(SIDE_LEFT) == nullptr);
+	}
+
+	memdelete(holder);
+}
+
 } // namespace TestNode2D

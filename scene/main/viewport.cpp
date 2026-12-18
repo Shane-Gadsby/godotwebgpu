@@ -1866,6 +1866,11 @@ Control *Viewport::gui_find_control(const Point2 &p_global) {
 
 	_gui_sort_roots();
 
+	// The editor's own UI always follows z_index; a project chooses (new projects do).
+	if (Engine::get_singleton()->is_editor_hint() || GLOBAL_GET_CACHED(bool, "gui/common/input_follows_z_index")) {
+		return _gui_find_control_by_z(p_global);
+	}
+
 	for (List<Control *>::Element *E = gui.roots.back(); E; E = E->prev()) {
 		Control *sw = E->get();
 		if (!sw->is_visible_in_tree()) {
@@ -1889,7 +1894,108 @@ Control *Viewport::gui_find_control(const Point2 &p_global) {
 	return nullptr;
 }
 
-Control *Viewport::_gui_find_control_at_pos(CanvasItem *p_node, const Point2 &p_global, const Transform2D &p_xform) {
+// Clicks that follow z_index (gui/common/input_follows_z_index).
+//
+// The roots are walked as before, but a walk skips the canvas items listed as raised (a z_index of their own, inside a
+// tree of Controls: a Control or, say, a Node2D between Controls). Each raised item is then searched as a subtree of its
+// own, and of every hit the one drawn on top wins, by the
+// same rule as the renderer's (canvas_item_draws_above()). Within one walk z_index cannot change, so a walk still stops at
+// its first hit, and a UI with no raised Controls costs what it did.
+
+void Viewport::_gui_add_z_raised(CanvasItem *p_item) {
+	gui.z_raised.push_back(p_item);
+}
+
+void Viewport::_gui_remove_z_raised(CanvasItem *p_item) {
+	const int64_t index = gui.z_raised.find(p_item);
+	if (index >= 0) {
+		gui.z_raised.remove_at_unordered(index);
+	}
+}
+
+static Transform2D _gui_parent_xform(const CanvasItem *p_item) {
+	const CanvasItem *parent = p_item->get_parent_item();
+	return parent ? parent->get_global_transform_with_canvas() : p_item->get_canvas_transform();
+}
+
+// Whether the pointer can reach a raised item through its ancestors: all visible, and inside every ancestor that clips its
+// contents, up to the first one that is top level or a root.
+bool Viewport::_gui_z_raised_reachable(CanvasItem *p_item, const Point2 &p_global, Transform2D &r_xform) const {
+	if (!p_item->is_visible_in_tree()) {
+		return false;
+	}
+	r_xform = _gui_parent_xform(p_item);
+	if (p_item->is_set_as_top_level()) {
+		return true;
+	}
+	for (CanvasItem *ci = p_item->get_parent_item(); ci; ci = ci->get_parent_item()) {
+		Control *c = Object::cast_to<Control>(ci);
+		if (c && c->is_clipping_contents()) {
+			const Transform2D xform = c->get_global_transform_with_canvas();
+			if (xform.determinant() == 0.0f || !c->has_point(xform.affine_inverse().xform(p_global))) {
+				return false;
+			}
+		}
+		if (ci->is_set_as_top_level() || (c && c->data.RI)) {
+			break;
+		}
+	}
+	return true;
+}
+
+static bool _gui_may_draw_above(const CanvasItem *p_item, const Control *p_best) {
+	// Everything a walk from p_item can return is in its canvas layer at its effective z: only a higher layer, or a higher
+	// or equal z in the same layer, can be drawn over p_best.
+	const int layer = p_item->get_canvas_layer();
+	const int best_layer = p_best->get_canvas_layer();
+	if (layer != best_layer) {
+		return layer > best_layer;
+	}
+	return p_item->get_effective_z_index() >= p_best->get_effective_z_index();
+}
+
+Control *Viewport::_gui_find_control_by_z(const Point2 &p_global) {
+	Control *best = nullptr;
+	for (List<Control *>::Element *E = gui.roots.back(); E; E = E->prev()) {
+		Control *root = E->get();
+		if (!root->is_visible_in_tree()) {
+			continue;
+		}
+		// Roots are sorted by layer, then tree order: with an equal layer and z, the one found first is drawn on top.
+		if (best && (!_gui_may_draw_above(root, best) || (root->get_canvas_layer() == best->get_canvas_layer() && root->get_effective_z_index() == best->get_effective_z_index()))) {
+			continue;
+		}
+		Control *hit = _gui_find_control_at_pos(root, p_global, _gui_parent_xform(root), true);
+		if (hit && (!best || Viewport::canvas_item_draws_above(hit, best))) {
+			best = hit;
+		}
+	}
+
+	Control *drag_preview = _gui_get_drag_preview();
+	for (CanvasItem *raised : gui.z_raised) {
+		const Control *raised_control = Object::cast_to<Control>(raised);
+		if (raised_control && raised_control->data.RI) {
+			continue; // A root: walked above.
+		}
+		if (best && !_gui_may_draw_above(raised, best)) {
+			continue;
+		}
+		if (drag_preview && (raised == drag_preview || drag_preview->is_ancestor_of(raised))) {
+			continue;
+		}
+		Transform2D xform;
+		if (!_gui_z_raised_reachable(raised, p_global, xform)) {
+			continue;
+		}
+		Control *hit = _gui_find_control_at_pos(raised, p_global, xform, true);
+		if (hit && (!best || Viewport::canvas_item_draws_above(hit, best))) {
+			best = hit;
+		}
+	}
+	return best;
+}
+
+Control *Viewport::_gui_find_control_at_pos(CanvasItem *p_node, const Point2 &p_global, const Transform2D &p_xform, bool p_by_z) {
 	if (!p_node->is_visible()) {
 		return nullptr; // Canvas item hidden, discard.
 	}
@@ -1908,8 +2014,11 @@ Control *Viewport::_gui_find_control_at_pos(CanvasItem *p_node, const Point2 &p_
 			if (!ci || ci->is_set_as_top_level()) {
 				continue;
 			}
+			if (p_by_z && ci->gui_z_raised_viewport) {
+				continue; // Raised by its own z_index: searched on its own.
+			}
 
-			Control *ret = _gui_find_control_at_pos(ci, p_global, matrix);
+			Control *ret = _gui_find_control_at_pos(ci, p_global, matrix, p_by_z);
 			if (ret) {
 				return ret;
 			}
@@ -2454,56 +2563,158 @@ void Viewport::_pointer2d_release_focus() {
 	}
 }
 
-static Vector2 _pointer2d_focus_center(const Node2D *p_node) {
-	const Rect2 rect = p_node->get_layout_rect();
-	return p_node->get_global_transform_with_canvas().xform(rect.get_center());
+// Focus navigation across Node2Ds and Controls.
+//
+// From a Node2D, ui_left/up/right/down go to the nearest focusable Node2D or Control in that direction and
+// ui_focus_next/prev to the next one in tree order, wrapping around; from a Control, the GUI's own choice stands unless a
+// focusable Node2D is nearer (or comes first). Only items on the same canvas count, so a HUD in a CanvasLayer never trades
+// the focus with the world under the camera; a neighbor path (Control.focus_neighbor_*, Node2D.input_focus_neighbor_*)
+// can name either kind anywhere.
+
+static const Vector2 FOCUS_NAV_DIRECTION[4] = { Vector2(-1, 0), Vector2(0, -1), Vector2(1, 0), Vector2(0, 1) };
+
+static Vector2 _focus_center(const CanvasItem *p_item) {
+	if (const Control *c = Object::cast_to<Control>(p_item)) {
+		return c->get_global_transform_with_canvas().xform(c->get_size() * 0.5);
+	}
+	const Node2D *node = Object::cast_to<Node2D>(p_item);
+	return node->get_global_transform_with_canvas().xform(node->get_layout_rect().get_center());
 }
 
-static bool _pointer2d_can_navigate_to(const Node2D *p_node) {
-	return p_node->get_input_focus_mode() == Control::FOCUS_ALL && p_node->is_visible_in_tree() && p_node->can_process();
+static bool _focus_can_navigate_to(const CanvasItem *p_item) {
+	if (const Node2D *node = Object::cast_to<Node2D>(p_item)) {
+		return node->get_input_focus_mode() == Control::FOCUS_ALL && node->is_inside_tree() && node->is_visible_in_tree() && node->can_process();
+	}
+	const Control *c = Object::cast_to<Control>(p_item);
+	if (!c || !c->is_inside_tree() || !c->is_visible_in_tree()) {
+		return false;
+	}
+	const Control::FocusMode mode = c->get_focus_mode_with_override();
+	return mode == Control::FOCUS_ALL || (mode == Control::FOCUS_ACCESSIBILITY && c->get_tree()->is_accessibility_enabled());
 }
 
-Node2D *Viewport::_pointer2d_find_focus_neighbor(Node2D *p_from, const Vector2 &p_direction) const {
-	// The closest focusable node in that direction, distance across the direction counting double.
-	const Vector2 from = _pointer2d_focus_center(p_from);
-	Node2D *best = nullptr;
-	real_t best_score = 0;
+// The distance to go along p_direction, with the distance across it counting double; < 0 when not in that direction.
+static real_t _focus_score(const Vector2 &p_from, const CanvasItem *p_to, const Vector2 &p_direction) {
+	const Vector2 d = _focus_center(p_to) - p_from;
+	const real_t along = d.dot(p_direction);
+	if (along <= (real_t)CMP_EPSILON) {
+		return -1;
+	}
+	return along + Math::abs(d.cross(p_direction)) * 2;
+}
+
+// Whether p_a comes before p_b going forward (or back) through the tree from p_from, wrapping around.
+static bool _focus_cyclic_before(const Node *p_a, const Node *p_b, const Node *p_from, bool p_previous) {
+	const bool a_wraps = p_previous ? !p_from->is_greater_than(p_a) : !p_a->is_greater_than(p_from);
+	const bool b_wraps = p_previous ? !p_from->is_greater_than(p_b) : !p_b->is_greater_than(p_from);
+	if (a_wraps != b_wraps) {
+		return !a_wraps;
+	}
+	return p_previous ? p_a->is_greater_than(p_b) : p_b->is_greater_than(p_a);
+}
+
+static void _focus_collect_controls(CanvasItem *p_item, LocalVector<CanvasItem *> &r_items) {
+	if (!p_item->is_visible()) {
+		return;
+	}
+	if (Object::cast_to<Control>(p_item) && _focus_can_navigate_to(p_item)) {
+		r_items.push_back(p_item);
+	}
+	for (int i = 0; i < p_item->get_child_count(); i++) {
+		// Into Node2Ds too: a Control under a Node2D under a Control is not a root.
+		CanvasItem *child = Object::cast_to<CanvasItem>(p_item->get_child(i));
+		if (child && !child->is_set_as_top_level()) {
+			_focus_collect_controls(child, r_items);
+		}
+	}
+}
+
+void Viewport::_focus_collect(RID p_canvas, LocalVector<CanvasItem *> &r_items) const {
 	for (Node2D *node : pointer2d.focusables) {
-		if (node == p_from || !_pointer2d_can_navigate_to(node)) {
-			continue;
+		if (_focus_can_navigate_to(node) && node->get_canvas() == p_canvas) {
+			r_items.push_back(node);
 		}
-		const Vector2 d = _pointer2d_focus_center(node) - from;
-		const real_t along = d.dot(p_direction);
-		if (along <= (real_t)CMP_EPSILON) {
-			continue;
+	}
+	for (const Control *root : gui.roots) {
+		if (root->is_visible_in_tree() && root->get_canvas() == p_canvas) {
+			_focus_collect_controls(const_cast<Control *>(root), r_items);
 		}
-		const real_t across = Math::abs(d.cross(p_direction));
-		const real_t score = along + across * 2;
-		if (!best || score < best_score) {
-			best = node;
-			best_score = score;
+	}
+}
+
+CanvasItem *Viewport::_focus_find(CanvasItem *p_from, int p_nav) const {
+	LocalVector<CanvasItem *> items;
+	_focus_collect(p_from->get_canvas(), items);
+	CanvasItem *best = nullptr;
+	if (p_nav < 4) {
+		const Vector2 from = _focus_center(p_from);
+		real_t best_score = 0;
+		for (CanvasItem *item : items) {
+			const real_t score = item == p_from ? -1 : _focus_score(from, item, FOCUS_NAV_DIRECTION[p_nav]);
+			if (score >= 0 && (!best || score < best_score)) {
+				best = item;
+				best_score = score;
+			}
+		}
+		return best;
+	}
+	const bool previous = p_nav == FOCUS_NAV_PREVIOUS;
+	for (CanvasItem *item : items) {
+		if (item != p_from && (!best || _focus_cyclic_before(item, best, p_from, previous))) {
+			best = item;
 		}
 	}
 	return best;
 }
 
-Node2D *Viewport::_pointer2d_find_focus_next(Node2D *p_from, bool p_previous) const {
-	// Tree order, wrapping around.
-	Node2D *first = nullptr;
-	Node2D *next = nullptr;
-	for (Node2D *node : pointer2d.focusables) {
-		if (node == p_from || !_pointer2d_can_navigate_to(node)) {
-			continue;
-		}
-		const bool after = p_previous ? p_from->is_greater_than(node) : node->is_greater_than(p_from);
-		if (after && (!next || (p_previous ? node->is_greater_than(next) : next->is_greater_than(node)))) {
-			next = node;
-		}
-		if (!first || (p_previous ? node->is_greater_than(first) : first->is_greater_than(node))) {
-			first = node;
-		}
+CanvasItem *Viewport::_focus_explicit_target(Node *p_from, int p_nav) const {
+	NodePath path;
+	if (const Node2D *node = Object::cast_to<Node2D>(p_from)) {
+		path = p_nav < 4 ? node->get_input_focus_neighbor(Side(p_nav)) : (p_nav == FOCUS_NAV_NEXT ? node->get_input_focus_next() : node->get_input_focus_previous());
+	} else if (const Control *c = Object::cast_to<Control>(p_from)) {
+		path = p_nav < 4 ? c->get_focus_neighbor(Side(p_nav)) : (p_nav == FOCUS_NAV_NEXT ? c->get_focus_next() : c->get_focus_previous());
 	}
-	return next ? next : first;
+	if (path.is_empty()) {
+		return nullptr;
+	}
+	CanvasItem *target = Object::cast_to<CanvasItem>(p_from->get_node_or_null(path));
+	return target && _focus_can_navigate_to(target) ? target : nullptr;
+}
+
+// Where the focus goes from a Control instead of p_next, the GUI's own choice: a Node2D, or a Control when the GUI found
+// none (as for Controls under a plain Node); nullptr keeps p_next.
+CanvasItem *Viewport::_focus_from_control(Control *p_from, Control *p_next, int p_nav) const {
+	if (Node2D *node = Object::cast_to<Node2D>(_focus_explicit_target(p_from, p_nav))) {
+		return node;
+	}
+	if (pointer2d.focusables.is_empty()) {
+		return nullptr; // No focusable Node2D: the GUI decides alone, as it always has.
+	}
+	if (p_next == p_from) {
+		p_next = nullptr; // What the GUI answers for a Control alone under a plain Node.
+	}
+	CanvasItem *found = _focus_find(p_from, p_nav);
+	if (!found || !p_next) {
+		return found;
+	}
+	if (!Object::cast_to<Node2D>(found)) {
+		return nullptr;
+	}
+	if (p_nav < 4) {
+		const Vector2 from = _focus_center(p_from);
+		const real_t next_score = _focus_score(from, p_next, FOCUS_NAV_DIRECTION[p_nav]);
+		return (next_score < 0 || _focus_score(from, found, FOCUS_NAV_DIRECTION[p_nav]) < next_score) ? found : nullptr;
+	}
+	return _focus_cyclic_before(found, p_next, p_from, p_nav == FOCUS_NAV_PREVIOUS) ? found : nullptr;
+}
+
+void Viewport::_focus_move_to(CanvasItem *p_target) {
+	if (Node2D *node = Object::cast_to<Node2D>(p_target)) {
+		_pointer2d_grab_focus(node);
+	} else if (Control *c = Object::cast_to<Control>(p_target)) {
+		play_theme_sound(c->get_theme_sound(SNAME("focus_sound")));
+		c->grab_focus();
+	}
 }
 
 bool Viewport::_pointer2d_focus_input(const Ref<InputEvent> &p_event) {
@@ -2523,24 +2734,28 @@ bool Viewport::_pointer2d_focus_input(const Ref<InputEvent> &p_event) {
 	if (!p_event->is_pressed() || !node->is_inside_tree()) {
 		return false;
 	}
-	Node2D *target = nullptr;
+	int nav;
 	if (p_event->is_action_pressed(SNAME("ui_focus_next"), true, true)) {
-		target = _pointer2d_find_focus_next(node, false);
+		nav = FOCUS_NAV_NEXT;
 	} else if (p_event->is_action_pressed(SNAME("ui_focus_prev"), true, true)) {
-		target = _pointer2d_find_focus_next(node, true);
+		nav = FOCUS_NAV_PREVIOUS;
 	} else if (p_event->is_action_pressed(SNAME("ui_left"), true, true)) {
-		target = _pointer2d_find_focus_neighbor(node, Vector2(-1, 0));
+		nav = SIDE_LEFT;
 	} else if (p_event->is_action_pressed(SNAME("ui_right"), true, true)) {
-		target = _pointer2d_find_focus_neighbor(node, Vector2(1, 0));
+		nav = SIDE_RIGHT;
 	} else if (p_event->is_action_pressed(SNAME("ui_up"), true, true)) {
-		target = _pointer2d_find_focus_neighbor(node, Vector2(0, -1));
+		nav = SIDE_TOP;
 	} else if (p_event->is_action_pressed(SNAME("ui_down"), true, true)) {
-		target = _pointer2d_find_focus_neighbor(node, Vector2(0, 1));
+		nav = SIDE_BOTTOM;
 	} else {
 		return false;
 	}
+	CanvasItem *target = _focus_explicit_target(node, nav);
+	if (!target) {
+		target = _focus_find(node, nav);
+	}
 	if (target) {
-		_pointer2d_grab_focus(target);
+		_focus_move_to(target);
 	}
 	set_input_as_handled();
 	return true;
@@ -3216,6 +3431,7 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 
 		if (from && p_event->is_pressed()) {
 			Control *next = nullptr;
+			int nav = -1;
 			bool show_focus = false;
 
 			Ref<InputEventJoypadMotion> joypadmotion_event = p_event;
@@ -3224,11 +3440,13 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 
 				if (p_event->is_action_pressed(SNAME("ui_focus_next")) && input->is_action_just_pressed_by_event(SNAME("ui_focus_next"), p_event)) {
 					next = from->find_next_valid_focus();
+					nav = FOCUS_NAV_NEXT;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_focus_prev")) && input->is_action_just_pressed_by_event(SNAME("ui_focus_prev"), p_event)) {
 					next = from->find_prev_valid_focus();
+					nav = FOCUS_NAV_PREVIOUS;
 					show_focus = true;
 				}
 
@@ -3242,31 +3460,37 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 
 				if (p_event->is_action_pressed(SNAME("ui_up")) && input->is_action_just_pressed_by_event(SNAME("ui_up"), p_event)) {
 					next = from->_get_focus_neighbor(SIDE_TOP);
+					nav = SIDE_TOP;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_left")) && input->is_action_just_pressed_by_event(SNAME("ui_left"), p_event)) {
 					next = from->_get_focus_neighbor(SIDE_LEFT);
+					nav = SIDE_LEFT;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_right")) && input->is_action_just_pressed_by_event(SNAME("ui_right"), p_event)) {
 					next = from->_get_focus_neighbor(SIDE_RIGHT);
+					nav = SIDE_RIGHT;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_down")) && input->is_action_just_pressed_by_event(SNAME("ui_down"), p_event)) {
 					next = from->_get_focus_neighbor(SIDE_BOTTOM);
+					nav = SIDE_BOTTOM;
 					show_focus = true;
 				}
 			} else {
 				if (p_event->is_action_pressed(SNAME("ui_focus_next"), true, true)) {
 					next = from->find_next_valid_focus();
+					nav = FOCUS_NAV_NEXT;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_focus_prev"), true, true)) {
 					next = from->find_prev_valid_focus();
+					nav = FOCUS_NAV_PREVIOUS;
 					show_focus = true;
 				}
 
@@ -3280,22 +3504,35 @@ void Viewport::_gui_input_event(Ref<InputEvent> p_event) {
 
 				if (p_event->is_action_pressed(SNAME("ui_up"), true, true)) {
 					next = from->_get_focus_neighbor(SIDE_TOP);
+					nav = SIDE_TOP;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_left"), true, true)) {
 					next = from->_get_focus_neighbor(SIDE_LEFT);
+					nav = SIDE_LEFT;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_right"), true, true)) {
 					next = from->_get_focus_neighbor(SIDE_RIGHT);
+					nav = SIDE_RIGHT;
 					show_focus = true;
 				}
 
 				if (p_event->is_action_pressed(SNAME("ui_down"), true, true)) {
 					next = from->_get_focus_neighbor(SIDE_BOTTOM);
+					nav = SIDE_BOTTOM;
 					show_focus = true;
+				}
+			}
+
+			if (nav >= 0 && from == gui.key_focus) {
+				CanvasItem *target = _focus_from_control(from, next, nav);
+				if (target) {
+					_focus_move_to(target);
+					set_input_as_handled();
+					return;
 				}
 			}
 

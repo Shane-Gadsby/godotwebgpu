@@ -712,7 +712,7 @@
 		</member>
 		<member name="z_index" type="int" setter="set_z_index" getter="get_z_index" default="0">
 			The order in which this node is drawn. A node with a higher Z index will display in front of others. Must be between [constant RenderingServer.CANVAS_ITEM_Z_MIN] and [constant RenderingServer.CANVAS_ITEM_Z_MAX] (inclusive).
-			[b]Note:[/b] The Z index does [b]not[/b] affect the order in which [CanvasItem] nodes are processed, or the way input events are handled. This is especially important to keep in mind for [Control] nodes.
+			[b]Note:[/b] The Z index does [b]not[/b] affect the order in which [CanvasItem] nodes are processed. It decides which [Control] gets a click only when [member ProjectSettings.gui/common/input_follows_z_index] is enabled (it is in new projects); otherwise [Control]s get input in tree order, whatever their Z index. [Node2D]s that take pointer input (see [member Node2D.pointer_filter]) always follow it.
 		</member>
 	</members>
 	<signals>

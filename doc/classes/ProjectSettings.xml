@@ -1402,6 +1402,10 @@
 		<member name="gui/common/drag_threshold" type="int" setter="" getter="" default="10">
 			The minimum distance the mouse cursor must move while pressed before a drag operation begins in the default viewport. For custom viewports see [member Viewport.gui_drag_threshold].
 		</member>
+		<member name="gui/common/input_follows_z_index" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a click goes to the [Control] drawn on top, as [member CanvasItem.z_index] orders them, and not only by their order in the scene tree: a [Control] raised with a higher Z index gets the click over one that comes later in the tree, and a child drawn behind its parent with a negative Z index no longer takes the parent's clicks. A [Control] that clips its contents still clips a raised child. If [code]false[/code], [Control]s get input in tree order whatever their Z index, as in official Godot.
+			New projects are created with this enabled. It is disabled in a project that does not set it, such as one made with official Godot, because a [Control] with a Z index and [member Control.mouse_filter] set to [constant Control.MOUSE_FILTER_STOP] (the default of [ColorRect] and [Panel]) would start taking the clicks it lets through now. The editor's own interface always follows the Z index.
+		</member>
 		<member name="gui/common/show_focus_state_on_pointer_event" type="int" setter="" getter="" default="1">
 			Determines whether a [Control] should visually indicate focus when that focus is gained using a mouse or touch input.
 			- [b]Never[/b] ([code]0[/code]) show the focused state for mouse/touch input.

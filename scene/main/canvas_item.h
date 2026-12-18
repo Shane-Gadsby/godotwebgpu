@@ -472,6 +472,10 @@ public:
 	// Set on a Node2D that takes pointer input: _pointer_bounds_changed() then hears when its global transform or rectangle
 	// may have changed, for the viewport's spatial index.
 	bool pointer_bounds_notify = false;
+	// The viewport this item is listed in as raised by its own z_index inside a tree of Controls: the click search looks at
+	// it apart from the tree walk when clicks follow z_index (Viewport::gui_find_control()).
+	Viewport *gui_z_raised_viewport = nullptr;
+	void _update_gui_z_raised(bool p_in_canvas);
 	void _notify_layout_parent() {
 		CanvasItem *parent = get_parent_item();
 		if (parent) {

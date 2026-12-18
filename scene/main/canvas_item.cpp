@@ -39,6 +39,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #ifndef _2D_DISABLED
 #include "scene/2d/canvas_group.h"
 #endif // _2D_DISABLED
+#include "scene/gui/control.h"
 #include "scene/main/canvas_layer.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -309,9 +310,39 @@ void CanvasItem::_enter_canvas() {
 	queue_redraw();
 
 	notification(NOTIFICATION_ENTER_CANVAS);
+	_update_gui_z_raised(true);
+}
+
+void CanvasItem::_update_gui_z_raised(bool p_in_canvas) {
+	Viewport *viewport = nullptr;
+	if (p_in_canvas && (z_index != 0 || !z_relative)) {
+		// Only inside a tree of Controls: a Control, or under one with no top level item between.
+		bool in_gui = Object::cast_to<Control>(this) != nullptr;
+		for (const CanvasItem *ci = this; !in_gui && !ci->is_set_as_top_level();) {
+			ci = ci->get_parent_item();
+			if (!ci) {
+				break;
+			}
+			in_gui = Object::cast_to<Control>(ci) != nullptr;
+		}
+		if (in_gui) {
+			viewport = get_viewport();
+		}
+	}
+	if (viewport == gui_z_raised_viewport) {
+		return;
+	}
+	if (gui_z_raised_viewport) {
+		gui_z_raised_viewport->_gui_remove_z_raised(this);
+	}
+	gui_z_raised_viewport = viewport;
+	if (viewport) {
+		viewport->_gui_add_z_raised(this);
+	}
 }
 
 void CanvasItem::_exit_canvas() {
+	_update_gui_z_raised(false);
 	notification(NOTIFICATION_EXIT_CANVAS, true); //reverse the notification
 	RenderingServer::get_singleton()->canvas_item_set_parent(canvas_item, RID());
 	canvas_layer = nullptr;
@@ -854,6 +885,7 @@ void CanvasItem::set_z_index(int p_z) {
 	z_index = p_z;
 	RS::get_singleton()->canvas_item_set_z_index(canvas_item, z_index);
 	update_configuration_warnings();
+	_update_gui_z_raised(is_inside_tree());
 }
 
 void CanvasItem::set_z_as_relative(bool p_enabled) {
@@ -863,6 +895,7 @@ void CanvasItem::set_z_as_relative(bool p_enabled) {
 	}
 	z_relative = p_enabled;
 	RS::get_singleton()->canvas_item_set_z_as_relative_to_parent(canvas_item, p_enabled);
+	_update_gui_z_raised(is_inside_tree());
 }
 
 bool CanvasItem::is_z_relative() const {

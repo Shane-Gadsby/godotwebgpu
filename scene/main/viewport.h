@@ -517,6 +517,9 @@ private:
 		Ref<SceneTreeTimer> tooltip_timer;
 		bool roots_order_dirty = false;
 		List<Control *> roots;
+		// Canvas items in a tree of Controls with a z_index of their own, searched apart from the tree walk when clicks
+		// follow z_index.
+		LocalVector<CanvasItem *> z_raised;
 		HashSet<ObjectID> canvas_parents_with_dirty_order;
 		int canvas_sort_index = 0; //for sorting items with canvas as root
 		bool dragging = false; // Is true in the viewport in which dragging started while dragging is active.
@@ -614,8 +617,14 @@ private:
 	void _pointer2d_remove_focusable(Node2D *p_node);
 	void _pointer2d_grab_focus(Node2D *p_node);
 	void _pointer2d_release_focus();
-	Node2D *_pointer2d_find_focus_neighbor(Node2D *p_from, const Vector2 &p_direction) const;
-	Node2D *_pointer2d_find_focus_next(Node2D *p_from, bool p_previous) const;
+	// Focus navigation shared by Node2Ds and Controls: p_nav is a Side, or FOCUS_NAV_NEXT / FOCUS_NAV_PREVIOUS.
+	enum { FOCUS_NAV_NEXT = 4,
+		FOCUS_NAV_PREVIOUS = 5 };
+	void _focus_collect(RID p_canvas, LocalVector<CanvasItem *> &r_items) const;
+	CanvasItem *_focus_find(CanvasItem *p_from, int p_nav) const;
+	CanvasItem *_focus_explicit_target(Node *p_from, int p_nav) const;
+	CanvasItem *_focus_from_control(Control *p_from, Control *p_next, int p_nav) const;
+	void _focus_move_to(CanvasItem *p_target);
 	// Keys, gamepad buttons and ui_* actions for the focused Node2D, then focus navigation. True when handled.
 	bool _pointer2d_focus_input(const Ref<InputEvent> &p_event);
 	void _pointer2d_clear_capture_for(const ObjectID &p_id);
@@ -635,7 +644,9 @@ private:
 	void _gui_call_notification(Control *p_control, int p_what);
 
 	void _gui_sort_roots();
-	Control *_gui_find_control_at_pos(CanvasItem *p_node, const Point2 &p_global, const Transform2D &p_xform);
+	Control *_gui_find_control_at_pos(CanvasItem *p_node, const Point2 &p_global, const Transform2D &p_xform, bool p_by_z = false);
+	Control *_gui_find_control_by_z(const Point2 &p_global);
+	bool _gui_z_raised_reachable(CanvasItem *p_item, const Point2 &p_global, Transform2D &r_xform) const;
 
 	void _gui_input_event(Ref<InputEvent> p_event);
 	void _perform_drop(Control *p_control = nullptr);
@@ -647,8 +658,11 @@ private:
 	Ref<InputEvent> _make_input_local(const Ref<InputEvent> &ev);
 
 	friend class Control;
+	friend class CanvasItem; // _gui_add_z_raised, _gui_remove_z_raised.
 
 	List<Control *>::Element *_gui_add_root_control(Control *p_control);
+	void _gui_add_z_raised(CanvasItem *p_item);
+	void _gui_remove_z_raised(CanvasItem *p_item);
 
 	void _gui_remove_root_control(List<Control *>::Element *RI);
 

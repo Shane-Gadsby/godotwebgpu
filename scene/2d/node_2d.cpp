@@ -655,6 +655,35 @@ Control::FocusMode Node2D::get_input_focus_mode() const {
 	return input_focus_mode;
 }
 
+void Node2D::set_input_focus_neighbor(Side p_side, const NodePath &p_neighbor) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_INDEX((int)p_side, 4);
+	input_focus_neighbor[p_side] = p_neighbor;
+}
+
+NodePath Node2D::get_input_focus_neighbor(Side p_side) const {
+	ERR_FAIL_INDEX_V((int)p_side, 4, NodePath());
+	return input_focus_neighbor[p_side];
+}
+
+void Node2D::set_input_focus_next(const NodePath &p_next) {
+	ERR_MAIN_THREAD_GUARD;
+	input_focus_next = p_next;
+}
+
+NodePath Node2D::get_input_focus_next() const {
+	return input_focus_next;
+}
+
+void Node2D::set_input_focus_previous(const NodePath &p_previous) {
+	ERR_MAIN_THREAD_GUARD;
+	input_focus_previous = p_previous;
+}
+
+NodePath Node2D::get_input_focus_previous() const {
+	return input_focus_previous;
+}
+
 void Node2D::grab_input_focus() {
 	ERR_MAIN_THREAD_GUARD;
 	ERR_FAIL_COND_MSG(!focus_viewport, "The node must be inside the tree, with an input_focus_mode other than None, to grab the focus.");
@@ -1509,6 +1538,12 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drag_preview", "control"), &Node2D::set_drag_preview);
 	ClassDB::bind_method(D_METHOD("set_input_focus_mode", "mode"), &Node2D::set_input_focus_mode);
 	ClassDB::bind_method(D_METHOD("get_input_focus_mode"), &Node2D::get_input_focus_mode);
+	ClassDB::bind_method(D_METHOD("set_input_focus_neighbor", "side", "neighbor"), &Node2D::set_input_focus_neighbor);
+	ClassDB::bind_method(D_METHOD("get_input_focus_neighbor", "side"), &Node2D::get_input_focus_neighbor);
+	ClassDB::bind_method(D_METHOD("set_input_focus_next", "next"), &Node2D::set_input_focus_next);
+	ClassDB::bind_method(D_METHOD("get_input_focus_next"), &Node2D::get_input_focus_next);
+	ClassDB::bind_method(D_METHOD("set_input_focus_previous", "previous"), &Node2D::set_input_focus_previous);
+	ClassDB::bind_method(D_METHOD("get_input_focus_previous"), &Node2D::get_input_focus_previous);
 	ClassDB::bind_method(D_METHOD("grab_input_focus"), &Node2D::grab_input_focus);
 	ClassDB::bind_method(D_METHOD("release_input_focus"), &Node2D::release_input_focus);
 	ClassDB::bind_method(D_METHOD("has_input_focus"), &Node2D::has_input_focus);
@@ -1598,6 +1633,12 @@ void Node2D::_bind_methods() {
 
 	ADD_GROUP("Input Focus", "input_focus_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "input_focus_mode", PROPERTY_HINT_ENUM, "None,Click,All"), "set_input_focus_mode", "get_input_focus_mode");
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "input_focus_neighbor_left", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Control"), "set_input_focus_neighbor", "get_input_focus_neighbor", SIDE_LEFT);
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "input_focus_neighbor_top", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Control"), "set_input_focus_neighbor", "get_input_focus_neighbor", SIDE_TOP);
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "input_focus_neighbor_right", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Control"), "set_input_focus_neighbor", "get_input_focus_neighbor", SIDE_RIGHT);
+	ADD_PROPERTYI(PropertyInfo(Variant::NODE_PATH, "input_focus_neighbor_bottom", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Control"), "set_input_focus_neighbor", "get_input_focus_neighbor", SIDE_BOTTOM);
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "input_focus_next", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Control"), "set_input_focus_next", "get_input_focus_next");
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "input_focus_previous", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Control"), "set_input_focus_previous", "get_input_focus_previous");
 
 	BIND_ENUM_CONSTANT(LAYOUT_MODE_POSITION);
 	BIND_ENUM_CONSTANT(LAYOUT_MODE_ANCHORS);

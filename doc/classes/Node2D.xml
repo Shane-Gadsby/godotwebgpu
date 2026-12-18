@@ -110,6 +110,13 @@
 				[url=https://raw.githubusercontent.com/godotengine/godot-docs/master/img/node2d_get_angle_to.png]Illustration of the returned angle.[/url]
 			</description>
 		</method>
+		<method name="get_input_focus_neighbor" qualifiers="const">
+			<return type="NodePath" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<description>
+				Returns the focus neighbor for [param side]: [member input_focus_neighbor_left], [member input_focus_neighbor_top], [member input_focus_neighbor_right] or [member input_focus_neighbor_bottom].
+			</description>
+		</method>
 		<method name="get_layout_anchor" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="side" type="int" enum="Side" />
@@ -220,6 +227,14 @@
 				Shows [param control] under the pointer while a drag started by this node lasts. Call it from [method _get_drag_data]. [param control] must not be in the tree; it is freed when the drag ends. Works like [method Control.set_drag_preview].
 			</description>
 		</method>
+		<method name="set_input_focus_neighbor">
+			<return type="void" />
+			<param index="0" name="side" type="int" enum="Side" />
+			<param index="1" name="neighbor" type="NodePath" />
+			<description>
+				Sets the focus neighbor for [param side] to the [Node2D] or [Control] at [param neighbor]: [member input_focus_neighbor_left], [member input_focus_neighbor_top], [member input_focus_neighbor_right] or [member input_focus_neighbor_bottom].
+			</description>
+		</method>
 		<method name="set_layout_anchor">
 			<return type="void" />
 			<param index="0" name="side" type="int" enum="Side" />
@@ -318,7 +333,25 @@
 			Global [Transform2D]. See also [member transform].
 		</member>
 		<member name="input_focus_mode" type="int" setter="set_input_focus_mode" getter="get_input_focus_mode" enum="Control.FocusMode" default="0">
-			How this node takes the keyboard and gamepad focus. With [constant Control.FOCUS_CLICK], a click on the node gives it the focus (this needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]). With [constant Control.FOCUS_ALL], the [code]ui_left[/code], [code]ui_right[/code], [code]ui_up[/code], [code]ui_down[/code], [code]ui_focus_next[/code] and [code]ui_focus_prev[/code] actions also move the focus between such nodes, to the nearest one in that direction or the next one in tree order. The focused node gets keys, gamepad buttons and actions through [signal focused_input] and [method _focused_input]. One focus is shared with the [Control]s of the window.
+			How this node takes the keyboard and gamepad focus. With [constant Control.FOCUS_CLICK], a click on the node gives it the focus (this needs [member pointer_filter] other than [constant Control.MOUSE_FILTER_IGNORE]). With [constant Control.FOCUS_ALL], the [code]ui_left[/code], [code]ui_right[/code], [code]ui_up[/code], [code]ui_down[/code], [code]ui_focus_next[/code] and [code]ui_focus_prev[/code] actions also move the focus between such nodes and focusable [Control]s, both ways, to the nearest one in that direction or the next one in tree order. By themselves they only move it between nodes on the same canvas, so a HUD in a [CanvasLayer] never trades the focus with the world under a [Camera2D]; [member input_focus_neighbor_left] and the other neighbor properties (and [member Control.focus_neighbor_left] and the like on a [Control]) can name a node anywhere. The focused node gets keys, gamepad buttons and actions through [signal focused_input] and [method _focused_input]. One focus is shared with the [Control]s of the window.
+		</member>
+		<member name="input_focus_neighbor_bottom" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it down ([code]ui_down[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_neighbor_left" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it left ([code]ui_left[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_neighbor_right" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it right ([code]ui_right[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_neighbor_top" type="NodePath" setter="set_input_focus_neighbor" getter="get_input_focus_neighbor" default="NodePath(&quot;&quot;)">
+			The node that gets the focus when the user moves it up ([code]ui_up[/code]) from this one: a [Node2D] whose [member input_focus_mode] is [constant Control.FOCUS_ALL], or a [Control] that can take the focus. It may be anywhere, on another canvas too. If it is not set, or cannot take the focus, the focus goes to the nearest focusable node on the same canvas in that direction.
+		</member>
+		<member name="input_focus_next" type="NodePath" setter="set_input_focus_next" getter="get_input_focus_next" default="NodePath(&quot;&quot;)">
+			The node that gets the focus on [code]ui_focus_next[/code] ([kbd]Tab[/kbd] by default): a [Node2D] or [Control], as for [member input_focus_neighbor_left]. If it is not set, the focus goes to the next focusable [Node2D] or [Control] on the same canvas in tree order, wrapping around.
+		</member>
+		<member name="input_focus_previous" type="NodePath" setter="set_input_focus_previous" getter="get_input_focus_previous" default="NodePath(&quot;&quot;)">
+			The node that gets the focus on [code]ui_focus_prev[/code] ([kbd]Shift + Tab[/kbd] by default): a [Node2D] or [Control], as for [member input_focus_neighbor_left]. If it is not set, the focus goes to the previous focusable [Node2D] or [Control] on the same canvas in tree order, wrapping around.
 		</member>
 		<member name="layout_anchor_bottom" type="float" setter="_set_layout_anchor" getter="get_layout_anchor">
 			Anchors the bottom edge of the node to the top (0.0), the center (0.5) or the bottom (1.0) of the rectangle it is anchored to, or any fraction in between. See [member layout_anchor_left].
