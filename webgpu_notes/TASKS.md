@@ -13369,8 +13369,10 @@ Focus", the migration page ("Clicks on Controls and z_index") and the difference
   `Node2D.input_focus_neighbor_*`, `input_focus_next/previous`, and Control's `focus_neighbor_*` now accept a Node2D
   (Control's own finders return null for one instead of erroring, so `find_valid_focus_neighbor()` stays Control-only).
   Node2D to Node2D navigation is now limited to one canvas as well.
-- **Cost**: not measured yet. The benchmark is a 2,000-Button grid with the setting off, on, and on with 20 raised Controls
-  (board task 429 has the script's path).
+- **Cost**: none measurable. Headless on the optimised dev_mode editor, 2,000 Buttons in a GridContainer, 20,000 mouse
+  motions pushed per row, three interleaved rounds: tree order 2.14-2.40 us/event, by z_index 2.15-2.18, by z_index with 20
+  raised Buttons 2.15-2.20 (load 3). The werror build passes, and the windowed editor tests that click through the editor's
+  own UI (`tests/node_2d_layout`, `tests/scene_tree_toggle_drag`) pass with the editor always following z_index.
 
 ## 5. References: retired docs
 
