@@ -194,6 +194,8 @@ private:
 		bool nearest = false;
 		bool fill = false;
 		bool simple = false;
+		bool alone = false; // the only slice its bucket can have: no other shares its runs
+		bool whole = false; // its boxes are drawn in one piece, not as an interior and a ring (_draws_whole())
 		LocalVector<OpFacts> facts;
 
 		BucketSlice() {}
@@ -405,6 +407,10 @@ private:
 	bool _simple_eligible(const PaintOp &p_op) const;
 	void _record_fill_run(Node *p_node, const Spec &p_spec);
 	static constexpr float FILL_MIN_AREA = 16384.0f; // px^2 of layout: 128 x 128
+	// The interiors of a slice alone in its bucket share their run with nothing: below this much of them in all (px^2 of layout), the two
+	// draw calls of a run of their own cost more than shading them does.
+	static constexpr float LONE_INTERIOR_AREA = 16384.0f;
+	bool _draws_whole(const DisplayChunk *p_chunk, uint32_t p_begin, uint32_t p_end) const;
 	static constexpr float INTERIOR_MIN_AREA = 256.0f; // px^2 of layout: the least interior worth a rectangle of its own and four strips
 	void _record_group(Node *p_node, const Spec &p_spec);
 	void _apply_layer(Node *p_node, const PaintOp &p_op);

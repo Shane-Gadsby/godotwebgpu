@@ -1272,4 +1272,24 @@ TEST_CASE("[HtmlUI][Paint][Chunks] a panel whose lines change one at a time draw
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Paint][Chunks] a small box alone in its item is drawn in one piece, a large one as an interior and a ring") {
+	HtmlView *view = make_chunk_view("<div id=b style='position:absolute;left:10px;top:10px;width:40px;height:40px;background:#223;border:1px solid red;border-radius:6px'>1</div>", true);
+	String error;
+	auto interiors = [&]() {
+		view->update_now();
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+		CanvasPainter &painter = view->get_painter();
+		painter.replay(view->get_layout_tree(), view->get_display_list(), view->get_canvas_item(), true);
+		return painter.get_stats().interior_runs;
+	};
+	CHECK(interiors() == 0);
+	view->get_element_by_id("b")->set_style("width", "300px");
+	CHECK(interiors() == 0);
+	view->get_element_by_id("b")->set_style("height", "200px");
+	CHECK(interiors() == 1);
+	view->get_element_by_id("b")->set_style("height", "20px");
+	CHECK(interiors() == 0);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaintChunks

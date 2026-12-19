@@ -3534,6 +3534,18 @@ bool CanvasPainter::_box_interior(const PaintOp &p_op, Rect2 &r_interior) const 
 	return true;
 }
 
+// True when the interiors of the ops are too small, all together, to be drawn apart (LONE_INTERIOR_AREA).
+bool CanvasPainter::_draws_whole(const DisplayChunk *p_chunk, uint32_t p_begin, uint32_t p_end) const {
+	float area = 0.0f;
+	for (uint32_t i = p_begin; i < p_end; i++) {
+		Rect2 inner;
+		if (_box_interior(p_chunk->ops[i], inner)) {
+			area += inner.get_area();
+		}
+	}
+	return area < LONE_INTERIOR_AREA;
+}
+
 // The rectangle that holds everything an op draws, for deciding whether a later interior may be drawn before it. False when it cannot be
 // bounded cheaply (outlines, styleboxes, text with strokes, shadows or effects, vertical text). Ops that draw nothing give an empty rect.
 bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
@@ -5220,6 +5232,10 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		hoisted[i] = 0;
 	}
 
+	auto last_slice_whole = [&](const auto &p_frames) {
+		const ChunkBucket &cb = chunk_buckets[p_frames[p_frames.size() - 1].bucket_id];
+		return cb.slices[cb.slices.size() - 1].whole;
+	};
 	struct Frame {
 		int spec = 0;
 		int begin = -1;
@@ -5341,7 +5357,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		parent.acc = hmix(parent.acc, group.content);
 	};
 
-	auto feed_draw_op = [&](int p_i, bool p_nearest, bool p_fill, bool p_simple, uint32_t p_hot_op, bool p_allow_mask_cut) {
+	auto feed_draw_op = [&](int p_i, bool p_nearest, bool p_fill, bool p_simple, uint32_t p_hot_op, bool p_allow_mask_cut, bool p_whole) {
 		_select_tables(p_i);
 		const PaintOp &op = _op_at(p_i);
 		const uint64_t h = _hash_op(op);
@@ -5357,7 +5373,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		f.count++;
 		uint64_t key_h = h;
 		Rect2 inner;
-		bool hoist = !p_fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
+		bool hoist = !p_whole && !p_fill && layers_open == 0 && !run_unbounded && _box_interior(op, inner);
 		for (uint32_t k = 0; hoist && k < run_ink.size(); k++) {
 			hoist = !run_ink[k].intersects(inner);
 		}
@@ -5421,10 +5437,12 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 						cb.fill = c_fill;
 						cb.simple = c_simple;
 						cb.slices.push_back(BucketSlice(c->box, ref.item_idx, begin, end));
+						cb.slices[0].alone = true;
+						cb.slices[0].whole = _draws_whole(c, begin, end);
 						f.bucket_id = (int)chunk_buckets.size();
 						chunk_buckets.push_back(cb);
 						for (uint32_t o = begin; o < end; o++) {
-							feed_draw_op(i + (int)o, c_nearest, c_fill, c_simple, 0, false);
+							feed_draw_op(i + (int)o, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
 						}
 					}
 					flush_run();
@@ -5536,9 +5554,19 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				f.bucket_id = (int)chunk_buckets.size();
 				chunk_buckets.push_back(cb);
 			}
-			chunk_buckets[f.bucket_id].slices.push_back(BucketSlice(c->box, ref.item_idx, 0, (uint32_t)len));
+			BucketSlice slice(c->box, ref.item_idx, 0, (uint32_t)len);
+			if (chunk_buckets[f.bucket_id].slices.is_empty() && !carried_prior_ink) {
+				slice.alone = lone_chunks.has(c->box) || i + len >= n || chunk_ops[i + len].op_index != 0;
+				if (!slice.alone) {
+					const DisplayChunk *nc = chunk_ops[i + len].chunk;
+					bool n_nearest = false, n_fill = false, n_simple = false;
+					slice.alone = lone_chunks.has(nc->box) || !_chunk_slice_is_bucketable(nc, chunk_ops[i + len].item_idx, layers_open, n_nearest, n_fill, n_simple);
+				}
+				slice.whole = slice.alone && _draws_whole(c, 0, (uint32_t)len);
+			}
+			chunk_buckets[f.bucket_id].slices.push_back(slice);
 			for (int k = 0; k < len; k++) {
-				feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false);
+				feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
 			}
 			i += len;
 			continue;
@@ -5561,10 +5589,12 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 			cb.fill = c_fill;
 			cb.simple = c_simple;
 			cb.slices.push_back(BucketSlice(c->box, 0, 1, c->ops.size() - 1));
+			cb.slices[0].alone = true;
+			cb.slices[0].whole = _draws_whole(c, 1, c->ops.size() - 1);
 			f.bucket_id = (int)chunk_buckets.size();
 			chunk_buckets.push_back(cb);
 			for (uint32_t k = 0; k < body_len; k++) {
-				feed_draw_op(i + (int)k, c_nearest, c_fill, c_simple, 0, false);
+				feed_draw_op(i + (int)k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
 			}
 			i += (int)body_len;
 			continue;
@@ -5587,11 +5617,13 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 			cb.fill = c_fill;
 			cb.simple = c_simple;
 			cb.slices.push_back(BucketSlice(c->box, 0, ref.op_index, body_end));
+			cb.slices[0].alone = true;
+			cb.slices[0].whole = _draws_whole(c, ref.op_index, body_end);
 			frames[frames.size() - 1].bucket_id = (int)chunk_buckets.size();
 			chunk_clips[own_clip].body_bucket = (int)chunk_buckets.size();
 			chunk_buckets.push_back(cb);
 			for (int k = 0; k < len; k++) {
-				feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false);
+				feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
 			}
 			i += len;
 			continue;
@@ -5618,10 +5650,12 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 						cb.fill = c_fill;
 						cb.simple = c_simple;
 						cb.slices.push_back(BucketSlice(c->box, 0, 0, (uint32_t)lead));
+						cb.slices[0].alone = true;
+						cb.slices[0].whole = _draws_whole(c, 0, (uint32_t)lead);
 						frames[frames.size() - 1].bucket_id = (int)chunk_buckets.size();
 						chunk_buckets.push_back(cb);
 						for (int k = 0; k < lead; k++) {
-							feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false);
+							feed_draw_op(i + k, c_nearest, c_fill, c_simple, 0, false, last_slice_whole(frames));
 						}
 					}
 					pending_clip = (int)chunk_clips.size();
@@ -5730,7 +5764,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				if (f.count == 0 && run_ink.size() > SPAN_INK_MAX) {
 					close_span();
 				}
-				feed_draw_op(i, nearest, fill, simple, hot_op, true);
+				feed_draw_op(i, nearest, fill, simple, hot_op, true, false);
 			} break;
 		}
 		i++;
@@ -5947,6 +5981,9 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 			chunk_ops.push_back({ c, k, s.chunk, s.item_idx });
 		}
 		if (!known) {
+			if (s.alone && _draws_whole(c, op_begin, op_end) != s.whole) {
+				return false; // grew or shrank past what is worth drawing apart: grouped again
+			}
 			bool keep = true;
 			const bool had_facts = s.facts.size() == op_end - op_begin;
 			s.facts.resize(op_end - op_begin);
@@ -5960,7 +5997,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 				f.hash = _hash_op(op);
 				text_still = text_still || (had_facts && op.type == PAINT_TEXT && f.hash == hash_before);
 				f.command = !fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW);
-				f.has_interior = !fill && r_bucket.layers_open == 0 && _box_interior(op, f.interior);
+				f.has_interior = !s.whole && !fill && r_bucket.layers_open == 0 && _box_interior(op, f.interior);
 				f.bounded = _ink_bounds(op, f.ink);
 				f.commands = f.command ? _hash_op_commands(op, f.hash, nullptr) : f.hash;
 				// A hash that takes in something besides the chunk (a StyleBox that changed under the page) is worked out every time.

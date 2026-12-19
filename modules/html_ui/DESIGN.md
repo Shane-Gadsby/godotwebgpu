@@ -2439,6 +2439,11 @@ no material, and the shader draws only the ring around it.
 - `_draw_box(op, snap, interior)`: a hoisted box writes its one op row as before, and draws up to four strips (`_ring_strips()`:
   the box's quad, a pixel bigger than the box, minus the interior, sharing the interior's edges exactly) instead of one quad. Where the
   interior is the box itself (a plain rectangle on device pixels) there is no ring and no row.
+- **A chunk alone in its bucket** (`BucketSlice::alone`: a chunk that changes by itself, a piece of a cut panel, a layer's, a clip's or a
+  scroller's own boxes) shares its interiors' run with nothing, so splitting it costs a draw call or two of its own. It is drawn in one
+  piece (`BucketSlice::whole`) while its interiors come to less than `LONE_INTERIOR_AREA` (16384 px of layout, `_draws_whole()`); a box
+  that grows or shrinks past that is grouped again. bench_vs_control draw calls a frame: HUD 54.3 -> 39.9 (Control 40), settings
+  111.9 -> 104.4 (Control 105). Test: `[HtmlUI][Paint][Chunks]` "a small box alone in its item ...".
 - `_layer_keeps_pixels()`: a plain layer (no viewport, material, filter, mask, group picture or fade) whose transform is a translation by
   whole device pixels (a scroll position) no longer stops fill runs and interiors for what it holds; any other layer still does. (A
   version that also hoisted under layers that scale, turn or fade, with the interior kept off the edges by a margin, was measured on the
