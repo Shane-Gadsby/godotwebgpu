@@ -2786,6 +2786,14 @@ A list whose structure changed (a tooltip opened) is grouped again whole, but a 
 
 Shaped texts nobody holds are kept in the order they were let go of. Past the limit (4,096, or twice the most that were held) each release frees the two oldest, where it used to empty the whole cache: a HUD that shows new numbers every frame freed thousands of texts in one frame. `held_peak` goes down by one for each text freed, so the room a large page needed is given back.
 
+### An empty element's box is made new in place (task 203)
+
+A change of a child's style rebuilds its box. For an element with nothing inside (a bar's fill, a slider's spacers) the box is only what the style says, so `FlowCtx::renew_empty_child()` resets the `Box` where it is, to what `build_element_box()` makes, and skips the tear-down, the append and `take_freed_ids()`. `LayoutTree::renewed_boxes` counts them. `box_establishes_bfc()` is shared by both, so they cannot disagree.
+
+### A box that keeps changing beside text gets its own bucket (task 203)
+
+A chunk bucket is one canvas item and is recorded whole, so a label that shared one with a slider was recorded on every move. `_note_lone_change()` counts the times a bucket is recorded again while text in another of its slices stood still; after `LONE_CHANGES_MIN` the changing chunks go into `lone_chunks` and the next replay groups again, with a bucket each for them (`_bucket_takes()`). At most `LONE_CHUNKS_MAX` of them, cleared by a full replay. `Stats::texts` counts the texts a replay recorded.
+
 ### A slider a script moves is synced once (task 203)
 
 `FormControls::set_value()` of a range writes the value and sets `parts_wanted`; the next `sync_parts()` places the thumb. It used to write the spacers and check the validity at once and then do both again in the update. No value makes a range invalid. `short_number()` writes the spacers' numbers without `String::num()`.

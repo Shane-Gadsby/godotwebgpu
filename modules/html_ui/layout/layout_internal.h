@@ -256,6 +256,7 @@ public:
 	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone = nullptr);
 	ChildRebuild plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index);
 	void find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone);
+	bool renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box);
 	BoxId rebuild_child(BoxId p_owner, NodeId p_child);
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);
 	void set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children);

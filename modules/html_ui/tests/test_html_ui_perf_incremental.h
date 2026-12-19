@@ -1011,6 +1011,45 @@ TEST_CASE("[HtmlUI][Perf][Incremental] the item that fills a fixed-size row is l
 	}
 }
 
+TEST_CASE("[HtmlUI][Perf][Incremental] the box of an empty element is made new in place when its style changes") {
+	const char *CSS = ".w { width: 300px } .f { height: 10px; background: #333; border: 1px solid #000 } .pb::before { content: 'x' } .pa::after { content: ''; display: block; height: 7px }";
+	struct Case {
+		const char *what;
+		const char *owner;
+		const char *element; // has id="e"
+		bool renewed;
+	} cases[] = {
+		{ "a bar's fill", "", "<div class=\"f\" id=\"e\"></div>", true },
+		{ "a flex item", "display:flex", "<div class=\"f\" id=\"e\"></div>", true },
+		{ "a grid item", "display:grid", "<div class=\"f\" id=\"e\"></div>", true },
+		{ "a relative box", "", "<div class=\"f\" id=\"e\" style=\"position:relative;top:2px\"></div>", true },
+		{ "text inside", "", "<div class=\"f\" id=\"e\">t</div>", false },
+		{ "a child", "", "<div class=\"f\" id=\"e\"><p></p></div>", false },
+		{ "white space inside", "", "<div class=\"f\" id=\"e\"> </div>", false },
+		{ "::before", "", "<div class=\"f pb\" id=\"e\"></div>", false },
+		{ "::after", "", "<div class=\"f pa\" id=\"e\"></div>", false },
+		{ "a button", "", "<button class=\"f\" id=\"e\" style=\"display:block\"></button>", false },
+		{ "a picture", "", "<img class=\"f\" id=\"e\" style=\"display:block\">", false },
+		{ "a field", "", "<input class=\"f\" id=\"e\" style=\"display:block\">", false },
+	};
+	// What each edit sets; the ones from `first_other` on make another kind of box, which is never made new in place.
+	const char *styles[] = { "width:10%", "width:70%", "margin:5px 3px;width:40px", "flex-grow:2;min-width:20px", "overflow:hidden;height:30px", "height:4px", "display:flex;width:50px", "display:none", "width:33px", "position:absolute;width:20px;left:9px", "width:21px", "float:right;width:30px", "width:22px" };
+	for (const Case &c : cases) {
+		IncPage page(vformat("<p>above</p><div class=\"w\" style=\"%s\"><p>one</p>%s<p>two</p></div><p>below</p>", c.owner, c.element), CSS);
+		CHECK(page.diff_from_scratch().is_empty());
+		for (int i = 0; i < (int)std::size(styles); i++) {
+			const uint32_t before = page.tree.renewed_boxes;
+			Fixture::Edit e = { "e", "s", styles[i] };
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, %s: %s", c.what, styles[i], diff));
+			if (i < 6) {
+				CHECK_MESSAGE((page.tree.renewed_boxes - before == 1) == c.renewed, vformat("%s, %s", c.what, styles[i]));
+			}
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region, and the layout stays right") {
 	// No fixed size: the item's size is the content's, so a change inside it moves the grid (never confined).
 	IncPage page(slot_grid_html("", 24), SLOT_CSS);

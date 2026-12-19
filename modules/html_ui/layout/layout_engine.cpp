@@ -2050,10 +2050,25 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(plan.children[k]);
 				olds.push_back(it && plan.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT && plan.kinds[k] != FlowCtx::CHILD_REBUILD_NOTHING ? it->value : INVALID_BOX);
 			}
+			// An empty element keeps its box, made new in place: it is not taken out and built.
+			LocalVector<bool> renewed;
+			uint32_t renewed_count = 0;
+			renewed.resize(olds.size());
+			for (uint32_t k = 0; k < olds.size(); k++) {
+				renewed[k] = plan.kinds[k] == FlowCtx::CHILD_REBUILD_REPLACE && ctx.renew_empty_child(ob, plan.children[k], olds[k]);
+				if (renewed[k]) {
+					renewed_count++;
+					fresh.push_back(olds[k]);
+					r_tree.renewed_boxes++;
+					r_tree.child_kind_counts[0]++;
+					r_tree.damage.mark_subtree(olds[k]);
+				}
+			}
+			const bool same_list = renewed_count == olds.size() && plan.gone.is_empty(); // the owner keeps every box it has
 			LocalVector<SubtreeShape> old_shapes;
 			old_shapes.resize(olds.size());
 			for (uint32_t k = 0; k < olds.size(); k++) {
-				if (olds[k] != INVALID_BOX) {
+				if (olds[k] != INVALID_BOX && !renewed[k]) {
 					doom(olds[k], old_shapes[k]);
 				}
 			}
@@ -2064,9 +2079,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				kids.erase(g);
 				r_tree.child_kind_counts[1]++;
 			}
-			for (uint32_t k = 0; k < plan.children.size(); k++) {
+			for (uint32_t k = 0; k < olds.size(); k++) {
 				const FlowCtx::ChildRebuild kind = plan.kinds[k];
-				if (kind == FlowCtx::CHILD_REBUILD_NOTHING) {
+				if (kind == FlowCtx::CHILD_REBUILD_NOTHING || renewed[k]) {
 					continue;
 				}
 				r_tree.child_kind_counts[kind == FlowCtx::CHILD_REBUILD_REPLACE ? 0 : (kind == FlowCtx::CHILD_REBUILD_REMOVE ? 1 : 2)]++;
@@ -2096,7 +2111,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					kids.insert(plan.indexes[k], nb);
 				}
 			}
-			ctx.set_child_boxes(ob, kids);
+			if (!same_list) {
+				ctx.set_child_boxes(ob, kids);
+			}
 		}
 		if (r_tree.counters_author || r_tree.counters_exotic) {
 			return false; // The rebuilt part brought counters in.

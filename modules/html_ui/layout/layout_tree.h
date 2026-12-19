@@ -617,6 +617,7 @@ public:
 	uint32_t text_patches = 0; // Statistics: texts swapped in their line without a layout (FlowCtx::patch_text()). Not reset by clear().
 	uint32_t positioned_regions = 0; // absolutely positioned boxes laid out alone
 	uint32_t reused_boxes = 0; // boxes rebuilt by partial layouts that kept the ids of the boxes they replaced
+	uint32_t renewed_boxes = 0; // boxes of empty elements made new where they were, not taken out and built (FlowCtx::renew_empty_child())
 	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
 	uint32_t owner_rebuilds = 0;
 	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().

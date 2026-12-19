@@ -248,6 +248,10 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 
 namespace {
 
+bool box_establishes_bfc(const ComputedStyle &p_style, Display p_display, bool p_parent_flex_or_grid) {
+	return p_parent_flex_or_grid || is_table_display(p_display) || p_style.float_side != 0 || p_display == DISPLAY_FLOW_ROOT || p_display == DISPLAY_INLINE_BLOCK || p_display == DISPLAY_FLEX || p_display == DISPLAY_INLINE_FLEX || p_display == DISPLAY_GRID || p_display == DISPLAY_INLINE_GRID || p_style.position == POSITION_ABSOLUTE || p_style.position == POSITION_FIXED || p_style.overflow_x == OVERFLOW_HIDDEN || p_style.overflow_x == OVERFLOW_SCROLL || p_style.overflow_x == OVERFLOW_AUTO || p_style.overflow_y == OVERFLOW_HIDDEN || p_style.overflow_y == OVERFLOW_SCROLL || p_style.overflow_y == OVERFLOW_AUTO || p_style.contained_axes() != 0 || (p_style.used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || p_style.is_multicol();
+}
+
 BoxId add_box(FlowCtx &p_ctx, BoxType p_type, NodeId p_node, const ComputedStyle *p_style, PseudoElement p_pseudo, bool p_anonymous) {
 	Box nb;
 	nb.type = p_type;
@@ -1591,7 +1595,7 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0 || (p_style->used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0 || p_style->is_multicol();
+		bx.establishes_bfc = p_is_root || box_establishes_bfc(*p_style, d, p_parent_flex_or_grid);
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;
@@ -2833,6 +2837,39 @@ void FlowCtx::get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out) {
 
 void FlowCtx::set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children) {
 	relink_children(*this, p_owner, p_children);
+}
+
+// The rebuild of a child (one plan_child_rebuild() said is CHILD_REBUILD_REPLACE) whose element is empty, the fill of a bar or the spacer
+// of a slider: there is nothing in its box but what its style says, so the box it has is made new where it is. False when that is not
+// so, and nothing was touched.
+bool FlowCtx::renew_empty_child(BoxId p_owner, NodeId p_child, BoxId p_box) {
+	const Node &n = dom.get(p_child);
+	const Box &old = b(p_box);
+	if (n.first_child != INVALID_NODE || (n.state & STATE_TOP_LAYER) || old.type != BOX_BLOCK_CONTAINER || old.first_child != INVALID_BOX || old.contains_float || old.containing_block != INVALID_BOX || old.ruby != 0 || !old.lines.is_empty() || old.paragraph.is_valid() || !old.text_fragments.is_empty() || old.split_primary != INVALID_BOX || old.split_tail != INVALID_BOX) {
+		return false;
+	}
+	if (!tree.split_groups.is_empty() || !tree.mc_undo.is_empty() || !tree.mc_plan.is_empty() || !tree.mc_planned.is_empty() || !tree.mc_nested.is_empty() || tree.dropped_children.has(p_box)) {
+		return false;
+	}
+	const ComputedStyle *cs = styles.get(dom, p_child);
+	const bool parent_flex_or_grid = b(p_owner).type == BOX_FLEX || b(p_owner).type == BOX_GRID;
+	if (!cs || effective_display(*cs, parent_flex_or_grid, false) != DISPLAY_BLOCK || cs->position == POSITION_ABSOLUTE || cs->position == POSITION_FIXED || styles.get_pseudo(p_child, PSEUDO_ELEMENT_BEFORE) || styles.get_pseudo(p_child, PSEUDO_ELEMENT_AFTER)) {
+		return false;
+	}
+	// The elements whose box is made from more than their style.
+	if (is_replaced_element(dom, p_child) || (!n.internal && n.tag != SNAME("div") && n.tag != SNAME("span") && n.tag != SNAME("i") && n.tag != SNAME("b")) || n.tag == SNAME("-godot-pe-datetime-edit")) {
+		return false;
+	}
+	Box fresh; // what add_box() and build_element_box_inner() make
+	fresh.type = BOX_BLOCK_CONTAINER;
+	fresh.node = p_child;
+	fresh.style = cs;
+	fresh.establishes_bfc = box_establishes_bfc(*cs, DISPLAY_BLOCK, parent_flex_or_grid);
+	fresh.parent = p_owner;
+	fresh.next_sibling = old.next_sibling;
+	b(p_box) = std::move(fresh);
+	tree.positioned_children.erase(p_box);
+	return true;
 }
 
 // The box of one child element, built the way build_children() builds it. It is left out of the owner's list (the caller puts it

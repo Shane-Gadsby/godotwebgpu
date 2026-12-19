@@ -2717,6 +2717,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 }
 
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
+	stats.texts++;
 	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
 	const Box &box = tree->boxes[p_op.box];
 	ERR_FAIL_INDEX(p_op.text_fragment, box.text_fragments.size());
@@ -5405,17 +5406,20 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 				const int max_chunks = small_buckets ? BUCKET_MAX_CHUNKS_SMALL : BUCKET_MAX_CHUNKS;
 				bool starts = f.count == 0 && span_comp < 0 && run_ink.is_empty() && !run_unbounded;
 				if (f.count > 0 && f.bucket_id >= 0) {
-					starts = f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)chunk_buckets[f.bucket_id].slices.size() >= max_chunks || f.count + len > BUCKET_MAX_OPS;
+					starts = f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)chunk_buckets[f.bucket_id].slices.size() >= max_chunks || f.count + len > BUCKET_MAX_OPS || !_bucket_takes(chunk_buckets[f.bucket_id], c->box);
 				}
 				int total = 0;
 				for (const BucketSlice &s : ob.slices) {
 					total += (int)(s.op_end - s.op_begin);
 				}
 				const int after = i + total;
+				for (uint32_t k = 0; starts && !lone_chunks.is_empty() && ob.slices.size() > 1 && k < ob.slices.size(); k++) {
+					starts = !lone_chunks.has(ob.slices[k].chunk);
+				}
 				if (starts && (int)ob.slices.size() < max_chunks && after < n && chunk_ops[after].op_index == 0) {
 					const DisplayChunk *nc = chunk_ops[after].chunk;
 					bool n_nearest = false, n_fill = false, n_simple = false;
-					starts = !(nc && total + (int)nc->ops.size() <= BUCKET_MAX_OPS && _chunk_slice_is_bucketable(nc, chunk_ops[after].item_idx, layers_open, n_nearest, n_fill, n_simple) && n_nearest == c_nearest && n_fill == c_fill && n_simple == c_simple);
+					starts = !(nc && total + (int)nc->ops.size() <= BUCKET_MAX_OPS && _chunk_slice_is_bucketable(nc, chunk_ops[after].item_idx, layers_open, n_nearest, n_fill, n_simple) && n_nearest == c_nearest && n_fill == c_fill && n_simple == c_simple && _bucket_takes(ob, nc->box));
 				}
 				if (starts) {
 					flush_run();
@@ -5481,7 +5485,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 			}
 			if (f.bucket_id >= 0) {
 				const ChunkBucket &cb = chunk_buckets[f.bucket_id];
-				if (f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)cb.slices.size() >= (small_buckets ? BUCKET_MAX_CHUNKS_SMALL : BUCKET_MAX_CHUNKS) || f.count + len > BUCKET_MAX_OPS) {
+				if (f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)cb.slices.size() >= (small_buckets ? BUCKET_MAX_CHUNKS_SMALL : BUCKET_MAX_CHUNKS) || f.count + len > BUCKET_MAX_OPS || !_bucket_takes(cb, c->box)) {
 					flush_run();
 					close_span();
 				}
@@ -6026,6 +6030,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 			stats.kept++;
 		}
 	} else {
+		_note_lone_change(r_bucket, p_list);
 		_recycle_run(r_bucket.run_node, run_spec);
 		if (alloc_failed) {
 			return false;
@@ -6042,6 +6047,33 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 		s.drawn = s.version;
 	}
 	return true;
+}
+
+// The bucket is about to be recorded again whole: was it for some of its slices only, with text standing still in another?
+void CanvasPainter::_note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list) {
+	if (r_bucket.slices.size() < 2 || r_bucket.lone_changes >= LONE_CHANGES_MIN || lone_chunks.size() >= LONE_CHUNKS_MAX) {
+		return;
+	}
+	bool still_text = false;
+	for (const BucketSlice &s : r_bucket.slices) {
+		if (s.drawn == 0) {
+			return; // cannot be told
+		}
+		if (s.drawn == s.version && !still_text) {
+			for (const PaintOp &op : p_list.chunks[s.chunk]->ops) {
+				still_text = still_text || op.type == PAINT_TEXT;
+			}
+		}
+	}
+	if (!still_text || ++r_bucket.lone_changes < LONE_CHANGES_MIN) {
+		return;
+	}
+	for (const BucketSlice &s : r_bucket.slices) {
+		if (s.drawn != s.version) {
+			lone_chunks.insert(s.chunk);
+		}
+	}
+	regroup_lone = true;
 }
 
 // Notes what kind of change this list is. True when the buckets are worth making again in the other size.
@@ -6155,6 +6187,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	}
 	msdf_resolved.clear();
 
+	if (p_full || !root) {
+		lone_chunks.clear();
+	}
 	const bool use_chunks = chunk_replay_enabled && p_list.chunks_valid && !track_repaints;
 	bool carry_rows_dirty = false;
 	if (use_chunks && !p_full && root && parent_item == p_parent && ops_texture.is_valid() && chunk_map_valid) {
@@ -6168,7 +6203,8 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			stats.chunk_fast_path = true;
 			return;
 		}
-		const bool regroup = _choose_bucket_size(p_list);
+		const bool regroup = _choose_bucket_size(p_list) || regroup_lone;
+		regroup_lone = false;
 		if (!regroup && !p_list.structure_changed && _try_replay_changed_chunks(p_tree, p_list)) {
 			last_list_ptr = &p_list;
 			last_list_serial = p_list.build_serial;

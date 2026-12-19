@@ -1207,4 +1207,30 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] 3D viewport, tooltips, content-visibili
 	}
 }
 
+TEST_CASE("[HtmlUI][Paint][Chunks] a slider that keeps moving gets canvas items of its own: the label beside it is not recorded again") {
+	const String rows = "<div style='display:grid;grid-template-columns:150px 300px;row-gap:10px'><span>Master volume</span><input type=range id=a value=50><span>Music volume</span><input type=range id=b value=50><span>Third</span><input type=range id=c value=50></div>";
+	HtmlView *view = make_chunk_view(rows, true);
+	String error;
+	int texts_early = 0, texts_late = 0, created_late = 0;
+	for (int i = 0; i < 40; i++) {
+		view->get_element_by_id("a")->set_value(itos(10 + i * 2));
+		view->get_element_by_id("b")->set_value(itos(90 - i * 2));
+		view->update_now();
+		const CanvasPainter::Stats &s = view->get_painter().get_stats();
+		(i < 8 ? texts_early : texts_late) += i < 8 || i >= 20 ? s.texts : 0;
+		created_late += i >= 20 ? s.created : 0;
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	}
+	CHECK(texts_early > 0); // the labels do share items with the sliders at first
+	CHECK(texts_late == 0);
+	CHECK(created_late > 0); // the sliders are drawn
+	// A label that changes is still drawn, and the page is what a view that never moved anything shows.
+	view->get_element_by_id("c")->set_value("70");
+	view->update_now();
+	CHECK(view->get_painter().check_integrity(error));
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list(), view->get_canvas_item(), true);
+	CHECK(view->get_painter().get_stats().texts == 3);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaintChunks

@@ -71,6 +71,7 @@ public:
 
 	struct Stats {
 		int created = 0; // canvas items recorded by the last replay
+		int texts = 0; // texts recorded by the last replay
 		int kept = 0; // nodes of the last replay that were matched and not touched
 		int freed = 0; // canvas items freed by the last replay
 		int simple_runs = 0; // of the nodes recorded by the last replay, the runs drawn by the simple variant of the painter's shader (_simple_eligible())
@@ -225,6 +226,7 @@ private:
 		bool simple = false;
 		bool has_interiors = false;
 		bool valid = false;
+		uint8_t lone_changes = 0; // times it was recorded again for some of its slices while text in another stood still
 		LocalVector<uint8_t> hoists; // per op, with interiors: `hoisted`
 	};
 	// A box that clips what is inside it with a scissor, and draws nothing after that: [its own draws, PUSH_CLIP, what is inside, POP_CLIP],
@@ -243,6 +245,14 @@ private:
 	static constexpr int BUCKET_MAX_CHUNKS_SMALL = 2;
 	static constexpr int STRUCTURE_CHURN_MAX = 64; // a change of structure adds an eighth of it, any other change takes 1 off
 	static constexpr int BUCKET_MAX_OPS = 32;
+	// A chunk that keeps changing beside text that does not (a slider and its label) gets a bucket of its own: the text is not recorded again
+	// with it. Known by box, and only ever a matter of cost, so a box id that is used again does no harm.
+	static constexpr int LONE_CHANGES_MIN = 8;
+	static constexpr uint32_t LONE_CHUNKS_MAX = 48;
+	HashSet<BoxId> lone_chunks;
+	bool regroup_lone = false; // the next replay makes the buckets again
+	bool _bucket_takes(const ChunkBucket &p_bucket, BoxId p_chunk) const { return lone_chunks.is_empty() || !(lone_chunks.has(p_chunk) || (!p_bucket.slices.is_empty() && lone_chunks.has(p_bucket.slices[p_bucket.slices.size() - 1].chunk))); }
+	void _note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list);
 
 	RID ops_texture;
 	RID material;
