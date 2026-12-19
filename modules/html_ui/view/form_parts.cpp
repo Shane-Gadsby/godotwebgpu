@@ -40,6 +40,8 @@
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
 
+#include <cstdio>
+
 namespace HtmlUI {
 
 namespace {
@@ -1400,6 +1402,22 @@ bool FormControls::_dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEven
 	}
 }
 
+// Whether p_text is `<p_property>:<p_px>px`, without making that string (asked of every select, every frame something is laid out).
+static bool _is_px_declaration(const String *p_text, const char *p_property, int p_px) {
+	char want[64];
+	const int length = snprintf(want, sizeof(want), "%s:%dpx", p_property, p_px);
+	if (!p_text || p_text->length() != length) {
+		return false;
+	}
+	const char32_t *text = p_text->ptr();
+	for (int i = 0; i < length; i++) {
+		if (text[i] != (char32_t)want[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool FormControls::fit_parts(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
 	bool changed = false;
@@ -1428,8 +1446,12 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 				stack.push_back(c);
 			}
 		}
-		const String want = widest > 0.0f ? vformat("inline-size:%dpx", (int)Math::ceil(widest - 0.01f)) : String();
+		const int want_px = (int)Math::ceil(widest - 0.01f);
 		const String *cur = dom.get_attribute(sizer, attr_style());
+		if (widest > 0.0f && _is_px_declaration(cur, "inline-size", want_px)) {
+			continue;
+		}
+		const String want = widest > 0.0f ? vformat("inline-size:%dpx", want_px) : String();
 		if ((cur ? *cur : String()) != want) {
 			_set_part_style(p_view, sizer, want);
 			changed = true;

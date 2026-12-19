@@ -118,9 +118,9 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "lottie", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
-	for (int i = 0; tags[i]; i++) {
-		if (p_tag == StringName(tags[i])) {
+	static const StringName tags[] = { "img", "svg", "canvas", "video", "lottie", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea" };
+	for (const StringName &tag : tags) {
+		if (p_tag == tag) {
 			return true;
 		}
 	}
