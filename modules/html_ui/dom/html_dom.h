@@ -311,6 +311,7 @@ public:
 	bool has_seen_input_prompt() const { return input_prompt_seen; }
 	// Whether any element has had the `on:<event>` attribute p_name names (lower case, "on:click") set: a page whose elements never had one
 	// has no `on:` handler for that event, so the view does not build the event only to look for it. Sticky: never cleared.
+	bool has_seen_on_attributes() const { return !on_attributes.is_empty(); }
 	bool has_seen_on_attribute(const StringName &p_name) const { return on_attributes.has(p_name); }
 	// Whether the page may hold anything HtmlView::_position_slots() places or syncs. Sticky: never cleared (a page that had one keeps being walked).
 	bool has_seen_media_or_slot() const { return media_slot_seen; }

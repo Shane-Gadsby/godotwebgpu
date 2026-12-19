@@ -60,6 +60,8 @@ private:
 	static inline InputMap *singleton = nullptr;
 
 	mutable HashMap<StringName, Action> input_map;
+	uint64_t version = 0;
+	void _actions_changed();
 	HashMap<String, List<Ref<InputEvent>>> default_builtin_cache;
 	HashMap<String, List<Ref<InputEvent>>> default_builtin_with_overrides_cache;
 
@@ -98,6 +100,8 @@ public:
 	bool event_get_action_status(const Ref<InputEvent> &p_event, const StringName &p_action, bool p_exact_match = false, bool *r_pressed = nullptr, float *r_strength = nullptr, float *r_raw_strength = nullptr, int *r_event_index = nullptr) const;
 
 	const HashMap<StringName, Action> &get_action_map() const;
+	// Changes when an action or an input of one is added or removed, and is never the same for two maps.
+	uint64_t get_version() const { return version; }
 	void load_from_project_settings();
 	void load_default();
 

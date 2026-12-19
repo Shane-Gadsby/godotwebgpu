@@ -86,7 +86,7 @@ static Ref<InputEventJoypadMotion> joy_axis(JoyAxis p_axis, float p_value) {
 	return j;
 }
 
-TEST_CASE("[HtmlUI][Input][Actions] the actions of an event are the ones asking every action finds") {
+TEST_CASE("[SceneTree][HtmlUI][Input][Actions] the actions of an event are the ones asking every action finds") {
 	InputMap *map = InputMap::get_singleton();
 	const bool own_map = map == nullptr; // a bare test run has none
 	if (own_map) {
@@ -159,6 +159,33 @@ TEST_CASE("[HtmlUI][Input][Actions] the actions of an event are the ones asking 
 	got.clear();
 	HtmlInputDevice::actions_for_event(action, got);
 	CHECK(got.has(a_jump)); // an InputEventAction names its action
+
+	// The actions are looked up again after every kind of change to the map.
+	auto find = [](const Ref<InputEvent> &p_event) {
+		Vector<StringName> names;
+		HtmlInputDevice::actions_for_event(p_event, names);
+		return names;
+	};
+	CHECK(!find(mouse(MouseButton::MIDDLE)).has(a_none));
+	map->action_add_event(a_none, mouse(MouseButton::MIDDLE));
+	CHECK(find(mouse(MouseButton::MIDDLE)).has(a_none));
+	if (Input::get_singleton()) { // (asked whether the action is held; a bare test run has none)
+		map->action_erase_event(a_none, mouse(MouseButton::MIDDLE));
+		CHECK(!find(mouse(MouseButton::MIDDLE)).has(a_none));
+	}
+	const StringName a_new("html_test_new");
+	map->add_action(a_new);
+	map->action_add_event(a_new, mouse(MouseButton::MIDDLE));
+	CHECK(find(mouse(MouseButton::MIDDLE)).has(a_new));
+	map->erase_action(a_new);
+	CHECK(!find(mouse(MouseButton::MIDDLE)).has(a_new));
+	// A key given another code in place is the same kind: is_action() reads the code it has now.
+	Ref<InputEventKey> rebound = key(Key::F6);
+	map->action_add_event(a_none, rebound);
+	CHECK(find(key(Key::F6)).has(a_none));
+	rebound->set_keycode(Key::F7);
+	CHECK(!find(key(Key::F6)).has(a_none));
+	CHECK(find(key(Key::F7)).has(a_none));
 
 	map->erase_action(a_fire);
 	map->erase_action(a_jump);

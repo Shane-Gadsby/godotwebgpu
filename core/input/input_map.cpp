@@ -115,6 +115,11 @@ void InputMap::get_argument_options(const StringName &p_function, int p_idx, Lis
 }
 #endif
 
+void InputMap::_actions_changed() {
+	static uint64_t last_version = 0;
+	version = ++last_version;
+}
+
 void InputMap::add_action(const StringName &p_action, float p_deadzone) {
 	ERR_FAIL_COND_MSG(input_map.has(p_action), vformat("InputMap already has action \"%s\".", String(p_action)));
 	input_map[p_action] = Action();
@@ -122,12 +127,14 @@ void InputMap::add_action(const StringName &p_action, float p_deadzone) {
 	input_map[p_action].id = last_id;
 	input_map[p_action].deadzone = p_deadzone;
 	last_id++;
+	_actions_changed();
 }
 
 void InputMap::erase_action(const StringName &p_action) {
 	ERR_FAIL_COND_MSG(!input_map.has(p_action), suggest_actions(p_action));
 
 	input_map.erase(p_action);
+	_actions_changed();
 }
 
 TypedArray<StringName> InputMap::get_actions() {
@@ -223,6 +230,7 @@ void InputMap::action_add_event(const StringName &p_action, RequiredParam<InputE
 	}
 
 	input_map[p_action].inputs.push_back(event);
+	_actions_changed();
 }
 
 bool InputMap::action_has_event(const StringName &p_action, RequiredParam<InputEvent> p_event) {
@@ -238,6 +246,7 @@ void InputMap::action_erase_event(const StringName &p_action, RequiredParam<Inpu
 	List<Ref<InputEvent>>::Element *E = _find_event(input_map[p_action], event, true);
 	if (E) {
 		input_map[p_action].inputs.erase(E);
+		_actions_changed();
 
 		if (Input::get_singleton()->is_action_pressed(p_action)) {
 			Input::get_singleton()->action_release(p_action);
@@ -253,6 +262,7 @@ void InputMap::action_erase_events(const StringName &p_action) {
 	}
 
 	input_map[p_action].inputs.clear();
+	_actions_changed();
 }
 
 TypedArray<InputEvent> InputMap::_action_get_events(const StringName &p_action) {
@@ -324,6 +334,7 @@ const HashMap<StringName, InputMap::Action> &InputMap::get_action_map() const {
 
 void InputMap::load_from_project_settings() {
 	input_map.clear();
+	_actions_changed();
 
 	List<PropertyInfo> pinfo;
 	ProjectSettings::get_singleton()->get_property_list(&pinfo);
@@ -966,6 +977,7 @@ void InputMap::load_default() {
 InputMap::InputMap() {
 	ERR_FAIL_COND_MSG(singleton, "Singleton in InputMap already exists.");
 	singleton = this;
+	_actions_changed();
 }
 
 InputMap::~InputMap() {

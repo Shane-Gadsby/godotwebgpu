@@ -190,14 +190,16 @@ void HtmlInputDevice::actions_for_event(const Ref<InputEvent> &p_event, Vector<S
 		return;
 	}
 	// An action can match only through an input of the event's own kind, so is_action() (a lookup, a cast and a walk over the
-	// action's inputs, about 0.1 us) is asked only of the actions that have one: a click walked all of a game's actions twice.
+	// action's inputs, about 0.1 us) is asked only of the actions that have one. Which those are is kept until the InputMap changes:
+	// looking at the inputs of all of a game's actions was a fifth of a click.
 	// The kinds the InputMap matches by class; any other event is asked of every action, as before.
 	enum Kind { KIND_KEY,
 		KIND_MOUSE_BUTTON,
 		KIND_JOY_BUTTON,
 		KIND_JOY_MOTION,
 		KIND_TOUCH,
-		KIND_OTHER };
+		KIND_OTHER,
+		KIND_MAX };
 	auto kind_of = [](const InputEvent *p_input) {
 		if (Object::cast_to<InputEventKey>(p_input)) {
 			return KIND_KEY;
@@ -217,13 +219,30 @@ void HtmlInputDevice::actions_for_event(const Ref<InputEvent> &p_event, Vector<S
 		return KIND_OTHER;
 	};
 	const Kind kind = kind_of(p_event.ptr());
-	for (const KeyValue<StringName, InputMap::Action> &action : map->get_action_map()) {
-		bool candidate = kind == KIND_OTHER;
-		for (List<Ref<InputEvent>>::ConstIterator input = action.value.inputs.begin(); !candidate && input != action.value.inputs.end(); ++input) {
-			candidate = kind_of((*input).ptr()) == kind;
+	// The map's own elements, which stay where they are until they are erased (a new version).
+	static LocalVector<const KeyValue<StringName, InputMap::Action> *> candidates[KIND_MAX];
+	static uint64_t candidates_version = 0;
+	if (candidates_version != map->get_version()) {
+		candidates_version = map->get_version();
+		for (int i = 0; i < KIND_MAX; i++) {
+			candidates[i].clear();
 		}
-		if (candidate && p_event->is_action(action.key)) {
-			r_actions.push_back(action.key);
+		for (const KeyValue<StringName, InputMap::Action> &action : map->get_action_map()) {
+			bool has[KIND_MAX] = {};
+			has[KIND_OTHER] = true;
+			for (const Ref<InputEvent> &input : action.value.inputs) {
+				has[kind_of(input.ptr())] = true;
+			}
+			for (int i = 0; i < KIND_MAX; i++) {
+				if (has[i]) {
+					candidates[i].push_back(&action);
+				}
+			}
+		}
+	}
+	for (const KeyValue<StringName, InputMap::Action> *action : candidates[kind]) {
+		if (p_event->is_action(action->key)) {
+			r_actions.push_back(action->key);
 		}
 	}
 	Ref<InputEventJoypadButton> jb = p_event;

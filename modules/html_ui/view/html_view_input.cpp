@@ -136,11 +136,10 @@ bool HtmlView::_event_wanted(const StringName &p_type) {
 	if (has_connections(SNAME("html_event"))) {
 		return true;
 	}
-	const EventNames &names = _event_names(p_type);
-	if (listener_counts.has(names.type)) {
+	if (listener_counts.has(p_type)) {
 		return true; // a listener on any element, capturing or not
 	}
-	return script_handlers_enabled && dom.has_seen_on_attribute(names.on_attr);
+	return script_handlers_enabled && dom.has_seen_on_attributes() && dom.has_seen_on_attribute(_event_names(p_type).on_attr);
 }
 
 Ref<HtmlEvent> HtmlView::_new_event(const String &p_type, NodeId p_target, bool p_bubbles, bool p_cancelable) const {
