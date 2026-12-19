@@ -4904,6 +4904,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(visibility)
 	PAINT(opacity)
 	LAYOUT(float_side)
+	LAYOUT(display_was_inline) // where the flow would have put an out-of-flow box
 	LAYOUT(clear)
 	PAINT(color)
 	LAYOUT(font_family)

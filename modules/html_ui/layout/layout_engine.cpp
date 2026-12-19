@@ -1292,7 +1292,7 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 	for (uint32_t i = 0; i < p_tops.size(); i++) {
 		const Box &tb = b(p_tops[i]);
 		const Seen &was = before[i];
-		bool changed = !(was.ink == tb.overflow_ink && was.hit_ink == tb.hit_ink);
+		bool changed = !(was.ink == tb.overflow_ink && was.hit_ink == tb.hit_ink) || is_out_of_flow(p_tops[i]); // (a positioned box may have moved)
 		for (BoxId a = tb.parent; changed && a != INVALID_BOX; a = b(a).parent) {
 			const Rect2 old_ink = b(a).overflow_ink, old_hit = b(a).hit_ink;
 			(void)overflow_of_box(*this, a, nullptr);
@@ -1647,6 +1647,35 @@ bool take_freed_ids(LayoutTree &p_tree, BoxId p_owner, const SubtreeShape &p_old
 
 } // namespace
 
+// Whether an absolutely positioned box can be laid out again alone, whatever size it takes: nothing in the flow reads it, so all that is
+// needed is its containing block, which stands, and insets that do not ask where the flow would have put it.
+static bool positioned_stands_alone(FlowCtx &p_ctx, const LayoutTree &p_tree, BoxId p_box) {
+	const Box &bx = p_ctx.b(p_box);
+	if (!bx.style || bx.style->position != POSITION_ABSOLUTE || bx.anonymous || bx.node == INVALID_NODE || bx.top_layer || bx.position_hidden || bx.parent == INVALID_BOX || (bx.type != BOX_BLOCK_CONTAINER && bx.type != BOX_FLEX && bx.type != BOX_GRID)) {
+		return false;
+	}
+	if (p_tree.has_flows || p_tree.has_skipped || !p_tree.anchored.is_empty() || !p_tree.split_groups.is_empty() || bx.has_abspos_cb || bx.style->uses_anchor_positioning()) {
+		return false;
+	}
+	const Length *inset = bx.style->inset;
+	if ((inset[0].kind == Length::AUTO && inset[2].kind == Length::AUTO) || (inset[1].kind == Length::AUTO && inset[3].kind == Length::AUTO)) {
+		return false;
+	}
+	if (inset[3].kind == Length::AUTO && bx.style->width.kind != Length::FIXED) {
+		return false; // a width from the content is limited by the room to the right of where the flow would have put the box
+	}
+	const BoxId cb = bx.containing_block;
+	if (cb == INVALID_BOX || p_ctx.b(cb).type == BOX_INLINE || p_ctx.b(cb).field_parts) {
+		return false;
+	}
+	for (BoxId a = bx.parent; a != cb; a = p_ctx.b(a).parent) {
+		if (a == INVALID_BOX || a == 0 || !p_ctx.b(a).style || p_ctx.b(a).type == BOX_INLINE || p_ctx.b(a).style->overflow_x != OVERFLOW_VISIBLE || p_ctx.b(a).style->overflow_y != OVERFLOW_VISIBLE) {
+			return a == 0 && cb == 0;
+		}
+	}
+	return true;
+}
+
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	r_tree.sync_styles(p_dom, p_styles);
 	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_epoch != p_styles.styles.epoch()) {
@@ -1878,7 +1907,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				// (the grid reads such an item's size alone, GridLayout::contribution()).
 				isolated = (rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE) || grid_item_ignores_content(ctx, root);
 			}
-			if (isolated) {
+			if (isolated || (positioned_stands_alone(ctx, r_tree, root) && !inside_multicol(ctx, root))) {
 				break;
 			}
 			root = rb.parent;
@@ -2168,10 +2197,14 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				icb_contains = !ctx.establishes_positioned_cb(a) && !(ctx.b(a).style && (ctx.b(a).style->makes_containing_block() || ctx.b(a).style->position != POSITION_STATIC));
 			}
 			LocalVector<CbAssignment> cbs;
-			if (!collect_containing_blocks(ctx, root, cbs, icb_contains ? 0 : BOX_OUTSIDE, icb_contains ? 0 : BOX_OUTSIDE)) {
+			const bool positioned_root = ctx.st(root).position == POSITION_ABSOLUTE;
+			if (!collect_containing_blocks(ctx, root, cbs, positioned_root ? ctx.b(root).containing_block : (icb_contains ? 0 : BOX_OUTSIDE), icb_contains && !positioned_root ? 0 : BOX_OUTSIDE)) {
 				done = false;
 				positioned_changed = true;
 				break;
+			}
+			if (positioned_root) {
+				cbs.remove_at(0); // the root itself, which stays in the list it is in
 			}
 			for (const CbAssignment &a : cbs) {
 				if (a.cb == 0) {
@@ -2208,6 +2241,21 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					ctx.b(a.box).containing_block = a.cb;
 					r_tree.positioned_children[a.cb].push_back(a.box);
 				}
+			}
+			if (ctx.st(root).position == POSITION_ABSOLUTE) {
+				if (!positioned_stands_alone(ctx, r_tree, root)) {
+					done = false;
+					break;
+				}
+				for (BoxId a = root; a != INVALID_BOX; a = ctx.b(a).parent) {
+					ctx.b(a).cached_min_content = -1.0f;
+					ctx.b(a).cached_max_content = -1.0f;
+				}
+				ctx.layout_one_positioned(root, ctx.positioned_cb_rect(ctx.b(root).containing_block));
+				ctx.apply_relative_offsets(root);
+				r_tree.damage.mark_subtree(root);
+				r_tree.positioned_regions++;
+				continue;
 			}
 			Box &rb = ctx.b(root);
 			// The chain between the owner and the region root: intrinsic sizes read the old content.

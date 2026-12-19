@@ -245,4 +245,83 @@ TEST_CASE("[HtmlUI][InlineValues] any writes in any order are the page styled an
 	CHECK_MESSAGE(reused > 30, reused);
 }
 
+TEST_CASE("[HtmlUI][InlineValues] an absolutely positioned box laid out alone is the page laid out whole") {
+	// Where the box sits: in the page, in a positioned box, below a box that is not its containing block, in a scroller, in a clip, in a
+	// flex container, with a fixed box or another positioned box inside.
+	const char *bodies[] = {
+		"<div id='t' class='p'>one <i id='u' class='p'>two</i></div><p>after</p>",
+		"<div class='rel' style='left:3.3px;height:90px'><div id='t' class='p'>one <i id='u' class='p'>two</i></div></div><p>after</p>",
+		"<div class='rel' style='height:90px'><div style='margin:7px'><div id='t' class='p'>one <i id='u' class='p'>two</i></div></div></div>",
+		"<div style='overflow:hidden;height:40px'><div id='t' class='p'>one <i id='u' class='p'>two</i></div></div>",
+		"<div class='rel' style='overflow:auto;width:150px;height:60px'><div id='t' class='p'>one <i id='u' class='p'>two</i></div><p>in</p></div>",
+		"<div class='rel flex' style='height:80px'><div class='item'>a</div><div id='t' class='p'>one <i id='u' class='p'>two</i></div></div>",
+		"<div class='rel' style='height:80px'><div id='t' class='p'>one <i id='u' style='position:fixed;left:5px;top:5px'>two</i></div></div>",
+		"<div class='rel' style='transform:translate(4px,2px);height:80px'><div id='t' class='p'>one <i id='u' class='p'>two</i></div></div>",
+	};
+	const char *values[][2] = {
+		{ "left", "4px" },
+		{ "left", "30%" },
+		{ "left", "auto" },
+		{ "right", "12px" },
+		{ "right", "auto" },
+		{ "top", "9px" },
+		{ "top", "auto" },
+		{ "bottom", "3px" },
+		{ "bottom", "auto" },
+		{ "width", "80px" },
+		{ "width", "40%" },
+		{ "width", "auto" },
+		{ "width", "max-content" },
+		{ "height", "25px" },
+		{ "height", "400px" },
+		{ "height", "auto" },
+		{ "margin-left", "5px" },
+		{ "margin", "auto" },
+		{ "padding-top", "6px" },
+		{ "overflow", "hidden" },
+		{ "overflow", "auto" },
+		{ "overflow", "visible" },
+		{ "display", "flex" },
+		{ "display", "block" },
+		{ "font-size", "20px" },
+		{ "font-size", "11px" },
+		{ "position", "static" },
+		{ "position", "absolute" },
+	};
+	const char *texts[] = { "HP 100", "a much longer text that needs room", "", "x" };
+	RandomPCG rng(406);
+	for (const char *body : bodies) {
+		IncPage page(body, ".p { position: absolute; left: 20px; top: 10px; }");
+		for (int step = 0; step < 60; step++) {
+			String log;
+			if (step % 6 == 5) { // placed by its insets again, so the steps after this one have it laid out alone
+				for (const char *const *v : { values[0], values[5], values[9], values[27] }) {
+					write(page, "t", v[0], v[1]);
+				}
+				log += "t placed ";
+			}
+			const int writes = 1 + rng.rand() % 2;
+			for (int i = 0; i < writes; i++) {
+				const char *id = rng.rand() % 3 ? "t" : "u";
+				if (rng.rand() % 3 == 0) {
+					const char *text = texts[rng.rand() % std_size(texts)];
+					page.dom.set_text(page.dom.get(page.id(id)).first_child, text);
+					log += vformat("%s.text=%s ", id, text);
+				} else {
+					const char *const *v = values[rng.rand() % std_size(values)];
+					write(page, id, v[0], v[1]);
+					log += vformat("%s.%s=%s ", id, v[0], v[1]);
+				}
+			}
+			page.update();
+			const String d = page.diff_from_scratch();
+			REQUIRE_MESSAGE(d.is_empty(), String(body), " ", step, " ", log, ": ", d);
+		}
+		// Laid out with the page: a box with a fixed one inside (placed against the page), and one in a clip that is not its containing block.
+		if (!String(body).contains("fixed") && !String(body).contains("<div style='overflow")) {
+			CHECK_MESSAGE(page.tree.positioned_regions > 5, String(body), ": ", page.tree.positioned_regions);
+		}
+	}
+}
+
 } // namespace TestHtmlUIInlineValues
