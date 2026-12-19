@@ -2779,3 +2779,7 @@ A positioned box with a `z-index` inside a box that makes no stacking context is
 ### Buckets taken over when the structure changes (task 203)
 
 A list whose structure changed (a tooltip opened) is grouped again whole, but a bucket none of whose chunks changed is taken over with its keys (`BucketSlice::drawn`, `_old_bucket_at()`): `_track_ops()` and the feeding loop do not read its ops. Only where a new grouping would start a bucket at its first chunk and end it after its last, so the items stay those of a fresh replay. Not for wrapped layers, buckets in a rounded clip or after ink carried from a run before them. `Stats::buckets_reused` counts them.
+
+### The paragraph cache frees a little at a time (task 203)
+
+Shaped texts nobody holds are kept in the order they were let go of. Past the limit (4,096, or twice the most that were held) each release frees the two oldest, where it used to empty the whole cache: a HUD that shows new numbers every frame freed thousands of texts in one frame. `held_peak` goes down by one for each text freed, so the room a large page needed is given back.

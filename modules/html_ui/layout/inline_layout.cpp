@@ -227,6 +227,16 @@ bool is_line_break_loose_start(char32_t p_c) {
 
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
+	if (p_s.font_kerning && p_s.font_feature_settings.is_empty() && p_s.font_variant.is_default()) {
+		// Nearly every text: one dictionary for all of them, which nobody writes to.
+		static const Dictionary plain = []() {
+			Dictionary f;
+			f["precise_advances"] = 1;
+			f["text_emoji_glyphs"] = 1;
+			return f;
+		}();
+		return plain;
+	}
 	Dictionary d;
 	// Not an OpenType feature: TextServerAdvanced shapes the span with exact advances, not ones rounded to 1/64 px per glyph, so a line
 	// that exactly fits in Chrome fits here (and one that does not, does not). The other text servers ignore it.
@@ -826,6 +836,7 @@ struct InlineBuilder {
 			}
 			Dictionary features = parse_features(p_style);
 			if (upright) {
+				features = features.duplicate();
 				features["vert"] = 1;
 				features["kern"] = 0; // upright text is kerned along the vertical (vkrn), which the horizontal shaping cannot do: not at all
 			}
@@ -969,15 +980,21 @@ struct InlineBuilder {
 		if (fresh) {
 			ts->shaped_text_update_breaks(ifc.para);
 		}
-		LocalVector<float> lsp, wsp;
-		lsp.resize(n + 1);
-		wsp.resize(n + 1);
-		for (int i = 0; i <= n; i++) {
-			lsp[i] = 0.0f;
-			wsp[i] = 0.0f;
+		LocalVector<float> lsp, wsp; // empty when no text of the paragraph has spacing of its own
+		bool spaced = false;
+		for (const Item &it : ifc.items) {
+			spaced = spaced || (it.kind == ITEM_TEXT && (istyle(it).letter_spacing != 0.0f || istyle(it).word_spacing != 0.0f));
+		}
+		if (spaced) {
+			lsp.resize(n + 1);
+			wsp.resize(n + 1);
+			for (int i = 0; i <= n; i++) {
+				lsp[i] = 0.0f;
+				wsp[i] = 0.0f;
+			}
 		}
 		for (const Item &it : ifc.items) {
-			if (it.kind == ITEM_TEXT) {
+			if (spaced && it.kind == ITEM_TEXT) {
 				const ComputedStyle &ts_ = istyle(it);
 				for (int i = it.start; i < it.end && i < n; i++) {
 					lsp[i] = ts_.letter_spacing;
@@ -1054,10 +1071,10 @@ struct InlineBuilder {
 				ifc.adv[g.start] += glyph_advance * g.repeat;
 				// letter-spacing after every glyph cluster, word-spacing on every space (CSS Text 3 section 8).
 				if (g.count > 0) {
-					ifc.adv[g.start] += lsp[g.start];
+					ifc.adv[g.start] += spaced ? lsp[g.start] : 0.0f;
 					char32_t ch = ifc.text[g.start];
 					if (ch == 0x20 || ch == 0xA0) {
-						ifc.adv[g.start] += wsp[g.start];
+						ifc.adv[g.start] += spaced ? wsp[g.start] : 0.0f;
 					}
 				}
 			}

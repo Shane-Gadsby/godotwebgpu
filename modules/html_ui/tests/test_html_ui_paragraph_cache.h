@@ -274,4 +274,62 @@ TEST_CASE("[HtmlUI][ParagraphCache] the font keys of thousands of dead fonts do 
 	CHECK_MESSAGE(paragraph_cache_stats().font_keys_computed == 0, "a live font's key was hashed again by lookups after thousands of fonts were made");
 }
 
+TEST_CASE("[HtmlUI][ParagraphCache] texts nobody uses go a few at a time, the ones let go of longest ago first") {
+	Ref<TextServer> ts = TS;
+	paragraph_cache_clear();
+	const int32_t before = paragraph_cache_stats().entries;
+	auto show = [&](uint64_t p_signature) { // a text is shown for a frame; true when it was shaped before
+		RID p = paragraph_cache_acquire(p_signature);
+		const bool known = p.is_valid();
+		if (!known) {
+			p = ts->create_shaped_text();
+			paragraph_cache_register(p, p_signature, Vector<Ref<Font>>());
+		}
+		paragraph_cache_release(p);
+		return known;
+	};
+	const uint64_t BASE = 0x7E57000000000000ull;
+	int32_t last = before, most = 0, largest_drop = 0;
+	int forgotten = 0;
+	for (int i = 0; i < 9000; i++) {
+		show(BASE + 1 + i);
+		if (i % 500 == 0 && !show(BASE) && i > 0) {
+			forgotten++; // (a text that comes back now and then is kept)
+		}
+		if (i > 4000) {
+			const int32_t now = paragraph_cache_stats().entries;
+			largest_drop = MAX(largest_drop, last - now);
+			most = MAX(most, now);
+			last = now;
+		}
+	}
+	CHECK_MESSAGE(largest_drop <= 2, "freed at once: ", largest_drop);
+	CHECK_MESSAGE(most - before <= 4097, "kept: ", most);
+	CHECK(most - before >= 4090);
+	CHECK(forgotten == 0);
+	CHECK(show(BASE + 9000)); // the newest is there
+	CHECK_FALSE(show(BASE + 1)); // the oldest is not
+	// Many held at once: room for twice as many, which goes back as texts go.
+	LocalVector<RID> held;
+	for (int i = 0; i < 5000; i++) {
+		RID p = ts->create_shaped_text();
+		paragraph_cache_register(p, BASE + 100000 + i, Vector<Ref<Font>>());
+		held.push_back(p);
+	}
+	for (const RID &p : held) {
+		paragraph_cache_release(p);
+	}
+	int found = 0;
+	for (int i = 0; i < 5000; i++) {
+		found += show(BASE + 100000 + i) ? 1 : 0;
+	}
+	CHECK_MESSAGE(found == 5000, "found again: ", found);
+	for (int i = 0; i < 12000; i++) {
+		show(BASE + 200000 + i);
+	}
+	CHECK_MESSAGE(paragraph_cache_stats().entries - before <= 4097, "room given back: ", paragraph_cache_stats().entries);
+	paragraph_cache_clear();
+	CHECK(paragraph_cache_stats().entries == before);
+}
+
 } // namespace TestHtmlUIParagraphCache
