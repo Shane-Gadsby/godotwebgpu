@@ -165,6 +165,9 @@ private:
 	Binding *_alloc_binding(HtmlView &p_view, Kind p_kind, NodeId p_node, const StringName &p_attr, Scope *p_scope, NodeId p_root, bool p_has_context);
 	Scope *_scope_at(HtmlView &p_view, NodeId p_node) const;
 	String _where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const;
+	// The page's file and the line of the text at p_source_offset (0 when the source does not say), and the console entry about it.
+	void _locate(HtmlView &p_view, int p_source_offset, const String &p_expect, String &r_file, int &r_line) const;
+	void _console_note(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect, const String &p_subject, const String &p_message) const;
 	void _normalize_template_content(HtmlView &p_view, NodeId p_template);
 	void _adopt_template_content(HtmlView &p_view, ForState &p_state);
 

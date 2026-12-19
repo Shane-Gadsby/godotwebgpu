@@ -21,6 +21,8 @@ extends EditorPlugin
 #   {"cmd": "click_at", "x": 100, "y": 50}  a real mouse click at a point of the editor window
 #   {"cmd": "layout_state"}               the layout overlays (get_layout_state)
 #   {"cmd": "setting", "enable": true, "port": 9333}     the editor settings
+#   {"cmd": "console_fire", "selector": "#buy", "kind": "script_error", "type": "click"}  adds a listener that fails ("script_error": a
+#                                           script error, "freed": its object was freed) to the element and clicks it; "again" only clicks
 #   {"cmd": "quit"}
 
 var dir := OS.get_environment("CDP_TEST_DIR")
@@ -28,6 +30,14 @@ var port := int(OS.get_environment("CDP_TEST_PORT"))
 # The page the screen opens: CDP_TEST_PAGE (a file of the project), page.html by default.
 var page := OS.get_environment("CDP_TEST_PAGE") if not OS.get_environment("CDP_TEST_PAGE").is_empty() else "page.html"
 var seq_done := -1
+var _kept: Array = []
+
+
+# A listener that fails, for the console test: it is the editor plugin's own script, so the failure is a real script error in a handler.
+class Boom extends RefCounted:
+	func boom(_e):
+		var n = null
+		n.explode()
 
 
 func _enter_tree() -> void:
@@ -218,6 +228,25 @@ func _do(cmd: Dictionary) -> Dictionary:
 		"layout_state":
 			screen.test_refresh_layout()
 			return {"layout": screen.get_layout_state()}
+		"console_fire":
+			var view: Node = _find("HtmlView")
+			var el = view.query_selector(cmd["selector"])
+			if el == null:
+				return {"error": "no such element"}
+			var kind: String = cmd.get("kind", "script_error")
+			var type: String = cmd.get("type", "click")
+			if kind == "script_error":
+				var b := Boom.new()
+				_kept.push_back(b)
+				el.add_event_listener(type, Callable(b, "boom"))
+			elif kind == "freed":
+				var o := Object.new()
+				el.add_event_listener(type, Callable(o, "free"))
+				o.free()
+			if type == "click":
+				el.click()
+			await _frames(2)
+			return {"ok": true}
 		"setting":
 			var settings := EditorInterface.get_editor_settings()
 			if cmd.has("port"):

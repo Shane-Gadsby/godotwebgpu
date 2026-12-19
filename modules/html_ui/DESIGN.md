@@ -2788,12 +2788,12 @@ Shaped texts nobody holds are kept in the order they were let go of. Past the li
 
 `is_single_plain_word()`: a paragraph that is one word of ASCII letters and digits, or a number (`1,234`, `12:34`, `50/100`, `75%`), has no opportunity to break, so `InlineBuilder::shape()` skips `shaped_text_update_breaks()`, which makes a break iterator for every new text. Not for text with a space: the space's mark is what word spacing is added to.
 
-## Chrome DevTools on the UI main screen (task 406, stages 1 to 4)
+## Chrome DevTools on the UI main screen (task 406, stages 1 to 4, and the console of task 435)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
 Computed read, and edited there); stage 3 edits the DOM from the Elements panel; stage 4 is the Layout pane's grid and flex overlays and
-emulation (the preview's size and preferences). The console is a later stage, and a running or exported game is a separate, later design (a relay over the remote debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running or exported game is a separate, later design (a relay over the remote debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
 is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
@@ -3025,3 +3025,84 @@ the elements the overlay drew, its settings, colours and labels; `get_preview_st
 the view's five preferences and raster scale) and the page itself through `CSS.getComputedStyleForNode` on a probe element that has a
 rule for each media feature; the page's file, the undo history and the project's metadata file are compared before and after each part.
 The editor plugin has `layout_tick`, `layout_state`, `user_size`, `open_page`, `click_at`, `history` and `metadata` commands.
+
+### The console (task 435)
+
+What an `HtmlView` has to say about itself is kept in the view, in `HtmlConsole` (`view/html_console.*`, `view/html_view_console.cpp`), and
+not in the editor plugin, so a running game can show it later by the same accessors (`HtmlView::get_console()` and the C++ call
+`console_page_entry()`). There is no script API: nothing here is for a page author to call, so there is no class XML to write, and the
+agent guide only says what the author will now see. The list is bounded (256 entries; a text is cut at 2000 characters, a stack at 16
+frames). An entry has a level, the text, the event type, a label for the element (`button#buy.primary`), the handler (`on:click="buy(item)"`,
+`listener of 'click': Shop::buy`, `a handler of the signal 'html_event'`, `a data binding`), a stack of script frames with file and line,
+the page's own line for an inline handler, a count and the times. A failure that repeats (same level, element, event, handler and text, among
+the last 32 entries) is the same entry with a higher count and a new revision, never a second row, so a handler that fails on every frame
+cannot fill the list.
+
+Everything the engine printed to the Output panel is still printed. The console is a second record. The engine's warning for an inline handler
+that cannot run stays once per handler; the console is told every time (the count rises).
+
+How a failure is caught, case by case:
+
+1. A listener whose object was freed, or that lost its method, is an entry each time the event reaches it (the engine says nothing).
+2. An inline `on:*` handler that fails every time (no such method, a receiver that is not there or was freed, an argument that does not
+   evaluate, wrong argument count) is an entry with a count; the one engine warning is printed after the entry exists.
+3. A GDScript error raised inside a handler is not a return value (the call still reports OK): it reaches `ErrorHandlerList`. One handler
+   is installed once at module start (`HtmlConsole::install_error_tap()`; adding and removing handlers takes a global lock, so it is never
+   done per call). Around every handler call the view sets a `HtmlConsole::Scope` (a thread local pointer: the view's `ObjectID`, the event,
+   the handler, the kind; a few stores and no allocation or string work). The tap takes errors raised on the thread that has a scope, asks
+   `ScriptServer::capture_script_backtraces()` for the frames and makes the entry. Errors on other threads, outside a scope, or raised while the
+   view prints about itself (`OwnPrint`) are not an event's, and a guard stops the tap from re-entering itself. A scope may point at an
+   `OnHandler` that a handler removes (it removes its own element, or loads another page): `HtmlConsole::detach_handlers()` clears those
+   pointers before the handlers are erased, and the entry is still made with what was copied at that moment.
+4. After an `await` the engine returns the call at once with a `GDScriptFunctionState`, and the error comes later from a resumed function with
+   no event in sight. The view remembers that handler (view, function, script file, event type and element; at most 64) and when an error
+   with no scope arrives on the main thread whose backtrace has that function in that file, the entry says "ran after an await" and that the
+   event is the latest that started this handler, not necessarily the one that failed. It is a match by name: two handlers of one function
+   awaiting at once share the last event, and an error in a function the handler only calls after resuming is found only when that function
+   is the awaited one. Said so in the entry, not hidden.
+5. A failing component method and a failing call with the wrong arguments carry the reason from `Variant::get_call_error_text()`.
+6. The signals the view emits for an event (`html_event`, `ui_sound_requested`, `file_dialog_requested`, `haptic_requested`) and the form
+   binding write-back (`bind:value` on `input`) run in a scope of their own kind, so a failing handler of the signal or a failing setter on
+   the model is that event's, with the handler named as "a handler of the signal ...".
+
+The view's other warnings (a binding that cannot be read, a missing media or template file, a component script that does not load, a child
+Control no slot names, a document that does not parse) are entries with a level, the element and a link to the file and line. Style warnings
+are not stored: `get_css_warnings()` is asked for on demand by the CDP layer (debounced by the page's reload count).
+
+CDP (`editor/cdp/cdp_console.*`; the Runtime and Log domains live there, not in `cdp_browser.cpp`). The delivery is by revision and serial,
+polled with the rest of the listener: each session keeps how many occurrences of each entry it was told of (`CdpConsoleState`, in the
+`CdpSession`, so it goes with the session and `session_closed()` has nothing to do for it). `Runtime.enable` and `Log.enable` replay what
+the page already held. An event entry whose element is still in the page is `Runtime.consoleAPICalled` (`error` or `warning`) with separate
+arguments (a fixed first word, because the frontend reads the first argument as a format string and nothing a page wrote may go there; the
+event; the reason; the handler; the element as a node `RemoteObject`, which the frontend turns into a link by `DOM.requestNode` and selects
+in the Elements panel; a count line) and a `stackTrace` whose frames have `file://` URLs. One whose element is gone and whose level is an error
+is `Runtime.exceptionThrown`. The page's own entries, and the style warnings, are `Log.entryAdded` with `url` and `lineNumber` (zero based, as
+the protocol has it). `Log.clear` and `Runtime.discardConsoleEntries` clear for that client only: it is not told of the old entries again,
+and an entry that repeats afterwards is shown again with its new count. The frontend counts the error and warning messages itself, so the
+toolbar's error count needs nothing more. The location link of a message is in its expanded stack (the arrow), not on the right of the
+collapsed row. Script links are `file://` URLs: there is no `Debugger.scriptParsed` or `getScriptSource`, so clicking one opens the
+frontend's own "file not found" rather than the source.
+
+`Runtime.evaluate` understands `$0`, `$('selector')`, `$$('selector')`, `document.querySelector('selector')` and
+`document.querySelectorAll('selector')`, strictly: one call, a string literal in quotes (escapes `\\`, `\'`, `\"`, `\n`), an optional `;`,
+at most 1024 characters of selector and 4096 of expression, no NUL. A valid query gives a node `RemoteObject` (null for no match) or a
+`NodeList(n)` array whose items `Runtime.getProperties` lists (at most 2000 nodes, 32 lists per client; the oldest are forgotten). Anything
+else is answered, with a result and `exceptionDetails`, that there is no JavaScript in a page of this screen; a query with a bad selector or
+a syntax slip is a `SyntaxError` and bad parameters are `-32602`. `Runtime.callFunctionOn` is the same no-JavaScript error.
+`Log.startViolationsReport` validates its config and does nothing (there are no long tasks to report).
+
+What the preview does not run. The editor's preview sets `script_handlers_enabled` to false and binds the page to its `html-sample-model`;
+`on:*` handlers do not run, the scripts of components that are not `@tool` do not run, and the listeners a script adds are not there. So the
+console says to a client that attaches, once, as an info message, that the preview does not run the page's scripts and what it does list.
+An event handler's error can therefore only appear in a game (or from the test plugin, which adds a listener itself), not from clicking in
+the preview; this is stated and not hidden, and the machinery is there for the game relay.
+
+Known gaps. An error after an `await` is attributed by function and file (above). `@font-face` load failures and the warnings of the
+parser, layout and paint code (printed by the engine, outside any event) are not entries. An entry made for an element in an earlier
+document shows the element's label and no node link. A handler that raises an error in a native method (`ERR_PRINT` in C++) is an entry with
+the engine's text and the file and line in it. Cost: a successful dispatch pays the scope (thread local store and a few fields) and one class
+name check on a returned object; measured on 100,000 headless clicks it is 0.05 to 0.15 microseconds on 5.3 to 6.6 per click.
+
+Test: `modules/html_ui/tests/test_html_ui_console.h` (`[HtmlUI][Console]`, one case per case above and for nesting, removal, other threads,
+the page's own entries and the bound) and `console_test.mjs`, the fifth part of the CDP `run.sh` (page `console.html`); the editor plugin has
+a `console_fire` command that adds a failing listener (a script error, or a freed object) to an element and clicks it.

@@ -32,6 +32,7 @@
 
 #include "../../view/html_view.h"
 #include "../html_ui_editor_plugin.h"
+#include "cdp_console.h"
 #include "cdp_domains.h"
 #include "cdp_session.h"
 
@@ -215,6 +216,18 @@ void HtmlUICdp::set_inspect_mode(bool p_on) {
 	if (editor->pick_button && editor->pick_button->is_pressed() != p_on) {
 		editor->pick_button->set_pressed(p_on);
 	}
+}
+
+String HtmlUICdp::get_console_notice() {
+	if (editor->path.is_empty()) {
+		return String();
+	}
+	// What the preview does and does not do (view->set("script_handlers_enabled", false), bind_preview, scripting off in the editor).
+	return "The UI screen's preview does not run the page's scripts: on:* handlers are off (script_handlers_enabled is false), the scripts of components that are not @tool do not run, and data bindings read the page's html-sample-model and not a game's model. So no event handler runs here and none can fail here; the errors of a page's handlers are listed in this console when the page runs in a game. Listed here: style warnings, bindings that cannot be read, files that are missing. Queries: $0, $('selector'), $$('selector'), document.querySelector('selector'), document.querySelectorAll('selector').";
+}
+
+uint32_t HtmlUICdp::get_reload_count() const {
+	return editor->stats.reloads;
 }
 
 void HtmlUICdp::session_closed(uint32_t p_connection, int p_sessions_left) {
@@ -584,6 +597,7 @@ void HtmlUICdp::poll() {
 		return;
 	}
 	server.poll();
+	cdp_console_deliver(server, *this); // what the page's console gained since the last frame
 	if (!snapshot_valid && server.get_session_count() > 0) {
 		// A client has fetched the document the page has now.
 		_take_snapshot(snapshot);

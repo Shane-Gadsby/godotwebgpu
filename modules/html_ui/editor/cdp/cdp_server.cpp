@@ -135,6 +135,7 @@ static bool _is_valid_utf8(const uint8_t *p_data, size_t p_size) {
 void CdpServer::_build_methods() {
 	methods.clear();
 	cdp_register_browser(methods);
+	cdp_register_console(methods);
 	cdp_register_dom(methods);
 	cdp_register_overlay(methods);
 	cdp_register_css(methods);

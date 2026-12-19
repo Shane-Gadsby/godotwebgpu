@@ -274,19 +274,38 @@ static void _dom_describe_node(CdpSession &p_session, const Dictionary &p_params
 	r_response.result["node"] = _make_node(p_session, *_dom_of(p_session), node, (int)CLAMP(depth, (int64_t)-1, (int64_t)MAX_TREE_DEPTH), 0, false);
 }
 
-static void _dom_resolve_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	NodeId node;
-	if (!cdp_node_param(p_session, p_params, node, r_response)) {
-		return;
-	}
-	const Node &n = _dom_of(p_session)->get(node);
+Dictionary cdp_node_remote_object(CdpSession &p_session, NodeId p_node) {
+	const Node &n = _dom_of(p_session)->get(p_node);
 	Dictionary object;
 	object["type"] = "object";
 	object["subtype"] = "node";
 	object["className"] = n.type == NODE_ELEMENT ? "HTMLElement" : (n.type == NODE_DOCUMENT ? "HTMLDocument" : "Text");
 	object["description"] = n.type == NODE_ELEMENT ? _element_description(n) : String(n.type == NODE_DOCUMENT ? "#document" : "#text");
-	object["objectId"] = vformat("node:%d", p_session.get_page()->node_to_id(node));
-	r_response.result["object"] = object;
+	object["objectId"] = vformat("node:%d", p_session.get_page()->node_to_id(p_node));
+	return object;
+}
+
+static void _dom_resolve_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	NodeId node;
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
+		return;
+	}
+	r_response.result["object"] = cdp_node_remote_object(p_session, node);
+}
+
+// A remote object that names a node (a console message's element, the result of $0) becomes the node the client can show: the client is
+// told the nodes on the way to it first, so it can place it in its tree.
+static void _dom_request_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	if (!p_params.has("objectId") || p_params["objectId"].get_type() != Variant::STRING) {
+		r_response.fail_params("objectId must be a string");
+		return;
+	}
+	NodeId node;
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
+		return;
+	}
+	_push_path(p_session, *_dom_of(p_session), node);
+	r_response.result["nodeId"] = p_session.get_page()->node_to_id(node);
 }
 
 static void _dom_push_nodes_by_backend_ids(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
@@ -463,6 +482,7 @@ void cdp_register_dom(CdpMethodTable &r_methods) {
 	r_methods["DOM.requestChildNodes"] = _dom_request_child_nodes;
 	r_methods["DOM.describeNode"] = _dom_describe_node;
 	r_methods["DOM.resolveNode"] = _dom_resolve_node;
+	r_methods["DOM.requestNode"] = _dom_request_node;
 	r_methods["DOM.pushNodesByBackendIdsToFrontend"] = _dom_push_nodes_by_backend_ids;
 	r_methods["DOM.setInspectedNode"] = _dom_set_inspected_node;
 	r_methods["DOM.getBoxModel"] = _dom_get_box_model;

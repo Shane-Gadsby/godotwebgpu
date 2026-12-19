@@ -190,6 +190,8 @@ public:
 	virtual void hide_highlight() override;
 	virtual void set_inspect_mode(bool p_on) override;
 	virtual void session_closed(uint32_t p_connection, int p_sessions_left) override;
+	virtual String get_console_notice() override;
+	virtual uint32_t get_reload_count() const override;
 	virtual void set_grid_overlays(uint32_t p_connection, const Vector<HtmlUI::CdpGridOverlay> &p_overlays) override;
 	virtual void set_flex_overlays(uint32_t p_connection, const Vector<HtmlUI::CdpFlexOverlay> &p_overlays) override;
 	virtual void clear_overlays(uint32_t p_connection) override;

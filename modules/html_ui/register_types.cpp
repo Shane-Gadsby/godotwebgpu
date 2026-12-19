@@ -129,6 +129,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	HtmlUI::HtmlConsole::install_error_tap(); // what the engine prints while an event handler runs is told to the view's console
 	GDREGISTER_CLASS(HtmlDocument);
 	GDREGISTER_CLASS(CssStyleSheet);
 	GDREGISTER_CLASS(StyleBoxCss);
@@ -265,6 +266,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::HtmlConsole::remove_error_tap();
 	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
 	ThemeDB::page_variants_collector = nullptr;

@@ -45,6 +45,11 @@ Dictionary cdp_describe_node(CdpSession &p_session, const Dom &p_dom, NodeId p_n
 // Tells the session about every node on the way from the document to the node, so it can name the node.
 void cdp_push_node_path(CdpSession &p_session, const Dom &p_dom, NodeId p_node);
 
+// The element or node as a remote object (what Runtime and the console show as a link into the Elements panel); its objectId is the form
+// DOM.resolveNode, DOM.requestNode and the other commands that take an objectId read.
+Dictionary cdp_node_remote_object(CdpSession &p_session, NodeId p_node);
+
+void cdp_register_console(CdpMethodTable &r_methods); // Runtime, Log: the console, and the queries of Runtime.evaluate (cdp_console.cpp).
 void cdp_register_browser(CdpMethodTable &r_methods); // Browser, Target, Page, Runtime, Inspector, Log and the domains the frontend only switches on (cdp_browser.cpp).
 void cdp_register_dom(CdpMethodTable &r_methods); // DOM (cdp_dom.cpp).
 void cdp_register_overlay(CdpMethodTable &r_methods); // Overlay (cdp_overlay.cpp).

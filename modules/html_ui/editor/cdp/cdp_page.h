@@ -216,6 +216,13 @@ public:
 	// disagree, the one that asked for a property last has it; when it lets go, the one before it, and then the screen's own.
 	virtual void set_emulation(uint32_t p_connection, const CdpEmulation &p_emulation) = 0;
 
+	// ---- Console ----
+
+	// What the console tells a client that attaches about this page (the editor's preview does not run the page's scripts), or empty.
+	virtual String get_console_notice() = 0;
+	// Moves on every time the page is loaded again, so a client's style warnings are read again.
+	virtual uint32_t get_reload_count() const = 0;
+
 	// A client left (or was dropped): the page undoes what that client asked for, and may undo what it did.
 	virtual void session_closed(uint32_t p_connection, int p_sessions_left) = 0;
 };

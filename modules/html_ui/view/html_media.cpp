@@ -354,6 +354,7 @@ Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn)
 	if (!path.is_empty() && ResourceLoader::exists(path)) {
 		stream = ResourceLoader::load(path, "VideoStream");
 		if (stream.is_null() && p_warn) {
+			view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<video src='%s'> is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src), path);
 			WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src));
 		}
 	}
@@ -420,6 +421,7 @@ void MediaHost::_sync_video(NodeId p_node) {
 			}
 			v.from_source = loaded;
 			if (!loaded && !urls.is_empty()) {
+				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
 				WARN_PRINT(vformat("HtmlView: none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
 			}
 		} else {
@@ -1345,6 +1347,7 @@ void MediaHost::_sync_frame(NodeId p_node) {
 			} else if (FileAccess::exists(path)) {
 				child->load_html_string(FileAccess::get_file_as_string(path), path);
 			} else {
+				view->console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("<iframe src='%s'>: no such document.", src), path);
 				WARN_PRINT(vformat("HtmlView: <iframe src='%s': no such document.", src));
 			}
 		} else {

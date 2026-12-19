@@ -960,8 +960,9 @@ ViewBindings::Scope *ViewBindings::_scope_at(HtmlView &p_view, NodeId p_node) co
 
 // "file:line: path" for a message. The line comes from the offset of the text in the view's source, and only when the source
 // still says p_expect there (a node made by innerHTML or a component template has offsets into some other text).
-String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const {
-	String file = p_view.get_base_path().is_empty() ? String("<string>") : p_view.get_base_path();
+void ViewBindings::_locate(HtmlView &p_view, int p_source_offset, const String &p_expect, String &r_file, int &r_line) const {
+	r_file = p_view.get_base_path();
+	r_line = 0;
 	const String &source = p_view.html_source;
 	if (p_source_offset >= 0 && p_source_offset + p_expect.length() <= source.length() && source.substr(p_source_offset, p_expect.length()) == p_expect) {
 		int line = 1;
@@ -970,6 +971,25 @@ String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset
 				line++;
 			}
 		}
+		r_line = line;
+	}
+}
+
+void ViewBindings::_console_note(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect, const String &p_subject, const String &p_message) const {
+	String file;
+	int line = 0;
+	_locate(p_view, p_source_offset, p_expect, file, line);
+	p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("%s: %s", p_subject, p_message), file, line, p_node);
+}
+
+String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const {
+	String file;
+	int line = 0;
+	_locate(p_view, p_source_offset, p_expect, file, line);
+	if (file.is_empty()) {
+		file = "<string>";
+	}
+	if (line > 0) {
 		file += ":" + itos(line);
 	}
 	const Dom &dom = p_view.get_dom();
@@ -1000,6 +1020,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			}
 		}
 		const String text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_node, offset, p_text), attr, p_text, p_message);
+		_console_note(p_view, p_node, offset, p_text, vformat("%s=\"%s\"", attr, p_text), p_message);
 		if (preview) {
 			print_verbose(text);
 		} else {
@@ -1261,7 +1282,9 @@ void ViewBindings::_register_interpolation(HtmlView &p_view, NodeId p_node, cons
 		}
 	}
 	const auto warn = [&](const String &p_message) {
-		const String text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_node, p_source_offset, p_text), is_attr ? vformat("%s=\"%s\"", String(p_attr), p_text) : vformat("{{ }} in \"%s\"", p_text.strip_edges()), p_message);
+		const String subject = is_attr ? vformat("%s=\"%s\"", String(p_attr), p_text) : vformat("{{ }} in \"%s\"", p_text.strip_edges());
+		const String text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_node, p_source_offset, p_text), subject, p_message);
+		_console_note(p_view, p_node, p_source_offset, p_text, subject, p_message);
 		if (preview) {
 			print_verbose(text);
 		} else {
@@ -1837,7 +1860,9 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 	const Dom &dom = p_view.get_dom();
 	String text;
 	if (p_binding.interp) {
-		text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_binding.node, p_binding.interp->source_offset, p_binding.interp->source), p_binding.kind == K_INTERP_ATTR ? vformat("%s=\"%s\"", String(p_binding.target), p_binding.prog.text) : vformat("{{ }} in \"%s\"", p_binding.prog.text), p_message);
+		const String subject = p_binding.kind == K_INTERP_ATTR ? vformat("%s=\"%s\"", String(p_binding.target), p_binding.prog.text) : vformat("{{ }} in \"%s\"", p_binding.prog.text);
+		text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_binding.node, p_binding.interp->source_offset, p_binding.interp->source), subject, p_message);
+		_console_note(p_view, p_binding.node, p_binding.interp->source_offset, p_binding.interp->source, subject, p_message);
 	} else {
 		int offset = -1;
 		String expect;
@@ -1848,6 +1873,7 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 			}
 		}
 		text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_binding.node, offset, expect), String(p_binding.attr_name), p_binding.prog.text, p_message);
+		_console_note(p_view, p_binding.node, offset, expect, vformat("%s=\"%s\"", String(p_binding.attr_name), p_binding.prog.text), p_message);
 	}
 	if (preview) {
 		print_verbose(text);

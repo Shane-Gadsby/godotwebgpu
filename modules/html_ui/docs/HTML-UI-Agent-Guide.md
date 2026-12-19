@@ -279,7 +279,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `HtmlElement.model`, then `HtmlView.model`.
 - A receiver can be named: `on:click="gm.load_scene('menu')"` where `gm` is a model member, autoload or engine singleton;
   `%UniqueNode.method()` also works.
-- A misspelt method only warns when the event first fires, so click every button in a test.
+- A misspelt method only warns when the event first fires, so click every button in a test. The engine prints the warning once per
+  handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
+  the element, the handler, the reason, the script line), and a handler that works adds nothing.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and

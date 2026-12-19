@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "cdp_console.h"
 #include "cdp_protocol.h"
 
 #include "core/templates/hash_set.h"
@@ -55,6 +56,7 @@ private:
 	HashSet<int64_t> children_sent;
 	uint32_t document_epoch = 0;
 	int bad_messages = 0;
+	CdpConsoleState console_state;
 
 	void _send(const Dictionary &p_message);
 
@@ -73,6 +75,9 @@ public:
 
 	void set_domain_enabled(const String &p_domain, bool p_enabled);
 	bool is_domain_enabled(const String &p_domain) const { return enabled_domains.has(p_domain); }
+
+	// What the client was told of the console, and the result lists it can list (cdp_console.cpp).
+	CdpConsoleState &get_console_state() { return console_state; }
 
 	// What the client knows of the document: cleared when it asks for the document again, and when the document is replaced.
 	HashSet<int64_t> &get_children_sent() { return children_sent; }

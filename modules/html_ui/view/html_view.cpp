@@ -456,6 +456,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	dom.clear();
 	listeners.clear();
 	listener_counts.clear();
+	HtmlConsole::detach_handlers(get_instance_id());
 	on_handlers.clear();
 	handles.clear();
 	scroll_positions.clear();
@@ -484,6 +485,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 		Vector<String> errors;
 		const Error err = html_parse_document(p_html, dom, &errors);
 		if (err != OK) {
+			console_page_entry(HtmlConsole::LEVEL_ERROR, vformat("could not parse the document (error %d).", (int)err), base_path);
 			ERR_PRINT(vformat("HtmlView: could not parse the document (error %d).", (int)err));
 		}
 		for (const String &e : errors) {
@@ -1299,6 +1301,7 @@ void HtmlView::_position_slots() {
 		}
 		if (!warned_children.has(c->get_instance_id())) {
 			warned_children.insert(c->get_instance_id());
+			console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
 			WARN_PRINT(vformat("HtmlView: child Control '%s' is not named by any <godot-slot>, so it is hidden.", String(c->get_name())));
 		}
 	}

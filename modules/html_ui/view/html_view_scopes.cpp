@@ -960,7 +960,10 @@ void HtmlView::haptic(const String &p_preset, int p_device) {
 	}
 	ERR_FAIL_COND_MSG(index < 0, vformat("'%s' is not a haptic preset (tick, light, medium, heavy, rumble).", p_preset));
 	const int device = p_device >= 0 ? p_device : HtmlInputDevice::get_joypad();
-	emit_signal(SNAME("haptic_requested"), p_preset, device);
+	{
+		HtmlConsole::Scope scope(get_instance_id(), nullptr, HtmlConsole::Scope::SIGNAL, &SNAME("haptic_requested"));
+		emit_signal(SNAME("haptic_requested"), p_preset, device);
+	}
 	Input *input = Input::get_singleton();
 	if (input && device >= 0 && input->get_connected_joypads().has(device)) {
 		const HapticPreset &p = haptic_presets[index];

@@ -44,6 +44,7 @@
 #include "html_animation.h" // Web Animations
 #include "html_binding.h" // binding
 #include "html_component.h" // components
+#include "html_console.h" // the console: what went wrong in an event handler
 #include "html_css.h" // CSS properties as Object properties
 #include "html_document.h"
 #include "html_element.h"
@@ -201,7 +202,8 @@ private:
 		Vector<String> arg_expressions;
 		StringName attribute; // `on:click`, for messages
 		bool via_model = false; // the method was found on a model (no script of the view's had it): looked for again each time, as models are set later
-		mutable bool warned = false;
+		mutable bool warned = false; // The engine's own warning is printed once; the console says it every time.
+		bool target_freed = false; // The object the method was found on has been freed since (the console says so).
 	};
 
 	// ---- Properties ----
@@ -369,6 +371,7 @@ private:
 	void _drop_listeners(HtmlUI::NodeId p_node); // the node is gone: its listeners with it
 	bool _event_wanted(const StringName &p_type); // whether anything could see an event of this type: a listener, an on: attribute, a connection to html_event
 	HashMap<HtmlUI::NodeId, HashMap<StringName, OnHandler>> on_handlers;
+	HtmlUI::HtmlConsole console; // view/html_view_console.cpp
 
 	NodeRef hovered;
 	NodeRef focused;
@@ -764,6 +767,16 @@ private:
 	// Events (html_view_input.cpp)
 	Ref<HtmlEvent> _new_event(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable) const;
 	void _call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event);
+	// The console's half (view/html_view_console.cpp). A failure of a handler is an entry every time; the engine's own print stays as it was.
+	friend class HtmlUI::HtmlConsole;
+	void _console_handler_failure(const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, HtmlUI::HtmlConsole::Level p_level, const String &p_reason, Object *p_target = nullptr, const StringName &p_method = StringName());
+	void _console_no_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
+	void _console_engine_error(const HtmlUI::HtmlConsole::Scope &p_scope, const HtmlUI::HtmlConsole::EngineError &p_error);
+	void _console_await_error(const HtmlUI::HtmlConsole::AwaitRecord &p_record, const HtmlUI::HtmlConsole::EngineError &p_error);
+	void _console_note_returned(const Variant &p_returned, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method);
+	void _console_fill_event(HtmlUI::HtmlConsole::Entry &r_entry, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
+	String _console_element_label(HtmlUI::NodeId p_node, uint32_t p_generation) const;
+	int _console_attribute_line(HtmlUI::NodeId p_node, const StringName &p_attribute) const;
 	void _call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	bool _resolve_handler_receiver(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event, Variant &r_receiver, String &r_error);
 	Vector<Object *> _handler_fallback_bases();
@@ -1250,6 +1263,11 @@ public:
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }
+	// The console (DESIGN.md, "The console"): what went wrong in this page, above all in its event handlers.
+	HtmlUI::HtmlConsole &get_console() { return console; }
+	const HtmlUI::HtmlConsole &get_console() const { return console; }
+	// Adds an entry about the page itself (a binding that cannot be read, a file that is missing). p_line is 1-based, 0 when not known.
+	void console_page_entry(HtmlUI::HtmlConsole::Level p_level, const String &p_text, const String &p_file = String(), int p_line = 0, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
 
 	// Test seams: stand in for what the display server answers about the IME and the virtual keyboard
 	// (modules/html_ui/tests/test_html_ui_ime.h). Never set outside tests.

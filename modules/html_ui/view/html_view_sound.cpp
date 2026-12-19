@@ -113,6 +113,7 @@ Ref<AudioStream> HtmlView::_ui_sound_stream(const String &p_key) {
 			stream = ResourceLoader::load(path, "AudioStream");
 		}
 		if (stream.is_null()) {
+			console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("the UI sound '%s' is not an audio stream.", path), path);
 			WARN_PRINT_ONCE(vformat("HtmlView: the UI sound '%s' is not an audio stream.", path));
 		}
 		ui_sound.streams[path] = stream;
@@ -195,7 +196,10 @@ bool HtmlView::_ui_sound_request(const String &p_key, int p_event, NodeId p_node
 	if (p_node != INVALID_NODE && dom.is_alive(p_node)) {
 		element = get_element_handle(p_node);
 	}
-	emit_signal(SNAME("ui_sound_requested"), p_key, p_event >= 0 ? String(sound_event_names[p_event]) : String(), element, p_volume_db, p_pitch);
+	{
+		HtmlConsole::Scope scope(get_instance_id(), nullptr, HtmlConsole::Scope::SIGNAL, &SNAME("ui_sound_requested"), p_node);
+		emit_signal(SNAME("ui_sound_requested"), p_key, p_event >= 0 ? String(sound_event_names[p_event]) : String(), element, p_volume_db, p_pitch);
+	}
 	if (sounds_enabled) {
 		_ui_sound_play(p_key, p_volume_db, p_pitch);
 	}

@@ -1934,7 +1934,10 @@ void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 	const String accept = dom_text(dom, p_node, "accept");
 	// A page that has its own chooser takes the request, and answers with HtmlElement.set_files().
 	if (p_view.has_connections(SNAME("file_dialog_requested"))) {
-		p_view.emit_signal(SNAME("file_dialog_requested"), p_view.get_element_handle(p_node, dom.get(p_node).generation), multiple, accept);
+		{
+			HtmlConsole::Scope scope(p_view.get_instance_id(), nullptr, HtmlConsole::Scope::SIGNAL, &SNAME("file_dialog_requested"), p_node);
+			p_view.emit_signal(SNAME("file_dialog_requested"), p_view.get_element_handle(p_node, dom.get(p_node).generation), multiple, accept);
+		}
 		return;
 	}
 #ifdef WEB_ENABLED

@@ -158,10 +158,6 @@ static void _runtime_get_isolate_id(CdpSession &p_session, const Dictionary &p_p
 	r_response.result["id"] = "godot-ui";
 }
 
-static void _runtime_no_javascript(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	r_response.fail(CDP_ERROR_SERVER, "A page in the UI screen has no JavaScript to run.");
-}
-
 static void _debugger_enable(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	r_response.result["debuggerId"] = "godot-ui";
 }
@@ -193,22 +189,13 @@ void cdp_register_browser(CdpMethodTable &r_methods) {
 	r_methods["Page.setAdBlockingEnabled"] = _empty;
 	r_methods["Page.bringToFront"] = _empty;
 
-	// No JavaScript: the console has nothing to run, and answers that.
-	ENABLE_DOMAIN("Runtime")
+	// Runtime and Log, the console, are in cdp_console.cpp: there is no JavaScript, and the console answers that.
 	r_methods["Runtime.runIfWaitingForDebugger"] = _empty;
 	r_methods["Runtime.getIsolateId"] = _runtime_get_isolate_id;
-	r_methods["Runtime.releaseObject"] = _empty;
-	r_methods["Runtime.releaseObjectGroup"] = _empty;
-	r_methods["Runtime.discardConsoleEntries"] = _empty;
 	r_methods["Runtime.setAsyncCallStackDepth"] = _empty;
 	r_methods["Runtime.setMaxCallStackSizeToCapture"] = _empty;
-	r_methods["Runtime.evaluate"] = _runtime_no_javascript;
-	r_methods["Runtime.callFunctionOn"] = _runtime_no_javascript;
-	r_methods["Runtime.getProperties"] = _runtime_no_javascript;
 
 	ENABLE_DOMAIN("Inspector")
-	ENABLE_DOMAIN("Log")
-	r_methods["Log.clear"] = _empty;
 	ENABLE_DOMAIN("Network")
 	r_methods["Network.setCacheDisabled"] = _empty;
 	r_methods["Network.setAttachDebugStack"] = _empty;
