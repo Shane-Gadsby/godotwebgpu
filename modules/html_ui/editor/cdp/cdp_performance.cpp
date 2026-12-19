@@ -165,11 +165,12 @@ static void _sample(CdpSession &p_session) {
 static void _enable(CdpSession &p_session, const Dictionary &, CdpResponse &) {
 	p_session.set_domain_enabled("Performance", true);
 	CdpPerformanceState &state = p_session.get_performance_state();
-	const bool tracing = state.tracing;
-	const Vector<Dictionary> events = state.events;
-	state = CdpPerformanceState();
-	state.tracing = tracing; // a recording is not the metrics' to reset
-	state.events = events;
+	_sample(p_session); // a recording that runs keeps its own start and events, and what came before this is in it
+	state.sheets_us = state.style_us = state.layout_us = state.display_list_us = state.paint_us = 0;
+	state.updates = state.style_recalcs = state.layouts = state.paints = state.restyled_elements = 0;
+	if (!state.tracing) {
+		state.seen = false;
+	}
 	state.metrics = true;
 	_sample(p_session); // takes the update the sums start after
 }

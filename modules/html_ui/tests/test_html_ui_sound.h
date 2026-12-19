@@ -35,6 +35,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/resource_saver.h"
 #include "core/object/callable_mp.h"
+#include "core/os/os.h"
 #include "scene/main/scene_tree.h"
 #include "scene/resources/audio/audio_stream_wav.h"
 #include "servers/audio/audio_driver.h"
@@ -425,6 +426,7 @@ struct SoundFile {
 	String path;
 	SoundFile(const String &p_name) {
 		path = "user://" + p_name;
+		DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir()); // not there when no test before this one made it
 		Ref<AudioStreamWAV> wav;
 		wav.instantiate();
 		REQUIRE(ResourceSaver::save(wav, path) == OK);

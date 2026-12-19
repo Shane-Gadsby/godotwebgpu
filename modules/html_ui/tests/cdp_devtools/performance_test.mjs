@@ -48,6 +48,10 @@ async function main() {
 	r = await ws.rpc('Tracing.start', {});
 	check('starting a second recording is an error', !!r.error);
 	await sleep(1500);
+	// The Performance monitor opened while a recording runs: its counters start again, the recording keeps its start.
+	await sleep(200);
+	await ws.rpc('Performance.enable', {});
+	await sleep(200);
 	r = await ws.rpc('Tracing.end', {});
 	check('Tracing.end answers', !r.error, JSON.stringify(r));
 	await ws.until(() => ws.events.some((m) => m.method === 'Tracing.tracingComplete'), 5000);
@@ -58,6 +62,7 @@ async function main() {
 	check('the recording has events', events.length > 50, String(events.length));
 	check('the renderer and its main thread are named', named('process_name').some((e) => e.args.name === 'Renderer') && named('thread_name').some((e) => e.args.name === 'CrRendererMain'));
 	const started = named('TracingStartedInBrowser')[0];
+	check('Performance.enable in a recording keeps its start time', started?.ts > 0, JSON.stringify(started?.ts));
 	check('TracingStartedInBrowser names the frame and its url', started?.args?.data?.frames?.[0]?.url?.endsWith('animations.html') && started.args.data.frames[0].frame, JSON.stringify(started));
 	const tasks = named('RunTask'), layouts = named('Layout'), paints = named('Paint'), styles = named('UpdateLayoutTree');
 	check('a RunTask, a style recalculation and a PrePaint for each update', tasks.length > 10 && styles.length === tasks.length && named('PrePaint').length === tasks.length, JSON.stringify([tasks.length, styles.length]));

@@ -340,7 +340,7 @@ static Dictionary _value_remote(CdpSession &p_session, const Variant &p_value) {
 			o["objectId"] = id;
 		} break;
 		case Variant::OBJECT: {
-			Object *obj = p_value;
+			Object *obj = p_value.get_validated_object(); // kept since the list was sent: the object may be gone
 			o["type"] = "string";
 			o["value"] = obj ? vformat("<%s>", obj->get_class()) : String("<freed object>");
 		} break;
