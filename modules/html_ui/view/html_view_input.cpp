@@ -46,8 +46,8 @@ static const char *const ACTION_ACCEPT_NAME = "ui_accept";
 
 namespace {
 struct Names {
-	StringName a{ "a" }, button{ "button" }, input{ "input" }, select{ "select" }, textarea{ "textarea" }, summary{ "summary" }, label{ "label" }, form{ "form" };
-	StringName href{ "href" }, tabindex{ "tabindex" }, disabled{ "disabled" }, checked{ "checked" }, type{ "type" }, name{ "name" }, value{ "value" }, id{ "id" }, for_attr{ "for" }, contenteditable{ "contenteditable" };
+	AttrName a{ "a" }, button{ "button" }, input{ "input" }, select{ "select" }, textarea{ "textarea" }, summary{ "summary" }, label{ "label" }, form{ "form" };
+	AttrName href{ "href" }, tabindex{ "tabindex" }, disabled{ "disabled" }, checked{ "checked" }, type{ "type" }, name{ "name" }, value{ "value" }, id{ "id" }, for_attr{ "for" }, contenteditable{ "contenteditable" };
 };
 const Names &names() {
 	static Names n;
@@ -777,6 +777,7 @@ bool HtmlView::_fire_mouse(const StringName &p_type, NodeId p_target, bool p_bub
 // Mouse
 
 static void ancestor_chain(const Dom &p_dom, NodeId p_node, LocalVector<NodeId> &r_chain) {
+	r_chain.reserve(16);
 	for (NodeId n = p_node; n != INVALID_NODE && p_dom.is_alive(n) && p_dom.get(n).type == NODE_ELEMENT; n = p_dom.get(n).parent) {
 		r_chain.push_back(n);
 	}

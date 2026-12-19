@@ -38,7 +38,7 @@ using namespace HtmlUI;
 
 namespace {
 struct PopoverNames {
-	StringName popover{ "popover" }, popovertarget{ "popovertarget" }, popovertargetaction{ "popovertargetaction" }, autofocus{ "autofocus" }, dialog{ "dialog" };
+	AttrName popover{ "popover" }, popovertarget{ "popovertarget" }, popovertargetaction{ "popovertargetaction" }, autofocus{ "autofocus" }, dialog{ "dialog" };
 };
 const PopoverNames &pn() {
 	static PopoverNames n;

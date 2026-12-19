@@ -46,11 +46,11 @@ using namespace HtmlUI;
 
 namespace {
 struct ScopeNames {
-	StringName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" };
-	StringName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
-	StringName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
-	StringName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
-	StringName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
+	AttrName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" };
+	AttrName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
+	AttrName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
+	AttrName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
+	AttrName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
 };
 const ScopeNames &sn() {
 	static ScopeNames n;

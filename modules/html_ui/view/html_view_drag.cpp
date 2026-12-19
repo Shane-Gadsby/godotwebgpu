@@ -88,7 +88,7 @@ DragDrop::~DragDrop() {
 }
 
 NodeId DragDrop::draggable_for(HtmlView &p_view, NodeId p_node) {
-	static const StringName draggable("draggable");
+	static const AttrName draggable("draggable");
 	for (NodeId n = p_node; n != INVALID_NODE && p_view.dom.is_alive(n) && p_view.dom.get(n).type == NODE_ELEMENT; n = p_view.dom.get(n).parent) {
 		const String *a = p_view.dom.get_attribute(n, draggable);
 		if (a && a->strip_edges().to_lower() == "true") {
@@ -1086,7 +1086,7 @@ bool DragDrop::pick_up(HtmlView &p_view, NodeId p_node) {
 	// The element itself, else the draggable it sits in, else the first draggable inside it.
 	NodeId d = draggable_for(p_view, p_node);
 	if (d == INVALID_NODE) {
-		static const StringName draggable("draggable");
+		static const AttrName draggable("draggable");
 		for (NodeId n = p_view.dom.next_in_tree_order(p_node, p_node); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, p_node)) {
 			const String *a = p_view.dom.get_attribute(n, draggable);
 			if (a && a->strip_edges().to_lower() == "true") {

@@ -193,6 +193,19 @@ struct Node {
 	uint64_t user_data = 0;
 };
 
+// A name the engine writes itself, in lower case: looking up an attribute by it does not read its letters, as it does for a script's name.
+class AttrName : public StringName {
+public:
+	explicit AttrName(const char *p_name) :
+			StringName(p_name) {
+#ifdef DEV_ENABLED
+		for (const char *c = p_name; *c; c++) {
+			CRASH_COND(*c >= 'A' && *c <= 'Z');
+		}
+#endif
+	}
+};
+
 class Dom;
 
 // Translates what a page shows without touching the DOM: the text of a text node and the value of a translatable attribute
@@ -386,6 +399,8 @@ public:
 	// Attributes. Setting "id" or "class" refreshes the cached id/classes.
 	const String *get_attribute(NodeId p_node, const StringName &p_name) const; // nullptr when absent.
 	bool has_attribute(NodeId p_node, const StringName &p_name) const;
+	const String *get_attribute(NodeId p_node, const AttrName &p_name) const;
+	bool has_attribute(NodeId p_node, const AttrName &p_name) const { return get_attribute(p_node, p_name) != nullptr; }
 	void set_attribute(NodeId p_node, const StringName &p_name, const String &p_value);
 	void remove_attribute(NodeId p_node, const StringName &p_name);
 	bool has_class(NodeId p_node, const StringName &p_class) const;

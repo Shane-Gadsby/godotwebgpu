@@ -723,6 +723,16 @@ const String *Dom::get_attribute(NodeId p_node, const StringName &p_name) const 
 	return nullptr;
 }
 
+const String *Dom::get_attribute(NodeId p_node, const AttrName &p_name) const {
+	ERR_FAIL_COND_V(!is_alive(p_node), nullptr);
+	for (const Attribute &a : nodes[p_node].attributes) {
+		if (a.name == p_name) {
+			return &a.value;
+		}
+	}
+	return nullptr;
+}
+
 bool Dom::has_attribute(NodeId p_node, const StringName &p_name) const {
 	return get_attribute(p_node, p_name) != nullptr;
 }

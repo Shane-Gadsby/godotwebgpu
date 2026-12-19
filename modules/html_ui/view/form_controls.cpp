@@ -68,11 +68,11 @@ const Color SELECTION_DEFAULT_DARK = Color(11.0f / 255.0f, 63.0f / 255.0f, 169.0
 const float CARET_BLINK_HALF_PERIOD = 0.53f;
 
 struct Names {
-	StringName input{ "input" }, textarea{ "textarea" }, select{ "select" }, option{ "option" }, optgroup{ "optgroup" }, progress{ "progress" }, meter{ "meter" };
-	StringName button{ "button" }, form{ "form" }, label{ "label" };
-	StringName type{ "type" }, value{ "value" }, checked{ "checked" }, name{ "name" }, disabled{ "disabled" }, readonly{ "readonly" };
-	StringName min{ "min" }, max{ "max" }, step{ "step" }, maxlength{ "maxlength" }, placeholder{ "placeholder" }, selected{ "selected" };
-	StringName for_attr{ "for" }, wrap{ "wrap" }, label_attr{ "label" }, low{ "low" }, high{ "high" }, optimum{ "optimum" }, form_attr{ "form" };
+	AttrName input{ "input" }, textarea{ "textarea" }, select{ "select" }, option{ "option" }, optgroup{ "optgroup" }, progress{ "progress" }, meter{ "meter" };
+	AttrName button{ "button" }, form{ "form" }, label{ "label" };
+	AttrName type{ "type" }, value{ "value" }, checked{ "checked" }, name{ "name" }, disabled{ "disabled" }, readonly{ "readonly" };
+	AttrName min{ "min" }, max{ "max" }, step{ "step" }, maxlength{ "maxlength" }, placeholder{ "placeholder" }, selected{ "selected" };
+	AttrName for_attr{ "for" }, wrap{ "wrap" }, label_attr{ "label" }, low{ "low" }, high{ "high" }, optimum{ "optimum" }, form_attr{ "form" };
 };
 const Names &names() {
 	static Names n;
