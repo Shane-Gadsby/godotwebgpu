@@ -188,9 +188,19 @@ void HtmlUICdp::select_node(NodeId p_node) {
 	told_epoch = epoch;
 }
 
-void HtmlUICdp::highlight_node(NodeId p_node) {
+void HtmlUICdp::highlight_node(NodeId p_node, const CdpHighlightStyle &p_style) {
 	const int source_node = _source_node_for(p_node);
 	editor->_show_hover(source_node);
+	if (!editor->overlay || !editor->overlay->has_hover_box()) {
+		return;
+	}
+	HtmlUIOverlay::HoverStyle style;
+	style.show_info = p_style.show_info;
+	for (int i = 0; i < 4; i++) {
+		style.has_colors[i] = p_style.has_colors[i];
+		style.colors[i] = p_style.colors[i];
+	}
+	editor->overlay->set_hover_style(style);
 }
 
 void HtmlUICdp::hide_highlight() {
@@ -207,7 +217,9 @@ void HtmlUICdp::set_inspect_mode(bool p_on) {
 	}
 }
 
-void HtmlUICdp::session_closed(int p_sessions_left) {
+void HtmlUICdp::session_closed(uint32_t p_connection, int p_sessions_left) {
+	// What the client asked the preview to show or pretend goes with it.
+	_drop_client(p_connection);
 	if (p_sessions_left == 0) {
 		// Nobody is left to receive the pick: the preview is not left waiting for one.
 		if (remote_pick) {
@@ -470,6 +482,12 @@ void HtmlUICdp::_send_structure(const Vector<NodeSnapshot> &p_old, const Vector<
 }
 
 void HtmlUICdp::document_reloaded() {
+	if ((!emulations.is_empty() || !client_overlays.is_empty()) && editor->path != emulation_path) {
+		// Another page: what the clients asked of the last one is put back.
+		emulations.clear();
+		client_overlays.clear();
+		_apply_emulation();
+	}
 	map_valid = false;
 	dom_by_source.clear();
 	loaded_source = editor->source;
@@ -481,6 +499,8 @@ void HtmlUICdp::document_reloaded() {
 		epoch++;
 		snapshot_valid = false;
 		_forget_ids();
+		client_overlays.clear();
+		overlay_reloads = editor->stats.reloads;
 		return;
 	}
 	Vector<NodeSnapshot> now;
@@ -519,6 +539,12 @@ void HtmlUICdp::document_reloaded() {
 		selection_pending = true;
 	}
 	server.get_css().sync(server, *this, edit_origin);
+	// The overlays follow their elements to the new page: the ids are the clients' now, and what was drawn from the old ones is drawn again.
+	overlay_reloads = editor->stats.reloads;
+	if (!client_overlays.is_empty()) {
+		_prune_overlays();
+		_refresh_layout_overlays();
+	}
 }
 
 // ---- The listener ----

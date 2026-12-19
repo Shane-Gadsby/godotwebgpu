@@ -50,5 +50,6 @@ void cdp_register_dom(CdpMethodTable &r_methods); // DOM (cdp_dom.cpp).
 void cdp_register_overlay(CdpMethodTable &r_methods); // Overlay (cdp_overlay.cpp).
 void cdp_register_css(CdpMethodTable &r_methods); // CSS (cdp_css.cpp).
 void cdp_register_dom_edit(CdpMethodTable &r_methods); // DOM, the commands that change the page (cdp_dom_edit.cpp).
+void cdp_register_emulation(CdpMethodTable &r_methods); // Emulation (cdp_emulation.cpp).
 
 } // namespace HtmlUI

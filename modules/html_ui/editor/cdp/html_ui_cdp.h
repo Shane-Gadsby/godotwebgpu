@@ -120,7 +120,59 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 	String _edit_move(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits, int &r_select);
 	HtmlUI::NodeId _dom_node_at_start_tag(int p_offset);
 
+	// Layout overlays and emulation (html_ui_cdp_emulation.cpp).
+	struct ClientOverlays {
+		uint32_t connection = 0;
+		Vector<HtmlUI::CdpGridOverlay> grids;
+		Vector<HtmlUI::CdpFlexOverlay> flexes;
+	};
+	Vector<ClientOverlays> client_overlays; // In the order the clients last asked, last last.
+	struct ClientEmulation {
+		uint32_t connection = 0;
+		uint64_t serials[7] = {}; // When the client last changed each setting (EMULATED_*): the later one has a setting both ask for.
+		HtmlUI::CdpEmulation state;
+	};
+	Vector<ClientEmulation> emulations;
+	uint64_t emulation_serial = 0;
+	String emulation_path; // The page the emulation was asked for.
+	// What the preview had before a client touched a setting, to put back: the view's own preferences and its device pixel ratio.
+	bool applied[7] = {};
+	int baseline[7] = {};
+	float baseline_ratio = 0;
+	uint32_t overlay_reloads = 0; // editor->stats.reloads when the ids the overlays name were last made to follow the page.
+	enum { EMULATED_SCHEME,
+		EMULATED_MOTION,
+		EMULATED_CONTRAST,
+		EMULATED_FORCED,
+		EMULATED_VISION,
+		EMULATED_RATIO,
+		EMULATED_SIZE,
+		EMULATED_COUNT };
+	static int64_t _emulated_value(const HtmlUI::CdpEmulation &p_state, int p_setting);
+	void _apply_emulation();
+	void _refresh_layout_overlays();
+	void _prune_overlays();
+	void _drop_client(uint32_t p_connection);
+
 public:
+	// What the screen draws for the clients' grid and flex overlays: the elements as source tree nodes (the Layout pane's own numbers),
+	// and the settings of the client that asked last.
+	struct LayoutItem {
+		int node = -1;
+		bool has_color = false;
+		Color color;
+	};
+	struct LayoutRequest {
+		Vector<LayoutItem> grids;
+		Vector<LayoutItem> flexes;
+		bool has_settings = false;
+		int line_labels = 1;
+		bool track_sizes = false;
+		bool area_names = false;
+		bool extend_lines = false;
+	};
+	void get_layout_request(LayoutRequest &r_request);
+
 	// CdpPage.
 	virtual int64_t node_to_id(HtmlUI::NodeId p_node) override;
 	virtual bool id_to_node(int64_t p_id, HtmlUI::NodeId &r_node) override;
@@ -134,10 +186,15 @@ public:
 	virtual String get_file_text(const String &p_file) override { return _file_text(p_file); }
 	virtual HtmlUI::NodeId get_selected_node() override;
 	virtual void select_node(HtmlUI::NodeId p_node) override;
-	virtual void highlight_node(HtmlUI::NodeId p_node) override;
+	virtual void highlight_node(HtmlUI::NodeId p_node, const HtmlUI::CdpHighlightStyle &p_style) override;
 	virtual void hide_highlight() override;
 	virtual void set_inspect_mode(bool p_on) override;
-	virtual void session_closed(int p_sessions_left) override;
+	virtual void session_closed(uint32_t p_connection, int p_sessions_left) override;
+	virtual void set_grid_overlays(uint32_t p_connection, const Vector<HtmlUI::CdpGridOverlay> &p_overlays) override;
+	virtual void set_flex_overlays(uint32_t p_connection, const Vector<HtmlUI::CdpFlexOverlay> &p_overlays) override;
+	virtual void clear_overlays(uint32_t p_connection) override;
+	virtual HtmlUI::CdpEmulation get_emulation(uint32_t p_connection) override;
+	virtual void set_emulation(uint32_t p_connection, const HtmlUI::CdpEmulation &p_emulation) override;
 	virtual void get_sheets(Vector<HtmlUI::CdpSheet> &r_sheets) override;
 	virtual Array get_style_sections(HtmlUI::NodeId p_node) override;
 	virtual bool get_inline_style(HtmlUI::NodeId p_node, String &r_value, bool &r_has) override;

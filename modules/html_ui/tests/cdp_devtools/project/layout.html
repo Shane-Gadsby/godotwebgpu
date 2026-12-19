@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Layout</title>
+<style>
+	body { margin: 0; background: #f4f4f4; color: #222; }
+	#lead { height: 20px; }
+	#grid { display: grid; grid-template-columns: 100px 1fr 2fr; grid-template-rows: 30px 30px; grid-template-areas: "a b b" "c c d"; gap: 8px; }
+	#flex { display: flex; gap: 6px; margin-top: 10px; }
+	#flex > div { flex: 1; }
+	#plain { margin-top: 10px; }
+	#probe { width: 10px; height: 10px; margin-left: 0; background: rgb(255, 0, 0); }
+	@media (prefers-color-scheme: dark) { body { background: #1d2230; color: #e8ecf5; } }
+	@media (prefers-color-scheme: dark) { #probe { background: rgb(0, 0, 255); } }
+	@media (prefers-reduced-motion: reduce) { #probe { width: 20px; } #plain p { border-left: 8px solid #e0a030; padding-left: 6px; } }
+	@media (min-resolution: 2dppx) { #probe { height: 30px; } }
+	@media (max-width: 500px) { #probe { margin-left: 5px; } }
+	@media (prefers-contrast: more) { #probe { border-top-width: 3px; border-top-style: solid; } }
+	@media (forced-colors: active) { #probe { padding-top: 7px; } }
+</style>
+</head>
+<body>
+	<div id="grid"><div id="g1" style="grid-area: a">1</div><div style="grid-area: b">2</div><div style="grid-area: c">3</div><div style="grid-area: d">4</div></div>
+	<div id="flex"><div id="f1">a</div><div>b</div><div>c</div></div>
+	<div id="plain"><p id="para">Plain</p></div>
+	<div id="probe"></div>
+</body>
+</html>

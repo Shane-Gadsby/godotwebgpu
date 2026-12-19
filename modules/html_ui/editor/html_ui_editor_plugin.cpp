@@ -138,7 +138,7 @@ void HtmlUIOverlay::_notification(int p_what) {
 		return;
 	}
 	float px = 1.0 / zoom;
-	auto draw_box = [&](const Box &p_box, const String &p_label, float p_alpha, bool p_selected) {
+	auto draw_box = [&](const Box &p_box, const String &p_label, float p_alpha, bool p_selected, const HoverStyle *p_style = nullptr) {
 		Rect2 margin, border, padding, content;
 		_box_rects(p_box, margin, border, padding, content);
 		Color c_margin = BOX_MARGIN, c_border = BOX_BORDER, c_padding = BOX_PADDING, c_content = BOX_CONTENT;
@@ -146,6 +146,15 @@ void HtmlUIOverlay::_notification(int p_what) {
 		c_border.a *= p_alpha;
 		c_padding.a *= p_alpha;
 		c_content.a *= p_alpha;
+		if (p_style) {
+			// A client's own colours (DevTools' highlightConfig), as it gave them.
+			Color *layer_colors[4] = { &c_margin, &c_border, &c_padding, &c_content };
+			for (int i = 0; i < 4; i++) {
+				if (p_style->has_colors[i]) {
+					*layer_colors[i] = p_style->colors[i];
+				}
+			}
+		}
 		if (p_selected && highlight_layer >= 0) {
 			// The layer the box model's pointer is on at full strength, the rest nearly gone.
 			Color *layer_colors[4] = { &c_margin, &c_border, &c_padding, &c_content };
@@ -194,7 +203,7 @@ void HtmlUIOverlay::_notification(int p_what) {
 		}
 	}
 	if (has_hover) {
-		draw_box(hover_box, hover_label, 0.8f, false);
+		draw_box(hover_box, hover_style.show_info ? hover_label : String(), 0.8f, false, &hover_style);
 	}
 	if (has_selection) {
 		draw_box(selection, label, 1.0f, true);
@@ -225,7 +234,13 @@ void HtmlUIOverlay::clear_matches() {
 void HtmlUIOverlay::set_hover_box(const Box &p_box, const String &p_label) {
 	hover_box = p_box;
 	hover_label = p_label;
+	hover_style = HoverStyle();
 	has_hover = true;
+	queue_redraw();
+}
+
+void HtmlUIOverlay::set_hover_style(const HoverStyle &p_style) {
+	hover_style = p_style;
 	queue_redraw();
 }
 
@@ -705,6 +720,8 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("test_describe_styles"), &HtmlUIEditor::test_describe_styles);
 	ClassDB::bind_method(D_METHOD("get_designer_state"), &HtmlUIEditor::get_designer_state);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
+	ClassDB::bind_method(D_METHOD("test_layout_toggle", "node", "on"), &HtmlUIEditor::test_layout_toggle);
+	ClassDB::bind_method(D_METHOD("test_refresh_layout"), &HtmlUIEditor::test_refresh_layout);
 }
 
 HtmlUIEditor::HtmlUIEditor() {
@@ -1729,6 +1746,29 @@ void HtmlUIEditor::_apply_zoom() {
 	holder->set_custom_minimum_size(size * zoom);
 	overlay->set_zoom(zoom);
 	layout_overlay->set_zoom(zoom);
+}
+
+void HtmlUIEditor::_set_emulated_size(bool p_on, int p_width, int p_height) {
+	if (p_on == size_emulated && !p_on) {
+		return;
+	}
+	if (p_on && !size_emulated) {
+		saved_width = (int)width_spin->get_value();
+		saved_height = (int)height_spin->get_value();
+		saved_device = device_option->get_selected();
+	}
+	size_emulated = p_on;
+	updating_ui = true;
+	width_spin->set_value(p_on ? p_width : saved_width);
+	height_spin->set_value(p_on ? p_height : saved_height);
+	device_option->select(p_on ? DEVICE_COUNT - 1 : saved_device);
+	updating_ui = false;
+	// The boxes and the menu show the size and cannot change it while a client has it.
+	width_spin->set_editable(!p_on);
+	height_spin->set_editable(!p_on);
+	device_option->set_disabled(p_on);
+	_update_stage_size();
+	_refresh_overlay();
 }
 
 void HtmlUIEditor::_device_selected(int p_index) {

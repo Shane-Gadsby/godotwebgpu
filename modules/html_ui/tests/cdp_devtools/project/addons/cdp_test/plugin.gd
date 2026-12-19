@@ -13,6 +13,13 @@ extends EditorPlugin
 #   {"cmd": "screenshot", "path": "/tmp/x.png"}  the editor window as a PNG
 #   {"cmd": "undo"} / {"cmd": "redo"}      the editor's undo and redo of the UI screen's history
 #   {"cmd": "clear_history"}              the editor's undo history of the UI screen is emptied
+#   {"cmd": "history"}                    the UI screen's undo history: {version, undo, redo}
+#   {"cmd": "metadata"}                   the project's editor metadata file (where the screens save what the user set), as text
+#   {"cmd": "user_size", "w": 900, "h": 600}   the user sets the toolbar's size boxes
+#   {"cmd": "open_page", "page": "other.html"}  another file is opened on the screen
+#   {"cmd": "layout_tick", "node": 3, "on": true}  the user ticks a container's box in the Layout pane
+#   {"cmd": "click_at", "x": 100, "y": 50}  a real mouse click at a point of the editor window
+#   {"cmd": "layout_state"}               the layout overlays (get_layout_state)
 #   {"cmd": "setting", "enable": true, "port": 9333}     the editor settings
 #   {"cmd": "quit"}
 
@@ -183,6 +190,34 @@ func _do(cmd: Dictionary) -> Dictionary:
 			var manager := EditorInterface.get_editor_undo_redo()
 			manager.clear_history(manager.get_object_history_id(screen), true)
 			return {"done": true}
+		"history":
+			var manager := EditorInterface.get_editor_undo_redo()
+			var h := manager.get_history_undo_redo(manager.get_object_history_id(screen))
+			return {"version": h.get_version(), "undo": h.has_undo(), "redo": h.has_redo()}
+		"metadata":
+			var meta_path := ProjectSettings.globalize_path("res://.godot/editor/project_metadata.cfg")
+			return {"text": FileAccess.get_file_as_string(meta_path) if FileAccess.file_exists(meta_path) else ""}
+		"user_size":
+			var spins := _find_all(screen, "SpinBox", [])
+			spins[0].value = cmd["w"]
+			spins[1].value = cmd["h"]
+			await _frames(3)
+			return {"state": screen.get_preview_state()}
+		"open_page":
+			EditorInterface.edit_resource(load("res://" + cmd["page"]))
+			await get_tree().create_timer(1.5).timeout
+			return {"state": screen.get_preview_state()}
+		"layout_tick":
+			var ticked: bool = screen.test_layout_toggle(cmd["node"], cmd["on"])
+			await _frames(3)
+			return {"done": ticked, "layout": screen.get_layout_state()}
+		"click_at":
+			await _click_at(Vector2(cmd["x"], cmd["y"]))
+			await get_tree().create_timer(0.3).timeout
+			return {"state": screen.get_preview_state()}
+		"layout_state":
+			screen.test_refresh_layout()
+			return {"layout": screen.get_layout_state()}
 		"setting":
 			var settings := EditorInterface.get_editor_settings()
 			if cmd.has("port"):

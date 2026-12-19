@@ -228,13 +228,6 @@ void cdp_register_browser(CdpMethodTable &r_methods) {
 	r_methods["Debugger.setPauseOnExceptions"] = _empty;
 	r_methods["Debugger.setBreakpointsActive"] = _empty;
 	r_methods["Debugger.skipAllPauses"] = _empty;
-
-	r_methods["Emulation.setEmitTouchEventsForMouse"] = _empty;
-	r_methods["Emulation.setTouchEmulationEnabled"] = _empty;
-	r_methods["Emulation.setFocusEmulationEnabled"] = _empty;
-	r_methods["Emulation.setEmulatedMedia"] = _empty;
-	r_methods["Emulation.setAutoDarkModeOverride"] = _empty;
-	r_methods["Emulation.setEmulatedVisionDeficiency"] = _empty;
 }
 
 #undef ENABLE_DOMAIN

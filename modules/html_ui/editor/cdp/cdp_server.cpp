@@ -139,6 +139,7 @@ void CdpServer::_build_methods() {
 	cdp_register_overlay(methods);
 	cdp_register_css(methods);
 	cdp_register_dom_edit(methods);
+	cdp_register_emulation(methods);
 }
 
 Error CdpServer::start(int p_port, CdpPage *p_page) {
@@ -208,12 +209,13 @@ void CdpServer::_end_session(Connection *p_connection) {
 		return;
 	}
 	CdpSession *session = p_connection->session;
+	const uint32_t connection_id = session->get_connection_id();
 	p_connection->session = nullptr;
 	sessions--;
 	// The session is gone before the page hears of it, so the page never reaches for it.
 	memdelete(session);
 	if (page) {
-		page->session_closed(sessions);
+		page->session_closed(connection_id, sessions);
 	}
 }
 

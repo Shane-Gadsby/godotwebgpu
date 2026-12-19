@@ -88,6 +88,13 @@ public:
 		float border[4] = {};
 		float padding[4] = {};
 	};
+	// How the hover is drawn when something other than the pointer asked for it (Chrome DevTools' highlightNode): whether the name tag is
+	// drawn, and a colour for any of the four layers (margin, border, padding, content). A new hover is drawn the usual way.
+	struct HoverStyle {
+		bool show_info = true;
+		bool has_colors[4] = {};
+		Color colors[4];
+	};
 
 private:
 	bool has_selection = false;
@@ -96,6 +103,7 @@ private:
 	Box hover_box;
 	String hover_label;
 	String label;
+	HoverStyle hover_style;
 	Vector<Rect2> matches; // The elements the style rule under the code's caret applies to.
 	String matches_label;
 	float zoom = 1.0;
@@ -105,6 +113,9 @@ protected:
 	void _notification(int p_what);
 
 public:
+	void set_hover_style(const HoverStyle &p_style);
+	const HoverStyle &get_hover_style() const { return hover_style; }
+
 	// Which layer of the selection's box the pointer is on in the box model diagram: 0 margin, 1 border, 2 padding, 3 content; -1
 	// none. The overlay then paints that layer and dims the other three, as the dev tools do.
 	void set_highlight_layer(int p_layer);
@@ -241,6 +252,13 @@ private:
 	OptionButton *zoom_option = nullptr;
 	float zoom = 1.0;
 	bool zoom_fit = true;
+	// The size Chrome DevTools' device toolbar asked for (cdp/html_ui_cdp_emulation.cpp): the boxes show it and cannot change it until it is
+	// let go, and then they have what the user had set.
+	bool size_emulated = false;
+	int saved_width = 1280;
+	int saved_height = 720;
+	int saved_device = 1;
+	void _set_emulated_size(bool p_on, int p_width = 0, int p_height = 0);
 
 	// Left.
 	Tree *dom_tree = nullptr;
@@ -471,6 +489,8 @@ public:
 	Control *get_view() const { return view; }
 	// The Layout pane lists the page's containers while it is shown; the tests ask for it.
 	void test_refresh_layout() { _refresh_layout(true); }
+	// The user ticks (or clears) the box of a container in the Layout pane.
+	bool test_layout_toggle(int p_node, bool p_on);
 	bool is_picking() const { return pick_active; }
 	// What the pointer does over the preview, for the tests: it is over the element of the source tree (-1: over nothing).
 	void test_hover_node(int p_node) { _show_hover(p_node); }

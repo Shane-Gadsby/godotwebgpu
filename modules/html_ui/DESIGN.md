@@ -2747,12 +2747,12 @@ to what changed rather than walking the whole page.
   the 500-slot inventory grid, `display: grid` slots with locked `opacity` items, rounded-clip `square_clips` transitions, 3D
   viewport inner edits, `content-visibility: auto` scrolling and ops-texture row growth).
 
-## Chrome DevTools on the UI main screen (task 406, stages 1 to 3)
+## Chrome DevTools on the UI main screen (task 406, stages 1 to 4)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
-Computed read, and edited there); stage 3 edits the DOM from the Elements panel. The grid/flex overlays, emulation and the console are
-later stages, and a running or exported game is a separate, later design (a relay over the remote debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+Computed read, and edited there); stage 3 edits the DOM from the Elements panel; stage 4 is the Layout pane's grid and flex overlays and
+emulation (the preview's size and preferences). The console is a later stage, and a running or exported game is a separate, later design (a relay over the remote debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
 is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
@@ -2906,10 +2906,81 @@ only when the top of that history is that action, unchanged. Anything the user d
 the editor's own undo) makes `DOM.undo` an error ("the editor's undo history has moved on") and drops the notes: it cannot undo an
 unrelated edit. `DOM.markUndoableState` is accepted and does nothing (every command is its own step).
 
-Test: `modules/html_ui/tests/cdp_devtools/run.sh` runs three parts at the same time, each with its own editor, scratch copy of the
+Test: `modules/html_ui/tests/cdp_devtools/run.sh` runs four parts at the same time, each with its own editor, scratch copy of the
 project, port and XDG folders: `cdp_test.mjs` (listener, security, DOM, selection; `page.html`), `css_test.mjs` (the CSS domain: sheets
 and events, matched/inline/computed with ranges checked against the text, each edit kind with the file text compared exactly, undo and
-redo in the editor, edits from the editor, hostile input; `styled.html` and `styled.css`) and `dom_test.mjs` (the editing commands with
+redo in the editor, edits from the editor, hostile input; `styled.html` and `styled.css`), `dom_test.mjs` (the editing commands with
 the file text compared exactly, the events, undo and redo, the selection afterwards, hostile input, edits from the editor, two clients,
-and a client that never reads; `dom.html`). `cdp_client.mjs` is the shared raw client; the `cdp_test` editor plugin has commands for the
+and a client that never reads; `dom.html`) and `overlay_test.mjs` (stage 4, below; `layout.html`). `cdp_client.mjs` is the shared raw client; the `cdp_test` editor plugin has commands for the
 editor side (`set_file`, `source_replace`, `file_text`, `style_edit`, `styles`, `undo`, `redo`, `clear_history`, `screenshot`).
+
+### Layout overlays and emulation (stage 4)
+
+Two things the frontend's panes need that change what the preview shows: the Layout pane's grid and flex check boxes, and the Rendering
+tab's emulation. Both are held per client by the page (`html_ui_cdp_emulation.cpp`), shown by the preview's own controls, and taken away
+when the client lets go, leaves, or the page changes. Neither writes the page's file, the project, an undo step or an editor setting.
+
+Grid and flex overlays. `Overlay.setShowGridOverlays` and `setShowFlexOverlays` (a list per call, replacing the client's last one; the
+frontend sends the whole set of ticked containers each time) make the screen's own `HtmlUILayoutOverlay` draw those elements, the same
+drawing the Layout pane's check boxes use: `HtmlUIEditor::_refresh_layout()` draws the pane's ticked containers and the clients', each
+element once. The client's boxes are not the pane's: the pane's check boxes stay as the user left them. What the config says that the
+overlay can draw is honoured: `showPositiveLineNumbers`/`showNegativeLineNumbers` and `showLineNames` (the overlay's three label modes),
+`showTrackSizes`, `showAreaNames`, `showGridExtensionLines`, and the colour (`gridBorderColor`, else the row or column line colour; a
+flex container's `containerBorder.color`). The rest (dash patterns, the gap and hatch colours, negative line numbers, the item and
+distributed-space colours) is the overlay's own look. The overlay has one set of settings, so while any client has grids showing it
+draws with the settings of the client that asked last, for every grid, the pane's included; the pane's boxes and the settings it saved
+are not written, so the pane's own look is back when the client lets go. A list is refused whole (-32602, or -32000 for a node that does
+not exist or is not an element) and nothing changes; at most 256 overlays; the same element twice is drawn once.
+
+An overlay is kept by protocol id (stage 1's), so it follows its element through an edit and a reload: the ids carry over exactly as the
+frontend's own open nodes do, `document_reloaded()` makes the overlays follow the new page and draws again, and an element that is gone
+has no overlay (and a new element of the same text does not get it back). When the diff cannot match the old page to the new one the ids
+are forgotten and so are the overlays; a client has to ask again. An element that is no longer a container of that kind (its
+`display` changed) is not drawn, and is drawn again when it is one. `Overlay.disable`, the client leaving and the listener stopping take
+a client's overlays away. `DOM.getNodesForSubtreeByStyle` (any of the listed computed styles, in document order, the nodes made known to
+the client) is what the Layout pane calls to list the containers and badge them in the Elements panel.
+
+Not drawn, so not accepted: `setShowScrollSnapOverlays`, `setShowContainerQueryOverlays`, `setShowIsolatedElements`, `setShowHinge` and
+`setShowWindowControlsOverlay` answer an error for a non-empty request and accept an empty one. The browser's compositor overlays (paint
+rects, frame rate, layout shifts and so on) are accepted and do nothing: there is no compositor to show.
+
+`Overlay.highlightNode` is the preview's hover (stage 1) and now honours the part of `highlightConfig` the hover can draw: `showInfo` (the
+name tag; absent means shown) and `contentColor`, `paddingColor`, `borderColor` and `marginColor` (`HtmlUIOverlay::HoverStyle`, which
+a hover by the pointer resets). Grid and flex parts of the config are not drawn by it.
+
+Emulation (`cdp_emulation.cpp`). `setDeviceMetricsOverride` is the preview's size: the stage and the view are that size, the toolbar's
+width and height boxes show it and cannot be edited (and the device menu is off) while a client has it, and clearing puts back what the
+user had set, not a default. The size must be a whole number from 64 to 8192 (the toolbar boxes' own range); 0, a negative, a huge, a
+string, `null` or a missing value is -32602 and nothing changes. `deviceScaleFactor` (0, or 0.25 to 8) is the view's raster scale
+(`HtmlView::set_raster_scale()`): `resolution` media queries, `image-set()` and SVG see it, and the preview is not drawn bigger.
+`mobile: true`, a `scale` other than 1 and touch emulation are refused (-32000): the preview has no mobile viewport, page scale or touch
+input (`setTouchEmulationEnabled` and `setEmitTouchEventsForMouse` accept `false`, `setFocusEmulationEnabled` and
+`setAutoDarkModeOverride` too). Screen size, position and orientation are ignored. `setEmulatedMedia` sets the view's `color_scheme`
+(`prefers-color-scheme` light or dark), `reduced_motion`, `contrast` (`more`, `less`, `no-preference`) and `forced_colors`; the list
+replaces the client's last one, an empty value means not emulated, and the whole call is refused (-32000 for a value or feature the
+preview has no setting for, -32602 for a malformed list) with nothing applied: `print` media, `prefers-reduced-data`,
+`prefers-reduced-transparency` and `color-gamut` (accepted only with an empty value), `prefers-contrast: custom`, an unknown name.
+`setEmulatedVisionDeficiency` takes `protanopia`, `deuteranopia`, `tritanopia` (the view's `color_vision`) and `none`; blurred vision,
+reduced contrast and achromatopsia are refused. The view's preferences are set on the view itself, so what it had before (auto: the
+project's and the display's answers) is what comes back.
+
+Several clients. The preview has one value of each setting (colour scheme, motion, contrast, forced colours, vision, pixel ratio, size),
+and the client that last *changed* it has it: asking again for the value a client already asked for is not a change, so a client that
+repeats itself does not take a setting from one that changed it later. When that client clears the setting or leaves, the client
+before it has it, and with none left the preview has what it had. Overlays are summed. All of it is put back when the client leaves
+(`session_closed()` with the connection id), when the listener stops, and when the editor opens another page (`document_reloaded()`
+sees the path differ); an edit of the same page keeps it.
+
+The frontend. Chrome's frontend attached to a remote target (`inspector.html?ws=`, which is how this listener is opened) has no
+responsive device toolbar: its toolbar button toggles a screencast pane (`Page.startScreencast`, not built: a picture of the page is a
+separate piece of work, and the pane stays blank and the frontend gets "wasn't found" for it) and `Ctrl+Shift+M` does nothing. What it
+does work with is the Layout pane (the check boxes, the settings, the badges) and the Rendering tab: `prefers-color-scheme` and
+`prefers-reduced-motion` (both checked in a real frontend; the other features and the vision deficiencies are the same commands, checked
+by the raw client). Device sizes are
+reachable from any CDP client that sends `Emulation.setDeviceMetricsOverride`.
+
+Test: `overlay_test.mjs` is the fourth part of `run.sh` (page `layout.html`). It reads what the editor really has (`get_layout_state()`:
+the elements the overlay drew, its settings, colours and labels; `get_preview_state().emulation`: the view's and the toolbar's size,
+the view's five preferences and raster scale) and the page itself through `CSS.getComputedStyleForNode` on a probe element that has a
+rule for each media feature; the page's file, the undo history and the project's metadata file are compared before and after each part.
+The editor plugin has `layout_tick`, `layout_state`, `user_size`, `open_page`, `click_at`, `history` and `metadata` commands.

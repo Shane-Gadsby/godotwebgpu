@@ -51,6 +51,7 @@
 #include "scene/gui/label.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/scroll_container.h"
+#include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
 #include "scene/gui/tab_container.h"
 #include "scene/main/timer.h"
@@ -511,6 +512,22 @@ void HtmlUIEditor::_open_code_file(const String &p_file) {
 
 // ---- For the tests ----
 
+static Array _pair(const Size2 &p_size) {
+	Array a;
+	a.push_back(p_size.x);
+	a.push_back(p_size.y);
+	return a;
+}
+
+static Array _rgba(const Color &p_color) {
+	Array a;
+	a.push_back(p_color.r);
+	a.push_back(p_color.g);
+	a.push_back(p_color.b);
+	a.push_back(p_color.a);
+	return a;
+}
+
 Dictionary HtmlUIEditor::get_preview_state() const {
 	Dictionary d;
 	d["role"] = code_role == CODE_PAGE ? "page" : "stylesheet";
@@ -555,5 +572,30 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	d["has_hover"] = overlay->has_hover_box();
 	d["hover_label"] = overlay->get_hover_label();
 	d["devtools"] = cdp->get_state();
+	// What the preview pretends, for the tests: the size, the preferences and the toolbar's boxes (the layout overlays are get_layout_state()).
+	Dictionary emulation;
+	// Numbers in arrays: the tests read this as JSON, which writes a Vector2 as text.
+	emulation["view_size"] = _pair(view ? view->get_size() : Size2());
+	emulation["stage_size"] = _pair(stage->get_size());
+	emulation["spin_size"] = _pair(Size2(width_spin->get_value(), height_spin->get_value()));
+	emulation["spin_editable"] = width_spin->is_editable() && height_spin->is_editable();
+	emulation["device_disabled"] = device_option->is_disabled();
+	emulation["device_selected"] = device_option->get_selected();
+	emulation["size_emulated"] = size_emulated;
+	if (view) {
+		emulation["color_scheme"] = view->call("get_color_scheme");
+		emulation["reduced_motion"] = view->call("get_reduced_motion");
+		emulation["contrast"] = view->call("get_contrast");
+		emulation["forced_colors"] = view->call("get_forced_colors");
+		emulation["color_vision"] = view->call("get_color_vision");
+		emulation["raster_scale"] = view->call("get_raster_scale");
+	}
+	d["emulation"] = emulation;
+	d["hover_info"] = overlay->get_hover_style().show_info;
+	Array hover_colors;
+	for (int i = 0; i < 4; i++) {
+		hover_colors.push_back(overlay->get_hover_style().has_colors[i] ? Variant(_rgba(overlay->get_hover_style().colors[i])) : Variant());
+	}
+	d["hover_colors"] = hover_colors;
 	return d;
 }

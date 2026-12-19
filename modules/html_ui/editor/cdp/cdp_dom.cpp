@@ -378,6 +378,69 @@ static void _dom_get_outer_html(CdpSession &p_session, const Dictionary &p_param
 	r_response.result["outerHTML"] = _outer_html(p_session, *_dom_of(p_session), node);
 }
 
+// The elements below a node whose computed style has any of the properties the client lists (the Layout pane asks for display: grid and
+// flex to list the containers and to badge them in the Elements panel). In document order; the nodes are made known to the client.
+static void _dom_get_nodes_for_subtree_by_style(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	NodeId root;
+	if (!cdp_node_param(p_session, p_params, root, r_response)) {
+		return;
+	}
+	const Variant *styles = p_params.getptr("computedStyles");
+	if (!styles || styles->get_type() != Variant::ARRAY) {
+		r_response.fail_params("computedStyles must be an array");
+		return;
+	}
+	const Array wanted = *styles;
+	if (wanted.size() > 32) {
+		r_response.fail_params("too many computedStyles");
+		return;
+	}
+	Vector<String> names, values;
+	for (int i = 0; i < wanted.size(); i++) {
+		if (wanted[i].get_type() != Variant::DICTIONARY) {
+			r_response.fail_params("computedStyles must be {name, value} objects");
+			return;
+		}
+		const Dictionary w = wanted[i];
+		const Variant *name = w.getptr("name");
+		const Variant *value = w.getptr("value");
+		if (!name || name->get_type() != Variant::STRING || !value || value->get_type() != Variant::STRING) {
+			r_response.fail_params("computedStyles needs a string name and a string value");
+			return;
+		}
+		names.push_back(String(*name).to_lower());
+		values.push_back(String(*value));
+	}
+	HtmlView *view = p_session.get_page()->get_view();
+	const Dom &dom = view->get_dom();
+	Array out;
+	LocalVector<NodeId> stack;
+	stack.push_back(root);
+	int visited = 0;
+	while (!stack.is_empty() && visited++ < 200000) {
+		const NodeId n = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		if (dom.get(n).type == NODE_ELEMENT && n != root && !dom.get(n).internal && !names.is_empty()) {
+			const Ref<HtmlElement> handle = view->get_element_handle(n);
+			for (int i = 0; i < names.size(); i++) {
+				if (view->get_computed_style(handle, names[i]) == values[i]) {
+					_push_path(p_session, dom, n);
+					out.push_back(p_session.get_page()->node_to_id(n));
+					break;
+				}
+			}
+		}
+		Vector<NodeId> children;
+		for (NodeId c = dom.get(n).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			children.push_back(c);
+		}
+		for (int i = children.size() - 1; i >= 0; i--) {
+			stack.push_back(children[i]);
+		}
+	}
+	r_response.result["nodeIds"] = out;
+}
+
 static void _dom_enable(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	p_session.set_domain_enabled("DOM", true);
 }
@@ -405,6 +468,7 @@ void cdp_register_dom(CdpMethodTable &r_methods) {
 	r_methods["DOM.getBoxModel"] = _dom_get_box_model;
 	r_methods["DOM.getNodeForLocation"] = _dom_get_node_for_location;
 	r_methods["DOM.getOuterHTML"] = _dom_get_outer_html;
+	r_methods["DOM.getNodesForSubtreeByStyle"] = _dom_get_nodes_for_subtree_by_style;
 	// The editing commands (stage 2) will replace these.
 	r_methods["DOM.markUndoableState"] = _dom_empty;
 	r_methods["DOM.getTopLayerElements"] = _dom_no_nodes;

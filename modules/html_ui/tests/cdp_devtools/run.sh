@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Chrome DevTools on the UI main screen (modules/html_ui/editor/cdp, board task 406): raw CDP clients in Node drive the editor's listener while
-# windowed editors run under Xvfb. Two independent parts run at the same time, each with its own editor, scratch copy of project/ and port:
+# windowed editors run under Xvfb. Independent parts run at the same time, each with its own editor, scratch copy of project/ and port:
 #   cdp_test.mjs  stage 1: every implemented DOM/Overlay/Browser method, unknown methods, bad JSON, hostile frames, Host and Origin, selection
 #                 both ways, a change in the source reaching the client.
 #   css_test.mjs  stage 2: the CSS domain: sheets and their events, matched, inline and computed styles with real source ranges, every kind of
 #                 edit with the file text compared exactly, undo and redo, hostile input, and edits made in the editor reaching the client.
+#   dom_test.mjs  stage 3: the DOM editing commands, undo and redo, the selection afterwards, two clients.
+#   overlay_test.mjs  stage 4: grid and flex overlays (drawn by the screen's own layout overlay), highlightNode's config, and the Emulation
+#                 domain (the preview's size and its view's preferences, put back when the client clears, leaves or the page changes).
 # Prints "[CDP-TEST] PASS|FAIL <name>" per check and exits with the number that failed.
 #
 #   run.sh [editor binary]     EDITOR_BIN overrides the editor; PARTS="css_test" runs one part; KEEP=1 keeps the scratch copies;
@@ -16,7 +19,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test dom_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test overlay_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
@@ -36,6 +39,7 @@ for PART in $PARTS; do
 		export CDP_TEST_DIR="$P/cdp" CDP_TEST_PORT=$((BASE_PORT + N)) CDP_TEST_PROJECT="$P/project"
 		[[ "$PART" == css_test ]] && export CDP_TEST_PAGE=styled.html
 		[[ "$PART" == dom_test ]] && export CDP_TEST_PAGE=dom.html
+		[[ "$PART" == overlay_test ]] && export CDP_TEST_PAGE=layout.html
 		export HERE EDITOR PART WORK="$P"
 		timeout "${TIMEOUT:-600}" xvfb-run -a -s "-screen 0 1600x1000x24" bash "$HERE/inner.sh" > "$P/test.log" 2>&1
 		echo $? > "$P/exit"

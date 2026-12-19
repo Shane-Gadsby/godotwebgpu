@@ -33,6 +33,7 @@
 #include "../../dom/html_dom.h"
 #include "../source_edit.h"
 
+#include "core/math/color.h"
 #include "core/string/ustring.h"
 #include "core/templates/vector.h"
 #include "core/variant/array.h"
@@ -96,6 +97,46 @@ struct CdpDomEdit {
 	Vector<CdpAttributeChange> attributes; // SET_ATTRIBUTES.
 };
 
+// What Overlay.highlightNode asks for, of the parts the screen's own highlight can show: the colours of the box's four layers (a colour that
+// is not given keeps the screen's), and whether the name tag is drawn.
+struct CdpHighlightStyle {
+	bool show_info = true;
+	bool has_colors[4] = {}; // margin, border, padding, content.
+	Color colors[4];
+};
+
+// A grid or flex overlay a client asked for (Overlay.setShowGridOverlays and setShowFlexOverlays). The node is the protocol id, which the page
+// keeps naming the same element through edits and reloads. The settings are the ones the screen's Layout pane has.
+struct CdpGridOverlay {
+	int64_t id = 0;
+	bool has_color = false;
+	Color color;
+	int line_labels = 1; // 0 hidden, 1 numbers, 2 names.
+	bool track_sizes = false;
+	bool area_names = false;
+	bool extend_lines = false;
+};
+struct CdpFlexOverlay {
+	int64_t id = 0;
+	bool has_color = false;
+	Color color;
+};
+
+// What a client emulates (the Emulation domain). A value of -1 is not emulated; the others are the HtmlView enum of that setting, as an int.
+struct CdpEmulation {
+	bool metrics = false; // The preview's size.
+	int width = 0;
+	int height = 0;
+	float pixel_ratio = 0; // 0: not emulated.
+	int color_scheme = -1;
+	int reduced_motion = -1;
+	int contrast = -1;
+	int forced_colors = -1;
+	int color_vision = -1;
+
+	bool is_empty() const { return !metrics && pixel_ratio == 0 && color_scheme < 0 && reduced_motion < 0 && contrast < 0 && forced_colors < 0 && color_vision < 0; }
+};
+
 class CdpPage {
 public:
 	virtual ~CdpPage() {}
@@ -124,7 +165,7 @@ public:
 	// Selects the element on the main screen as a click on it does: the Source view, the Styles pane and the overlay follow.
 	virtual void select_node(NodeId p_node) = 0;
 	// The overlay's highlight (the lighter hover one); INVALID_NODE or hide_highlight() takes it away.
-	virtual void highlight_node(NodeId p_node) = 0;
+	virtual void highlight_node(NodeId p_node, const CdpHighlightStyle &p_style) = 0;
 	virtual void hide_highlight() = 0;
 	// The preview's pick mode: the next click on the page selects the element under it.
 	virtual void set_inspect_mode(bool p_on) = 0;
@@ -158,8 +199,25 @@ public:
 	// The pointer states the Styles pane's :hov toggles force on the element.
 	virtual void force_pseudo_state(NodeId p_node, bool p_hover, bool p_active, bool p_focus) = 0;
 
-	// A client left (or was dropped): the page may undo what that client asked for.
-	virtual void session_closed(int p_sessions_left) = 0;
+	// ---- Layout overlays (the Overlay domain) ----
+
+	// The grid (flex) containers a client wants the preview to outline, replacing what that client asked for before. They are drawn by the
+	// screen's own overlay of the Layout pane, over the ones the user ticked there, and follow their elements through edits and reloads.
+	virtual void set_grid_overlays(uint32_t p_connection, const Vector<CdpGridOverlay> &p_overlays) = 0;
+	virtual void set_flex_overlays(uint32_t p_connection, const Vector<CdpFlexOverlay> &p_overlays) = 0;
+	// Takes away every overlay of the client (it disabled the domain, or left).
+	virtual void clear_overlays(uint32_t p_connection) = 0;
+
+	// ---- Emulation (the Emulation domain) ----
+
+	// What the client emulates now, none when it has not asked for anything.
+	virtual CdpEmulation get_emulation(uint32_t p_connection) = 0;
+	// Replaces what the client emulates. Only the preview changes: no file, no project, no undo step, no saved setting. When clients
+	// disagree, the one that asked for a property last has it; when it lets go, the one before it, and then the screen's own.
+	virtual void set_emulation(uint32_t p_connection, const CdpEmulation &p_emulation) = 0;
+
+	// A client left (or was dropped): the page undoes what that client asked for, and may undo what it did.
+	virtual void session_closed(uint32_t p_connection, int p_sessions_left) = 0;
 };
 
 } // namespace HtmlUI

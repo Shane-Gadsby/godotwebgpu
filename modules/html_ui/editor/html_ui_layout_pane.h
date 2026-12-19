@@ -89,6 +89,7 @@ public:
 	void set_overlays(const Vector<Grid> &p_grids, const Vector<Flex> &p_flexes);
 	void set_settings(const Settings &p_settings);
 	void set_zoom(float p_zoom);
+	const Settings &get_settings() const { return settings; }
 	const Vector<Grid> &get_grids() const { return grids; }
 	const Vector<Flex> &get_flexes() const { return flexes; }
 
