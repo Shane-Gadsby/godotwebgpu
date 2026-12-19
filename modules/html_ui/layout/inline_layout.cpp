@@ -1774,6 +1774,27 @@ float text_advance(const Ifc &p_ifc) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+// What white space between words collapses to. A text with some at its ends keeps one there, which is then not the text the box had
+// (what becomes of those depends on what is around it).
+static String collapse_inner_spaces(const String &p_text) {
+	const int n = p_text.length();
+	const char32_t *c = p_text.ptr();
+	String out;
+	out.resize_uninitialized(n + 1);
+	char32_t *w = out.ptrw();
+	int length = 0;
+	for (int i = 0; i < n; i++) {
+		if (!is_css_space(c[i])) {
+			w[length++] = c[i];
+		} else if (length == 0 || w[length - 1] != ' ') {
+			w[length++] = ' ';
+		}
+	}
+	w[length] = 0;
+	out.resize_uninitialized(length + 1);
+	return out;
+}
+
 bool FlowCtx::patch_text(BoxId p_text) {
 	const Box &tb = b(p_text);
 	if (tb.type != BOX_TEXT || tb.text_fragments.size() != 1 || tb.text_fragments[0].line_max < 0.0f || tb.pseudo != PSEUDO_ELEMENT_NONE || !tb.style) {
@@ -1792,8 +1813,11 @@ bool FlowCtx::patch_text(BoxId p_text) {
 	}
 	const String old_text = tb.text;
 	if (tb.style->text_transform == TEXT_TRANSFORM_NONE && tb.text_fragments[0].shaped == b(root).paragraph) {
-		// Other digits in the same places: the text is collapsed as the old one was, and every width stays.
-		const String text = dom.get_display_text(tb.node);
+		// Other digits in the same places: every width stays.
+		String text = dom.get_display_text(tb.node);
+		if (text.length() != old_text.length() && tb.style->white_space_collapse == WS_COLLAPSE) {
+			text = collapse_inner_spaces(text);
+		}
 		const RID made = dom.get(tb.node).display_paragraph ? RID() : paragraph_cache_with_digits(b(root).paragraph, text);
 		if (made.is_valid() && paragraph_cache_hold(made)) {
 			paragraph_cache_release(b(root).paragraph);

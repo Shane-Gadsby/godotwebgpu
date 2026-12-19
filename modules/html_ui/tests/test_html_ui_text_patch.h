@@ -190,18 +190,22 @@ TEST_CASE("[HtmlUI][TextPatch] a shaped text copied with other digits is the one
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
 	struct Case {
 		const char *font;
-		int copies; // 1: digits must be copied, 0: they must not be (the font kerns or swaps them, or they differ in width)
+		int copies; // 1: digits must be copied, 0: they must not be (the font swaps them by context, or they differ in width), -1: they may be
 	};
-	const Case fonts[] = { { "OpenSans_SemiBold.woff2", 1 }, { "Vazirmatn_Regular.woff2", 1 }, { "NotoSansDevanagari_Regular.woff2", 1 }, { "Inter_Regular.woff2", 0 }, { "JetBrainsMono_Regular.woff2", 0 } };
+	const Case fonts[] = { { "OpenSans_SemiBold.woff2", 1 }, { "Vazirmatn_Regular.woff2", 1 }, { "NotoSansDevanagari_Regular.woff2", 1 }, { "/usr/share/fonts/truetype/croscore/Arimo-Regular.ttf", 1 }, { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0 }, { "Inter_Regular.woff2", 0 }, { "JetBrainsMono_Regular.woff2", 0 }, { "NotoSansTamilUI_Regular.woff2", -1 } };
 	const char *pieces[] = { "0", "1", "7", "42", "000", "SCORE ", "AV", "T", "fi", " ", " / ", ":", ".", ",", "%", "-", "ms", "x", u8"é", u8"سلام", u8"क्ष", u8"漢", "\t", u8"½" };
 	if (!ts->has_feature(TextServer::FEATURE_SHAPING)) {
 		return;
 	}
 	RandomPCG rng(2031);
 	for (const Case &c : fonts) {
+		const bool system = c.font[0] == '/'; // (what a page without a font of its own is drawn with, where it is installed; it kerns 11)
+		if (system && !FileAccess::exists(c.font)) {
+			continue;
+		}
 		Ref<FontFile> font;
 		font.instantiate();
-		REQUIRE(font->load_dynamic_font(String("thirdparty/fonts/") + c.font) == OK);
+		REQUIRE(font->load_dynamic_font(system ? String(c.font) : String("thirdparty/fonts/") + c.font) == OK);
 		int copies = 0, wrong = 0;
 		for (int k = 0; k < 400 && wrong < 3; k++) {
 			String text = "0";
@@ -257,6 +261,9 @@ TEST_CASE("[HtmlUI][TextPatch] a shaped text copied with other digits is the one
 			ts->free_rid(from);
 			ts->free_rid(fresh);
 		}
+		if (c.copies < 0) {
+			continue;
+		}
 		if (c.copies) {
 			CHECK_MESSAGE(copies > 100, c.font, ": ", copies);
 		} else {
@@ -296,7 +303,7 @@ TEST_CASE("[HtmlUI][TextPatch] a counter in a font whose digits are alike is not
 		page.tree.clear();
 		page.update(true);
 		const int64_t before = paragraph_cache_stats().digit_copies;
-		for (const char *text : { "HP 101", "HP 256", "HP 999", "HP 25", "HP 250", "MP 250", "MP 037", "MP  12", "MP 120", "MP 121" }) {
+		for (const char *text : { "HP 101", "HP 256", "HP 999", "HP 25", "HP 250", "MP 250", "MP 037", "MP  12", "MP 120", "MP 121", "MP  122", "MP \n 203", " MP 204", "MP 205 ", "MP 206", "MP 11", "MP 12" }) {
 			const String d = edit(page, text);
 			CHECK_MESSAGE(d.is_empty(), String(body), " -> ", text, "\n", d);
 		}

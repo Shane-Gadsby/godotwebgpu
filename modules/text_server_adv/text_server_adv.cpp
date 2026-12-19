@@ -2301,7 +2301,7 @@ _FORCE_INLINE_ void TextServerAdvanced::_font_clear_cache(FontAdvanced *p_font_d
 	p_font_data->cache.clear();
 	p_font_data->face_init = false;
 #ifdef MODULE_FREETYPE_ENABLED
-	p_font_data->digits_plain = 0;
+	p_font_data->digits_shaping = DIGITS_UNKNOWN;
 #endif
 	p_font_data->supported_features.clear();
 	p_font_data->supported_varaitions.clear();
@@ -4950,6 +4950,7 @@ void TextServerAdvanced::invalidate(TextServerAdvanced::ShapedTextDataAdvanced *
 	p_shaped->glyphs_logical.clear();
 	p_shaped->runs.clear();
 	p_shaped->runs_dirty = true;
+	p_shaped->run_kinds = 0;
 	p_shaped->overrun_trim_data = TrimData();
 	p_shaped->utf16 = Char16String();
 	for (int i = 0; i < p_shaped->bidi_iter.size(); i++) {
@@ -5078,19 +5079,57 @@ static bool _is_optional_feature(hb_tag_t p_tag) {
 	return false;
 }
 
-// Whether shaping treats the ten digits of a face alike: no lookup of a feature that is on by itself names one of them, as a glyph it
-// changes or as one it looks at beside it. (Fonts that kern digits, or swap them by what is next to them, fail this.)
-static bool _are_digits_plain(hb_face_t *p_face, const uint32_t *p_glyphs) {
-	// Kerning and substitution that no GSUB or GPOS lookup tells of: the old kerning table, Apple's tables, Graphite.
-	for (const hb_tag_t table : { HB_TAG('k', 'e', 'r', 'n'), HB_TAG('k', 'e', 'r', 'x'), HB_TAG('m', 'o', 'r', 't'), HB_TAG('m', 'o', 'r', 'x'), HB_TAG('t', 'r', 'a', 'k'), HB_TAG('S', 'i', 'l', 'f') }) {
+// Whether a GPOS lookup is pairs that only move what comes after the first glyph. (A pair that writes to its second glyph too takes that
+// one out of the next pair, so a digit could reach further than its neighbours.)
+static bool _is_kerning_lookup(const uint8_t *p_gpos, uint32_t p_size, uint32_t p_lookup) {
+	auto u16 = [&](uint32_t p_at) -> uint32_t { return p_at + 2 <= p_size ? (p_gpos[p_at] << 8) | p_gpos[p_at + 1] : 0; };
+	const uint32_t list = u16(8);
+	if (list == 0 || p_lookup >= u16(list)) {
+		return false;
+	}
+	const uint32_t lookup = list + u16(list + 2 + p_lookup * 2);
+	const uint32_t count = u16(lookup + 4);
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t type = u16(lookup);
+		uint32_t subtable = lookup + u16(lookup + 6 + i * 2);
+		if (type == 9) { // An extension: the real type, and a 32-bit offset.
+			type = u16(subtable + 2);
+			subtable += (u16(subtable + 4) << 16) | u16(subtable + 6);
+		}
+		const uint32_t format = u16(subtable);
+		if (type != 2 || (format != 1 && format != 2) || u16(subtable + 6) != 0) {
+			return false;
+		}
+	}
+	return count > 0;
+}
+
+// What shaping does to the ten digits of a face, by the lookups of the features that are on by themselves: which of them name a digit, as
+// a glyph they change or as one they look at beside it.
+static int8_t _get_digits_shaping(hb_face_t *p_face, const uint32_t *p_glyphs, int8_t p_plain, int8_t p_kerned, int8_t p_shaped) {
+	// Kerning and substitution that no GSUB or GPOS lookup tells of: Apple's tables, Graphite.
+	for (const hb_tag_t table : { HB_TAG('k', 'e', 'r', 'x'), HB_TAG('m', 'o', 'r', 't'), HB_TAG('m', 'o', 'r', 'x'), HB_TAG('t', 'r', 'a', 'k'), HB_TAG('S', 'i', 'l', 'f') }) {
 		hb_blob_t *blob = hb_face_reference_table(p_face, table);
 		const bool present = hb_blob_get_length(blob) > 0;
 		hb_blob_destroy(blob);
 		if (present) {
-			return false;
+			return p_shaped;
 		}
 	}
-	bool plain = true;
+	int8_t state = p_plain;
+	{
+		// The old kerning table is pairs, but for Apple's version of it.
+		hb_blob_t *blob = hb_face_reference_table(p_face, HB_TAG('k', 'e', 'r', 'n'));
+		unsigned int size = 0;
+		const char *data = hb_blob_get_data(blob, &size);
+		if (size >= 2) {
+			state = data[0] == 0 && data[1] == 0 ? p_kerned : p_shaped;
+		}
+		hb_blob_destroy(blob);
+	}
+	hb_blob_t *gpos = hb_face_reference_table(p_face, HB_OT_TAG_GPOS);
+	unsigned int gpos_size = 0;
+	const uint8_t *gpos_data = (const uint8_t *)hb_blob_get_data(gpos, &gpos_size);
 	hb_set_t *lookups = hb_set_create();
 	hb_set_t *before = hb_set_create();
 	hb_set_t *input = hb_set_create();
@@ -5116,13 +5155,16 @@ static bool _are_digits_plain(hb_face_t *p_face, const uint32_t *p_glyphs) {
 		hb_set_clear(lookups);
 		hb_ot_layout_collect_lookups(p_face, table, nullptr, nullptr, active.ptr(), lookups);
 		hb_codepoint_t lookup = HB_SET_VALUE_INVALID;
-		while (plain && hb_set_next(lookups, &lookup)) {
+		while (state != p_shaped && hb_set_next(lookups, &lookup)) {
 			hb_set_clear(before);
 			hb_set_clear(input);
 			hb_set_clear(after);
 			hb_ot_layout_lookup_collect_glyphs(p_face, table, lookup, before, input, after, nullptr);
-			for (int d = 0; d < 10 && plain; d++) {
-				plain = !hb_set_has(before, p_glyphs[d]) && !hb_set_has(input, p_glyphs[d]) && !hb_set_has(after, p_glyphs[d]);
+			for (int d = 0; d < 10; d++) {
+				if (hb_set_has(before, p_glyphs[d]) || hb_set_has(input, p_glyphs[d]) || hb_set_has(after, p_glyphs[d])) {
+					state = table == HB_OT_TAG_GPOS && _is_kerning_lookup(gpos_data, gpos_size, lookup) ? p_kerned : p_shaped;
+					break;
+				}
 			}
 		}
 	}
@@ -5130,11 +5172,12 @@ static bool _are_digits_plain(hb_face_t *p_face, const uint32_t *p_glyphs) {
 	hb_set_destroy(before);
 	hb_set_destroy(input);
 	hb_set_destroy(after);
-	return plain;
+	hb_blob_destroy(gpos);
+	return state;
 }
 #endif
 
-const uint32_t *TextServerAdvanced::_font_get_plain_digits(const RID &p_font_rid, int64_t p_size) const {
+const uint32_t *TextServerAdvanced::_font_get_digits(const RID &p_font_rid, int64_t p_size, bool &r_kerned) const {
 #ifdef MODULE_FREETYPE_ENABLED
 	FontAdvanced *fd = _get_font_data(p_font_rid);
 	if (!fd) {
@@ -5145,10 +5188,10 @@ const uint32_t *TextServerAdvanced::_font_get_plain_digits(const RID &p_font_rid
 	if (!_ensure_cache_for_size(fd, _get_size(fd, p_size), ffsd)) {
 		return nullptr;
 	}
-	if (ffsd->digits_state == 0) {
-		ffsd->digits_state = -1;
+	if (ffsd->digits_state == DIGITS_UNKNOWN) {
+		ffsd->digits_state = DIGITS_SHAPED;
 		hb_font_t *fonts[2] = { ffsd->hb_handle, _font_get_hb_precise_handle(p_font_rid, p_size) };
-		if (!fd->face || !fonts[0] || fd->digits_plain < 0) {
+		if (!fd->face || !fonts[0] || fd->digits_shaping == DIGITS_SHAPED) {
 			return nullptr; // (a bitmap font kerns through its own table)
 		}
 		for (int d = 0; d < 10; d++) {
@@ -5163,15 +5206,62 @@ const uint32_t *TextServerAdvanced::_font_get_plain_digits(const RID &p_font_rid
 				}
 			}
 		}
-		if (fd->digits_plain == 0) {
-			fd->digits_plain = _are_digits_plain(hb_font_get_face(fonts[0]), ffsd->digit_glyphs) ? 1 : -1;
+		if (fd->digits_shaping == DIGITS_UNKNOWN) {
+			fd->digits_shaping = _get_digits_shaping(hb_font_get_face(fonts[0]), ffsd->digit_glyphs, DIGITS_PLAIN, DIGITS_KERNED, DIGITS_SHAPED);
 		}
-		ffsd->digits_state = fd->digits_plain;
+		ffsd->digits_state = fd->digits_shaping;
 	}
+	r_kerned = ffsd->digits_state == DIGITS_KERNED;
 	return ffsd->digits_state > 0 ? ffsd->digit_glyphs : nullptr;
 #else
 	return nullptr;
 #endif
+}
+
+// The glyphs of two characters side by side when neither moves or changes the other, or a null pair.
+Vector2i TextServerAdvanced::_font_get_unkerned_pair(const RID &p_font_rid, int64_t p_size, char32_t p_left, char32_t p_right, hb_script_t p_script, const String &p_language) const {
+	if (p_left < 0x20 || p_right < 0x20 || p_left > 0x7e || p_right > 0x7e) {
+		return Vector2i(); // Marks and the characters nothing is drawn for are looked past, so the pair would be another one.
+	}
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	if (!fd) {
+		return Vector2i();
+	}
+	MutexLock lock(fd->mutex);
+	FontForSizeAdvanced *ffsd = nullptr;
+	if (!_ensure_cache_for_size(fd, _get_size(fd, p_size), ffsd)) {
+		return Vector2i();
+	}
+	const Vector3i key((p_left << 8) | p_right, (int32_t)p_script, (int32_t)p_language.hash());
+	if (const Vector2i *known = ffsd->digit_pairs.getptr(key)) {
+		return *known;
+	}
+	hb_font_t *precise = _font_get_hb_precise_handle(p_font_rid, p_size);
+	hb_font_t *font = precise ? precise : ffsd->hb_handle;
+	const uint32_t text[2] = { p_left, p_right };
+	hb_buffer_t *buffer = hb_buffer_create();
+	hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
+	hb_buffer_set_script(buffer, (p_script == HB_TAG('Z', 's', 'y', 'e')) ? HB_SCRIPT_COMMON : p_script);
+	hb_buffer_set_language(buffer, hb_language_from_string(p_language.ascii().get_data(), -1));
+	hb_buffer_add_utf32(buffer, text, 2, 0, 2);
+	hb_shape(font, buffer, nullptr, 0);
+	Vector2i pair;
+	unsigned int count = 0, position_count = 0;
+	const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);
+	const hb_glyph_position_t *position = hb_buffer_get_glyph_positions(buffer, &position_count);
+	bool apart = count == 2 && position_count == 2;
+	for (unsigned int i = 0; i < 2 && apart; i++) {
+		apart = info[i].cluster == i && info[i].codepoint != 0 && !(info[i].mask & HB_GLYPH_FLAG_UNSAFE_TO_BREAK) && position[i].x_offset == 0 && position[i].y_offset == 0 && position[i].x_advance == hb_font_get_glyph_h_advance(font, info[i].codepoint);
+	}
+	if (apart) {
+		pair = Vector2i(info[0].codepoint, info[1].codepoint);
+	}
+	hb_buffer_destroy(buffer);
+	if (ffsd->digit_pairs.size() >= 4096) {
+		ffsd->digit_pairs.clear();
+	}
+	ffsd->digit_pairs[key] = pair;
+	return pair;
 }
 
 bool TextServerAdvanced::_enables_feature(const Dictionary &p_features) {
@@ -5223,7 +5313,9 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 	RID font;
 	int font_size = -1;
 	const uint32_t *digits = nullptr;
-	for (Glyph &gl : glyphs) {
+	bool kerned = false;
+	for (uint32_t g = 0; g < glyphs.size(); g++) {
+		Glyph &gl = glyphs[g];
 		if (gl.flags & GRAPHEME_IS_RTL) {
 			return RID();
 		}
@@ -5240,15 +5332,38 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 		if (gl.font_rid != font || gl.font_size != font_size) {
 			font = gl.font_rid;
 			font_size = gl.font_size;
-			digits = _font_get_plain_digits(font, font_size);
+			digits = _font_get_digits(font, font_size, kerned);
 			if (digits && _enables_feature(_font_get_opentype_feature_overrides(font))) {
 				digits = nullptr;
 			}
 		}
-		if (!digits || (uint32_t)gl.index != digits[from[gl.start] - '0']) {
+		const int at = gl.start;
+		if (!digits || (uint32_t)gl.index != digits[from[at] - '0']) {
 			return RID();
 		}
-		gl.index = digits[to[gl.start] - '0'];
+		if (kerned) {
+			// Neither the old digit nor the new one may move, or be moved by, what is next to it.
+			if (sd->run_kinds != 1) {
+				return RID();
+			}
+			for (const char32_t *text : { from, to }) {
+				if (g > 0) {
+					const Glyph &left = sd->glyphs[g - 1];
+					const Vector2i pair = left.end == at && left.start == at - 1 && left.count == 1 ? _font_get_unkerned_pair(font, font_size, text[at - 1], text[at], sd->run_script, sd->run_language) : Vector2i();
+					if (pair == Vector2i() || (from[at - 1] == to[at - 1] && left.index != pair.x)) {
+						return RID();
+					}
+				}
+				if (g + 1 < sd->glyphs.size()) {
+					const Glyph &right = sd->glyphs[g + 1];
+					const Vector2i pair = right.start == at + 1 && right.end == at + 2 && right.count == 1 ? _font_get_unkerned_pair(font, font_size, text[at], text[at + 1], sd->run_script, sd->run_language) : Vector2i();
+					if (pair == Vector2i() || (from[at + 1] == to[at + 1] && right.index != pair.y)) {
+						return RID();
+					}
+				}
+			}
+		}
+		gl.index = digits[to[at] - '0'];
 		changed--;
 	}
 	if (changed != 0) {
@@ -5283,6 +5398,9 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 	new_sd->utf16 = new_sd->text.utf16();
 	new_sd->script_iter = sd->script_iter ? memnew(ScriptIterator(*sd->script_iter)) : nullptr;
 	new_sd->hb_buffer = hb_buffer_create();
+	new_sd->run_kinds = sd->run_kinds;
+	new_sd->run_script = sd->run_script;
+	new_sd->run_language = sd->run_language;
 	new_sd->valid.set();
 	return shaped_owner.make_rid(new_sd);
 }
@@ -7735,6 +7853,14 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 			hb_font = precise;
 			adv_div = 64.0 * PRECISE_ADVANCES_MULT / scale;
 		}
+	}
+
+	if (p_sd->run_kinds == 0) {
+		p_sd->run_kinds = 1;
+		p_sd->run_script = p_script;
+		p_sd->run_language = p_language;
+	} else if (p_sd->run_script != p_script || p_sd->run_language != p_language) {
+		p_sd->run_kinds = 2;
 	}
 
 	hb_buffer_clear_contents(p_sd->hb_buffer);

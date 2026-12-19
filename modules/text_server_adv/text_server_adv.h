@@ -244,6 +244,13 @@ class TextServerAdvanced : public TextServerExtension {
 	};
 
 	struct FontAdvanced;
+	enum DigitsState {
+		DIGITS_UNKNOWN = 0, // Not looked at yet.
+		DIGITS_PLAIN, // No feature that is on by itself reads or writes a digit.
+		DIGITS_KERNED, // The only ones that do are pairs whose first glyph moves the second.
+		DIGITS_SHAPED = -1, // Any other.
+	};
+
 	struct FontForSizeAdvanced {
 		double ascent = 0.0;
 		double descent = 0.0;
@@ -263,8 +270,11 @@ class TextServerAdvanced : public TextServerExtension {
 		hb_font_t *hb_handle = nullptr;
 		hb_font_t *hb_precise = nullptr; // Same face at PRECISE_ADVANCES_MULT times the scale, made on demand.
 		bool hb_precise_tried = false;
-		int8_t digits_state = 0; // Whether the ten digits are interchangeable at this size: 0 not looked at yet, 1 yes, -1 no.
+		int8_t digits_state = 0; // Whether the ten digits are interchangeable at this size (DigitsState).
 		uint32_t digit_glyphs[10] = {};
+		// For DIGITS_KERNED, the pairs of characters looked at so far (the characters, the script, the language): their glyphs, or a null
+		// pair when the two are kerned or drawn as something else together.
+		HashMap<Vector3i, Vector2i> digit_pairs;
 #if HB_VERSION_ATLEAST(13, 0, 0)
 		hb_face_t *hb_face = nullptr;
 		bool color_paint = false;
@@ -363,7 +373,7 @@ class TextServerAdvanced : public TextServerExtension {
 
 #ifdef MODULE_FREETYPE_ENABLED
 		FT_Face face = nullptr;
-		int8_t digits_plain = 0; // Whether no feature reads or writes a digit: 0 not looked at yet, 1 yes, -1 no.
+		int8_t digits_shaping = 0; // What shaping does to the digits of this face (DigitsState).
 		FT_StreamRec stream;
 #endif
 
@@ -571,6 +581,9 @@ class TextServerAdvanced : public TextServerExtension {
 		Vector<Vector3i> bidi_override;
 		ScriptIterator *script_iter = nullptr;
 		hb_buffer_t *hb_buffer = nullptr;
+		int run_kinds = 0; // How many different scripts and languages the runs were shaped with (2: more than one), and the first.
+		hb_script_t run_script = HB_SCRIPT_INVALID;
+		String run_language;
 
 		HashMap<int, bool> jstops;
 		HashMap<int, bool> breaks;
@@ -827,7 +840,8 @@ class TextServerAdvanced : public TextServerExtension {
 
 	hb_font_t *_font_get_hb_handle(const RID &p_font, int64_t p_font_size, bool &r_is_color) const;
 	hb_font_t *_font_get_hb_precise_handle(const RID &p_font, int64_t p_font_size) const;
-	const uint32_t *_font_get_plain_digits(const RID &p_font, int64_t p_font_size) const; // The glyphs of 0 to 9 when shaping cannot tell them apart, or null.
+	const uint32_t *_font_get_digits(const RID &p_font, int64_t p_font_size, bool &r_kerned) const; // The glyphs of 0 to 9 when one can stand in for another, or null.
+	Vector2i _font_get_unkerned_pair(const RID &p_font, int64_t p_font_size, char32_t p_left, char32_t p_right, hb_script_t p_script, const String &p_language) const;
 	static bool _enables_feature(const Dictionary &p_features);
 	bool _font_is_color(const RID &p_font) const;
 
