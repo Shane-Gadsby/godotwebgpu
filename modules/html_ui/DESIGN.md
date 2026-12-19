@@ -2775,3 +2775,7 @@ Tests: `test_html_ui_inline_values.h` (against a whole restyle and a layout from
 ### A popup painted above its box moves with it (task 203)
 
 A positioned box with a `z-index` inside a box that makes no stacking context is painted by a chunk above that box. When layout moves the box, `try_incremental_build()` marks such descendants for a rebuild as well: they are not reached from the box's own chunk, and their background stayed where it was while their text moved.
+
+### Buckets taken over when the structure changes (task 203)
+
+A list whose structure changed (a tooltip opened) is grouped again whole, but a bucket none of whose chunks changed is taken over with its keys (`BucketSlice::drawn`, `_old_bucket_at()`): `_track_ops()` and the feeding loop do not read its ops. Only where a new grouping would start a bucket at its first chunk and end it after its last, so the items stay those of a fresh replay. Not for wrapped layers, buckets in a rounded clip or after ink carried from a run before them. `Stats::buckets_reused` counts them.

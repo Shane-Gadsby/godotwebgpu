@@ -80,6 +80,7 @@ public:
 		int rows_rewritten = 0; // runs whose op rows were rewritten in place (same canvas commands, other numbers): no item touched, no server call
 		int recycled = 0; // of the nodes recorded by the last replay, the ones that took the item of a node the replay would have freed (canvas_item_clear() and record again)
 		int hot_cuts = 0; // runs of the last replay that hold only ops seen changing, cut out of their neighbours (_track_ops())
+		int buckets_reused = 0; // buckets a new grouping took over unread: no chunk in them changed
 		int rows = 0; // rows of the data texture in use
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		bool full = false; // the last replay recorded everything
@@ -188,6 +189,7 @@ private:
 		uint32_t op_begin = 0;
 		uint32_t op_end = 0;
 		uint64_t version = 0; // the chunk version `facts` and the three flags are of, or 0
+		uint64_t drawn = 0; // the chunk version the bucket's items show, or 0 when that cannot be told by the version
 		bool nearest = false;
 		bool fill = false;
 		bool simple = false;
@@ -223,6 +225,7 @@ private:
 		bool simple = false;
 		bool has_interiors = false;
 		bool valid = false;
+		LocalVector<uint8_t> hoists; // per op, with interiors: `hoisted`
 	};
 	// A box that clips what is inside it with a scissor, and draws nothing after that: [its own draws, PUSH_CLIP, what is inside, POP_CLIP],
 	// where what is inside is either child chunks or draws of its own (a bar's label). Its
@@ -289,6 +292,14 @@ private:
 	int structure_churn = STRUCTURE_CHURN_MAX / 2;
 	bool small_buckets = false; // from churn 0 until it is back at half of the maximum, so a page between the two does not swap back and forth
 	bool _choose_bucket_size(const DisplayList &p_list);
+	// The buckets of the last replay, while a list whose structure changed is grouped again (_build_specs_chunks()).
+	LocalVector<ChunkBucket> old_buckets;
+	LocalVector<uint8_t> old_unchanged; // by index: every chunk is what the bucket shows
+	float buckets_scale = 0.0f; // the render scale and the size the buckets were made at
+	bool buckets_small = false;
+	int buckets_reused = 0;
+	void _note_bucket_drawn(ChunkBucket &r_bucket, int p_begin);
+	int _old_bucket_at(int p_op, const DisplayChunk *p_c, int p_layers_open) const;
 	LocalVector<ChunkClip> chunk_clips;
 	LocalVector<int32_t> chunk_to_clip; // by box id: the chunk_clips entry, or -1
 	static void _walk_chunk(const DisplayList &p_list, const DisplayChunk *p_chunk, LocalVector<ChunkOpRef> &r_ops);

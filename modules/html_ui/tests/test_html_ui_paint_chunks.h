@@ -904,6 +904,77 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path
 	}
 }
 
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] boxes that come and go leave the buckets of the others as they are") {
+	String html = "<style>body{margin:0;font:12px sans-serif}#g{display:flex;flex-wrap:wrap;gap:2px;width:640px}"
+				  ".c{position:relative;width:36px;height:24px;background:#2b3243;border:1px solid #456;border-radius:4px}.c.flat{border:none;border-radius:0}.c.dim{opacity:.5}"
+				  ".tip{position:absolute;left:10px;top:20px;width:90px;height:30px;z-index:5;background:#101520;border:1px solid #fa0;border-radius:5px}.off{display:none}</style><div id='g'>";
+	for (int i = 0; i < 120; i++) {
+		html += vformat("<div class='c%s' id='c%d'><span id='t%d'>%d</span>%s</div>", i % 7 == 3 ? " flat" : "", i, i, i, i % 10 == 0 ? vformat("<div class='tip off' id='p%d'>tip <b>%d</b></div>", i / 10, i) : String());
+	}
+	html += "</div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(660, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "popups initial");
+
+	// One popup opens: nearly every bucket is taken over.
+	view->get_element_by_id("p3")->remove_class("off");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().get_stats().buckets_reused > 8, "reused: ", view->get_painter().get_stats().buckets_reused);
+	check_painter_equiv(view, "popup opened");
+
+	RandomPCG rng(406);
+	int reused = 0;
+	for (int step = 0; step < 500; step++) {
+		String log = itos(step);
+		const int writes = 1 + rng.rand() % 3;
+		for (int i = 0; i < writes; i++) {
+			const String cell = vformat("c%d", rng.rand() % 120), text = vformat("t%d", rng.rand() % 120), tip = vformat("p%d", rng.rand() % 12);
+			switch (rng.rand() % 10) {
+				case 0:
+				case 1:
+				case 2:
+					view->get_element_by_id(tip)->toggle_class("off");
+					log += " toggle " + tip;
+					break;
+				case 3:
+					view->get_element_by_id(cell)->toggle_class("off");
+					log += " hide " + cell;
+					break;
+				case 4:
+					view->get_element_by_id(cell)->toggle_class("dim");
+					log += " dim " + cell;
+					break;
+				case 5:
+					view->get_element_by_id(cell)->toggle_class("flat");
+					log += " flat " + cell;
+					break;
+				case 6:
+					view->get_element_by_id(cell)->set_style("background-color", rng.rand() % 2 ? "#853" : "#2b3243");
+					log += " color " + cell;
+					break;
+				case 7:
+					view->get_element_by_id(tip)->set_style("left", vformat("%dpx", rng.rand() % 60));
+					log += " move " + tip;
+					break;
+				default:
+					view->get_element_by_id(text)->set_text_content(itos(rng.rand() % 1000));
+					log += " text " + text;
+					break;
+			}
+		}
+		view->update_now();
+		reused += view->get_painter().get_stats().buckets_reused;
+		check_painter_equiv(view, log);
+	}
+	CHECK_MESSAGE(reused > 1000, "reused in all: ", reused);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clipping box that changes size is changed in place") {
 	const String html =
 			"<style>body{margin:0;font:13px sans-serif}.bar{position:absolute;left:20px;width:420px;height:28px;background:#151a24;border:1px solid #333c52;border-radius:4px}"

@@ -3265,6 +3265,14 @@ void CanvasPainter::_track_ops() {
 	int hot_total = 0;
 	uint32_t prev_hot = 0;
 	for (int i = 0; i < n; i++) {
+		if (using_chunk_ops && !old_unchanged.is_empty()) {
+			// Only ops outside buckets are cut by heat, and these stay in the one they are in.
+			const BoxId cid = chunk_ops[i].chunk->box;
+			const int32_t bid = cid < chunk_to_bucket.size() ? chunk_to_bucket[cid] : -1;
+			if (bid >= 0 && (uint32_t)bid < old_unchanged.size() && old_unchanged[bid]) {
+				continue;
+			}
+		}
 		_select_tables(i);
 		const PaintOp &op = _op_at(i);
 		switch (op.type) {
@@ -5123,6 +5131,46 @@ uint64_t CanvasPainter::_clip_chunk_layout(const DisplayChunk *p_c, int p_lead) 
 	return h;
 }
 
+// A bucket that was just fed, whose first op is chunk_ops[p_begin]: what a later grouping needs to take it over.
+void CanvasPainter::_note_bucket_drawn(ChunkBucket &r_bucket, int p_begin) {
+	int at = p_begin;
+	r_bucket.hoists.clear();
+	for (BucketSlice &s : r_bucket.slices) {
+		bool known = true;
+		for (uint32_t k = s.op_begin; k < s.op_end; k++, at++) {
+			const ChunkOpRef &ref = chunk_ops[at];
+			known = known && ref.chunk->ops[ref.op_index].paint_hash != 0; // (0: the hash takes in something the chunk does not hold)
+			if (r_bucket.has_interiors) {
+				r_bucket.hoists.push_back(hoisted[at]);
+			}
+		}
+		s.drawn = known ? chunk_ops[at - 1].chunk->version : 0;
+	}
+}
+
+// The bucket of the last replay that starts with the chunk whose ops begin at p_op, when all of it follows here as it was; or -1.
+int CanvasPainter::_old_bucket_at(int p_op, const DisplayChunk *p_c, int p_layers_open) const {
+	if (old_unchanged.is_empty() || p_c->box >= chunk_to_bucket.size()) {
+		return -1;
+	}
+	const int32_t bid = chunk_to_bucket[p_c->box];
+	if (bid < 0 || (uint32_t)bid >= old_unchanged.size() || !old_unchanged[bid]) {
+		return -1;
+	}
+	const ChunkBucket &b = old_buckets[bid];
+	if (b.layers_open != p_layers_open) {
+		return -1;
+	}
+	int at = p_op;
+	for (const BucketSlice &s : b.slices) {
+		if (at >= (int)chunk_ops.size() || chunk_ops[at].chunk->box != s.chunk || chunk_ops[at].op_index != 0 || chunk_ops[at].item_idx != s.item_idx || chunk_ops[at].chunk->ops.size() != s.op_end) {
+			return -1;
+		}
+		at += (int)s.op_end;
+	}
+	return bid;
+}
+
 void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
 	static const int RUN_MIN = 8;
 	static const int RUN_MAX = 128;
@@ -5134,6 +5182,25 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 	using_chunk_ops = true;
 	active_tables = nullptr;
 	chunk_ops.clear();
+	// What the buckets on the canvas show is still good where no chunk of a bucket changed: those are taken over as they are.
+	old_buckets.clear();
+	old_unchanged.clear();
+	buckets_reused = 0;
+	if (chunk_map_valid && buckets_scale == render_scale && buckets_small == small_buckets) {
+		SWAP(old_buckets, chunk_buckets);
+		old_unchanged.resize(old_buckets.size());
+		for (uint32_t k = 0; k < old_buckets.size(); k++) {
+			const ChunkBucket &b = old_buckets[k];
+			bool same = b.valid && b.run_node && b.part == ChunkBucket::PART_CHUNK && !b.wrapped_layer && !b.inside_rounded_clip && !b.has_prior_ink && (!b.has_interiors || b.interior_node);
+			for (uint32_t i = 0; same && i < b.slices.size(); i++) {
+				const BucketSlice &s = b.slices[i];
+				same = s.drawn != 0 && s.chunk < p_list.chunks.size() && p_list.chunks[s.chunk] && p_list.chunks[s.chunk]->version == s.drawn;
+			}
+			old_unchanged[k] = same ? 1 : 0;
+		}
+	}
+	buckets_scale = render_scale;
+	buckets_small = small_buckets;
 	chunk_buckets.clear();
 	chunk_clips.clear();
 	if (p_list.total_ops > 0) {
@@ -5238,6 +5305,9 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		run.bucket_id = f.bucket_id;
 		run.is_bucket_interior = false;
 		_add_spec(f.spec, run);
+		if (f.bucket_id >= 0 && chunk_buckets[f.bucket_id].part == ChunkBucket::PART_CHUNK && !chunk_buckets[f.bucket_id].wrapped_layer) {
+			_note_bucket_drawn(chunk_buckets[f.bucket_id], f.begin);
+		}
 		f.acc = hmix(f.acc, run.content);
 		f.begin = -1;
 		f.count = 0;
@@ -5328,6 +5398,72 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		if (ref.op_index == 0 && c && _chunk_slice_is_bucketable(c, ref.item_idx, layers_open, c_nearest, c_fill, c_simple)) {
 			const int len = (int)c->ops.size();
 			Frame &f = frames[frames.size() - 1];
+			const int old = rounded_clips_open == 0 ? _old_bucket_at(i, c, layers_open) : -1;
+			if (old >= 0) {
+				// Taken over where a new grouping would start a bucket too, and end it at the same chunk, so the items stay those of a fresh replay.
+				ChunkBucket &ob = old_buckets[old];
+				const int max_chunks = small_buckets ? BUCKET_MAX_CHUNKS_SMALL : BUCKET_MAX_CHUNKS;
+				bool starts = f.count == 0 && span_comp < 0 && run_ink.is_empty() && !run_unbounded;
+				if (f.count > 0 && f.bucket_id >= 0) {
+					starts = f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)chunk_buckets[f.bucket_id].slices.size() >= max_chunks || f.count + len > BUCKET_MAX_OPS;
+				}
+				int total = 0;
+				for (const BucketSlice &s : ob.slices) {
+					total += (int)(s.op_end - s.op_begin);
+				}
+				const int after = i + total;
+				if (starts && (int)ob.slices.size() < max_chunks && after < n && chunk_ops[after].op_index == 0) {
+					const DisplayChunk *nc = chunk_ops[after].chunk;
+					bool n_nearest = false, n_fill = false, n_simple = false;
+					starts = !(nc && total + (int)nc->ops.size() <= BUCKET_MAX_OPS && _chunk_slice_is_bucketable(nc, chunk_ops[after].item_idx, layers_open, n_nearest, n_fill, n_simple) && n_nearest == c_nearest && n_fill == c_fill && n_simple == c_simple);
+				}
+				if (starts) {
+					flush_run();
+					close_span();
+					const int bid = (int)chunk_buckets.size();
+					Spec run;
+					run.kind = Node::RUN;
+					if (ob.has_interiors) {
+						for (uint32_t k = 0; k < ob.hoists.size(); k++) {
+							hoisted[i + k] = ob.hoists[k];
+						}
+						Spec inner;
+						inner.kind = Node::RUN;
+						inner.fill = true;
+						inner.interiors = true;
+						inner.key = ob.interior_node->key;
+						inner.content = inner.key;
+						inner.op_begin = i;
+						inner.op_end = after;
+						inner.bucket_id = bid;
+						inner.is_bucket_interior = true;
+						_add_spec(f.spec, inner);
+					}
+					run.key = ob.run_node->key;
+					run.rows = ob.run_node->rows;
+					run.content = hmix(run.key, run.rows);
+					run.nearest = ob.nearest;
+					run.fill = ob.fill;
+					run.simple = ob.simple && !ob.fill;
+					run.op_begin = i;
+					run.op_end = after;
+					run.bucket_id = bid;
+					_add_spec(f.spec, run);
+					f.acc = hmix(f.acc, run.content);
+					if (ob.has_interiors) {
+						f.acc = hmix(f.acc, ob.interior_node->key);
+					}
+					ob.valid = false; // until _reconcile() has matched its nodes
+					ob.run_node = nullptr;
+					ob.interior_node = nullptr;
+					ob.parent = nullptr;
+					chunk_buckets.push_back(ob);
+					old_unchanged[old] = 0;
+					buckets_reused++;
+					i = after;
+					continue;
+				}
+			}
 			bool carried_prior_ink = false;
 			if (f.count > 0 && f.bucket_id < 0) {
 				if (layers_open == 0 && f.count < RUN_MIN && span_comp < 0 && f.nearest == c_nearest && f.fill == c_fill && f.simple == c_simple) {
@@ -5568,6 +5704,8 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 	close_span();
 	Frame &top = frames[0];
 	specs[0].content = hmix(top.acc, 0x2007);
+	old_buckets.clear();
+	old_unchanged.clear();
 	active_tables = nullptr;
 }
 
@@ -5840,6 +5978,12 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	const uint64_t hoist_key = run_hoists ? hmix(0xA11D9ULL, run_hoist_key) : 0;
 
 	const bool run_cmds_same = (run_key == r_bucket.run_node->key);
+	if (run_hoists) {
+		r_bucket.hoists.resize(n);
+		for (int i = 0; i < n; i++) {
+			r_bucket.hoists[i] = hoisted[i];
+		}
+	}
 	if (r_bucket.inside_rounded_clip && !run_cmds_same && !p_clip_checked) {
 		return false; // geometry changed inside a rounded clip: re-run _find_square_clips()
 	}
@@ -5893,6 +6037,9 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	}
 	if (changed) {
 		_invalidate_ancestors_and_viewports(r_bucket.parent);
+	}
+	for (BucketSlice &s : r_bucket.slices) {
+		s.drawn = s.version;
 	}
 	return true;
 }
@@ -6044,6 +6191,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	}
 	stats = Stats();
 	stats.hot_cuts = hot_runs;
+	stats.buckets_reused = buckets_reused;
 	bool full = p_full || !root || parent_item != p_parent || !ops_texture.is_valid();
 	parent_item = p_parent;
 	rows_dirty = carry_rows_dirty;
