@@ -164,6 +164,7 @@ TEST_CASE("[HtmlUI][Console] case 1: a listener whose object was freed is an ent
 	REQUIRE(entry_count(view) == 1);
 	const HtmlConsole::Entry &e = entry_at(view, 0);
 	CHECK(e.count == 2);
+	CHECK(counter.warnings == 1); // printed once
 	CHECK(e.level == HtmlConsole::LEVEL_ERROR);
 	CHECK(e.origin == HtmlConsole::ORIGIN_EVENT);
 	CHECK(e.event_type == "click");
@@ -282,6 +283,32 @@ TEST_CASE("[HtmlUI][Console] case 3: a script error inside a handler is tied to 
 		CHECK(e.handler.contains("res://console_boom.gd"));
 		CHECK(e.stack[0].function == "helper");
 	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Console] a handler may return an object it freed") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_script("res://console_returns_freed.gd", "func gone(e):\n\tvar o = Object.new()\n\to.free()\n\treturn o\n");
+	HtmlView *view = make_view(script, "<body><button id='a' on:click='gone'>x</button></body>");
+	click(view, "a");
+	CHECK(entry_count(view) == 0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Console] a font that cannot be loaded is an entry with the rule's line") {
+	MessageCounter counter;
+	HtmlView *view = make_view(Ref<GDScript>(), "<html><head><style>\np { color: red }\n@font-face { font-family: Nope; src: url(no_such_font.ttf) }\np { font-family: Nope }\n</style></head><body><p>x</p></body></html>");
+	REQUIRE(entry_count(view) == 1);
+	const HtmlConsole::Entry &e = entry_at(view, 0);
+	CHECK(e.level == HtmlConsole::LEVEL_WARNING);
+	CHECK(e.text.contains("no_such_font.ttf"));
+	REQUIRE(e.stack.size() == 1);
+	CHECK(e.stack[0].file == "res://console_page.html");
+	CHECK(e.stack[0].line == 3);
+	CHECK(counter.warnings >= 1); // still printed
+	view->update_now();
+	CHECK(entry_count(view) == 1);
+	CHECK(entry_at(view, 0).count == 1); // told once
 	memdelete(view);
 }
 

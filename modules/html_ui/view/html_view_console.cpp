@@ -229,13 +229,15 @@ void HtmlView::_console_fill_event(HtmlConsole::Entry &r_entry, const HtmlEvent 
 // Entries
 
 // A handler could not be run, or the engine refused the call: an entry every time it happens.
-void HtmlView::_console_handler_failure(const HtmlEvent *p_event, HtmlConsole::Scope::Kind p_kind, const void *p_handler, HtmlConsole::Level p_level, const String &p_reason, Object *p_target, const StringName &p_method) {
+// True the first time: a caller whose failure the engine does not print says it once then.
+bool HtmlView::_console_handler_failure(const HtmlEvent *p_event, HtmlConsole::Scope::Kind p_kind, const void *p_handler, HtmlConsole::Level p_level, const String &p_reason, Object *p_target, const StringName &p_method) {
 	HtmlConsole::Entry e;
 	e.level = p_level;
 	e.origin = HtmlConsole::ORIGIN_EVENT;
 	e.text = p_reason;
 	_console_fill_event(e, p_event, p_kind, p_handler, p_target, p_method);
-	console.add(e);
+	const HtmlConsole::Entry *entry = console.find(console.add(e));
+	return entry && entry->count == 1;
 }
 
 // An on:* attribute names a method nothing has (or its object was freed): the handler cannot run, and every event says so.
@@ -286,7 +288,7 @@ void HtmlView::_console_await_error(const HtmlConsole::AwaitRecord &p_record, co
 
 // A handler's call returned an object: when it is a coroutine (the handler awaited), remember who started it.
 void HtmlView::_console_note_returned(const Variant &p_returned, const HtmlEvent *p_event, HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method) {
-	Object *state = p_returned;
+	Object *state = p_returned.get_validated_object(); // (a handler can return an object it freed)
 	if (!state || state->get_class_name() != SNAME("GDScriptFunctionState") || !p_target || !p_event) {
 		return;
 	}
@@ -311,6 +313,13 @@ void HtmlView::_console_note_returned(const Variant &p_returned, const HtmlEvent
 	r.generation = p_event->current_target_generation;
 	r.epoch = epoch;
 	HtmlConsole::note_await(r);
+}
+
+void HtmlView::_console_font_failures() {
+	for (const FontDisplay::Failure &f : font_display.failures) {
+		console_page_entry(HtmlConsole::LEVEL_WARNING, f.text, f.sheet, f.line);
+	}
+	font_display.failures.clear();
 }
 
 void HtmlView::console_page_entry(HtmlConsole::Level p_level, const String &p_text, const String &p_file, int p_line, NodeId p_node) {

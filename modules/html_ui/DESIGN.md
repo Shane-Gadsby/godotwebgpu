@@ -3043,7 +3043,7 @@ that cannot run stays once per handler; the console is told every time (the coun
 
 How a failure is caught, case by case:
 
-1. A listener whose object was freed, or that lost its method, is an entry each time the event reaches it (the engine says nothing).
+1. A listener whose object was freed, or that lost its method, is an entry each time the event reaches it (the engine warns once).
 2. An inline `on:*` handler that fails every time (no such method, a receiver that is not there or was freed, an argument that does not
    evaluate, wrong argument count) is an entry with a count; the one engine warning is printed after the entry exists.
 3. A GDScript error raised inside a handler is not a return value (the call still reports OK): it reaches `ErrorHandlerList`. One handler
@@ -3097,8 +3097,8 @@ console says to a client that attaches, once, as an info message, that the previ
 An event handler's error can therefore only appear in a game (or from the test plugin, which adds a listener itself), not from clicking in
 the preview; this is stated and not hidden, and the machinery is there for the game relay.
 
-Known gaps. An error after an `await` is attributed by function and file (above). `@font-face` load failures and the warnings of the
-parser, layout and paint code (printed by the engine, outside any event) are not entries. An entry made for an element in an earlier
+Known gaps. An error after an `await` is attributed by function and file (above). The warnings of the
+parser, layout and paint code (printed by the engine, outside any event) are not entries; a `@font-face` file that cannot be loaded is one. An entry made for an element in an earlier
 document shows the element's label and no node link. A handler that raises an error in a native method (`ERR_PRINT` in C++) is an entry with
 the engine's text and the file and line in it. Cost: a successful dispatch pays the scope (thread local store and a few fields) and one class
 name check on a returned object; measured on 100,000 headless clicks it is 0.05 to 0.15 microseconds on 5.3 to 6.6 per click.

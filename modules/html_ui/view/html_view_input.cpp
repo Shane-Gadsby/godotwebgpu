@@ -159,10 +159,13 @@ Ref<HtmlEvent> HtmlView::_new_event(const String &p_type, NodeId p_target, bool 
 
 void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event) {
 	if (!p_callable.is_valid()) {
-		// A listener whose object was freed (or that lost its method) stays in the list and does nothing: the console says so every time.
+		// A listener whose object was freed (or that lost its method) stays in the list and does nothing: the console says so every time, the engine once.
 		Object *object = p_callable.get_object();
 		const String reason = p_callable.is_null() ? String("the listener is a null Callable.") : (object ? vformat("the listener's object (%s) has no method '%s' any more.", object->get_class(), String(p_callable.get_method())) : vformat("the listener's object (id %d) was freed, so its method '%s' cannot be called.", (int64_t)p_callable.get_object_id(), String(p_callable.get_method())));
-		_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, reason);
+		if (_console_handler_failure(p_event.ptr(), HtmlConsole::Scope::LISTENER, &p_callable, HtmlConsole::LEVEL_ERROR, reason)) {
+			HtmlConsole::OwnPrint own;
+			WARN_PRINT(vformat("HtmlView: a '%s' event was not handled: %s", p_event->type, reason));
+		}
 		return;
 	}
 	Variant arg = p_event;

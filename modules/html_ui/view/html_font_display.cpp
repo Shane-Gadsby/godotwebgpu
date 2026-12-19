@@ -117,6 +117,12 @@ bool FontDisplay::is_loading() const {
 	return false;
 }
 
+// FontFile::load_dynamic_font() says OK for a file that is not there and leaves the font empty: no data is a failure.
+static Error load_font_file(const Ref<FontFile> &p_font, const String &p_path) {
+	const Error error = p_font->load_dynamic_font(p_path);
+	return error == OK && p_font->get_data().is_empty() ? ERR_FILE_CANT_READ : error;
+}
+
 void FontDisplay::_start(Pending &p) {
 	if (ResourceLoader::exists(p.path)) {
 		// An imported font (.fontdata) in an export, the import of a source file in a project: the resource loader's own threads.
@@ -131,7 +137,7 @@ void FontDisplay::_start(Pending &p) {
 	if (!WorkerThreadPool::get_singleton() || OS::get_singleton()->get_processor_count() < 2 || !WorkerThreadPool::get_singleton()->get_thread_count()) {
 		Ref<FontFile> font;
 		font.instantiate();
-		job->error = font->load_dynamic_font(job->path);
+		job->error = load_font_file(font, job->path);
 		job->font = font;
 		return;
 	}
@@ -139,7 +145,7 @@ void FontDisplay::_start(Pending &p) {
 		Job *j = static_cast<Job *>(p_job);
 		Ref<FontFile> font;
 		font.instantiate();
-		j->error = font->load_dynamic_font(j->path);
+		j->error = load_font_file(font, j->path);
 		j->font = font;
 	},
 			job, false, "HtmlView @font-face");
@@ -160,7 +166,7 @@ bool FontDisplay::_poll(Pending &p, bool p_wait) {
 			// (not a font the importer made: read the file as it is, on this thread; this only happens for a file with a wrong extension)
 			Ref<FontFile> font;
 			font.instantiate();
-			if (font->load_dynamic_font(p.path) == OK) {
+			if (load_font_file(font, p.path) == OK) {
 				p.font = font;
 			}
 		}
@@ -184,7 +190,7 @@ bool FontDisplay::_poll(Pending &p, bool p_wait) {
 	return true;
 }
 
-void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, const String &p_path, const Vector<Vector2i> &p_ranges, Display p_display) {
+void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, const String &p_path, const Vector<Vector2i> &p_ranges, Display p_display, const String &p_sheet, int p_line) {
 	const double delay = get_load_delay();
 	HashMap<String, Ref<Font>>::Iterator known = loaded.find(p_path);
 	if (known && delay <= 0.0) {
@@ -198,6 +204,8 @@ void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, c
 	p.style = p_style;
 	p.ranges = p_ranges;
 	p.display = p_display;
+	p.sheet = p_sheet;
+	p.line = p_line;
 	p.delay = delay;
 	if (known) {
 		p.font = known->value;
@@ -248,7 +256,9 @@ bool FontDisplay::tick(double p_delta, Vector<String> *r_families) {
 				if (p.font.is_valid()) {
 					loaded[p.path] = p.font;
 				} else {
-					WARN_PRINT(vformat("HtmlView: @font-face '%s': could not load '%s'.", p.family, p.path));
+					const String text = vformat("@font-face '%s': could not load '%s'.", p.family, p.path);
+					WARN_PRINT("HtmlView: " + text);
+					failures.push_back({ text, p.sheet, p.line });
 				}
 			}
 		}

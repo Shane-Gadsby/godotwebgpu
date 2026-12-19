@@ -769,10 +769,11 @@ private:
 	void _call_listener(const Callable &p_callable, const Ref<HtmlEvent> &p_event);
 	// The console's half (view/html_view_console.cpp). A failure of a handler is an entry every time; the engine's own print stays as it was.
 	friend class HtmlUI::HtmlConsole;
-	void _console_handler_failure(const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, HtmlUI::HtmlConsole::Level p_level, const String &p_reason, Object *p_target = nullptr, const StringName &p_method = StringName());
+	bool _console_handler_failure(const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, HtmlUI::HtmlConsole::Level p_level, const String &p_reason, Object *p_target = nullptr, const StringName &p_method = StringName());
 	void _console_no_handler(const OnHandler &p_handler, const Ref<HtmlEvent> &p_event);
 	void _console_engine_error(const HtmlUI::HtmlConsole::Scope &p_scope, const HtmlUI::HtmlConsole::EngineError &p_error);
 	void _console_await_error(const HtmlUI::HtmlConsole::AwaitRecord &p_record, const HtmlUI::HtmlConsole::EngineError &p_error);
+	void _console_font_failures();
 	void _console_note_returned(const Variant &p_returned, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method);
 	void _console_fill_event(HtmlUI::HtmlConsole::Entry &r_entry, const HtmlEvent *p_event, HtmlUI::HtmlConsole::Scope::Kind p_kind, const void *p_handler, Object *p_target, const StringName &p_method, HtmlUI::NodeId p_node = HtmlUI::INVALID_NODE);
 	String _console_element_label(HtmlUI::NodeId p_node, uint32_t p_generation) const;

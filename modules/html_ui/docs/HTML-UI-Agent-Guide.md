@@ -281,7 +281,10 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `%UniqueNode.method()` also works.
 - A misspelt method only warns when the event first fires, so click every button in a test. The engine prints the warning once per
   handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
-  the element, the handler, the reason, the script line), and a handler that works adds nothing.
+  the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
+  also printed once: remove listeners before freeing their object.
+- Chrome DevTools can attach to the page open on the editor's UI screen (editor setting `network/html_ui_devtools/enable`, off by
+  default, port 9333, `chrome://inspect`), not to a running game.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and

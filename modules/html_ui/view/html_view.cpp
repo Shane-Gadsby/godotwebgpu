@@ -620,7 +620,9 @@ void HtmlView::update_now() {
 	if (font_display.is_loading()) {
 		font_display.wait_all();
 		Vector<String> families;
-		if (font_display.tick(0.0, &families)) {
+		const bool arrived = font_display.tick(0.0, &families);
+		_console_font_failures();
+		if (arrived) {
 			_fonts_arrived(families);
 			_update(true);
 		}
@@ -804,6 +806,7 @@ void HtmlView::_update(bool p_force) {
 				// font, not once in the fallback and again when the face arrives (a page with web fonts used to shape twice).
 				font_display.wait_all();
 				font_display.tick(0.0, nullptr);
+				_console_font_failures();
 			}
 		}
 	}
@@ -1089,7 +1092,9 @@ void HtmlView::_frame(double p_delta) {
 	ui_sound.wall_usec = OS::get_singleton()->get_ticks_usec();
 	tooltips.tick(*this, p_delta);
 	Vector<String> font_families;
-	if (font_display.tick(p_delta, &font_families)) {
+	const bool fonts_arrived = font_display.tick(p_delta, &font_families);
+	_console_font_failures();
+	if (fonts_arrived) {
 		_fonts_arrived(font_families); // a face arrived, or a block period ended: the text set in it is measured and drawn again
 	}
 	_images_poll(false);
@@ -2476,13 +2481,18 @@ void HtmlView::_register_font_faces() {
 		if (!path.contains("://") && !path.begins_with("/") && !base.is_empty()) {
 			path = base.get_base_dir().path_join(path).simplify_path();
 		}
+		const Dictionary place = owner ? _locate(owner, rule->span.begin) : Dictionary();
+		const String sheet_file = place.get("file", String());
+		const int sheet_line = place.get("line", 0);
 		if (!gate.allows_path(path)) {
-			gate.warn_once("path:" + path, vformat("HtmlView: @font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path));
+			const String text = vformat("@font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path);
+			gate.warn_once("path:" + path, "HtmlView: " + text);
+			console_page_entry(HtmlConsole::LEVEL_WARNING, text, sheet_file, sheet_line);
 			continue;
 		}
 		// The file loads off the main thread (view/html_font_display.h): through the resource loader when it knows the file (an exported
 		// project holds the imported .fontdata, not the source .woff2/.ttf), else by reading it on a worker.
-		font_display.add(family, weight, fstyle, path, ranges, display);
+		font_display.add(family, weight, fstyle, path, ranges, display, sheet_file, sheet_line);
 	}
 }
 
