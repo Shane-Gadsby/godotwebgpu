@@ -13,6 +13,8 @@ extends Control
 # memory, nodes, canvas items; then the input latency of a scripted click. Results go out as JSON ("BENCH_RESULT ...").
 # Arguments after "--": --frames=N --warmup=N --rounds=N --clicks=N --only=a,b --impls=control,html --shots=<dir> (a PNG of each
 # screen after its warm-up frames, to compare the two versions by eye; web: the same arguments in the URL query).
+# --ballast=N draws a 1920x1080 viewport of its own whose shader loops N times a pixel, before the measured one and outside its
+# render times: a UI alone leaves the card at low clocks, where the GPU times and their ratio are not those of a game.
 
 const Base := preload("res://screens/base.gd")
 const SCREENS := {
@@ -28,6 +30,7 @@ const SCREENS := {
 
 var cfg := {"frames": 240, "warmup": 40, "rounds": 3, "clicks": 20, "only": [], "impls": ["control", "html"], "shots": ""}
 var vp_rid: RID
+var ballast: SubViewport
 var stamp_pre := 0
 var stamp_post := 0
 var click_stamp := -1
@@ -52,6 +55,8 @@ func _ready() -> void:
 	for k in ["frames", "warmup", "rounds", "clicks"]:
 		if a.has(k):
 			cfg[k] = int(a[k])
+	if a.has("ballast"):
+		_add_ballast(int(a["ballast"]))
 	if a.has("shots"):
 		cfg["shots"] = String(a["shots"])
 	if a.has("only"):
@@ -64,6 +69,33 @@ func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(func(): stamp_pre = Time.get_ticks_usec())
 	RenderingServer.frame_post_draw.connect(func(): stamp_post = Time.get_ticks_usec())
 	_run.call_deferred()
+
+func _add_ballast(p_loops: int) -> void:
+	if p_loops <= 0:
+		return
+	ballast = SubViewport.new()
+	ballast.size = Base.SIZE
+	ballast.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	ballast.disable_3d = true
+	var shader := Shader.new()
+	shader.code = """shader_type canvas_item;
+uniform int loops;
+void fragment() {
+	float v = UV.x + TIME;
+	for (int i = 0; i < loops; i++) {
+		v = fract(sin(v * 12.9898 + UV.y) * 43758.5453);
+	}
+	COLOR = vec4(vec3(v), 1.0);
+}"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("loops", p_loops)
+	var rect := ColorRect.new()
+	rect.size = Base.SIZE
+	rect.material = mat
+	ballast.add_child(rect)
+	add_child(ballast)
+	RenderingServer.viewport_set_measure_render_time(ballast.get_viewport_rid(), true)
 
 func _frames(p_n: int) -> void:
 	for i in p_n:
@@ -218,6 +250,8 @@ func _measure_frames(p_scr, p_impl: String) -> Dictionary:
 			_add(rec, "process_ms", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 			_add(rec, "render_cpu_ms", RenderingServer.viewport_get_measured_render_time_cpu(vp_rid))
 			_add(rec, "render_gpu_ms", RenderingServer.viewport_get_measured_render_time_gpu(vp_rid))
+			if ballast:
+				_add(rec, "ballast_gpu_ms", RenderingServer.viewport_get_measured_render_time_gpu(ballast.get_viewport_rid()))
 			_add(rec, "draw_calls", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
 			_add(rec, "canvas_objects", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
 			if p_scr.view:

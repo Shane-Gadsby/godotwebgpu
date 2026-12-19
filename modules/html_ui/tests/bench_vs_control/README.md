@@ -42,6 +42,11 @@ would idle the card at low clocks (the `gpu-under-xvfb` procedure). Even so the 
 present to Xvfb costs: **read the CPU and GPU rows, not the frame time, to compare the two** (the frame time still shows
 hitches: p99 and the 1% low). The web run uses Chrome's own compositor, so there the frame time is real.
 
+The project takes `--ballast=N` after `--` (not a `run.py` option): a second 1920x1080 viewport, outside the measured one, whose shader
+loops N times a pixel. A UI alone leaves the card at low clocks, where the GPU times are several times too high and the ratio of the two
+sides moves from one session to the next; with ballast the card is clocked as a game has it. `ballast_gpu_ms` in the results is what it
+cost. Log `nvidia-smi --query-gpu=clocks.gr,clocks.mem` beside any GPU ratio.
+
 Each screen is built `--rounds` times per side (the order flips every round, so a machine that drifts hits both alike), after
 `--warmup` frames each `--frames` frames are recorded, then `--clicks` scripted clicks. A cell of the table is the median of the
 round medians, and `(a-b)` is the range of those. The box is shared: `results.md` records the load average and the number of
