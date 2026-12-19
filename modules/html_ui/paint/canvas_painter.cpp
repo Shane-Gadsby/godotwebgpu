@@ -5289,7 +5289,7 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 			}
 			if (f.bucket_id >= 0) {
 				const ChunkBucket &cb = chunk_buckets[f.bucket_id];
-				if (f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)cb.slices.size() >= BUCKET_MAX_CHUNKS || f.count + len > BUCKET_MAX_OPS) {
+				if (f.nearest != c_nearest || f.fill != c_fill || f.simple != c_simple || (int)cb.slices.size() >= (small_buckets ? BUCKET_MAX_CHUNKS_SMALL : BUCKET_MAX_CHUNKS) || f.count + len > BUCKET_MAX_OPS) {
 					flush_run();
 					close_span();
 				}
@@ -5708,6 +5708,17 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	return true;
 }
 
+// Notes what kind of change this list is. True when the buckets are worth making again in the other size.
+bool CanvasPainter::_choose_bucket_size(const DisplayList &p_list) {
+	structure_churn = p_list.structure_changed ? MIN(structure_churn + STRUCTURE_CHURN_MAX / 8, STRUCTURE_CHURN_MAX) : MAX(structure_churn - 1, 0);
+	const bool small = small_buckets ? structure_churn < STRUCTURE_CHURN_MAX / 2 : structure_churn == 0;
+	if (small == small_buckets) {
+		return false;
+	}
+	small_buckets = small;
+	return true;
+}
+
 bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
 	tree = &p_tree;
 	list = &p_list;
@@ -5786,7 +5797,8 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 			stats.chunk_fast_path = true;
 			return;
 		}
-		if (!p_list.structure_changed && _try_replay_changed_chunks(p_tree, p_list)) {
+		const bool regroup = _choose_bucket_size(p_list);
+		if (!regroup && !p_list.structure_changed && _try_replay_changed_chunks(p_tree, p_list)) {
 			last_list_ptr = &p_list;
 			last_list_serial = p_list.build_serial;
 			return;

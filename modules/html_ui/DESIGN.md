@@ -2759,6 +2759,9 @@ What a frame of a live page (bars, timers, sliders) changes is written over what
   (display list chunks, painter buckets) stays valid.
 - **Painter**: the facts of each op are kept per chunk version (`BucketSlice::facts`), and only the rows written are sent to the data
   texture (`RenderingServer::texture_2d_update_rows()`, C++ only), or all of it when that is more than half.
+  A bucket holds up to 8 chunks, or 2 once the page only changes what its boxes show (`_choose_bucket_size()`): the bucket is recorded
+  whole, so small ones make a change cheap, while a page that keeps gaining and losing boxes walks every bucket and wants few. A heat count
+  per chunk was tried and dropped: a page whose changes move around (the inventory) made its buckets again for hundreds of frames.
 
 Tests: `test_html_ui_inline_values.h` (against a whole restyle and a layout from scratch) and `tests/live_pixels/run.sh` (a page changed for
 120 frames against one made in its last state, pixel for pixel, Vulkan and OpenGL).

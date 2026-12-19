@@ -216,7 +216,11 @@ private:
 		bool has_interiors = false;
 		bool valid = false;
 	};
+	// A bucket is recorded whole when one of its chunks changes, so small ones are cheaper on a page whose boxes stay and change what they
+	// show, and large ones on a page that gains and loses boxes (every bucket is walked then) or stands still (fewer draws).
 	static constexpr int BUCKET_MAX_CHUNKS = 8;
+	static constexpr int BUCKET_MAX_CHUNKS_SMALL = 2;
+	static constexpr int STRUCTURE_CHURN_MAX = 64; // a change of structure adds an eighth of it, any other change takes 1 off
 	static constexpr int BUCKET_MAX_OPS = 32;
 
 	RID ops_texture;
@@ -264,6 +268,9 @@ private:
 	mutable const ChunkTables *active_tables = nullptr;
 	LocalVector<ChunkOpRef> chunk_ops;
 	LocalVector<ChunkBucket> chunk_buckets;
+	int structure_churn = STRUCTURE_CHURN_MAX / 2;
+	bool small_buckets = false; // from churn 0 until it is back at half of the maximum, so a page between the two does not swap back and forth
+	bool _choose_bucket_size(const DisplayList &p_list);
 	LocalVector<int32_t> chunk_to_bucket; // indexed by BoxId (-1 when not in a ChunkBucket)
 	LocalVector<uint64_t> non_bucket_chunk_hash; // indexed by BoxId (0 = uncached/must fall back; nonzero = hash of own ops/items of a non-bucket chunk)
 	bool chunk_map_valid = false;
