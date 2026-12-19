@@ -191,7 +191,6 @@ void cdp_register_browser(CdpMethodTable &r_methods) {
 	ENABLE_DOMAIN("HeapProfiler")
 	ENABLE_DOMAIN("Security")
 	ENABLE_DOMAIN("ServiceWorker")
-	ENABLE_DOMAIN("Animation")
 	ENABLE_DOMAIN("Media")
 	ENABLE_DOMAIN("Audits")
 	ENABLE_DOMAIN("PerformanceTimeline")

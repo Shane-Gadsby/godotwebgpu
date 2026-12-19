@@ -1,0 +1,28 @@
+body {
+	margin: 8px;
+	font-size: 14px;
+}
+
+@keyframes pulse {
+	0% { opacity: 1; }
+	50% { opacity: .4; }
+	100% { opacity: 1; }
+}
+
+#pulse {
+	width: 120px;
+	height: 30px;
+	background: #36c;
+	animation: pulse 2s ease-in-out infinite;
+}
+
+#hov {
+	width: 40px;
+	height: 30px;
+	background: #c63;
+	transition: width .4s;
+}
+
+#hov:hover {
+	width: 120px;
+}

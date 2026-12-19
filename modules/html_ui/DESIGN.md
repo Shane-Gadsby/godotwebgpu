@@ -3221,3 +3221,50 @@ trace of an event that has happened, and a hover or press changes nothing in it.
 Test: `modules/html_ui/tests/test_html_ui_devtools_events.h` (`[HtmlUI][DevTools][Events]`: the view's three answers and the command table)
 and `events_test.mjs`, the seventh part of the CDP `run.sh` (page `events.html`; the editor plugin has an `add_listener` command that adds
 a listener of its own script, `quiet_listener.gd`).
+
+### Animations (task 431)
+
+The Animations panel, the keyframes in the Styles pane, and the timing edits, on the preview only (a running game is the later phase).
+
+The Animation domain (`editor/cdp/cdp_animation.cpp`) describes the CSS animations and transitions the view has (`HtmlView::get_animation_snapshots()`,
+`view/html_view_devtools.cpp`, C++ only: the engine's `get_animations()` for the document, with no `HtmlAnimation` handle made, because a handle
+retains an animation after it ends and a tool must not change what it looks at). An id is `anim:<uid>` of the engine's animation. The object is
+the protocol's: `type` is `CSSAnimation`, `CSSTransition` or `WebAnimation`; `source` has the delay, end delay, duration, iterations (left out
+when infinite), direction, fill and the effect's easing; `source.keyframesRule` has the name and the offsets of the keyframes, each with the
+easing of `animation-timing-function` (which is the keyframes', not the effect's, as in a browser), read from the `@keyframes` rule for a CSS
+animation and the two ends for a transition. Times are rounded to a thousandth of a millisecond.
+
+Events. A client that enabled the domain is told by `cdp_animation_deliver()` (called from the screen's poll, at most every 50 ms for
+each client): `animationCreated` and `animationStarted` for an animation it has not been told of, `animationUpdated` when the timing or the
+keyframes of one it knows changed (a style edit: the engine keeps the animation and its id), and `animationCanceled` when it is gone. The
+poll costs one loop over the sessions while no client has the domain on, and nothing is kept in the view: the state is per client
+(`CdpAnimationState`).
+
+Controls. `setPaused` and `seekAnimations` call the engine's own animation commands (`HtmlView::control_animation()`, the same as `pause()`,
+`play()` and `current_time` of a handle). `setPlaybackRate` is one number for the whole page, `HtmlView::animation_time_scale`, which
+multiplies the frame time the animations' clock advances by (so it also slows transitions and animations nobody looks at, as the browser's
+does); 1 is the default, the last client leaving or `Animation.disable` puts it back. It is not a setting of the page and is never saved.
+`resolveAnimation` has no object to give (there is no JavaScript) and says so; `releaseAnimations` is a no-op, as no client holds anything.
+
+Timing is source. `setTiming` is an edit of the page's text: `animation-duration` and `animation-delay` (`transition-duration` and
+`transition-delay` for a transition) go through the designer's patch engine (`DesignerPatch::plan()`, the same that places a drag in the
+visual page designer): the declaration of the property that wins the cascade is changed, a longhand is added after the shorthand of the
+rule that sets `animation` or `transition`, else the element gets a rule or its style attribute. One undo step, the preview reads the page
+again and the client is told `animationUpdated`. Only a value that changed is written (the panel sends both ends of the bar). An
+element with several animations (`animation: a 1s, b 2s`) is refused with the reason: those properties are lists with one value for each,
+and one number cannot say which; the Styles pane edits the list. An animation made by a script has no rule and is refused (the preview does
+not run page scripts anyway).
+
+Keyframes in the CSS domain. `CSS.getMatchedStylesForNode` lists, in `cssKeyframesRules`, the `@keyframes` rule of each name in the element's
+computed `animation-name` (of two with one name the later in the cascade's order, like the engine), with each keyframe's key text and
+style: both have the source range, so the Styles pane edits them. `CSS.setKeyframeKey` replaces the key (`from`, `to`, a percentage from
+0 to 100, or a list; anything else is refused before the file is touched); `CSS.setStyleTexts` accepts the range of a keyframe's declarations
+as of a rule's, a switched-off declaration being a comment as in a rule. `CSS.getAnimatedStylesForNode` is read only: the properties each
+running animation changes, with their value now (`animationStyles`), and those of running transitions (`transitionsStyle`). The keyframes
+are parsed with `css_parse_stylesheet()`, as the engine reads them: the editor's own sheet scan does not parse keyframes.
+
+Not done: a keyframe's own `animation-timing-function` (the animation's is shown for every keyframe), adding or deleting a keyframe from the
+panel (the Styles pane's `+` adds a style rule, not a keyframe; the editor's Keyframes panel does), and the animations of a running game.
+
+Tests: `tests/test_html_ui_devtools_animation.h` (`[HtmlUI][DevTools][Animation]`: the snapshots, the delivery and its poll interval, the rate,
+pause and seek, the timing edit and what it refuses) and `animation_test.mjs`, the eighth part of the CDP `run.sh` (page `animations.html`).

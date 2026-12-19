@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../dom/html_dom.h"
+#include "../style/style_engine.h"
 
 #include "core/string/ustring.h"
 #include "core/templates/vector.h"
@@ -91,6 +92,17 @@ struct PointerReport {
 	bool disabled = false;
 	Vector<String> reasons; // each line says one thing, in words
 	Vector<NodeId> handlers; // the elements on the way up from the hit that have a handler for `click`
+};
+
+// One animation of the document as the engine keeps it (CSS animations, CSS transitions, and the ones scripts made), read without
+// making a handle for it: a handle keeps the animation alive after it ends, a developer tool must not change what it looks at.
+struct AnimationSnapshot {
+	uint32_t uid = 0;
+	NodeId node = INVALID_NODE;
+	AnimationHandle::Kind kind = AnimationHandle::SCRIPT;
+	AnimationInfo info;
+	Vector<AnimationKeyframeSpec> keyframes; // only when asked for: each is some work
+	Vector<StringName> properties; // likewise: the longhands the animation changes
 };
 
 // Parses the value of an on:* attribute (`method`, `receiver.method(1, "a", item.id)`); the same function the view runs the handler with.

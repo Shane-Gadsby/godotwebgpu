@@ -117,6 +117,11 @@ Vector<String> longhand_shorthands(const String &p_property) {
 			out.push_back("border");
 		}
 	}
+	if (p_property.begins_with("animation-")) {
+		out.push_back("animation");
+	} else if (p_property.begins_with("transition-")) {
+		out.push_back("transition");
+	}
 	if (p_property == "row-gap" || p_property == "column-gap") {
 		out.push_back("gap");
 	} else if (p_property == "align-self" || p_property == "justify-self") {

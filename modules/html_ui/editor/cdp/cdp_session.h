@@ -31,6 +31,7 @@
 #pragma once
 
 #include "cdp_accessibility.h"
+#include "cdp_animation.h"
 #include "cdp_console.h"
 #include "cdp_events.h"
 #include "cdp_protocol.h"
@@ -61,6 +62,7 @@ private:
 	CdpConsoleState console_state;
 	CdpAccessibilityState accessibility_state;
 	CdpEventsState events_state;
+	CdpAnimationState animation_state;
 
 	void _send(const Dictionary &p_message);
 
@@ -86,6 +88,8 @@ public:
 	CdpAccessibilityState &get_accessibility_state() { return accessibility_state; }
 	// The scripts, functions and values the client was given (cdp_events.cpp).
 	CdpEventsState &get_events_state() { return events_state; }
+	// The animations the client was told of (cdp_animation.cpp).
+	CdpAnimationState &get_animation_state() { return animation_state; }
 
 	// What the client knows of the document: cleared when it asks for the document again, and when the document is replaced.
 	HashSet<int64_t> &get_children_sent() { return children_sent; }

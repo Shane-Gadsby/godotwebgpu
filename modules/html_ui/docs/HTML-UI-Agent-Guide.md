@@ -292,6 +292,10 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
   not reach it (what covers it, `pointer-events: none`, `inert`, `disabled`, an `overflow` that cuts it). The preview does not run handlers
   and binds the page's `html-sample-model`, so the values there are the sample's.
+  Its Animations panel lists the page's CSS animations and transitions (play, pause, seek and slow them down); dragging the ends of an
+  animation's bar writes `animation-duration` / `animation-delay` (or `transition-*`) into the style sheet that declares them, and the
+  Styles pane lists the element's `@keyframes` rules, whose keyframe keys and declarations can be edited there (a list of animations,
+  `animation: a 1s, b 2s`, is edited in the Styles pane, not by the bar).
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and

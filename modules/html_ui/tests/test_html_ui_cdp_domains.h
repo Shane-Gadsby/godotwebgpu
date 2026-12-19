@@ -80,6 +80,12 @@ public:
 	virtual bool get_inline_style(NodeId, String &, bool &) override { return false; }
 	virtual bool make_inline_style_edit(NodeId, const String &, CdpFileEdit &, String &) override { return false; }
 	virtual String apply_file_edits(const Vector<CdpFileEdit> &, const String &, uint32_t) override { return "no"; }
+	Vector<Pair<String, String>> property_edits; // what edit_node_properties() was asked to write
+	String property_edit_error;
+	virtual String edit_node_properties(NodeId, const Vector<Pair<String, String>> &p_properties, const String &, uint32_t) override {
+		property_edits = p_properties;
+		return property_edit_error;
+	}
 	virtual String apply_dom_edit(const CdpDomEdit &, NodeId &) override { return "no"; }
 	virtual String undo_dom_edit(bool) override { return "no"; }
 	virtual bool get_new_rule_sheet(String &) override { return false; }

@@ -272,3 +272,101 @@ PointerReport HtmlView::explain_pointer(NodeId p_node, const Vector2 *p_point) {
 	}
 	return r;
 }
+
+// The keyframes and the properties of a CSS animation come from its @keyframes rule, of a transition from its two ends, and of an animation
+// a script made from the engine's own record of it.
+static void _read_animation_keyframes(const StyleEngine &p_engine, AnimationSnapshot &r_snapshot, const String &p_easing) {
+	if (r_snapshot.kind == AnimationHandle::SCRIPT) {
+		r_snapshot.keyframes = p_engine.get_animation_keyframes(r_snapshot.node, r_snapshot.uid);
+		r_snapshot.properties = p_engine.get_animation_properties(r_snapshot.node, r_snapshot.uid);
+		return;
+	}
+	const String easing = p_easing.is_empty() ? r_snapshot.info.timing.easing : p_easing;
+	if (r_snapshot.kind == AnimationHandle::CSS_TRANSITION) {
+		for (double offset : { 0.0, 1.0 }) {
+			AnimationKeyframeSpec k;
+			k.offset = k.computed_offset = offset;
+			k.easing = easing;
+			r_snapshot.keyframes.push_back(k);
+		}
+		r_snapshot.properties.push_back(r_snapshot.info.name);
+		return;
+	}
+	const CssRule *rule = p_engine.find_keyframes(r_snapshot.info.name);
+	if (!rule) {
+		return;
+	}
+	for (const CssKeyframe &frame : rule->keyframes) {
+		for (float offset : frame.offsets) {
+			AnimationKeyframeSpec k;
+			k.offset = k.computed_offset = offset;
+			k.easing = easing;
+			r_snapshot.keyframes.push_back(k);
+		}
+		for (const CssDeclaration &d : frame.declarations) {
+			if (String(d.name) != "animation-timing-function" && !r_snapshot.properties.has(d.name)) {
+				r_snapshot.properties.push_back(d.name);
+			}
+		}
+	}
+	struct ByOffset {
+		bool operator()(const AnimationKeyframeSpec &p_a, const AnimationKeyframeSpec &p_b) const { return p_a.computed_offset < p_b.computed_offset; }
+	};
+	r_snapshot.keyframes.sort_custom<ByOffset>();
+}
+
+// A CSS animation's easing is the timing function of its keyframes (the effect's own is linear): the one of animation-timing-function
+// that goes with the animation's place in animation-name.
+String HtmlView::_animation_easing(NodeId p_node, const StringName &p_name) {
+	const Ref<HtmlElement> element = get_element_handle(p_node);
+	if (element.is_null() || !element->is_valid()) {
+		return String();
+	}
+	const PackedStringArray names = get_computed_style(element, "animation-name").split(",");
+	const String functions = get_computed_style(element, "animation-timing-function");
+	// A timing function holds commas inside its parentheses: split where the depth is zero.
+	Vector<String> list;
+	int depth = 0, start = 0;
+	for (int i = 0; i <= functions.length(); i++) {
+		if (i == functions.length() || (functions[i] == ',' && depth == 0)) {
+			list.push_back(functions.substr(start, i - start).strip_edges());
+			start = i + 1;
+		} else if (functions[i] == '(') {
+			depth++;
+		} else if (functions[i] == ')') {
+			depth--;
+		}
+	}
+	for (int i = 0; i < names.size(); i++) {
+		if (names[i].strip_edges() == String(p_name) && !list.is_empty()) {
+			return list[i % list.size()];
+		}
+	}
+	return String();
+}
+
+Vector<AnimationSnapshot> HtmlView::get_animation_snapshots(bool p_keyframes) {
+	Vector<AnimationSnapshot> out;
+	for (const AnimationHandle &h : style_engine.get_animations(dom, INVALID_NODE, true)) {
+		AnimationSnapshot s;
+		s.uid = h.uid;
+		s.node = h.node;
+		s.kind = h.kind;
+		if (!style_engine.get_animation_info(h.node, h.uid, s.info)) {
+			continue;
+		}
+		if (p_keyframes) {
+			_read_animation_keyframes(style_engine, s, s.kind == AnimationHandle::CSS_ANIMATION ? _animation_easing(h.node, s.info.name) : String());
+		}
+		out.push_back(s);
+	}
+	return out;
+}
+
+String HtmlView::control_animation(NodeId p_node, uint32_t p_uid, AnimationCommand p_command, double p_value) {
+	const String error = style_engine.animation_command(dom, p_node, p_uid, p_command, p_value);
+	animating = true;
+	anim_dirty = true;
+	queue_update();
+	return error;
+}

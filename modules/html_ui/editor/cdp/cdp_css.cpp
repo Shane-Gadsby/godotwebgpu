@@ -66,6 +66,8 @@ public:
 		CdpTextIndex index;
 		CssStyleSheetData data;
 		Vector<CdpStyleBlock> blocks;
+		CssStyleSheetData keyframe_data; // the parse the keyframes come from
+		Vector<CdpKeyframeBlock> keyframes;
 		explicit Scan(const String &p_text) :
 				index(p_text) {}
 	};
@@ -112,6 +114,7 @@ public:
 		if (!scans[p_index]) {
 			Scan *s = memnew(Scan(sheets[p_index].text));
 			cdp_scan_blocks(sheets[p_index].text, s->data, s->blocks);
+			cdp_scan_keyframes(sheets[p_index].text, s->keyframe_data, s->keyframes);
 			scans[p_index] = s;
 		}
 		return *scans[p_index];
@@ -259,6 +262,86 @@ static const CdpStyleBlock *_find_block(const SheetSet::Scan &p_scan, int p_rule
 		}
 	}
 	return nullptr;
+}
+
+// The style of a keyframe: its declarations, with the switched-off ones the text has as comments.
+static Dictionary _keyframe_style(const String &p_sheet_id, SheetSet::Scan &p_scan, const CdpKeyframeBlock &p_block) {
+	const String &css = p_scan.index.get_text();
+	Vector<DisabledDeclaration> disabled;
+	CssSourcePatcher::find_disabled_declarations_in_list(css.substr(p_block.content_begin, p_block.content_end - p_block.content_begin), disabled);
+	for (DisabledDeclaration &d : disabled) {
+		d.begin += p_block.content_begin;
+		d.end += p_block.content_begin;
+	}
+	return cdp_build_style(p_sheet_id, p_scan.index, p_block.content_begin, p_block.content_end, p_scan.keyframe_data.rules[p_block.rule].keyframes[p_block.frame].declarations, disabled);
+}
+
+static Dictionary _value_of(const CdpTextIndex &p_index, const SourceSpan &p_span) {
+	Dictionary v;
+	v["text"] = _text_of(p_index.get_text(), p_span.begin, p_span.end);
+	v["range"] = p_index.range(p_span.begin, p_span.end);
+	return v;
+}
+
+// The @keyframes rule (CSSKeyframesRule) the rule of a sheet is.
+static Dictionary _build_keyframes_rule(const String &p_sheet_id, SheetSet::Scan &p_scan, int p_rule) {
+	Dictionary name;
+	name["text"] = String(p_scan.keyframe_data.rules[p_rule].name);
+	Array frames;
+	for (const CdpKeyframeBlock &b : p_scan.keyframes) {
+		if (b.rule != p_rule) {
+			continue;
+		}
+		Dictionary frame;
+		frame["styleSheetId"] = p_sheet_id;
+		frame["origin"] = "regular";
+		frame["keyText"] = _value_of(p_scan.index, b.key);
+		frame["style"] = _keyframe_style(p_sheet_id, p_scan, b);
+		frames.push_back(frame);
+	}
+	Dictionary r;
+	r["animationName"] = name;
+	r["keyframes"] = frames;
+	return r;
+}
+
+// The @keyframes rules the element's animation-name asks for; of two with one name the later one in the cascade's order is the one in use.
+static Array _keyframes_rules_for(CdpSession &p_session, SheetSet &p_sheets, NodeId p_node) {
+	Array out;
+	HtmlView *view = p_session.get_page()->get_view();
+	const Ref<HtmlElement> element = view ? view->get_element_handle(p_node) : Ref<HtmlElement>();
+	if (element.is_null() || !element->is_valid()) {
+		return out;
+	}
+	HashSet<String> seen;
+	for (const String &raw : view->get_computed_style(element, "animation-name").split(",")) {
+		String name = raw.strip_edges();
+		if (name.length() >= 2 && (name[0] == '"' || name[0] == '\'') && name[name.length() - 1] == name[0]) {
+			name = name.substr(1, name.length() - 2);
+		}
+		if (name.is_empty() || name == "none" || seen.has(name)) {
+			continue;
+		}
+		seen.insert(name);
+		for (int i = p_sheets.size() - 1; i >= 0; i--) {
+			if (p_sheets.get(i).kind == CdpSheet::SHEET_USER_AGENT) {
+				continue;
+			}
+			SheetSet::Scan &scan = p_sheets.scan(i);
+			int found = -1;
+			for (int r = scan.keyframe_data.rules.size() - 1; r >= 0; r--) {
+				if (scan.keyframe_data.rules[r].type == CSS_RULE_KEYFRAMES && String(scan.keyframe_data.rules[r].name) == name) {
+					found = r;
+					break;
+				}
+			}
+			if (found >= 0) {
+				out.push_back(_build_keyframes_rule(p_session.get_server()->get_css().get_id(p_sheets.get(i).key), scan, found));
+				break;
+			}
+		}
+	}
+	return out;
 }
 
 // Which of the selectors of a list ({text} each) the element matches.
@@ -431,7 +514,7 @@ static void _get_matched_styles_for_node(CdpSession &p_session, const Dictionary
 	}
 	r_response.result["inherited"] = inherited;
 	r_response.result["inheritedPseudoElements"] = Array();
-	r_response.result["cssKeyframesRules"] = Array();
+	r_response.result["cssKeyframesRules"] = _keyframes_rules_for(p_session, sheets, node);
 }
 
 static void _get_inline_styles_for_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
@@ -662,6 +745,12 @@ static void _set_style_texts(CdpSession &p_session, const Dictionary &p_params, 
 					break;
 				}
 			}
+			for (const CdpKeyframeBlock &b : sheets.scan(pe.target.sheet).keyframes) {
+				if (b.content_begin == pe.begin && b.content_end == pe.end) {
+					found = true;
+					break;
+				}
+			}
 		}
 		if (!found) {
 			r_response.fail(CDP_ERROR_SERVER, "The range is not a style of the style sheet as it is now: it changed since the client read it.");
@@ -730,6 +819,7 @@ static void _set_style_texts(CdpSession &p_session, const Dictionary &p_params, 
 		}
 		const int index = after.find_key(sheets.get(pe.target.sheet).key);
 		const CdpStyleBlock *block = nullptr;
+		bool found_keyframe = false;
 		if (index >= 0) {
 			for (const CdpStyleBlock &b : after.scan(index).blocks) {
 				if (b.content_begin == begin) {
@@ -737,6 +827,18 @@ static void _set_style_texts(CdpSession &p_session, const Dictionary &p_params, 
 					break;
 				}
 			}
+		}
+		if (!block && index >= 0) {
+			for (const CdpKeyframeBlock &b : after.scan(index).keyframes) {
+				if (b.content_begin == begin) {
+					styles.push_back(_keyframe_style(p_session.get_server()->get_css().get_id(after.get(index).key), after.scan(index), b));
+					found_keyframe = true;
+					break;
+				}
+			}
+		}
+		if (found_keyframe) {
+			continue;
 		}
 		if (!block) {
 			r_response.fail(CDP_ERROR_SERVER, "The style is not where it was expected after the edit.");
@@ -814,6 +916,138 @@ static void _set_rule_selector(CdpSession &p_session, const Dictionary &p_params
 		}
 	}
 	r_response.fail(CDP_ERROR_SERVER, "The rule is not where it was expected after the edit.");
+}
+
+// A keyframe selector: a comma separated list of `from`, `to` and percentages from 0 to 100.
+static bool _valid_key_text(const String &p_text) {
+	if (p_text.is_empty() || p_text.length() > 256) {
+		return false;
+	}
+	for (const String &part : p_text.split(",")) {
+		const String one = part.strip_edges().to_lower();
+		if (one == "from" || one == "to") {
+			continue;
+		}
+		if (!one.ends_with("%")) {
+			return false;
+		}
+		const String number = one.substr(0, one.length() - 1);
+		if (number.is_empty() || !number.is_valid_float() || number.contains_char('e') || number.begins_with("+")) {
+			return false;
+		}
+		const double v = number.to_float();
+		if (v < 0.0 || v > 100.0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void _set_keyframe_key(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	CdpPage *page = p_session.get_page();
+	SheetSet sheets(*page);
+	Target target;
+	if (!_resolve_target(p_session, sheets, p_params.getptr("styleSheetId") ? *p_params.getptr("styleSheetId") : Variant(), target, r_response, false) || !_check_editable(target, sheets, r_response)) {
+		return;
+	}
+	int64_t sl, sc, el, ec;
+	if (!cdp_read_range(p_params.getptr("range") ? *p_params.getptr("range") : Variant(), sl, sc, el, ec)) {
+		r_response.fail_params("range must have startLine, startColumn, endLine and endColumn");
+		return;
+	}
+	String key;
+	if (!_read_text_param(p_params, "keyText", MAX_SELECTOR_TEXT, key, r_response)) {
+		return;
+	}
+	key = key.strip_edges();
+	CdpTextIndex index(target.text);
+	const int begin = index.offset_at(sl, sc), end = index.offset_at(el, ec);
+	const CdpKeyframeBlock *block = nullptr;
+	if (begin >= 0 && end >= begin) {
+		for (const CdpKeyframeBlock &b : sheets.scan(target.sheet).keyframes) {
+			if (b.key.begin == begin && b.key.end == end) {
+				block = &b;
+				break;
+			}
+		}
+	}
+	if (!block) {
+		r_response.fail(CDP_ERROR_SERVER, "The range is not the selector of a keyframe of the style sheet as it is now: it changed since the client read it.");
+		return;
+	}
+	if (!_valid_key_text(key)) {
+		r_response.fail(CDP_ERROR_SERVER, "Keyframe key text is not valid: it is from, to or a percentage from 0% to 100%, and a list of them separated by commas.");
+		return;
+	}
+	const String old_key = target.text.substr(begin, end - begin);
+	if (old_key != key) {
+		Vector<CdpFileEdit> file_edits;
+		String edit_error;
+		if (!_add_sheet_edit(page, sheets.get(target.sheet).kind == CdpSheet::SHEET_STYLE, file_edits, target.file, _minimal_edit(old_key, key, target.base + begin), edit_error)) {
+			r_response.fail(CDP_ERROR_SERVER, edit_error);
+			return;
+		}
+		const String error = page->apply_file_edits(file_edits, "Edit keyframe key in DevTools", p_session.get_connection_id());
+		if (!error.is_empty()) {
+			r_response.fail(CDP_ERROR_SERVER, error);
+			return;
+		}
+	}
+	SheetSet after(*page);
+	const int index_after = after.find_key(sheets.get(target.sheet).key);
+	if (index_after >= 0) {
+		SheetSet::Scan &scan = after.scan(index_after);
+		for (const CdpKeyframeBlock &b : scan.keyframes) {
+			if (b.key.begin == begin) {
+				r_response.result["keyText"] = _value_of(scan.index, b.key);
+				return;
+			}
+		}
+	}
+	r_response.fail(CDP_ERROR_SERVER, "The keyframe is not where it was expected after the edit.");
+}
+
+// What the element's running animations and transitions are doing to it now: the animated properties and their values at this moment.
+static void _get_animated_styles_for_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
+	NodeId node;
+	if (!_element_param(p_session, p_params, node, r_response)) {
+		return;
+	}
+	HtmlView *view = p_session.get_page()->get_view();
+	const Ref<HtmlElement> element = view ? view->get_element_handle(node) : Ref<HtmlElement>();
+	if (element.is_null() || !element->is_valid()) {
+		return;
+	}
+	Array animations;
+	Array transitions;
+	for (const AnimationSnapshot &a : view->get_animation_snapshots(true)) {
+		if (a.node != node || a.kind == AnimationHandle::SCRIPT) {
+			continue;
+		}
+		Array decls;
+		for (const StringName &property : a.properties) {
+			Dictionary d;
+			d["property"] = String(property);
+			d["value"] = view->get_computed_style(element, String(property));
+			decls.push_back(d);
+		}
+		if (a.kind == AnimationHandle::CSS_ANIMATION) {
+			Dictionary entry;
+			entry["name"] = String(a.info.name);
+			entry["style"] = cdp_build_plain_style(decls);
+			animations.push_back(entry);
+		} else {
+			for (const Variant &d : decls) {
+				transitions.push_back(d);
+			}
+		}
+	}
+	if (!animations.is_empty()) {
+		r_response.result["animationStyles"] = animations;
+	}
+	if (!transitions.is_empty()) {
+		r_response.result["transitionsStyle"] = cdp_build_plain_style(transitions);
+	}
 }
 
 static void _add_rule(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
@@ -1131,11 +1365,11 @@ void cdp_register_css(CdpMethodTable &r_methods) {
 	r_methods["CSS.getEnvironmentVariables"] = _get_environment_variables;
 	r_methods["CSS.trackComputedStyleUpdatesForNode"] = _empty;
 	r_methods["CSS.trackComputedStyleUpdates"] = _empty;
-	r_methods["CSS.getAnimatedStylesForNode"] = _empty; // The page's animations are not described to the Styles pane (no animation styles).
+	r_methods["CSS.getAnimatedStylesForNode"] = _get_animated_styles_for_node;
 	r_methods["CSS.takeComputedStyleUpdates"] = _take_computed_style_updates;
 	r_methods["CSS.setLocalFontsEnabled"] = _empty;
 	// Rules the page cannot write back: refused, so the client does not show an edit that is not there.
-	r_methods["CSS.setKeyframeKey"] = _unsupported;
+	r_methods["CSS.setKeyframeKey"] = _set_keyframe_key;
 	r_methods["CSS.setMediaText"] = _unsupported;
 	r_methods["CSS.setContainerQueryText"] = _unsupported;
 	r_methods["CSS.setSupportsText"] = _unsupported;

@@ -234,6 +234,7 @@ void HtmlUICdp::session_closed(uint32_t p_connection, int p_sessions_left) {
 	// What the client asked the preview to show or pretend goes with it.
 	_drop_client(p_connection);
 	if (p_sessions_left == 0) {
+		cdp_animation_reset(*this);
 		// Nobody is left to receive the pick: the preview is not left waiting for one.
 		if (remote_pick) {
 			set_inspect_mode(false);
@@ -599,6 +600,7 @@ void HtmlUICdp::poll() {
 	}
 	server.poll();
 	cdp_console_deliver(server, *this); // what the page's console gained since the last frame
+	cdp_animation_deliver(server, *this);
 	if (!snapshot_valid && server.get_session_count() > 0) {
 		// A client has fetched the document the page has now.
 		_take_snapshot(snapshot);

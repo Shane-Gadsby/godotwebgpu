@@ -564,7 +564,8 @@ async function main() {
 	await refused('a stale selector range', 'CSS.setRuleSelector', { styleSheetId: ids.css, range: { ...selRange, endColumn: selRange.endColumn + 1 }, selector: 'a' });
 	await refused('a selector that is a number', 'CSS.setRuleSelector', { styleSheetId: ids.css, range: selRange, selector: 5 }, -32602);
 	await refused('setRuleSelector of an inline style', 'CSS.setRuleSelector', { styleSheetId: 'inline:' + N.title.nodeId, range: selRange, selector: 'a' });
-	for (const method of ['CSS.setKeyframeKey', 'CSS.setContainerQueryText', 'CSS.setSupportsText', 'CSS.setScopeText']) await refused(method, method, { styleSheetId: ids.css, range: selRange, text: 'x' });
+	await refused('setKeyframeKey on the selector of a style rule', 'CSS.setKeyframeKey', { styleSheetId: ids.css, range: selRange, keyText: '10%' });
+	for (const method of ['CSS.setContainerQueryText', 'CSS.setSupportsText', 'CSS.setScopeText']) await refused(method, method, { styleSheetId: ids.css, range: selRange, text: 'x' });
 	// A stale range: the file changed under the client.
 	before = ws.events.length;
 	await editor({ cmd: 'set_file', path: 'res://' + CSS_FILE, text: css0.replace('.card p { /* \u{1F600} */ color: green; }', '.card p { color: green; }') });

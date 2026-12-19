@@ -308,6 +308,8 @@ private:
 	bool animating = false;
 	uint64_t press_settled_version = UINT64_MAX; // Dom::get_version() when the last mouse press had done: see _mouse_button()
 	double anim_time = 0.0;
+	String _animation_easing(HtmlUI::NodeId p_node, const StringName &p_name);
+	double animation_time_scale = 1.0; // the animations' clock runs this much faster than the frames (DevTools' Animations panel slows it)
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
 	Size2 min_size_cache;
@@ -996,6 +998,13 @@ public:
 	Vector<HtmlUI::ListenerInfo> get_listener_infos(HtmlUI::NodeId p_node);
 	Vector<HtmlUI::BindingInfo> get_binding_infos(HtmlUI::NodeId p_node);
 	HtmlUI::PointerReport explain_pointer(HtmlUI::NodeId p_node, const Vector2 *p_point = nullptr);
+	// The animations of the document now (get_animations() of the engine), without handles; keyframes only when asked.
+	Vector<HtmlUI::AnimationSnapshot> get_animation_snapshots(bool p_keyframes);
+	// play, pause, seek or change the rate of one animation as its handle would; the error text, empty when it worked.
+	String control_animation(HtmlUI::NodeId p_node, uint32_t p_uid, HtmlUI::AnimationCommand p_command, double p_value = 0.0);
+	// How fast the animations' clock runs against the frames (1: as written). Not a setting of the page: a tool's.
+	void set_animation_time_scale(double p_scale) { animation_time_scale = p_scale; }
+	double get_animation_time_scale() const { return animation_time_scale; }
 	// The element's margin, border, padding and content boxes (rects, view space as drawn) and the four edge widths of each, in a dictionary.
 	bool get_box_model(HtmlUI::NodeId p_node, Dictionary &r_model) const;
 	// Where the element's start tag is in its document: {file, line, column}.
