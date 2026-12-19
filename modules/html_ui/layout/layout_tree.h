@@ -92,6 +92,10 @@ struct TextFragment {
 	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
 	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
 	float unclipped_width = 0.0f;
+	// The fragment is all of the text of a formatting context that is one simple line (recorded at the end of FlowCtx::layout_inline()): the min-content and
+	// max-content widths of that line. Negative for every other fragment. What FlowCtx::patch_text() compares a new text with.
+	float line_min = -1.0f;
+	float line_max = -1.0f;
 };
 
 // One fragment of a non-atomic inline box on one line (for backgrounds/borders of <span>s split across lines).
@@ -610,6 +614,9 @@ public:
 	uint32_t full_layouts = 0;
 	uint32_t region_layouts = 0; // Statistics: confined regions laid out alone by incremental layouts (the page around them kept). Not reset by clear().
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
+	uint32_t text_patches = 0; // Statistics: texts swapped in their line without a layout (FlowCtx::patch_text()). Not reset by clear().
+	uint32_t positioned_regions = 0; // absolutely positioned boxes laid out alone
+	uint32_t reused_boxes = 0; // boxes rebuilt by partial layouts that kept the ids of the boxes they replaced
 	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
 	uint32_t owner_rebuilds = 0;
 	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().

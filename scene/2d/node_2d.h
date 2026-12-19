@@ -68,6 +68,15 @@ private:
 	Rect2 _compute_layout_fit_rect() const;
 	void _layout_fit_update();
 	bool _is_layout_box_used() const;
+	// Measured by the pixels that can be seen instead of by rectangles (layout_fit_pixel_perfect).
+	bool layout_fit_pixel_perfect = false;
+	mutable bool layout_fit_waiting = false; // A texture's pixels are still on their way from the GPU (web): measure again.
+	int layout_fit_retries = 0;
+	// Nodes that fit their children: with none of them, nobody needs to hear that a child moved.
+	static SafeNumeric<uint32_t> layout_fitting_nodes;
+	Rect2 _get_layout_extent() const;
+	void _add_layout_visible_bounds(const Transform2D &p_xform, Rect2 &r_extent, bool &r_found, bool &r_waiting) const;
+	void _layout_fit_retry();
 	void _set_layout_length(Vector2::Axis p_axis, real_t p_length);
 
 	// Anchors, as a Control has, measured in the rectangle that align_in_parent() uses.
@@ -128,6 +137,10 @@ protected:
 
 	// The local rectangle of what the node draws or covers, for the layout properties.
 	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const { return LAYOUT_CONTENT_NONE; }
+	// The points around what can be seen of the content, in local coordinates. False: the content's rectangle will do.
+	virtual bool _get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const { return false; }
+	static bool _get_texture_outline(const Ref<Texture2D> &p_texture, const Rect2 &p_source, const Rect2 &p_rect, bool p_flip_h, bool p_flip_v, Vector<Point2> &r_points, bool &r_waiting);
+	static void _forget_texture_outline(const Ref<Texture2D> &p_texture); // Its pixels changed.
 	// Call when what _get_layout_content() measures has changed: redraws, and lets anchored Control children and the
 	// editor follow the new rectangle.
 	void _layout_content_changed();
@@ -234,6 +247,9 @@ public:
 	Size2 get_layout_box_size() const;
 	void set_layout_fit_children(bool p_enabled);
 	bool is_layout_fit_children() const;
+	void set_layout_fit_pixel_perfect(bool p_enabled);
+	bool is_layout_fit_pixel_perfect() const;
+	static void clear_texture_outlines();
 	virtual bool is_layout_fitting_children() const override;
 	virtual void _layout_child_changed() override;
 
@@ -298,6 +314,7 @@ public:
 	void _call_pointer_input(const Ref<InputEvent> &p_event);
 
 	Node2D();
+	~Node2D();
 };
 
 VARIANT_ENUM_CAST(Node2D::LayoutMode);

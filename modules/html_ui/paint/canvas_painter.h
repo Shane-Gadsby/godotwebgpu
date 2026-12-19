@@ -80,10 +80,12 @@ public:
 		int rows_rewritten = 0; // runs whose op rows were rewritten in place (same canvas commands, other numbers): no item touched, no server call
 		int recycled = 0; // of the nodes recorded by the last replay, the ones that took the item of a node the replay would have freed (canvas_item_clear() and record again)
 		int hot_cuts = 0; // runs of the last replay that hold only ops seen changing, cut out of their neighbours (_track_ops())
+		int buckets_reused = 0; // buckets a new grouping took over unread: no chunk in them changed
 		int rows = 0; // rows of the data texture in use
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
+		int uploaded_rows = 0; // rows of the texture it uploaded
 		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
 		bool chunk_fast_path = false; // the last replay updated only changed chunks without walking the full display list
 		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
@@ -158,6 +160,7 @@ private:
 		int last_child = -1;
 		int next = -1;
 		int bucket_id = -1; // >= 0: Spec belongs to chunk_buckets[bucket_id]
+		int clip_id = -1; // >= 0: the clip of chunk_clips[clip_id]
 		bool is_bucket_interior = false; // true: hoisted-interiors companion of chunk_buckets[bucket_id]
 	};
 
@@ -169,17 +172,38 @@ private:
 		uint32_t item_idx = 0;
 	};
 
+	// What _update_chunk_bucket() works out of an op, kept while the op's chunk is the same (DisplayChunk::version).
+	struct OpFacts {
+		uint64_t hash = 0; // _hash_op()
+		uint64_t commands = 0; // _hash_op_commands() with no interior hoisted
+		Rect2 interior; // _box_interior()
+		Rect2 ink; // _ink_bounds()
+		bool command = false; // the op has a row: its commands and its row are hashed apart
+		bool has_interior = false;
+		bool bounded = false;
+	};
 	// One contiguous slice of ops within a DisplayChunk.
 	struct BucketSlice {
 		BoxId chunk = INVALID_BOX;
 		uint32_t item_idx = 0;
 		uint32_t op_begin = 0;
 		uint32_t op_end = 0;
+		uint64_t version = 0; // the chunk version `facts` and the three flags are of, or 0
+		uint64_t drawn = 0; // the chunk version the bucket's items show, or 0 when that cannot be told by the version
+		bool nearest = false;
+		bool fill = false;
+		bool simple = false;
+		LocalVector<OpFacts> facts;
+
+		BucketSlice() {}
+		BucketSlice(BoxId p_chunk, uint32_t p_item_idx, uint32_t p_op_begin, uint32_t p_op_end) :
+				chunk(p_chunk), item_idx(p_item_idx), op_begin(p_op_begin), op_end(p_op_end) {}
 	};
 
 	// A self-contained bucket of consecutive plain chunk slices sharing one RUN node (and optional hoisted-interiors RUN node).
 	// When any chunk in the bucket changes without structural changes, only this bucket is re-hashed and rewritten/re-recorded in place.
 	struct ChunkBucket {
+		float facts_scale = 0.0f; // the render scale of the slices' facts
 		LocalVector<BucketSlice> slices;
 		Node *parent = nullptr;
 		Node *run_node = nullptr;
@@ -188,14 +212,36 @@ private:
 		int layers_open = 0;
 		bool wrapped_layer = false;
 		bool inside_rounded_clip = false;
+		int clip_id = -1; // the one rounded clip around the bucket, when it is in chunk_clips
+		enum Part : uint8_t {
+			PART_CHUNK, // the slices are whole chunks (or a wrapped layer's body)
+			PART_LEAD, // slices[0] is what a clipping box draws before its clip opens
+			PART_BODY, // slices[0] is what it draws inside its clip
+		};
+		Part part = PART_CHUNK;
 		bool has_prior_ink = false;
 		bool nearest = false;
 		bool fill = false;
 		bool simple = false;
 		bool has_interiors = false;
 		bool valid = false;
+		LocalVector<uint8_t> hoists; // per op, with interiors: `hoisted`
 	};
+	// A box that clips what is inside it with a scissor, and draws nothing after that: [its own draws, PUSH_CLIP, what is inside, POP_CLIP],
+	// where what is inside is either child chunks or draws of its own (a bar's label). Its
+	// rectangle changes in place (a progress bar's fill), as long as a rounded one still needs no mask (_find_square_clips()).
+	struct ChunkClip {
+		BoxId chunk = INVALID_BOX;
+		Node *node = nullptr;
+		uint64_t layout = 0; // _clip_chunk_layout() of the chunk
+		int body_bucket = -1; // of what it draws itself inside the clip
+		bool rounded = false;
+	};
+	// A bucket is recorded whole when one of its chunks changes, so small ones are cheaper on a page whose boxes stay and change what they
+	// show, and large ones on a page that gains and loses boxes (every bucket is walked then) or stands still (fewer draws).
 	static constexpr int BUCKET_MAX_CHUNKS = 8;
+	static constexpr int BUCKET_MAX_CHUNKS_SMALL = 2;
+	static constexpr int STRUCTURE_CHURN_MAX = 64; // a change of structure adds an eighth of it, any other change takes 1 off
 	static constexpr int BUCKET_MAX_OPS = 32;
 
 	RID ops_texture;
@@ -211,6 +257,7 @@ private:
 	int next_row = 0; // rows handed out to the node being recorded (page-major: page = row / tex_rows)
 	int row_limit = 0;
 	bool rows_dirty = false; // rows were written since the last upload
+	LocalVector<Vector2i> dirty_rows; // which ones: (first row of the texture, count), unsorted, until they are uploaded
 	bool alloc_failed = false;
 
 	Node *root = nullptr;
@@ -242,6 +289,23 @@ private:
 	mutable const ChunkTables *active_tables = nullptr;
 	LocalVector<ChunkOpRef> chunk_ops;
 	LocalVector<ChunkBucket> chunk_buckets;
+	int structure_churn = STRUCTURE_CHURN_MAX / 2;
+	bool small_buckets = false; // from churn 0 until it is back at half of the maximum, so a page between the two does not swap back and forth
+	bool _choose_bucket_size(const DisplayList &p_list);
+	// The buckets of the last replay, while a list whose structure changed is grouped again (_build_specs_chunks()).
+	LocalVector<ChunkBucket> old_buckets;
+	LocalVector<uint8_t> old_unchanged; // by index: every chunk is what the bucket shows
+	float buckets_scale = 0.0f; // the render scale and the size the buckets were made at
+	bool buckets_small = false;
+	int buckets_reused = 0;
+	void _note_bucket_drawn(ChunkBucket &r_bucket, int p_begin);
+	int _old_bucket_at(int p_op, const DisplayChunk *p_c, int p_layers_open) const;
+	LocalVector<ChunkClip> chunk_clips;
+	LocalVector<int32_t> chunk_to_clip; // by box id: the chunk_clips entry, or -1
+	static void _walk_chunk(const DisplayList &p_list, const DisplayChunk *p_chunk, LocalVector<ChunkOpRef> &r_ops);
+	static int _clip_chunk_lead(const DisplayChunk *p_c);
+	uint64_t _clip_chunk_layout(const DisplayChunk *p_c, int p_lead) const;
+	bool _update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_list);
 	LocalVector<int32_t> chunk_to_bucket; // indexed by BoxId (-1 when not in a ChunkBucket)
 	LocalVector<uint64_t> non_bucket_chunk_hash; // indexed by BoxId (0 = uncached/must fall back; nonzero = hash of own ops/items of a non-bucket chunk)
 	bool chunk_map_valid = false;
@@ -296,7 +360,7 @@ private:
 	bool _chunk_slice_is_bucketable(const DisplayChunk *p_c, uint32_t p_item_idx, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
 	bool _chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple, uint64_t &r_wrapper_hash) const;
 	bool _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
-	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list);
+	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_clip_checked = false);
 	void _invalidate_ancestors_and_viewports(Node *p_parent);
 	uint64_t _hash_chunk_own_ops(const DisplayChunk *p_c) const;
 	void _rebuild_chunk_to_bucket(const DisplayList &p_list);
@@ -396,6 +460,11 @@ public:
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
 	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
+	// For tests: groups chunks the way p_other does now, so that the two record the same items for the same list.
+	void match_buckets(const CanvasPainter &p_other) {
+		small_buckets = p_other.small_buckets;
+		structure_churn = p_other.structure_churn;
+	}
 	void set_hot_cuts(bool p_enabled) {
 		hot_cuts_enabled = p_enabled;
 		chunk_map_valid = false;

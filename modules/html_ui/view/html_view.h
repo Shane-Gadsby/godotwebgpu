@@ -319,6 +319,7 @@ private:
 	// (the serial says when they moved), so an update that changed none of the inputs reuses the map (building it was 0.25 ms of
 	// every update, task 219).
 	struct EnvVarsCache {
+		uint64_t serial = 0; // counts the times `vars` was made
 		bool valid = false;
 		uint32_t system_serial = 0;
 		uint32_t overrides_serial = 0;

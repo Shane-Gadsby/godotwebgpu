@@ -73,7 +73,7 @@ void Tooltips::tick(HtmlView &p_view, double p_delta) {
 			owner = INVALID_NODE;
 			return;
 		}
-		const String now = dom.get_display_attribute(owner, StringName("title"));
+		const String now = dom.get_display_attribute(owner, SNAME("title"));
 		if (now.strip_edges().is_empty()) {
 			_hide(p_view);
 			owner = INVALID_NODE;
@@ -108,11 +108,11 @@ void Tooltips::dismiss(HtmlView &p_view) {
 void Tooltips::_show(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
 	const NodeId root = p_view._root_element();
-	const String title = dom.get_display_attribute(owner, StringName("title"));
+	const String title = dom.get_display_attribute(owner, SNAME("title"));
 	if (root == INVALID_NODE || title.strip_edges().is_empty()) {
 		return;
 	}
-	const NodeId tip = dom.create_internal(root, StringName("-godot-pe-tooltip"));
+	const NodeId tip = dom.create_internal(root, SNAME("-godot-pe-tooltip"));
 	const NodeId text = dom.create_text(title);
 	dom.get_mut(text).internal = true;
 	dom.append_child(tip, text);
@@ -161,6 +161,6 @@ bool Tooltips::sync_side(HtmlView &p_view) {
 	}
 	side = now;
 	static const char *names[] = { "none", "top", "right", "bottom", "left", "overlap" };
-	dom.set_attribute(part, StringName("data-side"), now < 6 ? names[now] : "none");
+	dom.set_attribute(part, SNAME("data-side"), now < 6 ? names[now] : "none");
 	return true;
 }

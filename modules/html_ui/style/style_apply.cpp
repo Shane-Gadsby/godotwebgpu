@@ -986,7 +986,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 	auto trans = [&](auto setter) {
 		if (to.transitions.is_empty()) {
 			to.transitions.resize(1);
-			to.transitions.write[0].property = StringName("all");
+			to.transitions.write[0].property = SNAME("all");
 		}
 		TransitionDef def;
 		for (int i = 0; i < to.transitions.size(); i++) {
@@ -1495,7 +1495,7 @@ void ensure_layers(ComputedStyle &s) {
 void ensure_transitions(ComputedStyle &s) {
 	if (s.transitions.is_empty()) {
 		s.transitions.resize(1);
-		s.transitions.write[0].property = StringName("all");
+		s.transitions.write[0].property = SNAME("all");
 	}
 }
 void ensure_animations(ComputedStyle &s) {
@@ -3658,7 +3658,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				}
 				s.transitions.clear();
 				ensure_transitions(s);
-				s.transitions.write[0].property = StringName("none");
+				s.transitions.write[0].property = SNAME("none");
 				return true;
 			}
 			if (!parse_list(r, names, [&](TokenReader &part, StringName &n) {
@@ -4225,7 +4225,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				if (!r.at_end()) {
 					return false;
 				}
-				names.push_back(StringName("all"));
+				names.push_back(SNAME("all"));
 				s.timeline_scope = names;
 				return true;
 			}
@@ -4591,7 +4591,7 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	}
 	// `transition-property: none` and `animation-name: none` entries do not exist computed.
 	for (int i = s.transitions.size() - 1; i >= 0; i--) {
-		if (s.transitions[i].property == StringName("none")) {
+		if (s.transitions[i].property == SNAME("none")) {
 			s.transitions.remove_at(i);
 		}
 	}
@@ -4904,6 +4904,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(visibility)
 	PAINT(opacity)
 	LAYOUT(float_side)
+	LAYOUT(display_was_inline) // where the flow would have put an out-of-flow box
 	LAYOUT(clear)
 	PAINT(color)
 	LAYOUT(font_family)
@@ -5334,6 +5335,108 @@ uint8_t css_diff_animated_property(CssProp p, const ComputedStyle &a, const Comp
 
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &a, const ComputedStyle &b) {
 	return css_serialize_property(p_prop, a) == css_serialize_property(p_prop, b);
+}
+
+// ---- One property written into a style ----
+
+bool css_is_patchable(CssProp p_prop, const CssToken *p_tokens, int p_count) {
+	if (p_count == 0) {
+		return false;
+	}
+	const bool transform = p_prop == CSS_PROP_TRANSFORM;
+	switch (p_prop) {
+		case CSS_PROP_WIDTH:
+		case CSS_PROP_HEIGHT:
+		case CSS_PROP_MIN_WIDTH:
+		case CSS_PROP_MIN_HEIGHT:
+		case CSS_PROP_MAX_WIDTH:
+		case CSS_PROP_MAX_HEIGHT:
+		case CSS_PROP_TOP:
+		case CSS_PROP_RIGHT:
+		case CSS_PROP_BOTTOM:
+		case CSS_PROP_LEFT:
+		case CSS_PROP_MARGIN_TOP:
+		case CSS_PROP_MARGIN_RIGHT:
+		case CSS_PROP_MARGIN_BOTTOM:
+		case CSS_PROP_MARGIN_LEFT:
+		case CSS_PROP_PADDING_TOP:
+		case CSS_PROP_PADDING_RIGHT:
+		case CSS_PROP_PADDING_BOTTOM:
+		case CSS_PROP_PADDING_LEFT:
+		case CSS_PROP_FLEX_GROW:
+		case CSS_PROP_OPACITY:
+			if (p_count != 1) {
+				return false;
+			}
+			break;
+		case CSS_PROP_TRANSFORM:
+			break;
+		default:
+			return false;
+	}
+	for (int i = 0; i < p_count; i++) {
+		const CssToken &t = p_tokens[i];
+		switch (t.type) {
+			case CSS_TOKEN_NUMBER:
+			case CSS_TOKEN_PERCENTAGE:
+				break;
+			case CSS_TOKEN_DIMENSION:
+				if (t.value != "px" && !(transform && t.value == "deg")) {
+					return false; // (every other unit reads the font, the view or a container)
+				}
+				break;
+			case CSS_TOKEN_FUNCTION:
+				if (!transform || !(t.value.begins_with("translate") || t.value.begins_with("scale") || t.value.begins_with("rotate") || t.value.begins_with("skew") || t.value.begins_with("matrix"))) {
+					return false;
+				}
+				break;
+			case CSS_TOKEN_WHITESPACE:
+			case CSS_TOKEN_COMMA:
+			case CSS_TOKEN_CLOSE_PAREN:
+				if (!transform) {
+					return false;
+				}
+				break;
+			default:
+				return false;
+		}
+	}
+	return true;
+}
+
+bool css_patch_property(CssProp p_prop, const CssToken *p_tokens, int p_count, StyleContext &p_ctx, uint8_t &r_diff) {
+	ComputedStyle &s = *p_ctx.style;
+	if (p_prop == CSS_PROP_TRANSFORM) {
+		if (s.transform.is_empty()) {
+			return false; // a transform that comes or goes makes or unmakes a containing block
+		}
+		const Vector<TransformFunction> old = s.transform;
+		if (!css_apply_longhand(p_prop, p_tokens, p_count, p_ctx) || s.transform.is_empty()) {
+			s.transform = old;
+			return false;
+		}
+		r_diff |= eq(old, s.transform) ? 0 : STYLE_DIFF_PAINT;
+		return true;
+	}
+	if (Length *length = css_length_field(p_prop, s)) {
+		const Length old = *length;
+		if (!css_apply_longhand(p_prop, p_tokens, p_count, p_ctx)) {
+			*length = old;
+			return false;
+		}
+		r_diff |= eq(old, *length) ? 0 : STYLE_DIFF_LAYOUT;
+		return true;
+	}
+	if (float *number = css_float_field(p_prop, s)) {
+		const float old = *number;
+		if (!css_apply_longhand(p_prop, p_tokens, p_count, p_ctx)) {
+			*number = old;
+			return false;
+		}
+		r_diff |= eq(old, *number) ? 0 : (p_prop == CSS_PROP_OPACITY ? STYLE_DIFF_PAINT : STYLE_DIFF_LAYOUT);
+		return true;
+	}
+	return false;
 }
 
 } // namespace HtmlUI

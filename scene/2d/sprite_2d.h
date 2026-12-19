@@ -69,6 +69,7 @@ protected:
 	static void _bind_methods();
 	virtual bool _pointer_has_point_default(const Point2 &p_point) const override;
 	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
+	virtual bool _get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const override;
 
 	void _validate_property(PropertyInfo &p_property) const;
 

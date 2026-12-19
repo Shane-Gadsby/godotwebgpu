@@ -171,7 +171,7 @@ bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
 			u.kind = kind_of(kv.value);
 			u.color = kv.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR;
 			found.push_back(Pair<int, CssShaderUniform>(kv.value.is_texture() ? (1 << 20) + kv.value.texture_order : kv.value.order, u));
-			if (kv.key == StringName("html_pointer") || kv.key == StringName("html_hover")) {
+			if (kv.key == SNAME("html_pointer") || kv.key == SNAME("html_hover")) {
 				r_out.wants_pointer = true;
 			}
 		}

@@ -63,6 +63,10 @@ RID paragraph_cache_acquire(uint64_t p_signature);
 // A paragraph just shaped for p_signature out of p_fonts, which the cache now tracks and keeps (the caller holds it).
 void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts);
 // The holder is done with the paragraph: it stays in the cache for the next layout, or is freed when it is not one of ours.
+// One more hold on a paragraph the caller already holds (give it back with paragraph_cache_release()). False when the cache does not
+// track it (it is switched off): take a copy instead.
+bool paragraph_cache_hold(RID p_paragraph);
+bool paragraph_cache_is_shared(RID p_paragraph); // the cache has it: not to be changed
 void paragraph_cache_release(RID p_paragraph);
 // Frees every paragraph nobody holds.
 void paragraph_cache_clear();

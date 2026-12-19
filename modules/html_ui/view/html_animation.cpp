@@ -77,10 +77,10 @@ StringName html_css_property_name(const String &p_name) {
 		return StringName(p_name.begins_with("--") ? p_name : p_name.to_lower());
 	}
 	if (p_name == "cssFloat" || p_name == "css_float") {
-		return StringName("float");
+		return SNAME("float");
 	}
 	if (p_name == "cssOffset" || p_name == "css_offset") {
-		return StringName("offset");
+		return SNAME("offset");
 	}
 	String out;
 	for (int i = 0; i < p_name.length(); i++) {
@@ -835,16 +835,16 @@ void HtmlView::_deliver_animation_event(const StyleEvent &p_event) {
 		return;
 	}
 	Ref<HtmlAnimation> a(it->value);
-	if (p_event.type == StringName("finish")) {
+	if (p_event.type == SNAME("finish")) {
 		a->finished_seen = true;
 		if (p_event.elapsed_time > 0.0) {
 			a->finished_time = p_event.elapsed_time * 1000.0;
 		}
 		a->emit_signal(SNAME("finished"), a);
-	} else if (p_event.type == StringName("cancel")) {
+	} else if (p_event.type == SNAME("cancel")) {
 		a->cancelled_seen = true;
 		a->emit_signal(SNAME("cancelled"), a);
-	} else if (p_event.type == StringName("remove")) {
+	} else if (p_event.type == SNAME("remove")) {
 		a->removed_seen = true;
 		a->emit_signal(SNAME("removed"), a);
 	}

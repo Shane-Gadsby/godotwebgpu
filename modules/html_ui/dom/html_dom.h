@@ -151,6 +151,7 @@ struct Node {
 	uint8_t dirty = 0;
 	bool in_dirty_list = false; // Dom::dirty_nodes holds this node's slot (kept across a free: the slot's entry is still there); only Dom writes it
 	bool dirty_paint_self = false; // This node's own paint changed (set only on the node marked DIRTY_PAINT, not propagated to ancestors).
+	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
 	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
@@ -278,6 +279,9 @@ private:
 	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags, bool p_paint_self = false) {
 		Node &n = nodes[p_node];
 		n.dirty |= p_flags;
+		if (p_flags & DIRTY_STYLE) {
+			n.style_inline_only = false; // whoever else asks for the style wants the cascade
+		}
 		if (p_paint_self) {
 			n.dirty_paint_self = true;
 		}

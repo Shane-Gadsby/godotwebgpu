@@ -57,6 +57,14 @@ Node2D::LayoutContent Polygon2D::_get_layout_content(Rect2 &r_rect) const {
 	return LAYOUT_CONTENT_SCALED;
 }
 
+bool Polygon2D::_get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const {
+	r_points = polygon;
+	for (Point2 &point : r_points) {
+		point += offset;
+	}
+	return true;
+}
+
 #ifdef DEBUG_ENABLED
 Dictionary Polygon2D::_edit_get_state() const {
 	Dictionary state = Node2D::_edit_get_state();

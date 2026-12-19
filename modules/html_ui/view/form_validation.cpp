@@ -545,7 +545,7 @@ bool valid_datetime_local(const String &p_s) {
 }
 
 String input_type(const Dom &p_dom, NodeId p_node) {
-	const String *t = p_dom.get_attribute(p_node, StringName("type"));
+	const String *t = p_dom.get_attribute(p_node, SNAME("type"));
 	const String type = t ? t->strip_edges().to_lower() : String();
 	return type.is_empty() ? String("text") : type;
 }
@@ -578,7 +578,7 @@ String number_text(double p_value) {
 }
 
 bool is_disabled_node(const Dom &p_dom, NodeId p_node) {
-	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, StringName("disabled"));
+	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, SNAME("disabled"));
 }
 
 } // namespace
@@ -591,27 +591,27 @@ bool FormControls::will_validate(const Dom &p_dom, NodeId p_node) {
 		return false;
 	}
 	const StringName &tag = p_dom.get(p_node).tag;
-	if (tag != StringName("input") && tag != StringName("select") && tag != StringName("textarea")) {
+	if (tag != SNAME("input") && tag != SNAME("select") && tag != SNAME("textarea")) {
 		return false;
 	}
 	if (is_disabled_node(p_dom, p_node)) {
 		return false;
 	}
-	if (tag == StringName("input")) {
+	if (tag == SNAME("input")) {
 		const String t = input_type(p_dom, p_node);
 		if (t == "hidden" || t == "button" || t == "submit" || t == "reset" || t == "image") {
 			return false;
 		}
-		if (p_dom.has_attribute(p_node, StringName("readonly")) && t != "checkbox" && t != "radio" && t != "range" && t != "color" && t != "file") {
+		if (p_dom.has_attribute(p_node, SNAME("readonly")) && t != "checkbox" && t != "radio" && t != "range" && t != "color" && t != "file") {
 			return false;
 		}
 	}
-	if (tag == StringName("textarea") && p_dom.has_attribute(p_node, StringName("readonly"))) {
+	if (tag == SNAME("textarea") && p_dom.has_attribute(p_node, SNAME("readonly"))) {
 		return false;
 	}
 	// A datalist's descendants are barred too.
 	for (NodeId a = p_dom.get(p_node).parent; a != INVALID_NODE; a = p_dom.get(a).parent) {
-		if (p_dom.get(a).tag == StringName("datalist")) {
+		if (p_dom.get(a).tag == SNAME("datalist")) {
 			return false;
 		}
 	}
@@ -630,16 +630,16 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		}
 	}
 	const StringName &tag = dom.get(p_node).tag;
-	const bool required = dom.has_attribute(p_node, StringName("required"));
-	if (tag == StringName("select")) {
+	const bool required = dom.has_attribute(p_node, SNAME("required"));
+	if (tag == SNAME("select")) {
 		if (required) {
 			LocalVector<NodeId> options;
 			collect_options(dom, p_node, options);
 			bool any = false;
-			const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+			const bool multiple = dom.has_attribute(p_node, SNAME("multiple"));
 			const NodeId selected = selected_option(dom, p_node);
 			for (NodeId o : options) {
-				const bool on = dom.has_attribute(o, StringName("selected")) || (!multiple && o == selected);
+				const bool on = dom.has_attribute(o, SNAME("selected")) || (!multiple && o == selected);
 				if (on && !is_disabled_node(dom, o)) {
 					// The placeholder label option (the first, with the empty value) does not count.
 					const bool placeholder = !multiple && o == options[0] && option_value(dom, o).is_empty();
@@ -650,7 +650,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		}
 		return v;
 	}
-	if (tag == StringName("textarea")) {
+	if (tag == SNAME("textarea")) {
 		const String value = get_value(p_view, p_node);
 		v.value_missing = required && value.is_empty();
 		const int min = attribute_of(dom, p_node, "minlength").strip_edges().is_valid_int() ? attribute_of(dom, p_node, "minlength").strip_edges().to_int() : -1;
@@ -676,8 +676,8 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		bool group_checked = false;
 		if (!group.is_empty()) {
 			for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-				if (dom.get(n).tag == StringName("input") && !dom.get(n).internal && input_type(dom, n) == "radio" && attribute_of(dom, n, "name") == group && find_form(dom, n) == form) {
-					group_required = group_required || dom.has_attribute(n, StringName("required"));
+				if (dom.get(n).tag == SNAME("input") && !dom.get(n).internal && input_type(dom, n) == "radio" && attribute_of(dom, n, "name") == group && find_form(dom, n) == form) {
+					group_required = group_required || dom.has_attribute(n, SNAME("required"));
 					group_checked = group_checked || get_checked(p_view, n);
 				}
 			}
@@ -710,7 +710,7 @@ Validity FormControls::get_validity(HtmlView &p_view, NodeId p_node) {
 		}
 	}
 	if (type == "email") {
-		if (dom.has_attribute(p_node, StringName("multiple"))) {
+		if (dom.has_attribute(p_node, SNAME("multiple"))) {
 			for (const String &part : value.split(",", false)) {
 				v.type_mismatch = v.type_mismatch || !is_email(part.strip_edges());
 			}
@@ -760,10 +760,10 @@ String FormControls::validation_message(HtmlView &p_view, NodeId p_node) {
 		return states[p_node].custom_validity;
 	}
 	const StringName &tag = dom.get(p_node).tag;
-	const String type = tag == StringName("input") ? input_type(dom, p_node) : String();
+	const String type = tag == SNAME("input") ? input_type(dom, p_node) : String();
 	const String value = get_value(p_view, p_node);
 	if (v.value_missing) {
-		if (tag == StringName("select")) {
+		if (tag == SNAME("select")) {
 			return "Please select an item in the list.";
 		}
 		if (type == "checkbox") {
@@ -903,7 +903,7 @@ void FormControls::refresh_validity(HtmlView &p_view, NodeId p_node) {
 // checkValidity(), reportValidity(), submission, reset
 
 void FormControls::_controls_of(const Dom &p_dom, NodeId p_node, LocalVector<NodeId> &r_controls) const {
-	if (p_dom.get(p_node).tag == StringName("form")) {
+	if (p_dom.get(p_node).tag == SNAME("form")) {
 		for (NodeId n = p_dom.next_in_tree_order(p_dom.get_document(), p_dom.get_document()); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_dom.get_document())) {
 			if (p_dom.get(n).type == NODE_ELEMENT && !p_dom.get(n).internal && will_validate(p_dom, n) && find_form(p_dom, n) == p_node) {
 				r_controls.push_back(n);
@@ -972,7 +972,7 @@ bool FormControls::request_submit(HtmlView &p_view, NodeId p_form, NodeId p_subm
 	if (!dom.is_alive(p_form)) {
 		return false;
 	}
-	const bool skip = dom.has_attribute(p_form, StringName("novalidate")) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.has_attribute(p_submitter, StringName("formnovalidate")));
+	const bool skip = dom.has_attribute(p_form, SNAME("novalidate")) || (p_submitter != INVALID_NODE && dom.is_alive(p_submitter) && dom.has_attribute(p_submitter, SNAME("formnovalidate")));
 	if (!skip && !report_validity(p_view, p_form)) {
 		return false;
 	}
@@ -983,12 +983,12 @@ bool FormControls::request_submit(HtmlView &p_view, NodeId p_form, NodeId p_subm
 	// dialog's return value (HTML Standard 4.10.21.3: with no submitter the return value is left as it was).
 	String method;
 	if (p_submitter != INVALID_NODE && dom.is_alive(p_submitter)) {
-		if (const String *fm = dom.get_attribute(p_submitter, StringName("formmethod"))) {
+		if (const String *fm = dom.get_attribute(p_submitter, SNAME("formmethod"))) {
 			method = fm->strip_edges().to_lower();
 		}
 	}
 	if (method.is_empty()) {
-		if (const String *m = dom.get_attribute(p_form, StringName("method"))) {
+		if (const String *m = dom.get_attribute(p_form, SNAME("method"))) {
 			method = m->strip_edges().to_lower();
 		}
 	}
@@ -998,7 +998,7 @@ bool FormControls::request_submit(HtmlView &p_view, NodeId p_form, NodeId p_subm
 			if (dom.get(a).tag == dialog_tag) {
 				if (p_view.dialog_is_open(a)) {
 					String value;
-					const String *v = p_submitter != INVALID_NODE && dom.is_alive(p_submitter) ? dom.get_attribute(p_submitter, StringName("value")) : nullptr;
+					const String *v = p_submitter != INVALID_NODE && dom.is_alive(p_submitter) ? dom.get_attribute(p_submitter, SNAME("value")) : nullptr;
 					if (v) {
 						value = *v;
 						p_view.dialog_close(a, &value);
@@ -1026,7 +1026,7 @@ void FormControls::reset_form(HtmlView &p_view, NodeId p_form) {
 	}
 	// Controls of the form that sit outside it (the `form` attribute).
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
-		if (dom.get(n).type == NODE_ELEMENT && !dom.get(n).internal && dom.has_attribute(n, StringName("form")) && find_form(dom, n) == p_form) {
+		if (dom.get(n).type == NODE_ELEMENT && !dom.get(n).internal && dom.has_attribute(n, SNAME("form")) && find_form(dom, n) == p_form) {
 			reset_control(p_view, n);
 		}
 	}
@@ -1037,7 +1037,7 @@ void FormControls::reset_form(HtmlView &p_view, NodeId p_form) {
 void FormControls::reset_control(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
 	const Kind kind = kind_of(dom, p_node);
-	if (kind == KIND_NONE && dom.get(p_node).tag != StringName("input")) {
+	if (kind == KIND_NONE && dom.get(p_node).tag != SNAME("input")) {
 		return;
 	}
 	HashMap<NodeId, Defaults>::Iterator it = defaults.find(p_node);
@@ -1051,11 +1051,11 @@ void FormControls::reset_control(HtmlView &p_view, NodeId p_node) {
 			collect_options(dom, p_node, options);
 			for (NodeId o : options) {
 				const bool on = d.selected.has(o);
-				if (dom.has_attribute(o, StringName("selected")) != on) {
+				if (dom.has_attribute(o, SNAME("selected")) != on) {
 					if (on) {
-						dom.set_attribute(o, StringName("selected"), String());
+						dom.set_attribute(o, SNAME("selected"), String());
 					} else {
-						dom.remove_attribute(o, StringName("selected"));
+						dom.remove_attribute(o, SNAME("selected"));
 					}
 				}
 			}
@@ -1067,7 +1067,7 @@ void FormControls::reset_control(HtmlView &p_view, NodeId p_node) {
 		case KIND_BUTTON:
 			break;
 		default:
-			if (dom.get(p_node).tag == StringName("input") || dom.get(p_node).tag == StringName("textarea")) {
+			if (dom.get(p_node).tag == SNAME("input") || dom.get(p_node).tag == SNAME("textarea")) {
 				set_value(p_view, p_node, d.value);
 			}
 			break;
@@ -1086,19 +1086,19 @@ void FormControls::_remember_defaults(const Dom &p_dom, NodeId p_node) {
 	}
 	Defaults d;
 	d.generation = p_dom.get(p_node).generation;
-	if (tag == StringName("select")) {
+	if (tag == SNAME("select")) {
 		LocalVector<NodeId> options;
 		collect_options(p_dom, p_node, options);
 		for (NodeId o : options) {
-			if (p_dom.has_attribute(o, StringName("selected"))) {
+			if (p_dom.has_attribute(o, SNAME("selected"))) {
 				d.selected.push_back(o);
 			}
 		}
-	} else if (tag == StringName("textarea")) {
+	} else if (tag == SNAME("textarea")) {
 		d.value = p_dom.get_text_content(p_node);
 	} else {
 		d.value = attribute_of(p_dom, p_node, "value");
-		d.checked = p_dom.has_attribute(p_node, StringName("checked"));
+		d.checked = p_dom.has_attribute(p_node, SNAME("checked"));
 	}
 	defaults[p_node] = d;
 }
@@ -1132,7 +1132,7 @@ void FormControls::hide_bubble(HtmlView &p_view) {
 
 NodeId FormControls::bubble_part(const Dom &p_dom, NodeId p_host) {
 	for (NodeId c = p_dom.get(p_host).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
-		if (p_dom.get(c).internal && p_dom.get(c).tag == StringName("-godot-pe-validation-bubble")) {
+		if (p_dom.get(c).internal && p_dom.get(c).tag == SNAME("-godot-pe-validation-bubble")) {
 			return c;
 		}
 	}
@@ -1153,7 +1153,7 @@ void FormControls::_sync_bubble(HtmlView &p_view, NodeId p_node) {
 	}
 	NodeId b = part;
 	if (b == INVALID_NODE) {
-		b = dom.create_internal(p_node, StringName("-godot-pe-validation-bubble"));
+		b = dom.create_internal(p_node, SNAME("-godot-pe-validation-bubble"));
 		dom.top_layer_add(b);
 	}
 	NodeId text = INVALID_NODE;
@@ -1199,9 +1199,9 @@ bool FormControls::place_bubble(HtmlView &p_view) {
 	top = CLAMP(top, 0.0f, MAX(0.0f, view.y - bb.border_rect.size.y));
 	const float left = CLAMP(host.position.x, 0.0f, MAX(0.0f, view.x - bb.border_rect.size.x));
 	const String style = vformat("left:%spx;top:%spx", String::num(left, 2), String::num(top, 2));
-	const String *cur = dom.get_attribute(part, StringName("style"));
+	const String *cur = dom.get_attribute(part, SNAME("style"));
 	if (!cur || *cur != style) {
-		dom.set_attribute(part, StringName("style"), style);
+		dom.set_attribute(part, SNAME("style"), style);
 		return true;
 	}
 	return false;

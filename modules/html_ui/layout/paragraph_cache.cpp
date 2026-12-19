@@ -188,21 +188,42 @@ struct Entry {
 	uint64_t signature = 0;
 	int32_t holders = 0;
 	Vector<FontSnapshot> fonts;
+	// The entries with no holder, in the order they were let go of (a map's elements stay where they are in memory).
+	Entry *older = nullptr;
+	Entry *newer = nullptr;
 };
 
 struct Cache {
 	HashMap<uint64_t, Entry> by_paragraph; // RID id -> entry: every paragraph the cache knows, held or not
 	HashMap<uint64_t, uint64_t> by_signature; // signature -> RID id: the ones that may be handed out
 	int32_t available = 0; // entries with no holder
+	Entry *oldest = nullptr; // of those
+	Entry *newest = nullptr;
 	int32_t held = 0; // entries with a holder
-	int32_t held_peak = 0; // the most of them since the cache was last emptied: a layout that lets go of all its paragraphs and asks for them again must find them
+	int32_t held_peak = 0; // the most of them, forgotten bit by bit once entries have to go: a layout that lets go of all its paragraphs and asks for them again must find them
 	ParagraphCacheStats stats;
 	bool enabled = true;
 	static constexpr int32_t MAX_AVAILABLE = 4096;
 	static constexpr int32_t MAX_AVAILABLE_CEILING = 262144;
 	// How many may wait with no holder: 4096, or twice what was held at the most (a page of 8,000 paragraphs gives them all back at
 	// the start of each full layout, a resize for one, and takes them again; emptying the cache at 4,097 made every one of those shape all
-	// its text afresh).
+	// its text afresh). Past that the ones let go of longest ago are freed, a few at a time: a page that shows new numbers every frame never
+	// frees thousands of texts in one of them.
+	static constexpr int32_t MAX_FREED_AT_ONCE = 2;
+	void let_go(Entry &r_entry) {
+		r_entry.older = newest;
+		r_entry.newer = nullptr;
+		(newest ? newest->newer : oldest) = &r_entry;
+		newest = &r_entry;
+		available++;
+	}
+	void take(Entry &r_entry) {
+		(r_entry.older ? r_entry.older->newer : oldest) = r_entry.newer;
+		(r_entry.newer ? r_entry.newer->older : newest) = r_entry.older;
+		r_entry.older = nullptr;
+		r_entry.newer = nullptr;
+		available--;
+	}
 	int32_t max_available() const { return CLAMP(held_peak * 2, MAX_AVAILABLE, MAX_AVAILABLE_CEILING); }
 };
 
@@ -294,14 +315,14 @@ RID paragraph_cache_acquire(uint64_t p_signature) {
 		// whoever holds it keeps it until they release it.
 		c.by_signature.remove(sig);
 		if (e->holders == 0) {
-			c.available--;
+			c.take(*e);
 			free_entry(id);
 		}
 		c.stats.misses++;
 		return RID();
 	}
 	if (e->holders == 0) {
-		c.available--;
+		c.take(*e);
 		c.held++;
 		c.held_peak = MAX(c.held_peak, c.held);
 	} else {
@@ -342,7 +363,7 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 		const uint64_t old_id = old->value;
 		c.by_signature.remove(old);
 		if (Entry *o = c.by_paragraph.getptr(old_id); o && o->holders == 0) {
-			c.available--;
+			c.take(*o);
 			free_entry(old_id);
 		}
 	}
@@ -350,6 +371,19 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 	c.by_paragraph[p_paragraph.get_id()] = e;
 	c.held++;
 	c.held_peak = MAX(c.held_peak, c.held);
+}
+
+bool paragraph_cache_is_shared(RID p_paragraph) {
+	return cache().by_paragraph.has(p_paragraph.get_id());
+}
+
+bool paragraph_cache_hold(RID p_paragraph) {
+	Entry *e = cache().by_paragraph.getptr(p_paragraph.get_id());
+	if (!e || e->holders <= 0) {
+		return false;
+	}
+	e->holders++;
+	return true;
 }
 
 void paragraph_cache_release(RID p_paragraph) {
@@ -375,9 +409,12 @@ void paragraph_cache_release(RID p_paragraph) {
 		free_entry(id); // no longer handed out (a newer one replaced it, or a font changed)
 		return;
 	}
-	c.available++;
-	if (c.available > c.max_available()) {
-		paragraph_cache_clear();
+	c.let_go(e);
+	for (int32_t i = 0; i < Cache::MAX_FREED_AT_ONCE && c.available > c.max_available(); i++) {
+		Entry &old = *c.oldest;
+		c.take(old);
+		free_entry(old.rid.get_id());
+		c.held_peak = MAX(c.held, c.held_peak - 1);
 	}
 }
 
@@ -393,6 +430,8 @@ void paragraph_cache_clear() {
 		free_entry(id);
 	}
 	c.available = 0;
+	c.oldest = nullptr;
+	c.newest = nullptr;
 	c.held_peak = c.held;
 }
 

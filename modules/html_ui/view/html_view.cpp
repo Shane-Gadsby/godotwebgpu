@@ -746,8 +746,9 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	// 1. Environment: media and container queries read it.
-	const MediaEnvironment env = _make_environment();
+	MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
+		env.env_vars = env_vars_cache.vars;
 		const bool first = !env_valid;
 		const bool size_changed = env.viewport_size != last_env.viewport_size;
 		const float old_dpr = last_env.device_pixel_ratio;
@@ -1246,7 +1247,7 @@ void HtmlView::_position_slots() {
 		if (node.type != NODE_ELEMENT || node.tag != tag_slot()) {
 			continue;
 		}
-		const String *name = dom.get_attribute(n, StringName("name"));
+		const String *name = dom.get_attribute(n, SNAME("name"));
 		if (!name || name->is_empty()) {
 			continue;
 		}
@@ -2160,7 +2161,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		}
 		if (!m.sheet && m.origin == ORIGIN_INLINE && m.declaration_index >= 0) {
 			// The style attribute: the engine keeps no sheet for it, so read the declaration from the attribute's text.
-			const String *style_text = dom.get_attribute(p_element->node, StringName("style"));
+			const String *style_text = dom.get_attribute(p_element->node, SNAME("style"));
 			if (style_text) {
 				Vector<CssDeclaration> decls;
 				css_parse_declaration_list(*style_text, decls);
@@ -2265,7 +2266,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 			result.push_back(d);
 		}
 	}
-	if (const String *style_text = dom.get_attribute(p_element->node, StringName("style"))) {
+	if (const String *style_text = dom.get_attribute(p_element->node, SNAME("style"))) {
 		Vector<CssDeclaration> decls;
 		css_parse_declaration_list(*style_text, decls);
 		for (int i = 0; i < decls.size(); i++) {
@@ -2351,7 +2352,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 
 // Whether the element has a style attribute with something in it (a comment included).
 bool HtmlView::_has_style_text(NodeId p_node) const {
-	const String *style_text = dom.get_attribute(p_node, StringName("style"));
+	const String *style_text = dom.get_attribute(p_node, SNAME("style"));
 	return style_text && !style_text->strip_edges().is_empty();
 }
 
@@ -2412,23 +2413,23 @@ void HtmlView::_register_font_faces() {
 			}
 		}
 		for (const CssDeclaration &decl : rule->declarations) {
-			if (decl.name == StringName("unicode-range")) {
+			if (decl.name == SNAME("unicode-range")) {
 				// The tokenizer reads `U+0-7F` as an ident, a number and a dimension and loses the text on the way: take it from the
 				// source.
 				String text = owner && decl.value_span.is_valid() ? owner->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin) : css_serialize_tokens(decl.value);
 				text = text.replace(" ", "");
 				ranges.clear();
 				bad_range = !FontResolver::parse_unicode_range(text, ranges);
-			} else if (decl.name == StringName("font-display")) {
+			} else if (decl.name == SNAME("font-display")) {
 				display = FontDisplay::parse(decl.value); // the periods run when the font takes time to arrive (view/html_font_display.h)
-			} else if (decl.name == StringName("font-family")) {
+			} else if (decl.name == SNAME("font-family")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
 						family = t.value;
 						break;
 					}
 				}
-			} else if (decl.name == StringName("src")) {
+			} else if (decl.name == SNAME("src")) {
 				for (int i = 0; i < decl.value.size() && url.is_empty(); i++) {
 					const CssToken &t = decl.value[i];
 					if (t.type == CSS_TOKEN_URL) {
@@ -2442,7 +2443,7 @@ void HtmlView::_register_font_faces() {
 						}
 					}
 				}
-			} else if (decl.name == StringName("font-weight")) {
+			} else if (decl.name == SNAME("font-weight")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_NUMBER) {
 						weight = (int)t.number;
@@ -2450,7 +2451,7 @@ void HtmlView::_register_font_faces() {
 						weight = 700;
 					}
 				}
-			} else if (decl.name == StringName("font-style")) {
+			} else if (decl.name == SNAME("font-style")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_IDENT && (t.value == "italic" || t.value == "oblique")) {
 						fstyle = t.value == "italic" ? FONT_STYLE_ITALIC : FONT_STYLE_OBLIQUE;

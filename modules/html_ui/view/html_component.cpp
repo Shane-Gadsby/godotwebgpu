@@ -523,7 +523,7 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 	}
 
 	// Parse as the inner HTML of a <div>, into the view's own DOM, detached.
-	const NodeId context = dom.create_element(StringName("div"));
+	const NodeId context = dom.create_element(SNAME("div"));
 	Vector<NodeId> fresh;
 	const Error err = html_parse_fragment(source, dom, context, fresh);
 	dom.destroy_subtree(context);
@@ -569,8 +569,8 @@ bool ViewComponents::_load_template(HtmlView &p_view, const StringName &p_tag, c
 		if (tag == tag_style()) {
 			css += dom.get_text_content(n) + "\n";
 		} else if (tag == tag_link()) {
-			const String *rel = dom.get_attribute(n, StringName("rel"));
-			const String *href = dom.get_attribute(n, StringName("href"));
+			const String *rel = dom.get_attribute(n, SNAME("rel"));
+			const String *href = dom.get_attribute(n, SNAME("href"));
 			if (rel && href && (" " + rel->to_lower() + " ").contains(" stylesheet ") && !href->contains("://") && !href->begins_with("data:")) {
 				const String path = href->begins_with("res://") || p_def.html_path.is_empty() ? *href : base_dir.path_join(*href).simplify_path();
 				css += read_text_file(path) + "\n";
@@ -929,7 +929,7 @@ void ViewComponents::expand_subtree(HtmlView &p_view, NodeId p_root) {
 			base->set_host(host);
 		}
 		const Variant args[3] = { host, Variant(), Variant() };
-		_call(object.ptr(), StringName("_ready"), args, 1);
+		_call(object.ptr(), SNAME("_ready"), args, 1);
 	}
 	depth--;
 }
@@ -955,7 +955,7 @@ void ViewComponents::subtree_removed(HtmlView &p_view, NodeId p_root) {
 	}
 	// After the bookkeeping, because a script's `_removed` may touch the DOM.
 	for (const Ref<RefCounted> &o : objects) {
-		_call(o.ptr(), StringName("_removed"), nullptr, 0);
+		_call(o.ptr(), SNAME("_removed"), nullptr, 0);
 	}
 }
 
@@ -976,7 +976,7 @@ void ViewComponents::clear(HtmlView &p_view, bool p_notify) {
 		p_view.invalidate_sheets();
 	}
 	for (const Ref<RefCounted> &o : objects) {
-		_call(o.ptr(), StringName("_removed"), nullptr, 0);
+		_call(o.ptr(), SNAME("_removed"), nullptr, 0);
 	}
 }
 
@@ -990,7 +990,7 @@ void ViewComponents::attribute_changed(HtmlView &p_view, NodeId p_node, const St
 	}
 	Ref<RefCounted> object = it->value.object;
 	const Variant args[3] = { p_name, p_old, p_new };
-	_call(object.ptr(), StringName("_attribute_changed"), args, 3);
+	_call(object.ptr(), SNAME("_attribute_changed"), args, 3);
 }
 
 Object *ViewComponents::find_handler_object(NodeId p_node, const StringName &p_method) const {

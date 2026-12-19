@@ -858,7 +858,7 @@ void HtmlView::_set_hold_progress(NodeId p_node, float p_progress) {
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
 		return;
 	}
-	style_engine.set_inline_property(dom, p_node, StringName("--hold-progress"), String::num(p_progress, 3));
+	style_engine.set_inline_property(dom, p_node, SNAME("--hold-progress"), String::num(p_progress, 3));
 	queue_update();
 }
 
@@ -1483,7 +1483,7 @@ void HtmlView::_tick_virtual_cursor(double p_delta) {
 	}
 	if (cursor_node != INVALID_NODE && dom.is_alive(cursor_node) && cursor_style_pos != cursor_pos) {
 		cursor_style_pos = cursor_pos;
-		style_engine.set_inline_property(dom, cursor_node, StringName("transform"), vformat("translate(%.1fpx, %.1fpx)", cursor_pos.x, cursor_pos.y));
+		style_engine.set_inline_property(dom, cursor_node, SNAME("transform"), vformat("translate(%.1fpx, %.1fpx)", cursor_pos.x, cursor_pos.y));
 		queue_update();
 	}
 }

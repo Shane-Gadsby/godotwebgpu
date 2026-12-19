@@ -312,8 +312,8 @@ bool HtmlView::_popover_invoker_activate(NodeId p_invoker) {
 	if (!target_id) {
 		return false;
 	}
-	if (dom.get(p_invoker).tag == StringName("input")) {
-		const String *type = dom.get_attribute(p_invoker, StringName("type"));
+	if (dom.get(p_invoker).tag == SNAME("input")) {
+		const String *type = dom.get_attribute(p_invoker, SNAME("type"));
 		const String t = type ? type->to_lower() : String("text");
 		if (t != "button" && t != "submit" && t != "reset" && t != "image") {
 			return false;

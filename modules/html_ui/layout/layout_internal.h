@@ -107,6 +107,10 @@ struct FontMetricsPx {
 	Ref<Font> font;
 };
 
+// One word of ASCII letters and digits, or a number (1,234.5, 12:34, 50/100, 75%): no language breaks a line inside one, so the
+// TextServer does not have to look for opportunities. No text with a space is one: the space's mark is used for its width.
+bool is_single_plain_word(const String &p_text);
+
 // Measures the font a style resolves to (cached per family/weight/style/size). Shared by layout and the style engine's
 // font metrics provider (ex, ch, cap, lh and line-height: normal).
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
@@ -232,6 +236,9 @@ public:
 
 	// ---- box_tree.cpp ----
 	void build();
+	// A text node's new text, when its line is the only one of its formatting context, holds nothing else and measures the same (a score, a
+	// timer: most fonts' digits are all as wide): the glyphs are swapped in the line and no box moves. False: lay it out.
+	bool patch_text(BoxId p_text);
 	void rebuild_children(BoxId p_box); // Perf package: rebuilds the boxes below one element's box (incremental layout).
 	// Perf package (board task 208): a child of an element's box rebuilt without its siblings. plan_child_rebuild() says whether
 	// that gives the box tree a full rebuild of the owner would give (the child is a plain in-flow block-level box before and

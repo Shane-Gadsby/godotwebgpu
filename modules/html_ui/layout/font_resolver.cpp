@@ -850,7 +850,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
 	}
 	if (p_style.lang != StringName()) {
-		fast_key = ((fast_key ^ (uint64_t)normalise_language(p_style.lang).hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 31); // the language picks the fallback faces
+		fast_key = ((fast_key ^ (uint64_t)p_style.lang.hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 31); // the language picks the fallback faces (another spelling of it finds the same font below)
 	}
 	if (const Ref<Font> *fast = s.fast_cache.getptr(fast_key)) {
 		return *fast;

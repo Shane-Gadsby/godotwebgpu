@@ -385,7 +385,7 @@ NodeId Dom::get_head() const {
 		return INVALID_NODE;
 	}
 	for (NodeId c = nodes[html].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
-		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == StringName("head")) {
+		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == SNAME("head")) {
 			return c;
 		}
 	}
@@ -398,7 +398,7 @@ NodeId Dom::get_body() const {
 		return INVALID_NODE;
 	}
 	for (NodeId c = nodes[html].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
-		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == StringName("body")) {
+		if (nodes[c].type == NODE_ELEMENT && nodes[c].tag == SNAME("body")) {
 			return c;
 		}
 	}
@@ -445,7 +445,7 @@ NodeId Dom::create_element(const StringName &p_tag) {
 	if (nodes[id].tag == prompt_tag) {
 		input_prompt_seen = true;
 	}
-	if (nodes[id].tag == StringName("bdi")) {
+	if (nodes[id].tag == SNAME("bdi")) {
 		dir_auto_possible = true;
 	}
 	if (!text_control_seen) {
@@ -770,9 +770,9 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		_log_class_difference(p_node, old_classes, n.classes);
 	} else {
 		_log_invalidation(p_node, INVALIDATE_ATTRIBUTE, name);
-		if (name == StringName("dir") && p_value.strip_edges().to_lower() == "auto") {
+		if (name == SNAME("dir") && p_value.strip_edges().to_lower() == "auto") {
 			dir_auto_possible = true;
-		} else if (name == StringName("src")) {
+		} else if (name == SNAME("src")) {
 			_note_src(p_value);
 		} else {
 			_note_attribute_name(name);

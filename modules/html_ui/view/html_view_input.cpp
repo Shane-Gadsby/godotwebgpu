@@ -1308,8 +1308,8 @@ int HtmlView::_tab_index(NodeId p_node) const {
 		native = !type || type->to_lower() != "hidden";
 	} else if (dom.has_attribute(p_node, names().contenteditable)) {
 		native = true;
-	} else if (n.tag == StringName("video")) {
-		native = dom.has_attribute(p_node, StringName("controls")); // the control bar takes the keyboard
+	} else if (n.tag == SNAME("video")) {
+		native = dom.has_attribute(p_node, SNAME("controls")); // the control bar takes the keyboard
 	}
 	return native ? 0 : INT32_MIN;
 }
@@ -1708,7 +1708,7 @@ bool HtmlView::navigate_spatial(Direction p_direction) {
 void HtmlView::_reveal_ancestors(NodeId p_node) {
 	LocalVector<NodeId> found;
 	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
-		const String *hidden = dom.get_attribute(n, StringName("hidden"));
+		const String *hidden = dom.get_attribute(n, SNAME("hidden"));
 		if (hidden && hidden->to_lower() == "until-found") {
 			found.push_back(n);
 		}
@@ -1717,9 +1717,9 @@ void HtmlView::_reveal_ancestors(NodeId p_node) {
 		_fire("beforematch", n, true, false);
 	}
 	for (NodeId n : found) {
-		const String *hidden = dom.is_alive(n) ? dom.get_attribute(n, StringName("hidden")) : nullptr;
+		const String *hidden = dom.is_alive(n) ? dom.get_attribute(n, SNAME("hidden")) : nullptr;
 		if (hidden && hidden->to_lower() == "until-found") { // a handler may have changed it
-			dom.remove_attribute(n, StringName("hidden"));
+			dom.remove_attribute(n, SNAME("hidden"));
 		}
 	}
 	// A closed <details> shows only its summary: a target inside it opens it, nearest first (the <details> the target is in, then
@@ -1748,7 +1748,7 @@ bool HtmlView::scroll_to_fragment(const String &p_fragment) {
 			target = dom.get_element_by_id(StringName(name));
 			for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); target == INVALID_NODE && n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 				if (dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == names().a) {
-					const String *nm = dom.get_attribute(n, StringName("name"));
+					const String *nm = dom.get_attribute(n, SNAME("name"));
 					if (nm && *nm == name) {
 						target = n;
 					}
@@ -2042,7 +2042,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 		if (node.tag == names().summary) {
 			// The first <summary> of a <details> toggles it (HTML 4.11.1) and fires `toggle` on the <details>.
 			const NodeId details = node.parent;
-			if (details != INVALID_NODE && dom.is_alive(details) && dom.get(details).tag == StringName("details")) {
+			if (details != INVALID_NODE && dom.is_alive(details) && dom.get(details).tag == SNAME("details")) {
 				NodeId first_summary = INVALID_NODE;
 				for (NodeId s = dom.get(details).first_child; s != INVALID_NODE; s = dom.get(s).next_sibling) {
 					if (dom.get(s).type == NODE_ELEMENT && dom.get(s).tag == names().summary) {
@@ -2051,12 +2051,12 @@ void HtmlView::_default_click_action(NodeId p_node) {
 					}
 				}
 				if (first_summary == n) {
-					if (dom.has_attribute(details, StringName("open"))) {
-						dom.remove_attribute(details, StringName("open"));
+					if (dom.has_attribute(details, SNAME("open"))) {
+						dom.remove_attribute(details, SNAME("open"));
 					} else {
-						dom.set_attribute(details, StringName("open"), String());
+						dom.set_attribute(details, SNAME("open"), String());
 					}
-					_ui_sound(dom.has_attribute(details, StringName("open")) ? ComputedStyle::SOUND_OPEN : ComputedStyle::SOUND_CLOSE, details);
+					_ui_sound(dom.has_attribute(details, SNAME("open")) ? ComputedStyle::SOUND_OPEN : ComputedStyle::SOUND_CLOSE, details);
 					_fire("toggle", details, false, false);
 					return;
 				}

@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "layout_internal.h"
+#include "paragraph_cache.h"
 
 // Ruby (CSS Ruby 1, task 186): a ruby column is an atomic inline holding a base and its annotation. The base is an anonymous block,
 // the annotation the <rt>'s own block; each is laid out as a line at its natural width, then the column takes the wider of the two
@@ -239,6 +240,12 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 			bool spread = false;
 			if ((ruby_align == RUBY_ALIGN_SPACE_AROUND || ruby_align == RUBY_ALIGN_SPACE_BETWEEN) && glyphs >= 2) {
 				const float target = ruby_align == RUBY_ALIGN_SPACE_AROUND ? p_natural + slack * (float)(glyphs - 1) / (float)glyphs : column_w;
+				if (paragraph_cache_is_shared(f.shaped)) { // the line is the paragraph itself, which nobody may change
+					const Vector2i range = ts->shaped_text_get_range(f.shaped);
+					const RID own = ts->shaped_text_substr(f.shaped, range.x, range.y - range.x);
+					paragraph_cache_release(f.shaped);
+					f.shaped = own;
+				}
 				ts->shaped_text_fit_to_width(f.shaped, target, TextServer::JUSTIFICATION_WORD_BOUND);
 				const float after = (float)ts->shaped_text_get_size(f.shaped).x;
 				if (after > before + 0.01f) {

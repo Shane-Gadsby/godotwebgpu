@@ -32,8 +32,10 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/math/random_number_generator.h"
 #include "core/os/os.h"
 #include "scene/resources/font.h"
+#include "scene/theme/theme_db.h"
 #include "servers/text/text_server.h"
 #include "tests/test_macros.h"
 
@@ -272,6 +274,115 @@ TEST_CASE("[HtmlUI][ParagraphCache] the font keys of thousands of dead fonts do 
 		(void)paragraph_font_key(live);
 	}
 	CHECK_MESSAGE(paragraph_cache_stats().font_keys_computed == 0, "a live font's key was hashed again by lookups after thousands of fonts were made");
+}
+
+TEST_CASE("[HtmlUI][ParagraphCache] texts nobody uses go a few at a time, the ones let go of longest ago first") {
+	Ref<TextServer> ts = TS;
+	paragraph_cache_clear();
+	const int32_t before = paragraph_cache_stats().entries;
+	auto show = [&](uint64_t p_signature) { // a text is shown for a frame; true when it was shaped before
+		RID p = paragraph_cache_acquire(p_signature);
+		const bool known = p.is_valid();
+		if (!known) {
+			p = ts->create_shaped_text();
+			paragraph_cache_register(p, p_signature, Vector<Ref<Font>>());
+		}
+		paragraph_cache_release(p);
+		return known;
+	};
+	const uint64_t BASE = 0x7E57000000000000ull;
+	int32_t last = before, most = 0, largest_drop = 0;
+	int forgotten = 0;
+	for (int i = 0; i < 9000; i++) {
+		show(BASE + 1 + i);
+		if (i % 500 == 0 && !show(BASE) && i > 0) {
+			forgotten++; // (a text that comes back now and then is kept)
+		}
+		if (i > 4000) {
+			const int32_t now = paragraph_cache_stats().entries;
+			largest_drop = MAX(largest_drop, last - now);
+			most = MAX(most, now);
+			last = now;
+		}
+	}
+	CHECK_MESSAGE(largest_drop <= 2, "freed at once: ", largest_drop);
+	CHECK_MESSAGE(most - before <= 4097, "kept: ", most);
+	CHECK(most - before >= 4090);
+	CHECK(forgotten == 0);
+	CHECK(show(BASE + 9000)); // the newest is there
+	CHECK_FALSE(show(BASE + 1)); // the oldest is not
+	// Many held at once: room for twice as many, which goes back as texts go.
+	LocalVector<RID> held;
+	for (int i = 0; i < 5000; i++) {
+		RID p = ts->create_shaped_text();
+		paragraph_cache_register(p, BASE + 100000 + i, Vector<Ref<Font>>());
+		held.push_back(p);
+	}
+	for (const RID &p : held) {
+		paragraph_cache_release(p);
+	}
+	int found = 0;
+	for (int i = 0; i < 5000; i++) {
+		found += show(BASE + 100000 + i) ? 1 : 0;
+	}
+	CHECK_MESSAGE(found == 5000, "found again: ", found);
+	for (int i = 0; i < 12000; i++) {
+		show(BASE + 200000 + i);
+	}
+	CHECK_MESSAGE(paragraph_cache_stats().entries - before <= 4097, "room given back: ", paragraph_cache_stats().entries);
+	paragraph_cache_clear();
+	CHECK(paragraph_cache_stats().entries == before);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Layout] A single plain word has no opportunity to break a line, in any language") {
+	for (const char *word : { "Score", "0", "1,234", "1,234,567.89", "12:34:56", "50/100", "75%", "x2", "Level9", "" }) {
+		CHECK_MESSAGE(is_single_plain_word(word), word);
+	}
+	for (const char *other : { "a b", " a", "a ", "a-b", "-5", "a/b", "a,b", "1,", ",1", "1,,2", "5% a", "50%1", "$5", "a\tb", "1\n2" }) {
+		CHECK_FALSE_MESSAGE(is_single_plain_word(other), other);
+	}
+	CHECK_FALSE(is_single_plain_word(String::utf8("\u6f22\u5b57")));
+	CHECK_FALSE(is_single_plain_word(String::utf8("1\u00ad2")));
+
+	// Whatever it accepts, the TextServer finds nothing in.
+	Ref<Font> font = ThemeDB::get_singleton()->get_fallback_font();
+	REQUIRE(font.is_valid());
+	const String alphabet = "aZeb0123456789,.:/%- ";
+	RandomNumberGenerator rng;
+	rng.set_seed(203);
+	int accepted = 0;
+	int wrong = 0;
+	int broken = 0; // of those it does not accept, the ones with an opportunity: the comparison can tell
+	for (int i = 0; i < 20000; i++) {
+		String text;
+		const int length = rng.randi_range(1, 7);
+		for (int k = 0; k < length; k++) {
+			text += alphabet[rng.randi_range(0, alphabet.length() - 1)];
+		}
+		const bool plain = is_single_plain_word(text);
+		if (!plain && i % 10 != 0) {
+			continue;
+		}
+		const char *languages[] = { "en", "ja", "zh", "ko", "th", "fi", "de", "fr", "ar" };
+		RID shaped = TS->create_shaped_text();
+		TS->shaped_text_add_string(shaped, text, font->get_rids(), 16, Dictionary(), languages[i % std_size(languages)]);
+		TS->shaped_text_update_breaks(shaped);
+		bool breaks = false;
+		const Glyph *glyphs = TS->shaped_text_get_glyphs(shaped);
+		for (int g = 0; g < TS->shaped_text_get_glyph_count(shaped); g++) {
+			breaks = breaks || (glyphs[g].flags & (TextServer::GRAPHEME_IS_BREAK_SOFT | TextServer::GRAPHEME_IS_BREAK_HARD | TextServer::GRAPHEME_IS_VIRTUAL | TextServer::GRAPHEME_IS_SPACE));
+		}
+		TS->free_rid(shaped);
+		accepted += plain ? 1 : 0;
+		broken += !plain && breaks ? 1 : 0;
+		if (plain && breaks) {
+			wrong++;
+			MESSAGE("has a break: ", text);
+		}
+	}
+	CHECK(wrong == 0);
+	CHECK_MESSAGE(accepted > 2000, "accepted: ", accepted);
+	CHECK_MESSAGE(broken > 100, "broken: ", broken);
 }
 
 } // namespace TestHtmlUIParagraphCache

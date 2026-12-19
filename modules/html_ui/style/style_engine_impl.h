@@ -421,6 +421,8 @@ struct StyleEngine::Impl {
 	bool scoped_match(const Dom &p_dom, NodeId p_node, const Selector &p_selector, const DeclSet &p_set, uint32_t &r_distance) const;
 	HashSet<uint64_t> styled_once; // (generation << 32 | id) of the elements that were styled before: only the first style starts from @starting-style.
 	bool has_attr_function = false; // attr() in a declaration of an element (not pseudo-element) rule: its computed style reads the element's attributes.
+	bool important_props[CSS_PROP_COUNT] = {}; // longhands a style rule declares `!important` somewhere: an inline value may not be what wins
+	bool important_logical = false; // and a logical one, which stands for several
 	bool has_inherit_keyword = false; // `inherit` on a property that does not inherit, other than the ones below: a child reads its parent's computed value.
 	// ... on one of the few the user-agent sheet uses it on (table cells' vertical-align, a select's text-overflow, overflow, scrollbar-width):
 	// a child recomputes only when its parent's value of one of them changed (inherit_props_differ()), not whenever its parent's style did.
@@ -450,6 +452,7 @@ struct StyleEngine::Impl {
 	// shown, not a style change, so the next update() starts no transitions.
 	bool initial_container_restyle = false;
 	uint64_t restyled_elements = 0; // update() recomputed this many element styles, for tests.
+	uint64_t patched_elements = 0; // and wrote this many of them in place, without a cascade (patch_inline()).
 	bool suppress_transitions = false;
 	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
 	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
@@ -539,8 +542,13 @@ struct StyleEngine::Impl {
 		String source;
 		DeclSet set;
 		Vector<CssDeclaration> declarations;
+		LocalVector<uint16_t> won; // longhands the attribute won in the element's last cascade, where an `!important` rule could have beaten it
+		LocalVector<uint16_t> patched; // longhands written since the last update that go into the style without a cascade (Node::style_inline_only)
 	};
 	HashMap<NodeId, InlineEntry> inline_cache;
+	void begin_inline_write(const Dom &p_dom, NodeId p_node, bool &r_only);
+	void end_inline_write(Dom &p_dom, NodeId p_node, bool p_only, const CssDeclaration &p_decl);
+	bool patch_inline(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, StyleResult &r_result, uint8_t &r_diff);
 	// Presentational hints, interned by their declaration text so elements with the same attributes share one set (and
 	// so a style-sharing hit). Emptied with the rule index: winners point into it.
 	HashMap<String, DeclSet> hint_cache;
@@ -667,6 +675,8 @@ struct StyleEngine::Impl {
 		bool has_ancestor_deps = false;
 		bool has_structural_from_end = false;
 		bool has_structural_nonsubject = false;
+		bool important_props[CSS_PROP_COUNT] = {};
+		bool important_logical = false;
 		bool has_inherit_keyword = false;
 		uint8_t inherit_known = 0;
 		bool has_attr_function = false;

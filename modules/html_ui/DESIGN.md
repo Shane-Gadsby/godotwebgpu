@@ -2328,6 +2328,8 @@ An incremental layout confines a change to a region root B: the nearest ancestor
 
 After the region is laid out again its size and baselines are compared with the last layout's. A baseline change is accepted for a grid item (`baselines_kept`) when the parent grid takes neither of its own baselines from this item: the grid's first baseline is the first baseline of one item of the first row and its last baseline the last baseline of one item of the last row (`GridLayout::set_baselines()`), so the check is by value, the item's effective baseline against the grid's, and any item of a middle row passes while one sharing a row's baseline with the grid's falls back to the cached layout from the root (correct, only slower).
 
+An absolutely positioned box is a region too, whatever size it takes (`positioned_stands_alone()`): nothing in the flow reads it. It is placed again by `layout_one_positioned()`, which needs two things to be what they were. Its containing block stands, being outside the region. The place the flow would have put it is gone once it has been placed, so a box that reads that place is laid out with the page: both insets of an axis `auto`, or `left: auto` with a width taken from the content (the room to the right of that place limits it). Boxes in a clip or scroller that is not their containing block, anchored boxes, a grid area and pages with cross flows go the old way as well. `LayoutTree::positioned_regions` counts them.
+
 `LayoutTree::region_layouts` counts confined layouts (regions laid out alone with the page around them kept), next to `incremental_layouts` and `full_layouts`; tests read it to prove a change was confined.
 
 Tests: `[HtmlUI][Perf][Incremental]` "a fixed-size grid item is laid out alone" and "a content-sized grid item is not a region"; `[HtmlUI][Perf][Bench]` replays the benchmark's inventory and HUD frames and prints style and layout ms and paragraph cache hits per frame (`HTML_UI_PERF_PROFILE=bench_inventory|bench_hud` samples them for `tests/perf_profile.py`).
@@ -2746,6 +2748,45 @@ to what changed rather than walking the whole page.
   `[HtmlUI][Paint][ChunkPainter]` (step c: `recorded_digest`, `check_integrity`, unflattened `flat_dirty` check and work counting on
   the 500-slot inventory grid, `display: grid` slots with locked `opacity` items, rounded-clip `square_clips` transitions, 3D
   viewport inner edits, `content-visibility: auto` scrolling and ops-texture row growth).
+
+## A script's small changes, written in place (task 203, 2026-12-19)
+
+What a frame of a live page (bars, timers, sliders) changes is written over what is there, at every stage:
+
+- **Style** (`StyleEngine::patch_inline()`): a plain number, px or percentage written to an inline `width`, `left`, `flex-grow`, `opacity`
+  and the like goes into the element's computed style with no cascade. `Node::style_inline_only` says the writes are all that marked the
+  element; any other mark takes it back. The cascade still runs when a rule could win (`!important`), when a selector reads the `style`
+  attribute, and with transitions, animations, `inherit` on a property that does not inherit, or `attr()`.
+- **Boxes** (`take_freed_ids()`): a rebuilt subtree of the same shape takes the box ids of the one it replaces, so what is kept by box id
+  (display list chunks, painter buckets) stays valid.
+- **Painter**: the facts of each op are kept per chunk version (`BucketSlice::facts`), and only the rows written are sent to the data
+  texture (`RenderingServer::texture_2d_update_rows()`, C++ only), or all of it when that is more than half.
+  A bucket holds up to 8 chunks, or 2 once the page only changes what its boxes show (`_choose_bucket_size()`): the bucket is recorded
+  whole, so small ones make a change cheap, while a page that keeps gaining and losing boxes walks every bucket and wants few. A heat count
+  per chunk was tried and dropped: a page whose changes move around (the inventory) made its buckets again for hundreds of frames.
+  A box that clips what is inside it with a scissor (`ChunkClip`: its own draws, the clip, child chunks or draws of its own, the end of the
+  clip) is changed in place too: its background and its contents are buckets, and the clip's item gets the new rectangle. A rounded clip is
+  a scissor only while nothing inside reaches a corner, so `_update_chunk_clip()` runs `_find_square_clips()` on that box's ops each time
+  and the page is reconciled when the clip needs its mask. A rounded clip inside another rounded one is always reconciled.
+
+Tests: `test_html_ui_inline_values.h` (against a whole restyle and a layout from scratch) and `tests/live_pixels/run.sh` (a page changed for
+120 frames against one made in its last state, pixel for pixel, Vulkan and OpenGL).
+
+### A popup painted above its box moves with it (task 203)
+
+A positioned box with a `z-index` inside a box that makes no stacking context is painted by a chunk above that box. When layout moves the box, `try_incremental_build()` marks such descendants for a rebuild as well: they are not reached from the box's own chunk, and their background stayed where it was while their text moved.
+
+### Buckets taken over when the structure changes (task 203)
+
+A list whose structure changed (a tooltip opened) is grouped again whole, but a bucket none of whose chunks changed is taken over with its keys (`BucketSlice::drawn`, `_old_bucket_at()`): `_track_ops()` and the feeding loop do not read its ops. Only where a new grouping would start a bucket at its first chunk and end it after its last, so the items stay those of a fresh replay. Not for wrapped layers, buckets in a rounded clip or after ink carried from a run before them. `Stats::buckets_reused` counts them.
+
+### The paragraph cache frees a little at a time (task 203)
+
+Shaped texts nobody holds are kept in the order they were let go of. Past the limit (4,096, or twice the most that were held) each release frees the two oldest, where it used to empty the whole cache: a HUD that shows new numbers every frame freed thousands of texts in one frame. `held_peak` goes down by one for each text freed, so the room a large page needed is given back.
+
+### One plain word is not searched for line breaks (task 203)
+
+`is_single_plain_word()`: a paragraph that is one word of ASCII letters and digits, or a number (`1,234`, `12:34`, `50/100`, `75%`), has no opportunity to break, so `InlineBuilder::shape()` skips `shaped_text_update_breaks()`, which makes a break iterator for every new text. Not for text with a space: the space's mark is what word spacing is added to.
 
 ## Chrome DevTools on the UI main screen (task 406, stages 1 to 4)
 

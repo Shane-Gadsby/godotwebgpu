@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/random_pcg.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/paint/display_list.h"
@@ -712,6 +713,7 @@ static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_
 	CanvasPainter fresh;
 	fresh.set_record_digest(true);
 	fresh.set_hot_cuts(false);
+	fresh.match_buckets(p_view->get_painter());
 	RID fresh_item = RenderingServer::get_singleton()->canvas_item_create();
 	fresh.replay(p_view->get_layout_tree(), p_view->get_display_list_raw(), fresh_item);
 	CHECK_MESSAGE(fresh.check_integrity(error), p_label, " (fresh integrity): ", error);
@@ -721,6 +723,28 @@ static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_
 	CHECK_MESSAGE(p_view->get_painter().get_recorded_digest() == fresh.get_recorded_digest(), p_label, ": incremental chunk painter digest differs from fresh chunk replay");
 	fresh.clear();
 	RenderingServer::get_singleton()->free_rid(fresh_item);
+}
+
+// A positioned box with a z-index is painted by a chunk above the box it is in (that one makes no stacking context), and moves with it.
+TEST_CASE("[HtmlUI][Paint][Chunks] a popup painted above its box moves with the box") {
+	const String html = "<style>body{margin:0;font:12px sans-serif}#g{display:flex;gap:2px}.c{position:relative;width:36px;height:24px;background:#234}.off{display:none}"
+						".tip{position:absolute;left:10px;top:20px;width:90px;height:30px;z-index:5;background:#112}.in{position:absolute;left:4px;top:4px;width:9px;height:9px;background:#fa0}"
+						".sub{position:absolute;left:50px;top:20px;width:20px;height:20px;background:#0af}</style>"
+						"<div id='g'><div class='c' id='a'>a</div><div class='c' id='b'>b<div class='tip'>tip<div class='in'></div></div></div>"
+						"<div class='c' id='d'>d<div class='sub'>s<div class='tip'>deep</div></div></div></div>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(400, 200));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(400, 200));
+	check_equiv(inc, fresh, "initial");
+	for (int step = 0; step < 4; step++) {
+		for (HtmlView *v : { inc, fresh }) {
+			v->get_element_by_id("a")->toggle_class("off");
+			v->update_now();
+		}
+		CHECK_FALSE(inc->get_paint_cache().full_rebuild);
+		check_equiv(inc, fresh, vformat("the box before it goes or comes back, step %d", step));
+	}
+	memdelete(inc);
+	memdelete(fresh);
 }
 
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path, never flattens and matches fresh replay") {
@@ -878,6 +902,157 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path
 		check_painter_equiv(gv, "grid inventory move sel highlight");
 		memdelete(gv);
 	}
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] boxes that come and go leave the buckets of the others as they are") {
+	String html = "<style>body{margin:0;font:12px sans-serif}#g{display:flex;flex-wrap:wrap;gap:2px;width:640px}"
+				  ".c{position:relative;width:36px;height:24px;background:#2b3243;border:1px solid #456;border-radius:4px}.c.flat{border:none;border-radius:0}.c.dim{opacity:.5}"
+				  ".tip{position:absolute;left:10px;top:20px;width:90px;height:30px;z-index:5;background:#101520;border:1px solid #fa0;border-radius:5px}.off{display:none}</style><div id='g'>";
+	for (int i = 0; i < 120; i++) {
+		html += vformat("<div class='c%s' id='c%d'><span id='t%d'>%d</span>%s</div>", i % 7 == 3 ? " flat" : "", i, i, i, i % 10 == 0 ? vformat("<div class='tip off' id='p%d'>tip <b>%d</b></div>", i / 10, i) : String());
+	}
+	html += "</div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(660, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "popups initial");
+
+	// One popup opens: nearly every bucket is taken over.
+	view->get_element_by_id("p3")->remove_class("off");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().get_stats().buckets_reused > 8, "reused: ", view->get_painter().get_stats().buckets_reused);
+	check_painter_equiv(view, "popup opened");
+
+	RandomPCG rng(406);
+	int reused = 0;
+	for (int step = 0; step < 500; step++) {
+		String log = itos(step);
+		const int writes = 1 + rng.rand() % 3;
+		for (int i = 0; i < writes; i++) {
+			const String cell = vformat("c%d", rng.rand() % 120), text = vformat("t%d", rng.rand() % 120), tip = vformat("p%d", rng.rand() % 12);
+			switch (rng.rand() % 10) {
+				case 0:
+				case 1:
+				case 2:
+					view->get_element_by_id(tip)->toggle_class("off");
+					log += " toggle " + tip;
+					break;
+				case 3:
+					view->get_element_by_id(cell)->toggle_class("off");
+					log += " hide " + cell;
+					break;
+				case 4:
+					view->get_element_by_id(cell)->toggle_class("dim");
+					log += " dim " + cell;
+					break;
+				case 5:
+					view->get_element_by_id(cell)->toggle_class("flat");
+					log += " flat " + cell;
+					break;
+				case 6:
+					view->get_element_by_id(cell)->set_style("background-color", rng.rand() % 2 ? "#853" : "#2b3243");
+					log += " color " + cell;
+					break;
+				case 7:
+					view->get_element_by_id(tip)->set_style("left", vformat("%dpx", rng.rand() % 60));
+					log += " move " + tip;
+					break;
+				default:
+					view->get_element_by_id(text)->set_text_content(itos(rng.rand() % 1000));
+					log += " text " + text;
+					break;
+			}
+		}
+		view->update_now();
+		reused += view->get_painter().get_stats().buckets_reused;
+		check_painter_equiv(view, log);
+	}
+	CHECK_MESSAGE(reused > 1000, "reused in all: ", reused);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clipping box that changes size is changed in place") {
+	const String html =
+			"<style>body{margin:0;font:13px sans-serif}.bar{position:absolute;left:20px;width:420px;height:28px;background:#151a24;border:1px solid #333c52;border-radius:4px}"
+			".fill{height:100%;border-radius:3px;white-space:nowrap;overflow:hidden;padding-left:11px;background:#d03a3a}"
+			"#plain{border-radius:0}#deep .fill{display:flex}#bare{background:none}#outer{position:absolute;top:220px;left:20px;width:300px;height:60px;border-radius:12px;overflow:hidden}"
+			"#outer .bar{left:30px;top:14px;width:200px}</style>"
+			"<div class='bar' style='top:10px'><div class='fill' id='hp' style='width:100%'><span id='hpt'>HP 100</span></div></div>"
+			"<div class='bar' style='top:50px'><div class='fill' id='plain' style='width:80%'><span id='plaint'>MP 80</span></div></div>"
+			"<div class='bar' style='top:90px' id='deep'><div class='fill' id='fl' style='width:70%'><b id='b1'>a</b><b id='b2'>b</b></div></div>"
+			"<div class='bar' style='top:130px'><div class='fill' id='bare' style='width:60%'><span id='baret'>x</span></div></div>"
+			"<div class='bar' style='top:170px'><div class='fill' id='empty' style='width:50%'></div></div>"
+			"<div id='outer'><div class='bar'><div class='fill' id='in' style='width:40%'><span id='int'>in</span></div></div></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(480, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "bars initial");
+
+	auto in_place = [&](const String &p_label) {
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		CHECK_MESSAGE(st.chunk_fast_path, p_label);
+		CHECK_MESSAGE(st.freed == 0, p_label, " freed=", st.freed); // (the runs of the bar are recorded again in the items they have)
+		check_painter_equiv(view, p_label);
+	};
+	for (const char *id : { "hp", "plain", "fl", "bare", "empty" }) {
+		view->get_element_by_id(id)->set_style("width", "47%");
+		view->update_now();
+		in_place(String(id) + " width");
+	}
+	view->get_element_by_id("hpt")->set_text_content("HP 47");
+	view->get_element_by_id("hp")->set_style("width", "48%");
+	view->update_now();
+	in_place("hp width and text");
+	view->get_element_by_id("hp")->set_style("background-color", "#3a6fd0");
+	view->update_now();
+	in_place("hp color");
+	// So narrow that the text reaches the corners on the right: the clip needs its mask, and loses it again.
+	view->get_element_by_id("hp")->set_style("width", "18px");
+	view->update_now();
+	CHECK_FALSE(view->get_painter().get_stats().chunk_fast_path);
+	check_painter_equiv(view, "hp corner");
+	view->get_element_by_id("hp")->set_style("width", "60%");
+	view->update_now();
+	check_painter_equiv(view, "hp out of the corner");
+
+	const char *ids[] = { "hp", "plain", "fl", "bare", "empty", "in" };
+	const char *texts[] = { "hpt", "plaint", "b1", "b2", "baret", "int" };
+	const char *styles[][2] = { { "width", "100%" }, { "width", "52%" }, { "width", "9px" }, { "width", "0" }, { "width", "31.4%" }, { "border-radius", "0" }, { "border-radius", "9px" }, { "border-radius", "3px" },
+		{ "overflow", "visible" }, { "overflow", "hidden" }, { "background-color", "#357" }, { "background-color", "transparent" }, { "opacity", "0.5" }, { "opacity", "1" }, { "padding-left", "0" }, { "padding-left", "11px" },
+		{ "outline", "2px solid red" }, { "outline", "none" }, { "display", "none" }, { "display", "block" }, { "height", "60%" }, { "height", "100%" } };
+	const char *words[] = { "HP 3", "a longer label that runs out of the bar it is in and on", "", "7" };
+	RandomPCG rng(203);
+	int fast = 0;
+	for (int step = 0; step < 400; step++) {
+		String log = itos(step);
+		const int writes = 1 + rng.rand() % 3;
+		for (int i = 0; i < writes; i++) {
+			if (rng.rand() % 3 == 0) {
+				const char *id = texts[rng.rand() % std_size(texts)];
+				const char *word = words[rng.rand() % std_size(words)];
+				view->get_element_by_id(id)->set_text_content(word);
+				log += vformat(" %s=%s", id, word);
+			} else {
+				const char *id = ids[rng.rand() % std_size(ids)];
+				const char *const *st = styles[rng.rand() % (rng.rand() % 2 ? 5 : std_size(styles))];
+				view->get_element_by_id(id)->set_style(st[0], st[1]);
+				log += vformat(" %s.%s=%s", id, st[0], st[1]);
+			}
+		}
+		view->update_now();
+		fast += view->get_painter().get_stats().chunk_fast_path ? 1 : 0;
+		check_painter_equiv(view, log);
+	}
+	CHECK_MESSAGE(fast > 60, "in place: ", fast);
+	memdelete(view);
 }
 
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] rounded clip corner transition inside chunked container re-evaluates square_clips") {

@@ -84,6 +84,7 @@ protected:
 	void _notification(int p_what);
 	static void _bind_methods();
 	virtual LayoutContent _get_layout_content(Rect2 &r_rect) const override;
+	virtual bool _get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const override;
 
 public:
 #ifdef DEBUG_ENABLED

@@ -387,11 +387,18 @@
 			The size of the node's own box before [member scale] is applied. This is the value saved with the scene. It is only used by nodes without content of their own, such as a plain [Node2D], and is not shown in the inspector. Use [member layout_size] to set the size in the parent's pixels.
 		</member>
 		<member name="layout_fit_children" type="bool" setter="set_layout_fit_children" getter="is_layout_fit_children" default="false">
-			If [code]true[/code], the node's box is the extent of its children instead of a size you set: the bounds of every visible child that has a size and is placed by its position, as the node's parent sees them. [member layout_width] and [member layout_height] are then read-only, and the box follows the children as they move, resize, appear or disappear. A box that fits its children can be aligned, anchored and clicked (see [member pointer_filter]) as one block.
-			- [Node2D] children in [constant LAYOUT_MODE_POSITION] count with their layout rectangle (see [method get_layout_rect]), including children that fit their own children.
+			If [code]true[/code], the node's box is the extent of its children instead of a size you set: the bounds of every visible child that has a size and is placed by its position. The rectangles of the children are measured; enable [member layout_fit_pixel_perfect] to leave out transparent pixels. [member layout_width] and [member layout_height] are then read-only, and the box follows the children as they move, resize, appear or disappear. A box that fits its children can be aligned, anchored and clicked (see [member pointer_filter]) as one block.
+			- [Node2D] children in [constant LAYOUT_MODE_POSITION] count with their layout rectangle (see [method get_layout_rect]), including children that fit their own children. A child without a size of its own counts with what is inside it, and so does whatever reaches outside of a child that draws something.
 			- [Control] children count when all their anchors are [code]0[/code] (the [b]Top Left[/b] preset). They are placed from the node's origin rather than from the box's corner, so measuring them cannot move them.
 			- Anchored children ([Node2D] in [constant LAYOUT_MODE_ANCHORS], [Control] with any other anchors) are not counted, and fill the measured box instead, like a background behind the rest.
-			Hidden children, top-level children and children without a size take no room. Only a node without content of its own (a box) can fit its children: a [Sprite2D] or a [Polygon2D] keeps the size of what it draws.
+			Hidden children, top-level children and children with nothing in them take no room. Only a node without content of its own (a box) can fit its children: a [Sprite2D] or a [Polygon2D] keeps the size of what it draws.
+		</member>
+		<member name="layout_fit_pixel_perfect" type="bool" setter="set_layout_fit_pixel_perfect" getter="is_layout_fit_pixel_perfect" default="false">
+			If [code]true[/code], a node with [member layout_fit_children] fits what can be seen of its children instead of their rectangles:
+			- A [Sprite2D] or an [AnimatedSprite2D] counts with the pixels that [method Sprite2D.is_pixel_opaque] finds in its current region or frame, so transparent borders take no room. A frame without any takes none.
+			- A [Polygon2D] counts with its points, and a rotated child with its own outline instead of the rectangle around its rotated rectangle.
+			- Everything else counts with its rectangle: a node with a box size, a [Control], a mesh, a line.
+			The result is still a rectangle. It follows an animated sprite frame by frame, so the box can change its size while an animation plays. Each texture is read once and the result is kept. On the web the pixels arrive a few frames after they are first asked for, and the rectangles are used until then.
 		</member>
 		<member name="layout_height" type="float" setter="set_layout_height" getter="get_layout_height" default="0.0">
 			The height of the node in its parent's pixels, with [member scale] applied and [member rotation] ignored. See [member layout_width].

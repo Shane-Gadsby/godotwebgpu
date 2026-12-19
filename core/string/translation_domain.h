@@ -87,6 +87,8 @@ public:
 
 	bool has_translation(const Ref<Translation> &p_translation) const;
 	const HashSet<Ref<Translation>> get_translations() const;
+	// Whether translate() can give back anything but the message it is given.
+	bool can_change_messages() const { return !translations.is_empty() || pseudolocalization.enabled; }
 	HashSet<Ref<Translation>> find_translations(const String &p_locale, bool p_exact) const;
 	bool has_translation_for_locale(const String &p_locale, bool p_exact) const;
 

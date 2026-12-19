@@ -108,7 +108,7 @@ public:
 	void push(const RID &p_rid, const A11yNode &n, const Accessibility &p_owner) override {
 		AccessibilityServer *as = AccessibilityServer::get_singleton();
 		ERR_FAIL_NULL(as);
-		const bool is_root = n.aria_role == StringName("document");
+		const bool is_root = n.aria_role == SNAME("document");
 		as->update_set_role(p_rid, n.role);
 		if (n.role == AS::ROLE_STATIC_TEXT) {
 			as->update_set_value(p_rid, n.name); // static text is its value, as a Label control's is

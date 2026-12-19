@@ -1376,6 +1376,7 @@ void unregister_scene_types() {
 	ColorPicker::clear_global_named_color_sources();
 
 	SceneDebugger::deinitialize();
+	Node2D::clear_texture_outlines();
 
 #if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
 	AudioReverbTracer::destroy();

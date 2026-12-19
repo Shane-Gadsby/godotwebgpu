@@ -1605,7 +1605,7 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 	}
 	for (NodeId scope = p_from; scope != INVALID_NODE && dom.is_alive(scope) && dom.get(scope).type == NODE_ELEMENT; scope = dom.get(scope).parent) {
 		const ComputedStyle *ss = view->_style_of(scope);
-		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(StringName("all")))) {
+		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(SNAME("all")))) {
 			continue;
 		}
 		for (NodeId d = dom.next_in_tree_order(scope, scope); d != INVALID_NODE && !UpdateBudget::exceeded(); d = dom.next_in_tree_order(d, scope)) {

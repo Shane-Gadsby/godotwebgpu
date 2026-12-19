@@ -743,7 +743,7 @@ struct Serializer {
 			}
 		}
 		out += "<" + tag;
-		if (lower == "mask" && cs && cs->mask_type == 1 && !dom.has_attribute(p_node, StringName("mask-type"))) {
+		if (lower == "mask" && cs && cs->mask_type == 1 && !dom.has_attribute(p_node, SNAME("mask-type"))) {
 			out += " mask-type=\"alpha\""; // the mask-type property (CSS) of the element: the SVG attribute is what the renderer reads
 		}
 		if (p_root) {
@@ -882,7 +882,7 @@ String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, co
 				cs_owned = nullptr;
 			}
 		}
-		const bool alpha = (cs && cs->mask_type == 1) || (p_dom.get_attribute(target, StringName("mask-type")) && p_dom.get_attribute(target, StringName("mask-type"))->strip_edges().to_lower() == "alpha");
+		const bool alpha = (cs && cs->mask_type == 1) || (p_dom.get_attribute(target, SNAME("mask-type")) && p_dom.get_attribute(target, SNAME("mask-type"))->strip_edges().to_lower() == "alpha");
 		if (cs_owned) {
 			memdelete(cs_owned);
 		}
@@ -911,7 +911,7 @@ String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, co
 				return String();
 			}
 			xml = "<g" + xml.substr(5, xml.length() - 5 - 7) + "</g>";
-			const String *units = p_dom.get_attribute(target, StringName("maskcontentunits"));
+			const String *units = p_dom.get_attribute(target, SNAME("maskcontentunits"));
 			if (units && units->strip_edges() == "objectBoundingBox") {
 				xml = "<g transform=\"scale(" + w + " " + h + ")\">" + xml + "</g>";
 			}

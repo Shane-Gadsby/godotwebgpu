@@ -543,6 +543,11 @@ enum StyleDiff : uint8_t {
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
 };
 uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b);
+// Whether a value written for p_prop only changes that one field of a computed style: a plain number, px or percentage, or a list of
+// transform functions of them, for a property that is not inherited and that nothing else of the style is computed from.
+bool css_is_patchable(CssProp p_prop, const CssToken *p_tokens, int p_count);
+// Writes such a value into p_ctx's style and says in r_diff what css_diff_styles() would. False, with the style as it was, when it cannot.
+bool css_patch_property(CssProp p_prop, const CssToken *p_tokens, int p_count, StyleContext &p_ctx, uint8_t &r_diff);
 // Animating in place (style_animation.cpp, StyleEngine::animate()): the longhands whose animated value lives in one field that no
 // other longhand shares, and whose change css_diff_styles() reports through that field alone: colours, lengths and numbers with a
 // plain field, border radii, the transform family, filters and shadows. An element whose animations touch only these takes its

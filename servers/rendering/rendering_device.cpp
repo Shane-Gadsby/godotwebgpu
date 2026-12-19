@@ -2914,6 +2914,93 @@ Error RenderingDevice::texture_update(RID p_texture, uint32_t p_layer, const Vec
 	return OK;
 }
 
+Error RenderingDevice::texture_update_rows(RID p_texture, const Vector<uint8_t> &p_data, const Vector<Vector2i> &p_spans) {
+	RD_HITCH_SCOPE(SLOT_TEXTURE_UPDATE);
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Updating textures is forbidden during creation of a draw list.");
+	ERR_FAIL_COND_V_MSG(compute_list.active, ERR_INVALID_PARAMETER, "Updating textures is forbidden during creation of a compute list.");
+	ERR_FAIL_COND_V_MSG(raytracing_list.active, ERR_INVALID_PARAMETER, "Updating textures is forbidden during creation of a raytracing list.");
+
+	Texture *texture = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL_V(texture, ERR_INVALID_PARAMETER);
+	if (texture->owner != RID()) {
+		p_texture = texture->owner;
+		texture = texture_owner.get_or_null(texture->owner);
+		ERR_FAIL_NULL_V(texture, ERR_BUG); // This is a bug.
+	}
+	ERR_FAIL_COND_V_MSG(texture->bound, ERR_CANT_ACQUIRE_RESOURCE, "Texture can't be updated while a draw list that uses it as part of a framebuffer is being created.");
+	ERR_FAIL_COND_V_MSG(!(texture->usage_flags & TEXTURE_USAGE_CAN_UPDATE_BIT), ERR_INVALID_PARAMETER, "Texture requires the `RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT` to be set to be updatable.");
+
+	uint32_t block_w, block_h;
+	get_compressed_image_format_block_dimensions(texture->format, block_w, block_h);
+	ERR_FAIL_COND_V_MSG(block_w != 1 || block_h != 1 || texture->mipmaps != 1 || texture->depth != 1 || _texture_layer_count(texture) != 1 || driver->texture_get_gpu_pixel_size(texture->driver_id) > 0, ERR_INVALID_PARAMETER, "Only an uncompressed 2D texture without mipmaps can be updated by rows.");
+
+	const uint32_t row_bytes = texture->width * get_image_format_pixel_size(texture->format);
+	uint64_t total_rows = 0;
+	for (const Vector2i &span : p_spans) {
+		ERR_FAIL_COND_V(span.x < 0 || span.y <= 0 || (uint64_t)span.x + (uint64_t)span.y > texture->height, ERR_INVALID_PARAMETER);
+		total_rows += span.y;
+	}
+	ERR_FAIL_COND_V((uint64_t)p_data.size() != total_rows * row_bytes, ERR_INVALID_PARAMETER);
+	if (total_rows == 0) {
+		return OK;
+	}
+
+	_texture_check_pending_clear(p_texture, texture);
+	_check_transfer_worker_texture(texture);
+	_texture_update_shared_fallback(p_texture, texture, true);
+
+	thread_local LocalVector<RDG::RecordedBufferToTextureCopy> copies;
+	copies.clear();
+	const uint32_t row_pitch = STEPIFY(row_bytes, driver->api_trait_get(RDD::API_TRAIT_TEXTURE_DATA_ROW_PITCH_STEP));
+	const uint32_t required_align = _texture_alignment(texture);
+	const uint32_t max_rows = MAX(1u, MIN(texture_upload_region_size_px, upload_staging_buffers.block_size / row_pitch));
+	const uint8_t *read_ptr = p_data.ptr();
+
+	for (const Vector2i &span : p_spans) {
+		for (uint32_t done = 0; done < (uint32_t)span.y; done += max_rows) {
+			const uint32_t rows = MIN(max_rows, (uint32_t)span.y - done);
+			uint32_t alloc_offset = 0, alloc_size = 0;
+			StagingRequiredAction required_action;
+			Error err = _staging_buffer_allocate(upload_staging_buffers, row_pitch * rows, required_align, alloc_offset, alloc_size, required_action, false);
+			ERR_FAIL_COND_V(err, ERR_CANT_CREATE);
+			if (!copies.is_empty() && required_action == STAGING_REQUIRED_ACTION_FLUSH_AND_STALL_ALL) {
+				if (_texture_make_mutable(texture, p_texture)) {
+					draw_graph.add_synchronization();
+				}
+				draw_graph.add_texture_update(texture->driver_id, texture->draw_tracker, copies);
+				copies.clear();
+			}
+			_staging_buffer_execute_required_action(upload_staging_buffers, required_action);
+
+			uint8_t *write_ptr = upload_staging_buffers.blocks[upload_staging_buffers.current].data_ptr + alloc_offset;
+			for (uint32_t r = 0; r < rows; r++) {
+				memcpy(write_ptr + (size_t)r * row_pitch, read_ptr, row_bytes);
+				read_ptr += row_bytes;
+			}
+
+			RDG::RecordedBufferToTextureCopy copy;
+			copy.from_buffer = upload_staging_buffers.blocks[upload_staging_buffers.current].driver_id;
+			copy.region.buffer_offset = alloc_offset;
+			copy.region.row_pitch = row_pitch;
+			copy.region.texture_subresource.aspect = RDD::TEXTURE_ASPECT_COLOR;
+			copy.region.texture_subresource.mipmap = 0;
+			copy.region.texture_subresource.layer = 0;
+			copy.region.texture_offset = Vector3i(0, span.x + done, 0);
+			copy.region.texture_region_size = Vector3i(texture->width, rows, 1);
+			copies.push_back(copy);
+			upload_staging_buffers.blocks.write[upload_staging_buffers.current].fill_amount = alloc_offset + alloc_size;
+		}
+	}
+
+	if (_texture_make_mutable(texture, p_texture)) {
+		draw_graph.add_synchronization();
+	}
+	draw_graph.add_texture_update(texture->driver_id, texture->draw_tracker, copies);
+	return OK;
+}
+
 void RenderingDevice::_texture_check_shared_fallback(Texture *p_texture) {
 	if (p_texture->shared_fallback == nullptr) {
 		p_texture->shared_fallback = memnew(Texture::SharedFallback);

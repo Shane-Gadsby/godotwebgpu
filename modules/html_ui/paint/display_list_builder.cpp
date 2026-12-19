@@ -1947,10 +1947,10 @@ class Builder {
 			// A fieldset's rendered legend (HTML Rendering 15.5.12): the border starts at the middle of the legend and is broken where it is.
 			bool legend_gap = false;
 			Rect2 legend_rect;
-			if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && dom->get(b.node).tag == StringName("fieldset") && piece_first) {
+			if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && dom->get(b.node).tag == SNAME("fieldset") && piece_first) {
 				for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 					const Box &cb = box(c);
-					if (cb.node != INVALID_NODE && !cb.anonymous && dom->get(cb.node).type == NODE_ELEMENT && dom->get(cb.node).tag == StringName("legend")) {
+					if (cb.node != INVALID_NODE && !cb.anonymous && dom->get(cb.node).type == NODE_ELEMENT && dom->get(cb.node).tag == SNAME("legend")) {
 						legend_rect = cb.border_rect;
 						const float dy = (legend_rect.size.y - fb.border.top) * 0.5f;
 						if (dy > 0.0f && cb.style && cb.style->position != POSITION_ABSOLUTE && cb.style->position != POSITION_FIXED && cb.style->float_side == 0) {
@@ -2443,9 +2443,9 @@ class Builder {
 		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), lottie_tag = StringName("lottie"), iframe_tag = StringName("iframe");
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
-		} else if (node.tag == img_tag || (node.tag == input_tag && dom->get_attribute(b.node, StringName("type")) && dom->get_attribute(b.node, StringName("type"))->strip_edges().to_lower() == "image")) {
+		} else if (node.tag == img_tag || (node.tag == input_tag && dom->get_attribute(b.node, SNAME("type")) && dom->get_attribute(b.node, SNAME("type"))->strip_edges().to_lower() == "image")) {
 			const String chosen_src = select_image_source(*dom, b.node, ctx.media_env).url;
-			const String *src = !chosen_src.is_empty() || dom->has_attribute(b.node, StringName("src")) ? &chosen_src : nullptr;
+			const String *src = !chosen_src.is_empty() || dom->has_attribute(b.node, SNAME("src")) ? &chosen_src : nullptr;
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
@@ -2465,7 +2465,7 @@ class Builder {
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate, &image_state, true));
 			if (img.is_valid()) {
 				emit_fitted_image(p_id, p_style, p_content, img, img.size);
-			} else if (image_state != IMAGE_PENDING && !dom->has_attribute(b.node, StringName("alt")) && !src->is_empty()) {
+			} else if (image_state != IMAGE_PENDING && !dom->has_attribute(b.node, SNAME("alt")) && !src->is_empty()) {
 				emit_broken_image_icon(c.position); // no alt text to show: the icon alone
 			}
 		} else if (node.tag == lottie_tag) {
@@ -2488,7 +2488,7 @@ class Builder {
 			}
 			ResolvedImage img;
 			if (node.tag == video_tag && ctx.media->media_shows_poster(b.node)) {
-				const String *poster = dom->get_attribute(b.node, StringName("poster"));
+				const String *poster = dom->get_attribute(b.node, SNAME("poster"));
 				if (poster && svg_is_svg_path(*poster)) {
 					if (const SvgFile *file = svg_load_file(*poster, ctx.base_path, ctx.gate)) {
 						emit_svg_image(p_id, p_style, p_content, *file);
@@ -2512,7 +2512,7 @@ class Builder {
 			Vector2 natural = b.intrinsic_size.x > 0.0f && b.intrinsic_size.y > 0.0f ? b.intrinsic_size : img.size;
 			emit_fitted_image(p_id, p_style, p_content, img, natural);
 		} else if (node.tag == input_tag) {
-			const String *type = dom->get_attribute(b.node, StringName("type"));
+			const String *type = dom->get_attribute(b.node, SNAME("type"));
 			if (!type || (*type != "checkbox" && *type != "radio")) {
 				return;
 			}
@@ -6312,7 +6312,8 @@ class Builder {
 			for (BoxId c : dirty_subtree) {
 				sub_list.push_back(c);
 			}
-			for (BoxId c : sub_list) {
+			for (uint32_t si = 0; si < sub_list.size(); si++) { // (grows as it goes)
+				const BoxId c = sub_list[si];
 				if (c >= out.chunks.size() || !out.chunks[c]) {
 					continue;
 				}
@@ -6329,6 +6330,29 @@ class Builder {
 						const BoxId esc = enclosing_sc_or_clip_chunk(c);
 						if (esc != INVALID_BOX) {
 							dirty_self.insert(esc);
+						}
+						// What is inside this box and painted by a chunk above it moved with it, and is not reached from its chunk.
+						LocalVector<BoxId> st;
+						st.push_back(c);
+						while (!st.is_empty()) {
+							const BoxId id = st[st.size() - 1];
+							st.resize(st.size() - 1);
+							if (id != c && id < out.chunks.size() && out.chunks[id] && out.chunks[id]->mounted) {
+								BoxId a = out.chunks[id]->parent_chunk;
+								while (a != INVALID_BOX && a != c) {
+									a = box(a).parent;
+								}
+								if (a != c) {
+									if (!dirty_subtree.has(id)) {
+										dirty_subtree.insert(id);
+										sub_list.push_back(id);
+									}
+									continue;
+								}
+							}
+							for (BoxId k = box(id).first_child; k != INVALID_BOX; k = box(k).next_sibling) {
+								st.push_back(k);
+							}
 						}
 					}
 				}

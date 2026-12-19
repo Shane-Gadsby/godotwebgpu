@@ -201,7 +201,7 @@ void HtmlViewTransition::skip_transition() {
 // Capturing
 
 static bool is_transition_tag(const StringName &p_tag) {
-	return p_tag == StringName("godot-view-transition") || p_tag == StringName("godot-vt-group") || p_tag == StringName("godot-vt-image-pair") || p_tag == StringName("godot-vt-old") || p_tag == StringName("godot-vt-new");
+	return p_tag == SNAME("godot-view-transition") || p_tag == SNAME("godot-vt-group") || p_tag == SNAME("godot-vt-image-pair") || p_tag == SNAME("godot-vt-old") || p_tag == SNAME("godot-vt-new");
 }
 
 // The elements with a view-transition-name, in tree order. False when two share a name (or one is called root): the transition is skipped.
@@ -508,27 +508,27 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 void ViewTransitions::_build_tree(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
 	const NodeId root = p_view._root_element();
-	overlay_root = dom.create_element(StringName("godot-view-transition"));
+	overlay_root = dom.create_element(SNAME("godot-view-transition"));
 	dom.append_child(root, overlay_root);
 	for (Entry &e : entries) {
-		e.group = dom.create_element(StringName("godot-vt-group"));
-		dom.set_attribute(e.group, StringName("data-vt-name"), e.name);
+		e.group = dom.create_element(SNAME("godot-vt-group"));
+		dom.set_attribute(e.group, SNAME("data-vt-name"), e.name);
 		dom.append_child(overlay_root, e.group);
-		e.pair = dom.create_element(StringName("godot-vt-image-pair"));
-		dom.set_attribute(e.pair, StringName("data-vt-name"), e.name);
+		e.pair = dom.create_element(SNAME("godot-vt-image-pair"));
+		dom.set_attribute(e.pair, SNAME("data-vt-name"), e.name);
 		dom.append_child(e.group, e.pair);
 		if (e.has_old) {
-			e.old_element = dom.create_element(StringName("godot-vt-old"));
-			dom.set_attribute(e.old_element, StringName("data-vt-name"), e.name);
-			dom.set_attribute(e.old_element, StringName("data-vt-w"), rtos(e.old_snapshot.rect.size.x));
-			dom.set_attribute(e.old_element, StringName("data-vt-h"), rtos(e.old_snapshot.rect.size.y));
+			e.old_element = dom.create_element(SNAME("godot-vt-old"));
+			dom.set_attribute(e.old_element, SNAME("data-vt-name"), e.name);
+			dom.set_attribute(e.old_element, SNAME("data-vt-w"), rtos(e.old_snapshot.rect.size.x));
+			dom.set_attribute(e.old_element, SNAME("data-vt-h"), rtos(e.old_snapshot.rect.size.y));
 			dom.append_child(e.pair, e.old_element);
 		}
 		if (e.has_new) {
-			e.new_element = dom.create_element(StringName("godot-vt-new"));
-			dom.set_attribute(e.new_element, StringName("data-vt-name"), e.name);
-			dom.set_attribute(e.new_element, StringName("data-vt-w"), rtos(e.new_snapshot.rect.size.x));
-			dom.set_attribute(e.new_element, StringName("data-vt-h"), rtos(e.new_snapshot.rect.size.y));
+			e.new_element = dom.create_element(SNAME("godot-vt-new"));
+			dom.set_attribute(e.new_element, SNAME("data-vt-name"), e.name);
+			dom.set_attribute(e.new_element, SNAME("data-vt-w"), rtos(e.new_snapshot.rect.size.x));
+			dom.set_attribute(e.new_element, SNAME("data-vt-h"), rtos(e.new_snapshot.rect.size.y));
 			dom.append_child(e.pair, e.new_element);
 		}
 	}
@@ -716,7 +716,7 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 			} else {
 				for (BoxId c = tree.boxes[root].first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
 					const Box &cb = tree.boxes[c];
-					if (cb.node != INVALID_NODE && p_view.dom.is_alive(cb.node) && p_view.dom.get(cb.node).tag == StringName("body") && cb.style && cb.style->background_color.a > 0.0f) {
+					if (cb.node != INVALID_NODE && p_view.dom.is_alive(cb.node) && p_view.dom.get(cb.node).tag == SNAME("body") && cb.style && cb.style->background_color.a > 0.0f) {
 						canvas_color = cb.style->background_color;
 						break;
 					}
