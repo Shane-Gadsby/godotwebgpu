@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Events</title>
+<style>
+	body { margin: 0; }
+	#cover { position: absolute; left: 20px; top: 150px; width: 100px; height: 40px; z-index: 5; background: #fc0; }
+	#under { position: absolute; left: 20px; top: 150px; width: 100px; height: 40px; }
+	#pass { position: absolute; left: 150px; top: 150px; width: 100px; height: 40px; z-index: 5; pointer-events: none; }
+	#ghost { position: absolute; left: 150px; top: 150px; width: 100px; height: 40px; }
+	#scroller { position: absolute; left: 20px; top: 220px; width: 100px; height: 30px; overflow: hidden; }
+	#frozen { position: absolute; left: 150px; top: 220px; width: 100px; height: 30px; }
+</style>
+</head>
+<body>
+	<div id="card" on:click="open_card(item)" style="width: 220px; height: 60px">
+		<button id="buy" on:click="buy(item)" on:keydown="nosuch" bind:text="player.name" bind:class.low="player.hp &lt; 5">Buy</button>
+	</div>
+	<button id="under">under</button>
+	<div id="cover">cover</div>
+	<button id="ghost">ghost</button>
+	<div id="pass">pass</div>
+	<div id="scroller"><div style="height: 200px"><button id="far" style="margin-top: 100px">far</button></div></div>
+	<div id="frozen" inert><button id="sealed">sealed</button></div>
+	<button id="off" disabled style="position: absolute; left: 280px; top: 150px; width: 60px; height: 30px">off</button>
+	<div id="gone" style="display: none"><button id="hidden">hidden</button></div>
+	<ul><template id="tpl" bind:for="n in items" bind:key="n"><li id="row" bind:text="n">x</li></template></ul>
+	<script type="application/json" id="html-sample-model">{"player": {"name": "Ada", "hp": 3}, "items": ["a", "b"]}</script>
+</body>
+</html>

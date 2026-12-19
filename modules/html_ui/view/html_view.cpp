@@ -1109,7 +1109,7 @@ void HtmlView::_frame(double p_delta) {
 		}
 	}
 	if (animating) {
-		anim_time += p_delta;
+		anim_time += p_delta * animation_time_scale;
 		animating = style_engine.animate(dom, style_result, anim_time);
 		queue_update();
 		timelines_dirty = false;

@@ -95,13 +95,6 @@ static void _page_get_frame_tree(CdpSession &p_session, const Dictionary &p_para
 	r_response.result["frameTree"] = tree;
 }
 
-static void _page_get_resource_tree(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	Dictionary tree;
-	tree["frame"] = _frame(p_session);
-	tree["resources"] = Array();
-	r_response.result["frameTree"] = tree;
-}
-
 static void _page_get_navigation_history(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	Dictionary entry;
 	entry["id"] = 1;
@@ -158,10 +151,6 @@ static void _runtime_get_isolate_id(CdpSession &p_session, const Dictionary &p_p
 	r_response.result["id"] = "godot-ui";
 }
 
-static void _debugger_enable(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	r_response.result["debuggerId"] = "godot-ui";
-}
-
 #define ENABLE_DOMAIN(m_name) \
 	r_methods[m_name ".enable"] = [](CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) { p_session.set_domain_enabled(m_name, true); }; \
 	r_methods[m_name ".disable"] = [](CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) { p_session.set_domain_enabled(m_name, false); };
@@ -178,7 +167,6 @@ void cdp_register_browser(CdpMethodTable &r_methods) {
 
 	ENABLE_DOMAIN("Page")
 	r_methods["Page.getFrameTree"] = _page_get_frame_tree;
-	r_methods["Page.getResourceTree"] = _page_get_resource_tree;
 	r_methods["Page.getNavigationHistory"] = _page_get_navigation_history;
 	r_methods["Page.getLayoutMetrics"] = _page_get_layout_metrics;
 	r_methods["Page.addScriptToEvaluateOnNewDocument"] = _page_add_script;
@@ -203,13 +191,10 @@ void cdp_register_browser(CdpMethodTable &r_methods) {
 	ENABLE_DOMAIN("HeapProfiler")
 	ENABLE_DOMAIN("Security")
 	ENABLE_DOMAIN("ServiceWorker")
-	ENABLE_DOMAIN("Animation")
 	ENABLE_DOMAIN("Media")
 	ENABLE_DOMAIN("Audits")
 	ENABLE_DOMAIN("PerformanceTimeline")
 
-	r_methods["Debugger.enable"] = _debugger_enable;
-	r_methods["Debugger.disable"] = _empty;
 	r_methods["Debugger.setAsyncCallStackDepth"] = _empty;
 	r_methods["Debugger.setBlackboxPatterns"] = _empty;
 	r_methods["Debugger.setPauseOnExceptions"] = _empty;

@@ -54,6 +54,7 @@
 #include "html_localization.h" // localisation
 #include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
+#include "html_view_devtools.h" // ListenerInfo, BindingInfo, PointerReport
 #include "html_view_find.h" // find in page
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
@@ -307,6 +308,8 @@ private:
 	bool animating = false;
 	uint64_t press_settled_version = UINT64_MAX; // Dom::get_version() when the last mouse press had done: see _mouse_button()
 	double anim_time = 0.0;
+	String _animation_easing(HtmlUI::NodeId p_node, const StringName &p_name);
+	double animation_time_scale = 1.0; // the animations' clock runs this much faster than the frames (DevTools' Animations panel slows it)
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
 	Size2 min_size_cache;
@@ -783,6 +786,7 @@ private:
 	Vector<Object *> _handler_fallback_bases();
 	void _invoke_node_listeners(HtmlUI::NodeId p_node, const Ref<HtmlEvent> &p_event, const StringName &p_type, const StringName &p_on_attr, int p_phase);
 	OnHandler *_get_on_handler(HtmlUI::NodeId p_node, const StringName &p_attr, const String &p_method);
+	Object *_find_on_target(HtmlUI::NodeId p_node, const StringName &p_method, bool &r_via_model);
 	bool _fire(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE);
 	void _fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMouse> &p_mouse, int p_button) const;
 	void _set_hover(HtmlUI::NodeId p_new, const Ref<InputEventMouse> &p_mouse);
@@ -989,6 +993,19 @@ public:
 	int get_highlight_layer() const { return tooling.highlight_layer; }
 	Ref<HtmlElement> get_element_at(const Vector2 &p_point);
 	HtmlUI::NodeId get_node_at(const Vector2 &p_point) const; // The topmost element a click at this point would reach.
+	// For developer tools (view/html_view_devtools.cpp), C++ only: the handlers an element has, the data bindings on it with what each
+	// reads now, and why a click at the element (at p_point, or at the centre of its box) does or does not reach it.
+	Vector<HtmlUI::ListenerInfo> get_listener_infos(HtmlUI::NodeId p_node);
+	Vector<HtmlUI::BindingInfo> get_binding_infos(HtmlUI::NodeId p_node);
+	HtmlUI::PointerReport explain_pointer(HtmlUI::NodeId p_node, const Vector2 *p_point = nullptr);
+	HtmlUI::UpdateSample get_update_sample() const;
+	// The animations of the document now (get_animations() of the engine), without handles; keyframes only when asked.
+	Vector<HtmlUI::AnimationSnapshot> get_animation_snapshots(bool p_keyframes);
+	// play, pause, seek or change the rate of one animation as its handle would; the error text, empty when it worked.
+	String control_animation(HtmlUI::NodeId p_node, uint32_t p_uid, HtmlUI::AnimationCommand p_command, double p_value = 0.0);
+	// How fast the animations' clock runs against the frames (1: as written). Not a setting of the page: a tool's.
+	void set_animation_time_scale(double p_scale) { animation_time_scale = p_scale; }
+	double get_animation_time_scale() const { return animation_time_scale; }
 	// The element's margin, border, padding and content boxes (rects, view space as drawn) and the four edge widths of each, in a dictionary.
 	bool get_box_model(HtmlUI::NodeId p_node, Dictionary &r_model) const;
 	// Where the element's start tag is in its document: {file, line, column}.

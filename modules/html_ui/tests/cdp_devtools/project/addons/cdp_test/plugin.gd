@@ -23,6 +23,8 @@ extends EditorPlugin
 #   {"cmd": "setting", "enable": true, "port": 9333}     the editor settings
 #   {"cmd": "console_fire", "selector": "#buy", "kind": "script_error", "type": "click"}  adds a listener that fails ("script_error": a
 #                                           script error, "freed": its object was freed) to the element and clicks it; "again" only clicks
+#   {"cmd": "add_listener", "selector": "#buy", "type": "click", "capture": false}  adds a listener of the plugin's own to the element
+#   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
 #   {"cmd": "quit"}
 
 var dir := OS.get_environment("CDP_TEST_DIR")
@@ -225,6 +227,9 @@ func _do(cmd: Dictionary) -> Dictionary:
 			await _click_at(Vector2(cmd["x"], cmd["y"]))
 			await get_tree().create_timer(0.3).timeout
 			return {"state": screen.get_preview_state()}
+		"debug_draw":
+			var dd_view: Node = _find("HtmlView")
+			return {"draw": dd_view.get_debug_draw(), "stats": dd_view.get_update_stats()}
 		"layout_state":
 			screen.test_refresh_layout()
 			return {"layout": screen.get_layout_state()}
@@ -246,6 +251,15 @@ func _do(cmd: Dictionary) -> Dictionary:
 			if type == "click":
 				el.click()
 			await _frames(2)
+			return {"ok": true}
+		"add_listener":
+			var view: Node = _find("HtmlView")
+			var el = view.query_selector(cmd["selector"])
+			if el == null:
+				return {"error": "no such element"}
+			var q: RefCounted = load("res://addons/cdp_test/quiet_listener.gd").new()
+			_kept.push_back(q)
+			el.add_event_listener(cmd.get("type", "click"), Callable(q, "quiet"), bool(cmd.get("capture", false)))
 			return {"ok": true}
 		"setting":
 			var settings := EditorInterface.get_editor_settings()

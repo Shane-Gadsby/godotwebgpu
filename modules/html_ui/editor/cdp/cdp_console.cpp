@@ -60,7 +60,7 @@ static const int MAX_EXPRESSION = 4096;
 static const int MAX_SELECTOR = 1024;
 static const int MAX_PREVIEW = 100;
 
-static String _file_url(const String &p_file) {
+String cdp_file_url(const String &p_file) {
 	if (p_file.is_empty()) {
 		return String();
 	}
@@ -86,7 +86,7 @@ static Dictionary _call_frame(const HtmlConsole::Frame &p_frame) {
 	Dictionary d;
 	d["functionName"] = p_frame.function;
 	d["scriptId"] = "0";
-	d["url"] = _file_url(p_frame.file);
+	d["url"] = cdp_file_url(p_frame.file);
 	d["lineNumber"] = MAX(0, p_frame.line - 1);
 	d["columnNumber"] = 0;
 	return d;
@@ -193,7 +193,7 @@ static void _send_entry(CdpSession &p_session, HtmlView *p_view, const HtmlConso
 			details["text"] = "Uncaught";
 			details["lineNumber"] = p_entry.stack.is_empty() ? 0 : MAX(0, p_entry.stack[0].line - 1);
 			details["columnNumber"] = 0;
-			details["url"] = p_entry.stack.is_empty() ? String() : _file_url(p_entry.stack[0].file);
+			details["url"] = p_entry.stack.is_empty() ? String() : cdp_file_url(p_entry.stack[0].file);
 			details["executionContextId"] = EXECUTION_CONTEXT;
 			details["exception"] = exception;
 			Dictionary trace;
@@ -243,7 +243,7 @@ static void _send_entry(CdpSession &p_session, HtmlView *p_view, const HtmlConso
 	entry["text"] = _entry_text(p_entry, p_entry.count);
 	entry["timestamp"] = timestamp;
 	if (!p_entry.stack.is_empty() && !p_entry.stack[0].file.is_empty()) {
-		entry["url"] = _file_url(p_entry.stack[0].file);
+		entry["url"] = cdp_file_url(p_entry.stack[0].file);
 		entry["lineNumber"] = MAX(0, p_entry.stack[0].line - 1);
 	}
 	Dictionary trace;
@@ -322,12 +322,12 @@ static void _sync_lint(CdpSession &p_session, HtmlView *p_view) {
 		entry["text"] = text;
 		entry["timestamp"] = OS::get_singleton()->get_unix_time() * 1000.0;
 		if (!file.is_empty()) {
-			entry["url"] = _file_url(file);
+			entry["url"] = cdp_file_url(file);
 			entry["lineNumber"] = MAX(0, line - 1);
 			Dictionary frame;
 			frame["functionName"] = "";
 			frame["scriptId"] = "0";
-			frame["url"] = _file_url(file);
+			frame["url"] = cdp_file_url(file);
 			frame["lineNumber"] = MAX(0, line - 1);
 			frame["columnNumber"] = MAX(0, column - 1);
 			Array frames;
@@ -421,6 +421,7 @@ struct Query {
 	QueryKind kind = QUERY_SELECTED;
 	String selector;
 	String function; // As written, for the error text: querySelector.
+	String member; // `.listeners`, `.bindings` or `.pointer` after a single element: what the page does with it (cdp_events.cpp).
 };
 
 class ExpressionParser {
@@ -519,6 +520,24 @@ class ExpressionParser {
 		}
 		return true;
 	}
+	// The end of a query for one element, which may name what the page does with it: $0.listeners, $0.bindings, $0.pointer.
+	bool _end_member(Query &r_query) {
+		_skip_space();
+		if (at < text.length() && text[at] == '.') {
+			at++;
+			_skip_space();
+			String member;
+			while (at < text.length() && _identifier_char(text[at])) {
+				member += text[at++];
+			}
+			if (member != "listeners" && member != "bindings" && member != "pointer") {
+				error = "TypeError: An element has the members listeners, bindings and pointer here, and no '" + member + "'";
+				return false;
+			}
+			r_query.member = member;
+		}
+		return _end();
+	}
 	static bool _identifier_char(char32_t c) {
 		return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 	}
@@ -545,7 +564,7 @@ public:
 				return false;
 			}
 			r_query.kind = QUERY_SELECTED;
-			return _end();
+			return _end_member(r_query);
 		}
 		if (_take("$")) {
 			looked_like_query = true;
@@ -555,7 +574,7 @@ public:
 			}
 			r_query.kind = QUERY_ONE;
 			r_query.function = "$";
-			return _call_with_string(r_query.selector) && _end();
+			return _call_with_string(r_query.selector) && _end_member(r_query);
 		}
 		if (_take("document")) {
 			if (at < text.length() && _identifier_char(text[at])) {
@@ -577,7 +596,7 @@ public:
 				error = "TypeError: Only document.querySelector() and document.querySelectorAll() exist here";
 				return false;
 			}
-			return _call_with_string(r_query.selector) && _end();
+			return _call_with_string(r_query.selector) && (r_query.kind == QUERY_ALL ? _end() : _end_member(r_query));
 		}
 		return false;
 	}
@@ -641,12 +660,16 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 	if (p_query.kind == QUERY_SELECTED) {
 		const NodeId selected = page->get_selected_node();
 		if (selected == INVALID_NODE || !dom.is_alive(selected)) {
+			if (!p_query.member.is_empty()) {
+				_evaluate_throws(r_response, "TypeError", vformat("Cannot read properties of undefined (reading '%s')", p_query.member));
+				return;
+			}
 			Dictionary undefined;
 			undefined["type"] = "undefined";
 			r_response.result["result"] = undefined;
 			return;
 		}
-		r_response.result["result"] = cdp_node_remote_object(p_session, selected);
+		r_response.result["result"] = p_query.member.is_empty() ? cdp_node_remote_object(p_session, selected) : cdp_events_node_member(p_session, selected, p_query.member);
 		return;
 	}
 	SelectorList list;
@@ -667,6 +690,10 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 		}
 	}
 	if (p_query.kind == QUERY_ONE) {
+		if (found.is_empty() && !p_query.member.is_empty()) {
+			_evaluate_throws(r_response, "TypeError", vformat("Cannot read properties of null (reading '%s')", p_query.member));
+			return;
+		}
 		if (found.is_empty()) {
 			Dictionary null_value;
 			null_value["type"] = "object";
@@ -677,7 +704,7 @@ static void _evaluate_query(CdpSession &p_session, const Query &p_query, CdpResp
 		}
 		NodeId node;
 		page->id_to_node(found[0], node);
-		r_response.result["result"] = cdp_node_remote_object(p_session, node);
+		r_response.result["result"] = p_query.member.is_empty() ? cdp_node_remote_object(p_session, node) : cdp_events_node_member(p_session, node, p_query.member);
 		return;
 	}
 	// A list: it is an array-like object whose elements Runtime.getProperties lists, with a preview so it shows in the console at once.
@@ -760,6 +787,7 @@ static void _runtime_get_properties(CdpSession &p_session, const Dictionary &p_p
 	CdpConsoleState &state = p_session.get_console_state();
 	CdpPage *page = p_session.get_page();
 	Array result;
+	Array internal;
 	if (object_id.begins_with("list:")) {
 		HashMap<String, Vector<int64_t>>::ConstIterator it = state.lists.find(object_id);
 		if (!it) {
@@ -794,12 +822,20 @@ static void _runtime_get_properties(CdpSession &p_session, const Dictionary &p_p
 		length["enumerable"] = false;
 		length["isOwn"] = true;
 		result.push_back(length);
-	} else if (!object_id.begins_with("node:")) {
+	} else if (object_id.begins_with("node:")) {
+		// The Elements panel shows what a node is; what it lists here is what the page does with it: its handlers, its bindings, its click.
+		NodeId node;
+		if (object_id.substr(5).is_valid_int() && page->id_to_node(object_id.substr(5).to_int(), node)) {
+			cdp_events_node_properties(p_session, node, result);
+		}
+	} else if (!cdp_events_object_properties(p_session, object_id, result, internal)) {
 		r_response.fail(CDP_ERROR_SERVER, "Could not find object with given id");
 		return;
 	}
-	// A node has no properties here: the Elements panel shows it.
 	r_response.result["result"] = result;
+	if (!internal.is_empty()) {
+		r_response.result["internalProperties"] = internal;
+	}
 }
 
 // The object ids a client is done with: the lists it holds are forgotten (a node's id names the node as long as it is in the page).

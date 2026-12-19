@@ -281,11 +281,11 @@ void cdp_register_overlay(CdpMethodTable &r_methods) {
 	r_methods["DOM.hideHighlight"] = _overlay_hide_highlight;
 
 	// Accepted and doing nothing, because there is nothing for the preview to draw or the answer is the same: the debugging overlays of a
-	// browser's compositor (frame rate, paint rects, layout shifts, scroll bottlenecks, hit test borders, web vitals, ads), the viewport size
+	// browser's compositor (frame rate, layout shifts, scroll bottlenecks, hit test borders, web vitals, ads), the viewport size
 	// shown while resizing, the paused-in-debugger message (there is no debugger).
 	const char *ignored[] = {
 		"Overlay.setShowViewportSizeOnResize", "Overlay.setShowAdHighlights", "Overlay.setShowDebugBorders", "Overlay.setShowFPSCounter",
-		"Overlay.setShowPaintRects", "Overlay.setShowLayoutShiftRegions", "Overlay.setShowScrollBottleneckRects", "Overlay.setShowHitTestBorders",
+		"Overlay.setShowLayoutShiftRegions", "Overlay.setShowScrollBottleneckRects", "Overlay.setShowHitTestBorders",
 		"Overlay.setShowWebVitals", "Overlay.setPausedInDebuggerMessage"
 	};
 	for (const char *name : ignored) {

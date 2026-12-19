@@ -231,7 +231,7 @@ static void split_receiver(const String &p_callee, String &r_receiver, String &r
 // The method may be called on something: `gm.load_scene("x")` (an autoload), `%Menu.open()` (a unique node), `get_tree().quit()`,
 // `items.clear()`; r_receiver is the text before the method's dot. The call is the last top-level `(...)`, so a receiver may
 // itself contain calls.
-static void parse_on_value(const String &p_text, String &r_method, String &r_receiver, Vector<Variant> &r_args, Vector<String> &r_expressions) {
+void HtmlUI::html_ui_parse_on_value(const String &p_text, String &r_method, String &r_receiver, Vector<Variant> &r_args, Vector<String> &r_expressions) {
 	const String text = p_text.strip_edges();
 	int open = -1;
 	{
@@ -324,6 +324,27 @@ static void parse_on_value(const String &p_text, String &r_method, String &r_rec
 	}
 }
 
+// Where an on:* method is looked for, first hit wins: the script of the component whose template the element is in, the view's
+// own script, the scene owner's (as a signal connected in the editor would reach it), then the models: the nearest model set on an
+// element around it, then HtmlView.model. The models come last so a handler that worked before keeps its target.
+Object *HtmlView::_find_on_target(NodeId p_node, const StringName &p_method, bool &r_via_model) {
+	r_via_model = false;
+	if (Object *c = components.find_handler_object(p_node, p_method)) {
+		return c;
+	}
+	if (get_script_instance() && get_script_instance()->has_method(p_method)) {
+		return this;
+	}
+	if (Node *owner = get_owner(); owner && owner->get_script_instance() && owner->get_script_instance()->has_method(p_method)) {
+		return owner;
+	}
+	if (Object *m = bindings.find_model_method(*this, p_node, p_method)) {
+		r_via_model = true;
+		return m;
+	}
+	return nullptr;
+}
+
 HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &p_attr, const String &p_method) {
 	HashMap<StringName, OnHandler> &per_node = on_handlers[p_node];
 	HashMap<StringName, OnHandler>::Iterator it = per_node.find(p_attr);
@@ -337,7 +358,7 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		h.method = p_method;
 		h.attribute = p_attr;
 		String method_text;
-		parse_on_value(p_method, method_text, h.receiver, h.literal_args, h.arg_expressions);
+		html_ui_parse_on_value(p_method, method_text, h.receiver, h.literal_args, h.arg_expressions);
 		h.method_name = StringName(method_text);
 	}
 	if (!h.receiver.is_empty()) {
@@ -348,21 +369,9 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 		per_node[p_attr] = h;
 		return &per_node[p_attr];
 	}
-	const StringName &method = h.method_name;
-	// Where an on:* method is looked for, first hit wins: the script of the component whose template the element is in, the view's
-	// own script, the scene owner's (as a signal connected in the editor would reach it), then the models: the nearest model set on an
-	// element around it, then HtmlView.model. The models come last so a handler that worked before keeps its target.
-	Object *target = components.find_handler_object(p_node, method);
 	bool via_model = false;
-	if (target) {
-	} else if (get_script_instance() && get_script_instance()->has_method(method)) {
-		target = this;
-	} else if (Node *owner = get_owner(); owner && owner->get_script_instance() && owner->get_script_instance()->has_method(method)) {
-		target = owner;
-	} else if (Object *m = bindings.find_model_method(*this, p_node, method)) {
-		target = m;
-		via_model = true;
-	}
+	const StringName &method = h.method_name;
+	Object *target = _find_on_target(p_node, method, via_model);
 	if (target) {
 		h.callable = Callable(target, method);
 		h.object = target->get_instance_id();

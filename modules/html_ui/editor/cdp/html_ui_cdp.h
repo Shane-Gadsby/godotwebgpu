@@ -36,6 +36,10 @@
 
 #include "core/templates/hash_map.h"
 
+namespace HtmlUI {
+struct DesignerWrite;
+}
+
 class HtmlUIEditor;
 
 // The UI main screen's end of Chrome DevTools (DESIGN.md, "Chrome DevTools"): owns the listener, answers for the page the screen has
@@ -96,6 +100,7 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 	// The CSS half (html_ui_cdp_css.cpp).
 	int _own_source_node(HtmlUI::NodeId p_node); // The source element an element of the page is, by its own mark; -1 for one the parser made.
 	String _file_text(const String &p_file);
+	String _commit_writes(const Vector<HtmlUI::DesignerWrite> &p_writes, const String &p_action, uint32_t p_origin, int p_select_offset);
 	String _apply_edits(const Vector<HtmlUI::CdpFileEdit> &p_edits, const String &p_action, uint32_t p_origin, int p_select_offset);
 
 	// The DOM half (html_ui_cdp_dom.cpp): the changes of the Elements panel as patches of the source, and the undo of them.
@@ -202,6 +207,7 @@ public:
 	virtual bool get_inline_style(HtmlUI::NodeId p_node, String &r_value, bool &r_has) override;
 	virtual bool make_inline_style_edit(HtmlUI::NodeId p_node, const String &p_value, HtmlUI::CdpFileEdit &r_edit, String &r_error) override;
 	virtual String apply_file_edits(const Vector<HtmlUI::CdpFileEdit> &p_edits, const String &p_action, uint32_t p_origin) override;
+	virtual String edit_node_properties(HtmlUI::NodeId p_node, const Vector<Pair<String, String>> &p_properties, const String &p_action, uint32_t p_origin) override;
 	virtual bool get_new_rule_sheet(String &r_key) override;
 	virtual void force_pseudo_state(HtmlUI::NodeId p_node, bool p_hover, bool p_active, bool p_focus) override;
 

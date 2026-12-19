@@ -35,6 +35,7 @@
 
 #include "core/math/color.h"
 #include "core/string/ustring.h"
+#include "core/templates/pair.h"
 #include "core/templates/vector.h"
 #include "core/variant/array.h"
 
@@ -185,6 +186,10 @@ public:
 	// Source view, the panes and the preview following. p_origin is the connection that asked, which is not told its own change again.
 	// Returns an error message, empty when it worked.
 	virtual String apply_file_edits(const Vector<CdpFileEdit> &p_edits, const String &p_action, uint32_t p_origin) = 0;
+	// Gives the element the declarations (property, value) where the Styles pane would put them: the declaration of the property that wins
+	// the cascade is changed, a longhand of a shorthand the rule declares is added after it, else the element gets a rule or a style attribute.
+	// One step of the editor's undo. Returns an error message, empty when it worked.
+	virtual String edit_node_properties(NodeId p_node, const Vector<Pair<String, String>> &p_properties, const String &p_action, uint32_t p_origin) = 0;
 
 	// ---- DOM editing ----
 

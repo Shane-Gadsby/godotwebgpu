@@ -92,7 +92,7 @@ int HtmlView::_console_attribute_line(NodeId p_node, const StringName &p_attribu
 }
 
 // Where a script object's method is: the script that has it (the object's own, or one it extends) and the line it starts at.
-static void script_method_location(Object *p_object, const StringName &p_method, String &r_file, int &r_line) {
+void HtmlUI::html_ui_script_method_location(Object *p_object, const StringName &p_method, String &r_file, int &r_line) {
 	r_file = String();
 	r_line = 0;
 	if (!p_object) {
@@ -123,7 +123,7 @@ static String describe_target(Object *p_object, const StringName &p_method, Obje
 	}
 	String file;
 	int line = 0;
-	script_method_location(p_object, p_method, file, line);
+	html_ui_script_method_location(p_object, p_method, file, line);
 	if (!file.is_empty()) {
 		return vformat("%s in %s", String(p_method), file);
 	}
@@ -167,11 +167,11 @@ void HtmlView::_console_fill_event(HtmlConsole::Entry &r_entry, const HtmlEvent 
 				const Callable &c = *static_cast<const Callable *>(p_handler);
 				Object *object = p_target ? p_target : c.get_object();
 				const StringName method = p_method != StringName() ? p_method : c.get_method();
-				script_method_location(object, method, handler_file, handler_line);
+				html_ui_script_method_location(object, method, handler_file, handler_line);
 				handler_function = String(method);
 				target_text = describe_target(object, method, c.get_object_id());
 			} else if (p_target) {
-				script_method_location(p_target, p_method, handler_file, handler_line);
+				html_ui_script_method_location(p_target, p_method, handler_file, handler_line);
 				handler_function = String(p_method);
 				target_text = describe_target(p_target, p_method, p_target->get_instance_id());
 			}
@@ -187,7 +187,7 @@ void HtmlView::_console_fill_event(HtmlConsole::Entry &r_entry, const HtmlEvent 
 			Object *target = p_target ? p_target : ObjectDB::get_instance(h->object);
 			const StringName method = p_method != StringName() ? p_method : h->method_name;
 			if (target) {
-				script_method_location(target, method, handler_file, handler_line);
+				html_ui_script_method_location(target, method, handler_file, handler_line);
 				handler_function = String(method);
 				r_entry.handler += vformat(" (%s)", describe_target(target, method, h->object));
 			}
@@ -298,7 +298,7 @@ void HtmlView::_console_note_returned(const Variant &p_returned, const HtmlEvent
 	r.target = p_target->get_instance_id();
 	r.function = p_method;
 	int line = 0;
-	script_method_location(p_target, p_method, r.file, line);
+	html_ui_script_method_location(p_target, p_method, r.file, line);
 	if (r.file.is_empty()) {
 		return;
 	}

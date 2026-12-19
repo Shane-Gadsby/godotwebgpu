@@ -257,6 +257,11 @@ String HtmlUICdp::_apply_edits(const Vector<CdpFileEdit> &p_edits, const String 
 	if (writes.is_empty()) {
 		return String();
 	}
+	return _commit_writes(writes, p_action, p_origin, p_select_offset);
+}
+
+String HtmlUICdp::_commit_writes(const Vector<DesignerWrite> &p_writes, const String &p_action, uint32_t p_origin, int p_select_offset) {
+	const Vector<DesignerWrite> &writes = p_writes;
 	edit_origin = p_origin;
 	// The element the edit makes is the one the screen selects once the page is read again.
 	editor->pending_select_offset = p_select_offset;
@@ -277,6 +282,54 @@ String HtmlUICdp::_apply_edits(const Vector<CdpFileEdit> &p_edits, const String 
 		}
 	}
 	return String();
+}
+
+String HtmlUICdp::edit_node_properties(NodeId p_node, const Vector<Pair<String, String>> &p_properties, const String &p_action, uint32_t p_origin) {
+	HtmlView *view = get_view();
+	const int source_node = _own_source_node(p_node);
+	if (!view || source_node < 0) {
+		return "The element is not in the page's source, so its style cannot be written.";
+	}
+	const Ref<HtmlElement> element = view->get_element_handle(p_node);
+	if (element.is_null() || !element->is_valid()) {
+		return "The element is gone.";
+	}
+	DesignerEdit edit;
+	{
+		Vector<int> elements;
+		editor->tree.get_elements(elements);
+		edit.element.ordinal = elements.find(source_node);
+		const HtmlSourceNode &n = editor->tree.get(source_node);
+		edit.element.tag = n.tag;
+		const HtmlSourceNode::Attr *id = n.find_attribute("id");
+		edit.element.id = id ? id->value : String();
+		const HtmlSourceNode::Attr *cls = n.find_attribute("class");
+		if (cls) {
+			edit.element.classes = cls->value.split(" ", false);
+		}
+		edit.element.matched = view->get_matched_declarations(element);
+	}
+	for (const Pair<String, String> &p : p_properties) {
+		StyleProperty property;
+		property.name = p.first;
+		property.value = p.second;
+		edit.properties.push_back(property);
+	}
+	DesignerPage page;
+	page.html_file = editor->path;
+	page.sheets = view->get_sheet_list();
+	HtmlUIStyleFiles::TextSource text;
+	text.set_own(editor->path, editor->source);
+	Vector<DesignerEdit> edits;
+	edits.push_back(edit);
+	const DesignerPlan plan = DesignerPatch::plan(page, edits, text);
+	if (!plan.error.is_empty()) {
+		return plan.error;
+	}
+	if (!plan.changed()) {
+		return String();
+	}
+	return _commit_writes(plan.writes, p_action, p_origin, -1);
 }
 
 bool HtmlUICdp::get_new_rule_sheet(String &r_key) {

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>Animations</title>
+<link rel="stylesheet" href="animations.css">
+<style>
+	@keyframes grow { from { width: 40px; } to { width: 200px; } }
+	#grow { height: 20px; background: #3a6; animation-name: grow; animation-duration: 3s; animation-iteration-count: infinite; animation-direction: alternate; }
+	#multi { height: 20px; background: #888; animation: grow 1s infinite alternate, pulse 3s infinite; }
+</style>
+</head>
+<body>
+	<div id="pulse">pulse</div>
+	<div id="hov">hover</div>
+	<div id="grow">grow</div>
+	<div id="multi">multi</div>
+</body>
+</html>

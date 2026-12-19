@@ -36,6 +36,9 @@
 
 namespace HtmlUI {
 
+class CdpPage;
+class CdpServer;
+
 // The element-or-text node a command names (nodeId, backendNodeId or objectId) in the page's document; false with the error filled in.
 bool cdp_node_param(CdpSession &p_session, const Dictionary &p_params, NodeId &r_node, CdpResponse &r_response);
 
@@ -49,6 +52,31 @@ void cdp_push_node_path(CdpSession &p_session, const Dom &p_dom, NodeId p_node);
 // DOM.resolveNode, DOM.requestNode and the other commands that take an objectId read.
 Dictionary cdp_node_remote_object(CdpSession &p_session, NodeId p_node);
 
+void cdp_register_accessibility(CdpMethodTable &r_methods); // Accessibility (cdp_accessibility.cpp).
+// The page was loaded again: the clients that have the Accessibility domain are given the new root.
+void cdp_accessibility_document_reloaded(CdpServer &p_server, CdpPage &p_page);
+void cdp_register_animation(CdpMethodTable &r_methods); // The Animation domain (cdp_animation.cpp).
+// Tells the clients that enabled the Animation domain which animations began and which ended; costs a loop over the sessions otherwise.
+void cdp_animation_deliver(CdpServer &p_server, CdpPage &p_page);
+void cdp_animation_deliver_session(CdpSession &p_session, uint64_t p_now);
+// Puts back what a client changed of the animations' clock (the last client left, or disabled the domain).
+void cdp_animation_reset(CdpPage &p_page);
+void cdp_register_performance(CdpMethodTable &r_methods); // Performance, Tracing, the Profiler's recording commands and Overlay.setShowPaintRects (cdp_performance.cpp).
+// Reads what the view's updates cost for the clients that enabled Performance or record a trace, and sends a finished trace; costs a loop
+// over the sessions otherwise.
+void cdp_performance_deliver(CdpServer &p_server, CdpPage &p_page);
+void cdp_performance_deliver_session(CdpSession &p_session);
+// Puts back what a client changed of the preview's debug drawing (the last client left).
+void cdp_performance_reset(CdpPage &p_page);
+void cdp_register_events(CdpMethodTable &r_methods); // DOMDebugger.getEventListeners, Debugger's scripts, and what the console lists under an element (cdp_events.cpp).
+// The properties the console lists for an element (its listeners, bindings and click), and for the objects they hold (cdp_events.cpp).
+void cdp_events_node_properties(CdpSession &p_session, NodeId p_node, Array &r_properties);
+// `$0.listeners`, `.bindings` or `.pointer`: the one member as an object the console can open.
+Dictionary cdp_events_node_member(CdpSession &p_session, NodeId p_node, const String &p_member);
+bool cdp_events_object_properties(CdpSession &p_session, const String &p_object_id, Array &r_properties, Array &r_internal);
+// A file as the protocol writes it: file:// and the absolute path.
+String cdp_file_url(const String &p_file);
+void cdp_register_resources(CdpMethodTable &r_methods); // Page.getResourceTree and getResourceContent, CSS.getPlatformFontsForNode (cdp_resources.cpp).
 void cdp_register_console(CdpMethodTable &r_methods); // Runtime, Log: the console, and the queries of Runtime.evaluate (cdp_console.cpp).
 void cdp_register_browser(CdpMethodTable &r_methods); // Browser, Target, Page, Runtime, Inspector, Log and the domains the frontend only switches on (cdp_browser.cpp).
 void cdp_register_dom(CdpMethodTable &r_methods); // DOM (cdp_dom.cpp).

@@ -361,6 +361,43 @@ static String _slice(const String &p_text, const SourceSpan &p_span) {
 	return p_text.substr(p_span.begin, p_span.end - p_span.begin);
 }
 
+void cdp_scan_keyframes(const String &p_css, CssStyleSheetData &r_sheet, Vector<CdpKeyframeBlock> &r_blocks) {
+	r_blocks.clear();
+	r_sheet = CssStyleSheetData();
+	css_parse_stylesheet(p_css, r_sheet);
+	const CssStyleSheetData &p_sheet = r_sheet;
+	const int length = p_css.length();
+	for (int i = 0; i < p_sheet.rules.size(); i++) {
+		const CssRule &rule = p_sheet.rules[i];
+		if (rule.type != CSS_RULE_KEYFRAMES) {
+			continue;
+		}
+		for (int f = 0; f < rule.keyframes.size(); f++) {
+			const SourceSpan &span = rule.keyframes[f].span;
+			if (!span.is_valid() || span.end > length || span.end <= span.begin) {
+				continue;
+			}
+			const int brace = p_css.find_char('{', span.begin);
+			if (brace < 0 || brace >= span.end) {
+				continue;
+			}
+			CdpKeyframeBlock b;
+			b.rule = i;
+			b.frame = f;
+			b.content_begin = brace + 1;
+			b.content_end = span.end;
+			if (b.content_end > b.content_begin && p_css[b.content_end - 1] == '}') {
+				b.content_end--;
+			}
+			int begin = span.begin, end = brace;
+			SourceText::trim_range(p_css, begin, end);
+			b.key.begin = begin;
+			b.key.end = end;
+			r_blocks.push_back(b);
+		}
+	}
+}
+
 Dictionary cdp_build_style(const String &p_style_sheet_id, const CdpTextIndex &p_index, int p_begin, int p_end, const Vector<CssDeclaration> &p_declarations, const Vector<DisabledDeclaration> &p_disabled) {
 	const String &css = p_index.get_text();
 	const bool ranges = !p_style_sheet_id.is_empty();

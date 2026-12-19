@@ -2811,7 +2811,7 @@ A chunk alone in its bucket can have the same trouble inside: a panel whose line
 
 `is_plain_words()`: such words with single spaces between them (`Wave 12`, `Find 3/12 herbs`) break after each space and nowhere else, so `shape()` writes the opportunities itself. Word spacing, `text-align: justify` and ruby need the TextServer's marks on the spaces, and ask for them, also when the paragraph was another element's that did not. A test compares both rules with ICU on random strings in nine languages.
 
-## Chrome DevTools on the UI main screen (task 406, stages 1 to 4, and the console of task 435)
+## Chrome DevTools on the UI main screen (task 406, stages 1 to 4, and the tasks 431 to 435)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
@@ -3129,3 +3129,190 @@ name check on a returned object; measured on 100,000 headless clicks it is 0.05 
 Test: `modules/html_ui/tests/test_html_ui_console.h` (`[HtmlUI][Console]`, one case per case above and for nesting, removal, other threads,
 the page's own entries and the bound) and `console_test.mjs`, the fifth part of the CDP `run.sh` (page `console.html`); the editor plugin has
 a `console_fire` command that adds a failing listener (a script error, or a freed object) to an element and clicks it.
+
+### The accessibility tree and the files of a page (task 434)
+
+`Accessibility` (`editor/cdp/cdp_accessibility.{h,cpp}`) answers `enable`, `disable`, `getRootAXNode`, `getFullAXTree` (`depth`),
+`getChildAXNodes`, `getAXNodeAndAncestors`, `getPartialAXTree` (`fetchRelatives`) and `queryAXTree` (`accessibleName`, `role`) from the
+model the view builds for a screen reader (`A11yTree`, `view/html_accessibility.cpp`): the same roles, names, descriptions, states and
+relations, so what DevTools shows is what a screen reader is told. The model is built by `Accessibility::build()` into the client's own
+copy when it asks (and again when the document, the focus or a second changed), never by the view's per frame work: a page with no client
+that has the domain pays nothing, and the view's own tree, speech queue and sync with the accessibility server are not touched. A node is
+named by the protocol number of its DOM node, with `:before`, `:after` or `:marker` for generated content, which the tree lists as static
+text of its own and which has no `backendDOMNodeId`. Roles are ARIA's names, with `RootWebArea` for the document, `StaticText` for text and
+`generic`. The name carries one `sources` entry where the page says where it came from (`aria-labelledby`, `aria-label`, `alt`, `title`,
+else the content); it is read from the attributes and is a best guess for a name the builder composed in some other way. Properties
+(`focusable`, `focused`, `disabled`, `invalid`, `level`, `checked` as a tristate, `expanded`, `selected`, `valuemin`, `valuemax`,
+`valuetext`, `hasPopup`, `orientation`, `live`, `atomic`, `modal`, `readonly`, `required`, `keyshortcuts`, `roledescription`, `url`, and the
+relations `labelledby`, `describedby`, `controls`, `flowto`, `errormessage`, `activedescendant` with the related nodes and their text) come
+from the node. An element the tree does not expose (a plain `div`, content that is not rendered, `aria-hidden`) answers as an ignored node
+with `ignoredReasons` (`notRendered`, `ariaHiddenElement`, `ariaHiddenSubtree`, `presentationalRole`, `emptyText`, `uninteresting`) and the
+nearest exposed ancestor as its parent, so the Accessibility pane has something to say for every selected element. When the document is
+loaded again (every edit of the source), a client that enabled the domain is sent `Accessibility.loadComplete` with the new root, and the
+frontend reads the tree again. The Elements panel's "Show accessibility tree" switch and the Accessibility pane both work. Limits: there
+are no `nodesUpdated` events between reloads (a change the page makes to itself is read when the frontend asks again), `pressed` is not
+modelled, and the tree has only what an exposed node has: a hidden node's name is not computed.
+
+The files of a page (`editor/cdp/cdp_resources.cpp`). The engine keeps no list of what a page loaded, so `Page.getResourceTree` reads it
+from the page when asked: the linked and `@import`ed style sheets, the `src`, `srcset`, `poster`, `data` and `href` of `img`, `input`,
+`video`, `audio`, `source`, `track`, `script`, `embed`, `object`, `iframe` and `link` (icons, preloads), and every `url()` of the style sheets,
+`<style>` elements and `style` attributes (comments skipped), resolved against the file that wrote them as the view does. `data:` urls,
+`http:` urls and fragments are not files. A file is listed once, with its type (`Stylesheet`, `Image`, `Font`, `Media`, `Script`, `Other`), its
+mime type from its extension and its size; a file that is missing, or that `html_ui/security/allowed_roots` does not let the view read, is
+`failed`. `Page.getResourceContent` answers only for the page (as the screen has its text now, an unsaved edit included) and for a listed
+file that is not `failed`: a style sheet as text from the screen's own text, other text types as text, the rest base64. Nothing outside the
+list can be read, however the url is written. The Sources panel's Page tree and the Application panel's Frames list therefore show the
+page, its sheets, pictures and fonts. A file only a script or a binding names is not on the list. `CSS.getPlatformFontsForNode` (the Computed
+pane's "Rendered Fonts") gives, for the text directly in an element (white space collapsed, at most 20,000 characters), the font each
+character is drawn with: the first font in the style's chain with a glyph for it (`FontResolver::resolve_for_char()`, and the text server's
+`font_has_char()`), with the family and style the font file names, a glyph count, and `isCustomFont` when the font is one of the page's
+`@font-face` files (`FontResolver::is_face_font()`, by name and style name, so two fonts that share both are not told apart).
+
+Test: `modules/html_ui/tests/test_html_ui_cdp_domains.h` (`[HtmlUI][DevTools]`: a stub page and the command table, no editor) and
+`a11y_test.mjs`, the sixth part of the CDP `run.sh` (page `a11y.html`, with a font, a picture and a missing file).
+
+### Events, data and the pointer (task 432)
+
+Three questions about an element, answered by the view on request (`view/html_view_devtools.{h,cpp}`: `HtmlView::get_listener_infos()`,
+`get_binding_infos()` and `explain_pointer()`, C++ only, so there is no script API and no class XML), and shown by DevTools
+(`editor/cdp/cdp_events.cpp`). A view that nobody asks pays nothing: no state is kept for them, and the on-demand code reads what the view
+holds anyway.
+
+Handlers. `get_listener_infos()` gives, in the order the dispatch runs them, the `on:<type>` attributes (the value as written, the method and
+receiver parsed by the function the dispatch uses, the line of the attribute in the page, and the method's script and line when the target
+is found: what the first event resolved, else where it would look: the component's script, the view's, the scene owner's, a model) and then
+the listeners a script added (`add_event_listener()`: type, capture, the object's class, the script and line of the method, a lambda as
+`<anonymous lambda>`, and `freed` when the object is gone). `enabled` is `script_handlers_enabled`: in the preview it is false, so the pane
+says "handlers do not run in this preview" and does not claim a method is missing. `DOMDebugger.getEventListeners` answers one node, or its
+subtree (`depth`, -1 for all, at most 2,000 elements), with the handler as a `function` object (`fn:N`, whose `[[FunctionLocation]]` is its place),
+the page or the script as a script the client was told of (`Debugger.scriptParsed`, sent as the listeners are listed, only to a client that has
+the Debugger on; `Debugger.getScriptSource` gives the text of those scripts and no other file; the page's text is the screen's own, an
+unsaved edit included). So the Event Listeners pane lists them with a link to `page.html:17` or `script.gd:5` that opens in Sources. An
+inner class of a script has no file of its own and is listed by class and method. Not supported, and refused with the reason: breakpoints,
+pausing and DOM, XHR and event-listener breakpoints (there is no JavaScript to stop in). The `html_event` signal is not an element's listener
+and is not listed.
+
+Data. `get_binding_infos()` gives each `bind:*` attribute of the element, its expression (for `bind:for`, the list after `in`) and what it reads
+now, evaluated where the element is (a row reads its own row), or why it cannot (`unavailable` when there is no model yet or the path is not
+there). DevTools has no panel for data, so it is shown where DevTools shows an element's own data: the Elements panel's **Properties** pane lists the
+element's `listeners`, `bindings` and `pointer`, and in the Console `$0.bindings` (and `$('selector').bindings`, `document.querySelector('selector').bindings`) is an array
+of rows, each closed as `bind:text="player.name" = Ada` and open as the attribute, the expression, and the value, a list or object as
+something that can be opened. They are not in the editor's own panes: the preview binds the page's `html-sample-model` and not a game's
+model, so the values are the sample's, and what a developer wants (the live values of a running game) belongs with the game relay of the
+second phase of task 406. Both are `Runtime.getProperties` of the element's object (`listeners` and `bindings` only when there is something, `pointer`
+always). Up to 512 objects a client holds are kept (the oldest is forgotten first); a value that is
+an Object is shown by its class name, never opened.
+
+The pointer. `explain_pointer(node, point)` (the centre of the node's box by default) asks the hit test, the same one a click uses
+(`_node_at()`), and explains by what it finds: the click `lands` on the element, `bubbles` (it lands on something inside and reaches the
+element as the event's current target), or is `blocked`. The reasons it can give, each as a sentence: the view ignores the mouse
+(`mouse_filter`) or is not visible; the element has no box (`display: none`, a false `bind:if`, a parent not rendered); the box has no area;
+`pointer-events: none` and `visibility: hidden` (the click goes to what is under); an ancestor with `content-visibility: hidden`; an
+`inert` subtree, a modal or `HtmlView.inert` (the event is dropped and nothing under it gets it, judged on the element the point reaches);
+`disabled` (note that the engine still runs the click listeners of a disabled control and skips only the control's own action, unlike a
+browser); an ancestor with `overflow` that does not contain the point (scrolled or cut out of view); and another element on top, with its
+z-index or "positioned". Also `hit`, `coveredBy`, `clippedBy` as elements and `clickHandlersFromHit`: the elements from the hit up to the root
+that have an `on:click` or a click listener. They are shown by `$0.pointer` as an object whose elements are links into the Elements panel.
+
+Console members. `Runtime.evaluate` takes `.listeners`, `.bindings` or `.pointer` after `$0`, `$('selector')` or
+`document.querySelector('selector')` and nothing else (a list has no members; any other member is a `TypeError` that names the three; a
+member of nothing is the browser's "Cannot read properties of null").
+
+Limits. The preview runs no handler, so what is listed is what the page declares; a game's handlers (and `html_event` listeners that a game's
+script added) come with the relay. The click report is for one point (the centre, or a given point) and for the current layout: it is not a
+trace of an event that has happened, and a hover or press changes nothing in it. An element's other properties (the ones a browser lists:
+`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error.
+
+Test: `modules/html_ui/tests/test_html_ui_devtools_events.h` (`[HtmlUI][DevTools][Events]`: the view's three answers and the command table)
+and `events_test.mjs`, the seventh part of the CDP `run.sh` (page `events.html`; the editor plugin has an `add_listener` command that adds
+a listener of its own script, `quiet_listener.gd`).
+
+### Animations (task 431)
+
+The Animations panel, the keyframes in the Styles pane, and the timing edits, on the preview only (a running game is the later phase).
+
+The Animation domain (`editor/cdp/cdp_animation.cpp`) describes the CSS animations and transitions the view has (`HtmlView::get_animation_snapshots()`,
+`view/html_view_devtools.cpp`, C++ only: the engine's `get_animations()` for the document, with no `HtmlAnimation` handle made, because a handle
+retains an animation after it ends and a tool must not change what it looks at). An id is `anim:<uid>` of the engine's animation. The object is
+the protocol's: `type` is `CSSAnimation`, `CSSTransition` or `WebAnimation`; `source` has the delay, end delay, duration, iterations (left out
+when infinite), direction, fill and the effect's easing; `source.keyframesRule` has the name and the offsets of the keyframes, each with the
+easing of `animation-timing-function` (which is the keyframes', not the effect's, as in a browser), read from the `@keyframes` rule for a CSS
+animation and the two ends for a transition. Times are rounded to a thousandth of a millisecond.
+
+Events. A client that enabled the domain is told by `cdp_animation_deliver()` (called from the screen's poll, at most every 50 ms for
+each client): `animationCreated` and `animationStarted` for an animation it has not been told of, `animationUpdated` when the timing or the
+keyframes of one it knows changed (a style edit: the engine keeps the animation and its id), and `animationCanceled` when it is gone. The
+poll costs one loop over the sessions while no client has the domain on, and nothing is kept in the view: the state is per client
+(`CdpAnimationState`).
+
+Controls. `setPaused` and `seekAnimations` call the engine's own animation commands (`HtmlView::control_animation()`, the same as `pause()`,
+`play()` and `current_time` of a handle). `setPlaybackRate` is one number for the whole page, `HtmlView::animation_time_scale`, which
+multiplies the frame time the animations' clock advances by (so it also slows transitions and animations nobody looks at, as the browser's
+does); 1 is the default, the last client leaving or `Animation.disable` puts it back. It is not a setting of the page and is never saved.
+`resolveAnimation` has no object to give (there is no JavaScript) and says so; `releaseAnimations` is a no-op, as no client holds anything.
+
+Timing is source. `setTiming` is an edit of the page's text: `animation-duration` and `animation-delay` (`transition-duration` and
+`transition-delay` for a transition) go through the designer's patch engine (`DesignerPatch::plan()`, the same that places a drag in the
+visual page designer): the declaration of the property that wins the cascade is changed, a longhand is added after the shorthand of the
+rule that sets `animation` or `transition`, else the element gets a rule or its style attribute. One undo step, the preview reads the page
+again and the client is told `animationUpdated`. Only a value that changed is written (the panel sends both ends of the bar). An
+element with several animations (`animation: a 1s, b 2s`) is refused with the reason: those properties are lists with one value for each,
+and one number cannot say which; the Styles pane edits the list. An animation made by a script has no rule and is refused (the preview does
+not run page scripts anyway).
+
+Keyframes in the CSS domain. `CSS.getMatchedStylesForNode` lists, in `cssKeyframesRules`, the `@keyframes` rule of each name in the element's
+computed `animation-name` (of two with one name the later in the cascade's order, like the engine), with each keyframe's key text and
+style: both have the source range, so the Styles pane edits them. `CSS.setKeyframeKey` replaces the key (`from`, `to`, a percentage from
+0 to 100, or a list; anything else is refused before the file is touched); `CSS.setStyleTexts` accepts the range of a keyframe's declarations
+as of a rule's, a switched-off declaration being a comment as in a rule. `CSS.getAnimatedStylesForNode` is read only: the properties each
+running animation changes, with their value now (`animationStyles`), and those of running transitions (`transitionsStyle`). The keyframes
+are parsed with `css_parse_stylesheet()`, as the engine reads them: the editor's own sheet scan does not parse keyframes.
+
+Not done: a keyframe's own `animation-timing-function` (the animation's is shown for every keyframe), adding or deleting a keyframe from the
+panel (the Styles pane's `+` adds a style rule, not a keyframe; the editor's Keyframes panel does), and the animations of a running game.
+
+Tests: `tests/test_html_ui_devtools_animation.h` (`[HtmlUI][DevTools][Animation]`: the snapshots, the delivery and its poll interval, the rate,
+pause and seek, the timing edit and what it refuses) and `animation_test.mjs`, the eighth part of the CDP `run.sh` (page `animations.html`).
+
+### Performance (task 433)
+
+What Chrome's own DevTools needs from a target that is not a browser, found by trying the Performance panel (Chrome 159): `Tracing.start`
+with `transferMode: ReportEvents`, `Tracing.end`, then `Tracing.dataCollected` chunks (`value`: trace events) and `Tracing.tracingComplete`;
+`Profiler.start`/`stop` for the CPU profile it starts with a recording (any answer with a root node will do); `Tracing.getCategories`,
+`Tracing.recordClockSyncMarker`; and `Performance.enable`/`getMetrics` for the Performance monitor. The panel needs the trace to have a
+`TracingStartedInBrowser` event naming the frame and its url, the process and thread names (`CrRendererMain`), and then complete (`ph: X`)
+`RunTask` events with `UpdateLayoutTree`, `Layout`, `PrePaint` and `Paint` inside. With those the Main track, the Summary by category,
+the Bottom-up and the Event log work; there is no GPU or network track, and the screenshots track is empty.
+
+`editor/cdp/cdp_performance.cpp` builds all of it from `HtmlView::get_update_sample()` (`view/html_view_devtools.cpp`): the microseconds of
+the last update's stages (the same `update_timings` that `get_update_stats()` reads, measured by `_update()` for every update whether
+anyone looks or not) and what the update did (elements restyled, whether layout ran and was full or partial, whether it painted, whether
+animations were running, the number of boxes and display ops). **Nothing is added to the view's frame**: the editor's poll
+(`HtmlUICdp::poll()`) reads the sample once for each editor frame, for each client that enabled Performance or is recording, and
+`cdp_performance_deliver()` loops over the sessions and returns when none did.
+
+Limits of that, stated so a reader of the trace is not misled:
+- One update is read for each editor frame (the view's update serial says how many were missed: they are counted, `UpdateCount`, but have no
+  event). At 60 Hz with updates every frame that is all of them.
+- The view stores no clock for an update, so an event's start is the time of the poll minus the update's measured total, kept after the
+  end of the previous event. Durations are the engine's own; starts are accurate to about a frame.
+- The cause of an update is not tracked for each mutation. What a trace shows is what the engine knows after the fact: `UpdateLayoutTree`'s
+  `elementCount` is the elements restyled, `Layout`'s `beginData` has `partialLayout` (an incremental layout, the page around a confined
+  region kept) and `totalObjects`, and `dirtyObjects` is the box count for a full layout and 1 for a partial one (the real number is not
+  kept). Stacks and the initiator of an event are empty: there is no script.
+- The Profiler's profile is empty (a root node, no samples): the preview runs no script. `Tracing.requestMemoryDump` is refused.
+- The trace is kept in memory in the session up to 200,000 events, then `dataLossOccurred` is true.
+
+`Performance.getMetrics` has the browser's names (`Timestamp`, `Documents`, `Frames`, `JSEventListeners` (the `on:*` attributes),
+`Nodes`, `LayoutCount`, `RecalcStyleCount`, `LayoutDuration`, `RecalcStyleDuration`, `ScriptDuration` (always 0), `TaskDuration`), counted
+from when the client enabled the domain, and the preview's own: `DisplayListDuration`, `PaintDuration`, `PaintCount`, `UpdateCount`,
+`RestyledElements`, `Elements`, `LayoutBoxes`, `DisplayOps`. A page with a running animation counts a style recalculation for every update.
+
+`Overlay.setShowPaintRects` turns `HtmlView::set_debug_draw(DEBUG_DRAW_PAINT_FLASH)` on or off (the same mode the editor's debug draw has: the
+regions an update recorded again flash red and fade). It does nothing when another debug draw is on, and the last client leaving turns it off
+(`cdp_performance_reset()`). The other compositor overlays (frame rate, layout shift regions, scroll bottlenecks) stay accepted and empty.
+
+Not done: the running game (phase 2 of task 406); an event for each phase inside the paint (display list replay, canvas items); the GPU.
+
+Tests: `tests/test_html_ui_devtools_performance.h` (`[HtmlUI][DevTools][Performance]`: the sample, the sums, a trace and its sending, one event
+for each update, the profile, the paint flashing) and `performance_test.mjs`, the ninth part of the CDP `run.sh` (page `animations.html`).

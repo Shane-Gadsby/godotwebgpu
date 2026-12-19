@@ -92,6 +92,19 @@ struct CdpStyleBlock {
 // Scans the text and lists its style rules in source order.
 void cdp_scan_blocks(const String &p_css, CssStyleSheetData &r_sheet, Vector<CdpStyleBlock> &r_blocks);
 
+// One keyframe of an @keyframes rule of a sheet's text.
+struct CdpKeyframeBlock {
+	int rule = -1; // The @keyframes rule's index in CssStyleSheetData::rules.
+	int frame = -1; // Its index in that rule's keyframes.
+	int content_begin = 0; // Just after '{'.
+	int content_end = 0; // Just before '}'.
+	SourceSpan key; // The selector list ("0%, 50%", "from"), without the whitespace around it.
+};
+
+// Reads the @keyframes rules of the text (r_sheet holds them: the sheet scan of cdp_scan_blocks does not parse keyframes) and lists their
+// keyframes in source order.
+void cdp_scan_keyframes(const String &p_css, CssStyleSheetData &r_sheet, Vector<CdpKeyframeBlock> &r_blocks);
+
 // The style (CSSStyle) of the text [p_begin, p_end) of p_css, whose declarations are p_declarations and whose switched-off ones are
 // p_disabled (spans relative to p_css). p_style_sheet_id empty leaves the id and the ranges out (a style the client cannot edit).
 Dictionary cdp_build_style(const String &p_style_sheet_id, const CdpTextIndex &p_index, int p_begin, int p_end, const Vector<CssDeclaration> &p_declarations, const Vector<DisabledDeclaration> &p_disabled);
