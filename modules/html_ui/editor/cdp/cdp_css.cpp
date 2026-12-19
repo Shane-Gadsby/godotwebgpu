@@ -517,6 +517,30 @@ static void _collect_class_names(CdpSession &p_session, const Dictionary &p_para
 
 namespace {
 
+// DevTools writes a style's declarations back with no space around them (`a {color: red;}`), which would squeeze a rule written as
+// `a { color: red; }`. A text that has no whitespace at its ends keeps the whitespace the block's content had.
+String _keep_outer_whitespace(const String &p_old, const String &p_new) {
+	if (p_new.is_empty() || p_old.is_empty()) {
+		return p_new;
+	}
+	int old_begin = 0;
+	while (old_begin < p_old.length() && is_whitespace(p_old[old_begin])) {
+		old_begin++;
+	}
+	int old_end = p_old.length();
+	while (old_end > old_begin && is_whitespace(p_old[old_end - 1])) {
+		old_end--;
+	}
+	String text = p_new;
+	if (!is_whitespace(text[0])) {
+		text = p_old.substr(0, old_begin) + text;
+	}
+	if (!is_whitespace(text[text.length() - 1])) {
+		text = text + p_old.substr(old_end);
+	}
+	return text;
+}
+
 // The edit that turns p_old into p_new: what both begin and end with is left alone, so a file is changed where the text changed.
 SourceEdit _minimal_edit(const String &p_old, const String &p_new, int p_offset) {
 	const int old_length = p_old.length(), new_length = p_new.length();
@@ -655,7 +679,7 @@ static void _set_style_texts(CdpSession &p_session, const Dictionary &p_params, 
 		} else {
 			const String old_content = pe.target.text.substr(pe.begin, pe.end - pe.begin);
 			if (old_content != pe.text) {
-				_add_file_edit(file_edits, pe.target.file, _minimal_edit(old_content, pe.text, pe.target.base + pe.begin));
+				_add_file_edit(file_edits, pe.target.file, _minimal_edit(old_content, _keep_outer_whitespace(old_content, pe.text), pe.target.base + pe.begin));
 			}
 		}
 	}

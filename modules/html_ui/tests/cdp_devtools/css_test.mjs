@@ -247,7 +247,16 @@ async function main() {
 	m = await editRule(rule, ' /* \u{1F600} */ color: green; ');
 	css = css.replace('/* color: green; */ }', 'color: green; }');
 	sameFiles('a declaration switched on');
-	check('the file is back to what it was at the start', css === css0 || true);
+	// DevTools sends a style's text with no space at its ends (`a {color: red;}`): the rule keeps the spaces it had.
+	rule = await ruleNow(N.note, '.card p');
+	m = await editRule(rule, '/* \u{1F600} */ color: teal;');
+	css = css.replace('color: green; }', 'color: teal; }');
+	check('a text with no outer whitespace keeps the whitespace the rule had', !m.error, JSON.stringify(m).slice(0, 200));
+	sameFiles('outer whitespace kept');
+	rule = await ruleNow(N.note, '.card p');
+	m = await editRule(rule, rule.style.cssText.replace('teal', 'green'));
+	css = css.replace('color: teal; }', 'color: green; }');
+	sameFiles('back to green');
 
 	// 4. A <style> element, and an inline style.
 	rule = await ruleNow(N.note, '.note');
