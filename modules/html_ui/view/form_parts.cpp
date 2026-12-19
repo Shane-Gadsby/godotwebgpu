@@ -1496,8 +1496,36 @@ static bool _is_px_declaration(const String *p_text, const char *p_property, int
 bool FormControls::fit_parts(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
 	bool changed = false;
+	if (select_hosts.is_empty() && list_hosts.is_empty()) {
+		return false;
+	}
+	// A layout of some regions only says nothing new of a select that is in none of them.
+	const LayoutTree &lt = p_view.layout_tree;
+	const auto untouched = [&](NodeId p_select) {
+		if (!lt.last_layout_regional) {
+			return false;
+		}
+		const HashMap<NodeId, BoxId>::ConstIterator own = lt.node_to_box.find(p_select);
+		if (!own) {
+			return false;
+		}
+		for (BoxId r : lt.last_regions) {
+			for (BoxId a = own->value; a != INVALID_BOX; a = lt.boxes[a].parent) {
+				if (a == r) {
+					return false;
+				}
+			}
+			// (by element: the picker of a select is a box beside it, not in it)
+			for (NodeId a = lt.boxes[r].node; a != INVALID_NODE; a = dom.get(a).parent) {
+				if (a == p_select) {
+					return false;
+				}
+			}
+		}
+		return true;
+	};
 	for (NodeId select : select_hosts) {
-		if (!dom.is_alive(select)) {
+		if (!dom.is_alive(select) || untouched(select)) {
 			continue;
 		}
 		const NodeId sizer = _find_part(dom, select, "select-sizer");

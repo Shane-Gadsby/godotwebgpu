@@ -2802,6 +2802,8 @@ A chunk bucket is one canvas item and is recorded whole, so a label that shared 
 
 `is_single_plain_word()`: a paragraph that is one word of ASCII letters and digits, or a number (`1,234`, `12:34`, `50/100`, `75%`), has no opportunity to break, so `InlineBuilder::shape()` skips `shaped_text_update_breaks()`, which makes a break iterator for every new text. Not for text with a space: the space's mark is what word spacing is added to.
 
+`is_plain_words()`: such words with single spaces between them (`Wave 12`, `Find 3/12 herbs`) break after each space and nowhere else, so `shape()` writes the opportunities itself. Word spacing, `text-align: justify` and ruby need the TextServer's marks on the spaces, and ask for them, also when the paragraph was another element's that did not. A test compares both rules with ICU on random strings in nine languages.
+
 ## Chrome DevTools on the UI main screen (task 406, stages 1 to 4, and the console of task 435)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the

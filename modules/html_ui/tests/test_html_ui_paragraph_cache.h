@@ -385,4 +385,87 @@ TEST_CASE("[SceneTree][HtmlUI][Layout] A single plain word has no opportunity to
 	CHECK_MESSAGE(broken > 100, "broken: ", broken);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][Layout] Plain words break a line after each space and nowhere else, in any language") {
+	for (const char *text : { "Wave 12", "Find 3/12 herbs", "Time 12:34", "Hull 75% ok", "Quest: go home.", "a b c" }) {
+		CHECK_MESSAGE(is_plain_words(text), text);
+	}
+	for (const char *other : { " a", "a ", "a  b", "a - b", "a-b c", "(a) b", "a 'b'", "a\tb", "a\nb", "$5 x", "x %5", "a.. b", "a/b c" }) {
+		CHECK_FALSE_MESSAGE(is_plain_words(other), other);
+	}
+	Ref<Font> font = ThemeDB::get_singleton()->get_fallback_font();
+	REQUIRE(font.is_valid());
+	const String alphabet = "aZeb0123  456789,.:/%-!?(";
+	RandomNumberGenerator rng;
+	rng.set_seed(2033);
+	int accepted = 0, with_space = 0, wrong = 0, other_breaks = 0;
+	for (int i = 0; i < 60000; i++) {
+		String text;
+		const int length = rng.randi_range(2, 9);
+		for (int k = 0; k < length; k++) {
+			text += alphabet[rng.randi_range(0, alphabet.length() - 1)];
+		}
+		const bool plain = is_plain_words(text);
+		if (!plain && i % 20 != 0) {
+			continue;
+		}
+		const char *languages[] = { "en", "ja", "zh", "ko", "th", "fi", "de", "fr", "ar" };
+		RID shaped = TS->create_shaped_text();
+		TS->shaped_text_add_string(shaped, text, font->get_rids(), 16, Dictionary(), languages[i % std_size(languages)]);
+		TS->shaped_text_update_breaks(shaped);
+		LocalVector<uint8_t> found;
+		found.resize_initialized(length + 1);
+		bool extra = false; // a glyph the marks added, or a forced break
+		const Glyph *glyphs = TS->shaped_text_get_glyphs(shaped);
+		for (int g = 0; g < TS->shaped_text_get_glyph_count(shaped); g++) {
+			extra = extra || (glyphs[g].flags & (TextServer::GRAPHEME_IS_BREAK_HARD | TextServer::GRAPHEME_IS_VIRTUAL));
+			if (glyphs[g].flags & TextServer::GRAPHEME_IS_BREAK_SOFT) {
+				found[glyphs[g].end] = 1;
+			}
+		}
+		TS->free_rid(shaped);
+		bool same = !extra;
+		for (int k = 1; k <= length; k++) {
+			same = same && (found[k] != 0) == (text[k - 1] == ' ');
+		}
+		accepted += plain ? 1 : 0;
+		with_space += plain && text.contains(" ") ? 1 : 0;
+		other_breaks += !plain && !same ? 1 : 0;
+		if (plain && !same) {
+			wrong++;
+			if (wrong < 20) {
+				MESSAGE("breaks elsewhere: '", text, "'");
+			}
+		}
+	}
+	CHECK(wrong == 0);
+	CHECK_MESSAGE(with_space > 1000, "with a space: ", with_space, " of ", accepted);
+	CHECK_MESSAGE(other_breaks > 100, "other: ", other_breaks);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Layout] Words whose paragraph was shaped without marks are still spaced and justified") {
+	// The same text four times: plain first, so the shared paragraph has no marks when the others want them.
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 400));
+	view->load_html_string("<style>p{margin:0;width:150px;font-size:16px} span{display:inline-block}</style><p id=a>one two three four five six</p><p id=b style='text-align:justify'>one two three four five six</p><span id=c>one two three</span><br><span id=d style='word-spacing:10px'>one two three</span>");
+	view->update_now();
+	const float plain_w = view->get_element_by_id("c")->get_bounding_rect().size.x;
+	const float spaced_w = view->get_element_by_id("d")->get_bounding_rect().size.x;
+	CHECK_MESSAGE(Math::abs(spaced_w - plain_w - 20.0f) < 0.1f, plain_w, " ", spaced_w);
+	CHECK(view->get_element_by_id("a")->get_bounding_rect().size.y == view->get_element_by_id("b")->get_bounding_rect().size.y);
+	const LayoutTree &tree = view->get_layout_tree();
+	float widths[2] = {};
+	for (const Box &box : tree.boxes) {
+		for (int i = 0; i < box.text_fragments.size() && i < 1; i++) {
+			const String parent = box.node == INVALID_NODE ? String() : view->get_dom().get_attribute(view->get_dom().get(box.node).parent, "id") ? *view->get_dom().get_attribute(view->get_dom().get(box.node).parent, "id")
+																																				  : String();
+			if (parent == "a" || parent == "b") {
+				widths[parent == "b"] = TS->shaped_text_get_width(box.text_fragments[i].shaped);
+			}
+		}
+	}
+	CHECK(widths[0] > 0.0f);
+	CHECK_MESSAGE(widths[1] > widths[0] + 2.0f, widths[0], " ", widths[1]); // the first line of b reaches the right edge
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIParagraphCache

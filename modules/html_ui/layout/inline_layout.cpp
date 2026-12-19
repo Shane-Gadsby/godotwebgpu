@@ -71,6 +71,37 @@ bool is_single_plain_word(const String &p_text) {
 	return true;
 }
 
+bool is_plain_words(const String &p_text) {
+	const int n = p_text.length();
+	const char32_t *c = p_text.ptr();
+	for (int i = 0; i < n; i++) {
+		if (is_ascii_alphanumeric_char(c[i])) {
+			continue;
+		}
+		if (i == 0) {
+			return false;
+		}
+		const bool ends_word = i + 1 == n || c[i + 1] == ' ';
+		if (c[i] == ' ') {
+			if (c[i - 1] == ' ' || i + 1 == n || !is_ascii_alphanumeric_char(c[i + 1])) {
+				return false;
+			}
+			continue;
+		}
+		if (!is_ascii_alphanumeric_char(c[i - 1])) {
+			return false;
+		}
+		if (ends_word && (c[i] == '.' || c[i] == ',' || c[i] == ':' || c[i] == '!' || c[i] == '?' || (c[i] == '%' && is_digit(c[i - 1])))) {
+			continue;
+		}
+		if (!ends_word && is_digit(c[i - 1]) && is_digit(c[i + 1]) && (c[i] == ',' || c[i] == '.' || c[i] == ':' || c[i] == '/')) {
+			continue;
+		}
+		return false;
+	}
+	return true;
+}
+
 namespace {
 
 enum ItemKind : uint8_t {
@@ -997,13 +1028,28 @@ struct InlineBuilder {
 		if (n == 0) {
 			return;
 		}
-		if (fresh && !is_single_plain_word(ifc.text)) {
-			ts->shaped_text_update_breaks(ifc.para);
-		}
 		LocalVector<float> lsp, wsp; // empty when no text of the paragraph has spacing of its own
 		bool spaced = false;
+		bool marks = ctx.st(ifc.root).text_align == TEXT_ALIGN_JUSTIFY || ctx.b(ifc.root).ruby != 0; // the TextServer stretches the spaces it marked
 		for (const Item &it : ifc.items) {
 			spaced = spaced || (it.kind == ITEM_TEXT && (istyle(it).letter_spacing != 0.0f || istyle(it).word_spacing != 0.0f));
+			marks = marks || (it.kind == ITEM_TEXT && istyle(it).word_spacing != 0.0f);
+		}
+		if (is_single_plain_word(ifc.text)) {
+			// Nothing to find.
+		} else if (is_plain_words(ifc.text)) {
+			// A line may break after each space. The paragraph may be another's, that had no use for the marks: they are asked for by whoever has.
+			if (marks) {
+				ts->shaped_text_update_breaks(ifc.para);
+			} else {
+				for (int i = 0; i < n; i++) {
+					if (ifc.text[i] == ' ') {
+						ifc.brk[i + 1] = 1;
+					}
+				}
+			}
+		} else if (fresh) {
+			ts->shaped_text_update_breaks(ifc.para);
 		}
 		if (spaced) {
 			lsp.resize(n + 1);
