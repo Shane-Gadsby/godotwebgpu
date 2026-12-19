@@ -2722,12 +2722,12 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		if (ellipsize) {
 			st.scroll_x = 0.0f; // a field that lost the focus shows its start again
 		}
-		float caret_x = 0.0f;
-		if (editable && !st.lines.is_empty() && st.lines[0].rid.is_valid()) {
-			caret_x = (float)ts->shaped_text_get_carets(st.lines[0].rid, CLAMP(caret_disp, 0, st.shown.length())).l_caret.position.x;
-		}
 		const float max_scroll = MAX(0.0f, st.text_width + 1.0f - cw);
 		if (editable && focused && (st.want_scroll || geometry_changed)) {
+			float caret_x = 0.0f;
+			if (!st.lines.is_empty() && st.lines[0].rid.is_valid()) {
+				caret_x = (float)ts->shaped_text_get_carets(st.lines[0].rid, CLAMP(caret_disp, 0, st.shown.length())).l_caret.position.x;
+			}
 			if (caret_x < st.scroll_x) {
 				st.scroll_x = caret_x;
 			}

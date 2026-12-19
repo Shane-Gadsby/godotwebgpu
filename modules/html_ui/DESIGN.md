@@ -2330,6 +2330,8 @@ After the region is laid out again its size and baselines are compared with the 
 
 An absolutely positioned box is a region too, whatever size it takes (`positioned_stands_alone()`): nothing in the flow reads it. It is placed again by `layout_one_positioned()`, which needs two things to be what they were. Its containing block stands, being outside the region. The place the flow would have put it is gone once it has been placed, so a box that reads that place is laid out with the page: both insets of an axis `auto`, or `left: auto` with a width taken from the content (the room to the right of that place limits it). Boxes in a clip or scroller that is not their containing block, anchored boxes, a grid area and pages with cross flows go the old way as well. `LayoutTree::positioned_regions` counts them.
 
+The only item of a fixed-size one-line row that it always fills is a region too (`flex_item_ignores_content()`): it grows and shrinks by at least 1, its minimum is px, it has no maximum width, and its height is fixed. A slider's track is one, so moving the thumb lays out the track and not the input around it.
+
 `LayoutTree::region_layouts` counts confined layouts (regions laid out alone with the page around them kept), next to `incremental_layouts` and `full_layouts`; tests read it to prove a change was confined.
 
 Tests: `[HtmlUI][Perf][Incremental]` "a fixed-size grid item is laid out alone" and "a content-sized grid item is not a region"; `[HtmlUI][Perf][Bench]` replays the benchmark's inventory and HUD frames and prints style and layout ms and paragraph cache hits per frame (`HTML_UI_PERF_PROFILE=bench_inventory|bench_hud` samples them for `tests/perf_profile.py`).

@@ -1504,6 +1504,31 @@ bool grid_item_ignores_content(FlowCtx &p_ctx, BoxId p_box) {
 	return !baseline(self) && !baseline(jself);
 }
 
+// The only item of a one-line row container of fixed size, which it always fills: it grows and shrinks, no minimum or maximum of it
+// names its content, and its height is fixed. Whatever is inside it, it ends up with the room there is, as a slider's track does
+// in its input: what changes inside it cannot reach the container (the baseline is compared after the layout).
+bool flex_item_ignores_content(FlowCtx &p_ctx, BoxId p_box) {
+	const Box &item = p_ctx.b(p_box);
+	if (item.parent == INVALID_BOX || !item.style) {
+		return false;
+	}
+	const Box &flex = p_ctx.b(item.parent);
+	if (flex.type != BOX_FLEX || !flex.style || flex.inline_level || flex.first_child != p_box || flex.last_child != p_box) {
+		return false;
+	}
+	const ComputedStyle &f = *flex.style;
+	const ComputedStyle &s = *item.style;
+	if (f.flex_direction != FLEX_ROW || f.flex_wrap != FLEX_NOWRAP || !length_is_fixed_px(f.width) || !length_is_fixed_px(f.height)) {
+		return false;
+	}
+	// The container's own size: no parent may read more of it than that.
+	const bool flex_is_item = flex.parent != INVALID_BOX && (p_ctx.b(flex.parent).type == BOX_FLEX || p_ctx.b(flex.parent).type == BOX_GRID);
+	if (flex_is_item && !(f.overflow_x != OVERFLOW_VISIBLE && f.overflow_y != OVERFLOW_VISIBLE) && !grid_item_ignores_content(p_ctx, item.parent)) {
+		return false;
+	}
+	return s.flex_grow >= 1.0f && s.flex_shrink >= 1.0f && length_is_fixed_px(s.min_width) && s.max_width.kind == Length::NONE && length_is_fixed_px(s.height) && (s.min_height.kind == Length::AUTO || length_is_fixed_px(s.min_height)) && (s.max_height.kind == Length::NONE || length_is_fixed_px(s.max_height)) && s.aspect_ratio == 0.0f && s.writing_mode == f.writing_mode;
+}
+
 // Whether a box sits in the content of a multicol container: such a box is moved into its column after it is laid out, so it can
 // not be laid out again on its own (the container is: layout_multicol() runs over all of its content).
 bool inside_multicol(FlowCtx &p_ctx, BoxId p_box) {
@@ -1903,12 +1928,13 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				break;
 			}
 			const Box &rb = ctx.b(root);
-			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && (length_is_fixed_px(rb.style->width) || (size_axes(root) & CONTAINER_AXIS_INLINE)) && (length_is_fixed_px(rb.style->height) || (size_axes(root) & CONTAINER_AXIS_BLOCK));
+			const bool filler = rb.parent != INVALID_BOX && ctx.b(rb.parent).type == BOX_FLEX && flex_item_ignores_content(ctx, root);
+			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && (filler || length_is_fixed_px(rb.style->width) || (size_axes(root) & CONTAINER_AXIS_INLINE)) && (length_is_fixed_px(rb.style->height) || (size_axes(root) & CONTAINER_AXIS_BLOCK));
 			isolated = isolated && !inside_multicol(ctx, root) && !(rb.style->display >= DISPLAY_TABLE && rb.style->display <= DISPLAY_TABLE_CAPTION);
 			if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
 				// An item's automatic minimum size reads its content unless it is a scroll container, or a grid item of definite size
 				// (the grid reads such an item's size alone, GridLayout::contribution()).
-				isolated = (rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE) || grid_item_ignores_content(ctx, root);
+				isolated = (rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE) || filler || grid_item_ignores_content(ctx, root);
 			}
 			if (isolated || (positioned_stands_alone(ctx, r_tree, root) && !inside_multicol(ctx, root))) {
 				break;
