@@ -51,6 +51,26 @@
 
 namespace HtmlUI {
 
+bool is_single_plain_word(const String &p_text) {
+	const int n = p_text.length();
+	const char32_t *c = p_text.ptr();
+	for (int i = 0; i < n; i++) {
+		if (is_ascii_alphanumeric_char(c[i])) {
+			continue;
+		}
+		// 1,234.5 and 12:34 and 50/100 and 75%.
+		const bool after_digit = i > 0 && is_digit(c[i - 1]);
+		if (after_digit && c[i] == '%' && i + 1 == n) {
+			continue;
+		}
+		if (after_digit && i + 1 < n && is_digit(c[i + 1]) && (c[i] == ',' || c[i] == '.' || c[i] == ':' || c[i] == '/')) {
+			continue;
+		}
+		return false;
+	}
+	return true;
+}
+
 namespace {
 
 enum ItemKind : uint8_t {
@@ -977,7 +997,7 @@ struct InlineBuilder {
 		if (n == 0) {
 			return;
 		}
-		if (fresh) {
+		if (fresh && !is_single_plain_word(ifc.text)) {
 			ts->shaped_text_update_breaks(ifc.para);
 		}
 		LocalVector<float> lsp, wsp; // empty when no text of the paragraph has spacing of its own

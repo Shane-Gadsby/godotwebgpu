@@ -107,6 +107,10 @@ struct FontMetricsPx {
 	Ref<Font> font;
 };
 
+// One word of ASCII letters and digits, or a number (1,234.5, 12:34, 50/100, 75%): no language breaks a line inside one, so the
+// TextServer does not have to look for opportunities. No text with a space is one: the space's mark is used for its width.
+bool is_single_plain_word(const String &p_text);
+
 // Measures the font a style resolves to (cached per family/weight/style/size). Shared by layout and the style engine's
 // font metrics provider (ex, ch, cap, lh and line-height: normal).
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
