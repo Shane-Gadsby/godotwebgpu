@@ -28,13 +28,11 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../../view/html_view.h"
 #include "cdp_domains.h"
-
 #include "cdp_page.h"
 #include "cdp_server.h"
 #include "cdp_session.h"
-
-#include "../../view/html_view.h"
 
 #include "core/version.h"
 

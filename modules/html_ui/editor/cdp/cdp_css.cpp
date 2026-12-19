@@ -29,7 +29,6 @@
 /**************************************************************************/
 
 #include "cdp_domains.h"
-
 #include "cdp_session.h"
 
 namespace HtmlUI {
