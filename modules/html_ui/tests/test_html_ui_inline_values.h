@@ -245,6 +245,42 @@ TEST_CASE("[HtmlUI][InlineValues] any writes in any order are the page styled an
 	CHECK_MESSAGE(reused > 30, reused);
 }
 
+TEST_CASE("[HtmlUI][InlineValues] a number written where the last one was leaves the attribute and the style a whole write leaves") {
+	const char *props[] = { "width", "left", "padding-top", "opacity", "flex-grow", "z-index", "color", "margin-left", "Width", "transform", "padding", "--w" };
+	const char *values[] = { "0", "1", "5", "40px", "12.5px", "100%", "57%", "057%", "1e2px", "0.333333333333px", "0.3333333333334px", "-3px", "+4px", " 7px ", "7px !important", "3em", "10PX", "10px 2px", "calc(1px + 2px)", "red", "", "1.50px", "1.5px", "99999999999999999999999999999999999999999px", "1%x", "0px" };
+	RandomPCG rng(406);
+	int in_place = 0;
+	for (const char *attribute : { "", "width:10px", "left: 1px; width: 10%;", "width:10px; width:20px", "width:10px !important; left:2px", "color:red;opacity:.5" }) {
+		const String body = vformat("<div class='rel'><div class='abs' id='t' style='%s'>a</div></div>", attribute);
+		IncPage live(body, ""), whole(body, "");
+		int wrong = 0;
+		for (int k = 0; k < 400 && !wrong; k++) {
+			static const char *prop = props[0];
+			if (rng.rand() % 3 == 0) {
+				prop = props[rng.rand() % std::size(props)]; // (runs of writes to one property: a script's usual day)
+			}
+			const char *value = values[rng.rand() % std::size(values)];
+			const bool a = live.engine.set_inline_property(live.dom, live.id("t"), StringName(prop), value);
+			StyleEngine fresh; // holds nothing of the attribute, so it parses and checks all of it
+			const bool b = fresh.set_inline_property(whole.dom, whole.id("t"), StringName(prop), value);
+			const String *at = live.dom.get_attribute(live.id("t"), "style"), *bt = whole.dom.get_attribute(whole.id("t"), "style");
+			const String as = at ? *at : String("-"), bs = bt ? *bt : String("-");
+			wrong += a != b || as != bs;
+			CHECK_MESSAGE(a == b, prop, ": '", value, "'");
+			CHECK_MESSAGE(as == bs, prop, ": '", value, "'\n  live  ", as, "\n  whole ", bs);
+			if (rng.rand() % 4) {
+				const uint64_t before = patches(live);
+				live.update();
+				in_place += patches(live) > before ? 1 : 0;
+				const String style = diff_from_cascade(live);
+				wrong += style.is_empty() ? 0 : 1;
+				CHECK_MESSAGE(style.is_empty(), prop, ": '", value, "' ", style);
+			}
+		}
+	}
+	CHECK_MESSAGE(in_place > 100, in_place);
+}
+
 TEST_CASE("[HtmlUI][InlineValues] an absolutely positioned box laid out alone is the page laid out whole") {
 	// Where the box sits: in the page, in a positioned box, below a box that is not its containing block, in a scroller, in a clip, in a
 	// flex container, with a fixed box or another positioned box inside.

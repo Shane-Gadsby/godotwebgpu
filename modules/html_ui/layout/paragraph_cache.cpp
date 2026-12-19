@@ -377,6 +377,28 @@ bool paragraph_cache_is_shared(RID p_paragraph) {
 	return cache().by_paragraph.has(p_paragraph.get_id());
 }
 
+RID paragraph_cache_with_digits(RID p_paragraph, const String &p_text) {
+	Cache &c = cache();
+	const Entry *from = c.by_paragraph.getptr(p_paragraph.get_id());
+	TextServer *ts = text_server();
+	if (!c.enabled || !ts || !from || from->holders <= 0 || !snapshot_current(*from)) {
+		return RID();
+	}
+	const RID made = ts->shaped_text_duplicate_with_digits(p_paragraph, p_text);
+	if (!made.is_valid()) {
+		return RID();
+	}
+	Entry e;
+	e.rid = made;
+	e.holders = 1;
+	e.fonts = from->fonts;
+	c.by_paragraph[made.get_id()] = e; // (in no signature's name: it is freed when its last holder lets go)
+	c.held++;
+	c.held_peak = MAX(c.held_peak, c.held);
+	c.stats.digit_copies++;
+	return made;
+}
+
 bool paragraph_cache_hold(RID p_paragraph) {
 	Entry *e = cache().by_paragraph.getptr(p_paragraph.get_id());
 	if (!e || e->holders <= 0) {

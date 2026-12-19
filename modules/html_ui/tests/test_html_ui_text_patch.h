@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "modules/html_ui/tests/test_html_ui_flow.h"
 #include "modules/html_ui/tests/test_html_ui_perf_incremental.h"
 
 // FlowCtx::patch_text(): a text whose line measures the same with its new text (a score, a timer) has its glyphs swapped in the line and
@@ -163,6 +164,148 @@ TEST_CASE("[HtmlUI][TextPatch] a line that is its whole paragraph shares the par
 		}
 	}
 	CHECK(paragraph_cache_stats().held == before.held);
+}
+
+// Everything a glyph says, flags and all.
+static String shaped_dump(TextServer *p_ts, const RID &p_shaped) {
+	String out = vformat("%s w %.4f a %.4f d %.4f | ", p_ts->shaped_text_get_size(p_shaped), p_ts->shaped_text_get_width(p_shaped), p_ts->shaped_text_get_ascent(p_shaped), p_ts->shaped_text_get_descent(p_shaped));
+	const Glyph *gl = p_ts->shaped_text_get_glyphs(p_shaped);
+	for (int i = 0; i < p_ts->shaped_text_get_glyph_count(p_shaped); i++) {
+		out += vformat("%d-%d x%d r%d f%x %.4f,%.4f +%.4f font %d@%d glyph %d; ", gl[i].start, gl[i].end, gl[i].count, gl[i].repeat, gl[i].flags, gl[i].x_off, gl[i].y_off, gl[i].advance, (int64_t)gl[i].font_rid.get_id(), gl[i].font_size, gl[i].index);
+	}
+	return out;
+}
+
+static String random_digits(const String &p_text, RandomPCG &p_rng) {
+	String out = p_text;
+	for (int i = 0; i < out.length(); i++) {
+		if (is_digit(out[i]) && p_rng.rand() % 3) {
+			out[i] = '0' + p_rng.rand() % 10;
+		}
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][TextPatch] a shaped text copied with other digits is the one shaping gives, or there is no copy") {
+	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	struct Case {
+		const char *font;
+		int copies; // 1: digits must be copied, 0: they must not be (the font kerns or swaps them, or they differ in width)
+	};
+	const Case fonts[] = { { "OpenSans_SemiBold.woff2", 1 }, { "Vazirmatn_Regular.woff2", 1 }, { "NotoSansDevanagari_Regular.woff2", 1 }, { "Inter_Regular.woff2", 0 }, { "JetBrainsMono_Regular.woff2", 0 } };
+	const char *pieces[] = { "0", "1", "7", "42", "000", "SCORE ", "AV", "T", "fi", " ", " / ", ":", ".", ",", "%", "-", "ms", "x", u8"é", u8"سلام", u8"क्ष", u8"漢", "\t", u8"½" };
+	if (!ts->has_feature(TextServer::FEATURE_SHAPING)) {
+		return;
+	}
+	RandomPCG rng(2031);
+	for (const Case &c : fonts) {
+		Ref<FontFile> font;
+		font.instantiate();
+		REQUIRE(font->load_dynamic_font(String("thirdparty/fonts/") + c.font) == OK);
+		int copies = 0, wrong = 0;
+		for (int k = 0; k < 400 && wrong < 3; k++) {
+			String text = "0";
+			for (uint32_t n = rng.rand() % 8; n > 0; n--) {
+				text += String::utf8(pieces[rng.rand() % std::size(pieces)]);
+			}
+			const String other = random_digits(text, rng);
+			Dictionary features;
+			if (k % 2) {
+				features["precise_advances"] = 1;
+			}
+			if (k % 5 == 0) {
+				features["kern"] = 0;
+			}
+			if (k % 7 == 0) {
+				features["tnum"] = 1;
+			}
+			const int size = 9 + rng.rand() % 36;
+			const TextServer::Direction direction = k % 11 == 0 ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR;
+			const RID from = ts->create_shaped_text(direction);
+			const RID fresh = ts->create_shaped_text(direction);
+			ts->shaped_text_add_string(from, text, font->get_rids(), size, features, "en");
+			ts->shaped_text_add_string(fresh, other, font->get_rids(), size, features, "en");
+			CHECK(!ts->shaped_text_duplicate_with_digits(from, other).is_valid()); // (not shaped yet)
+			ts->shaped_text_shape(from);
+			if (k % 3 == 0) {
+				ts->shaped_text_update_breaks(from);
+			}
+			RID copy = ts->shaped_text_duplicate_with_digits(from, other);
+			if (copy.is_valid()) {
+				copies += text == other ? 0 : 1; // (the same text again is a copy in any font)
+				const RID again = ts->shaped_text_duplicate_with_digits(copy, text); // a copy of a copy, back to the first text
+				CHECK(again.is_valid());
+				CHECK(shaped_dump(ts.ptr(), again) == shaped_dump(ts.ptr(), from));
+				ts->free_rid(again);
+				ts->shaped_text_shape(fresh);
+				if (k % 3 == 0) {
+					ts->shaped_text_update_breaks(fresh);
+				}
+				const String a = shaped_dump(ts.ptr(), copy), b = shaped_dump(ts.ptr(), fresh);
+				wrong += a == b ? 0 : 1;
+				CHECK_MESSAGE(a == b, c.font, " '", text, "' -> '", other, "'\n  copy  ", a, "\n  fresh ", b);
+				ts->shaped_text_update_breaks(copy);
+				ts->shaped_text_update_breaks(fresh);
+				CHECK(shaped_dump(ts.ptr(), copy) == shaped_dump(ts.ptr(), fresh));
+				const int at = rng.rand() % other.length();
+				const RID part = ts->shaped_text_substr(copy, at, other.length() - at), fresh_part = ts->shaped_text_substr(fresh, at, other.length() - at);
+				CHECK(shaped_dump(ts.ptr(), part) == shaped_dump(ts.ptr(), fresh_part));
+				ts->free_rid(part);
+				ts->free_rid(fresh_part);
+				ts->free_rid(copy);
+			}
+			ts->free_rid(from);
+			ts->free_rid(fresh);
+		}
+		if (c.copies) {
+			CHECK_MESSAGE(copies > 100, c.font, ": ", copies);
+		} else {
+			CHECK_MESSAGE(copies == 0, c.font, ": ", copies);
+		}
+	}
+	// Anything but digits is another text.
+	Ref<FontFile> font;
+	font.instantiate();
+	REQUIRE(font->load_dynamic_font("thirdparty/fonts/OpenSans_SemiBold.woff2") == OK);
+	const RID from = ts->create_shaped_text();
+	ts->shaped_text_add_string(from, "HP 100", font->get_rids(), 16);
+	ts->shaped_text_shape(from);
+	for (const char *text : { "HP 1000", "HP 10", "MP 100", "HP 1O0", "" }) {
+		CHECK(!ts->shaped_text_duplicate_with_digits(from, text).is_valid());
+	}
+	ts->free_rid(from);
+}
+
+TEST_CASE("[HtmlUI][TextPatch] a counter in a font whose digits are alike is not shaped again") {
+	const char *bodies[] = {
+		"<div id='t'>HP 100</div><p>after</p>",
+		"<div style='text-align:right'><b><i id='t'>HP 100</i></b></div>",
+		"<div class='flex'><div class='item'>a</div><div class='item' id='t'>HP 100</div><div class='grow'>b</div></div>",
+		"<div style='letter-spacing:3px' id='t'>HP 100</div>",
+		"<div style='text-transform:uppercase' id='t'>HP 100</div>",
+		"<div style='white-space:pre' id='t'>HP 100</div>",
+		"<div dir='rtl' id='t'>HP 100</div>",
+		"<div>one <span id='t'>HP 100</span> two</div>",
+		"<div style='width:30px' id='t'>HP 100</div>",
+	};
+	paragraph_cache_clear();
+	const int32_t held = paragraph_cache_stats().held;
+	for (const char *body : bodies) {
+		IncPage page(body, "body, body * { font-family: PatchOpen; }");
+		FontResolver::register_font_face("PatchOpen", 400, FONT_STYLE_NORMAL, TestHtmlUIFlow::Doc::load_font("OpenSans_SemiBold.woff2"));
+		page.tree.clear();
+		page.update(true);
+		const int64_t before = paragraph_cache_stats().digit_copies;
+		for (const char *text : { "HP 101", "HP 256", "HP 999", "HP 25", "HP 250", "MP 250", "MP 037", "MP  12", "MP 120", "MP 121" }) {
+			const String d = edit(page, text);
+			CHECK_MESSAGE(d.is_empty(), String(body), " -> ", text, "\n", d);
+		}
+		if (body == bodies[0]) {
+			const int64_t copies = paragraph_cache_stats().digit_copies - before;
+			CHECK_MESSAGE(copies >= 5, copies);
+		}
+	}
+	CHECK(paragraph_cache_stats().held == held);
 }
 
 } // namespace TestHtmlUITextPatch

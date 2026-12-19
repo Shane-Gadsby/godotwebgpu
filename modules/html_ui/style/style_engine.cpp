@@ -4294,18 +4294,74 @@ static bool inline_tokens_equal(const CssTokenList &p_a, const CssTokenList &p_b
 	return true;
 }
 
+// A bar's width, a marker's position: the value written last frame with another number in it. When the property is the last declaration
+// of the attribute and takes any number from 0 up in that unit, there is nothing to check or to expand again: the number goes where the old
+// one is. False: not such a write, and nothing was touched.
+bool StyleEngine::Impl::write_number_in_place(InlineEntry &r_entry, const String &p_attribute, const StringName &p_property, const String &p_value, bool &r_changed) {
+	const int last = r_entry.declarations.size() - 1;
+	if (last < 0 || r_entry.declarations[last].name != p_property || r_entry.declarations[last].important || r_entry.declarations[last].value.size() != 1 || r_entry.set.origin != ORIGIN_INLINE || p_value.is_empty() || !is_digit(p_value[0]) || r_entry.source != p_attribute) {
+		return false;
+	}
+	const CssProp prop = css_property_from_name(p_property);
+	const CssToken &old = r_entry.declarations[last].value[0];
+	if (!css_is_patchable(prop, &old, 1) || prop == CSS_PROP_TRANSFORM || (old.type == CSS_TOKEN_NUMBER && prop != CSS_PROP_OPACITY && prop != CSS_PROP_FLEX_GROW)) {
+		return false; // (a length without a unit is valid as 0 alone)
+	}
+	for (int i = 0; i < last; i++) {
+		if (r_entry.declarations[i].name == p_property) {
+			return false;
+		}
+	}
+	ExpandedDecl *expanded = nullptr;
+	for (ExpandedDecl &x : r_entry.set.decls) {
+		if (x.decl_index == last) {
+			if (expanded || x.prop != prop) {
+				return false;
+			}
+			expanded = &x;
+		}
+	}
+	CssTokenList toks;
+	css_tokenize(p_value, toks);
+	while (!toks.is_empty() && toks[toks.size() - 1].type == CSS_TOKEN_EOF) {
+		toks.resize(toks.size() - 1);
+	}
+	if (!expanded || toks.size() != 1 || toks[0].type != old.type || (old.type == CSS_TOKEN_DIMENSION && toks[0].value != old.value) || !Math::is_finite(toks[0].number)) {
+		return false;
+	}
+	r_changed = !inline_tokens_equal(r_entry.declarations[last].value, toks);
+	if (r_changed) {
+		expanded->value = toks;
+		r_entry.declarations.write[last].value = toks;
+		r_entry.source = _declarations_to_text(r_entry.declarations);
+		r_changed = r_entry.source != p_attribute; // (digits past what the attribute keeps)
+	}
+	return true;
+}
+
 bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value) {
 	if (!p_dom.is_alive(p_node) || p_dom.get(p_node).type != NODE_ELEMENT) {
 		return false;
-	}
-	String name = p_property;
-	if (!name.begins_with("--")) {
-		name = name.to_lower();
 	}
 	Impl &I = *impl;
 	bool only_inline = false;
 	I.begin_inline_write(p_dom, p_node, only_inline);
 	const String *cur = p_dom.get_attribute(p_node, SNAME("style"));
+	if (Impl::InlineEntry *e = cur ? I.inline_cache.getptr(p_node) : nullptr) {
+		bool changed = false;
+		if (Impl::write_number_in_place(*e, *cur, p_property, p_value, changed)) {
+			if (changed) {
+				p_dom.set_attribute(p_node, SNAME("style"), e->source);
+				p_dom.mark_dirty(p_node, DIRTY_STYLE);
+				I.end_inline_write(p_dom, p_node, only_inline, e->declarations[e->declarations.size() - 1]);
+			}
+			return changed;
+		}
+	}
+	String name = p_property;
+	if (!name.begins_with("--")) {
+		name = name.to_lower();
+	}
 	Vector<CssDeclaration> decls;
 	// The cache holds what parsing the attribute gives while it still says the same text: the declarations a script wrote last frame
 	// are neither parsed nor expanded again.

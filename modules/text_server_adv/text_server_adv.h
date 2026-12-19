@@ -263,6 +263,8 @@ class TextServerAdvanced : public TextServerExtension {
 		hb_font_t *hb_handle = nullptr;
 		hb_font_t *hb_precise = nullptr; // Same face at PRECISE_ADVANCES_MULT times the scale, made on demand.
 		bool hb_precise_tried = false;
+		int8_t digits_state = 0; // Whether the ten digits are interchangeable at this size: 0 not looked at yet, 1 yes, -1 no.
+		uint32_t digit_glyphs[10] = {};
 #if HB_VERSION_ATLEAST(13, 0, 0)
 		hb_face_t *hb_face = nullptr;
 		bool color_paint = false;
@@ -361,6 +363,7 @@ class TextServerAdvanced : public TextServerExtension {
 
 #ifdef MODULE_FREETYPE_ENABLED
 		FT_Face face = nullptr;
+		int8_t digits_plain = 0; // Whether no feature reads or writes a digit: 0 not looked at yet, 1 yes, -1 no.
 		FT_StreamRec stream;
 #endif
 
@@ -824,6 +827,8 @@ class TextServerAdvanced : public TextServerExtension {
 
 	hb_font_t *_font_get_hb_handle(const RID &p_font, int64_t p_font_size, bool &r_is_color) const;
 	hb_font_t *_font_get_hb_precise_handle(const RID &p_font, int64_t p_font_size) const;
+	const uint32_t *_font_get_plain_digits(const RID &p_font, int64_t p_font_size) const; // The glyphs of 0 to 9 when shaping cannot tell them apart, or null.
+	static bool _enables_feature(const Dictionary &p_features);
 	bool _font_is_color(const RID &p_font) const;
 
 	struct GlyphCompare { // For line breaking reordering.
@@ -1069,6 +1074,7 @@ public:
 
 	MODBIND1(shaped_text_clear, const RID &);
 	MODBIND1R(RID, shaped_text_duplicate, const RID &);
+	virtual RID shaped_text_duplicate_with_digits(const RID &p_shaped, const String &p_text) override;
 
 	MODBIND2(shaped_text_set_direction, const RID &, Direction);
 	MODBIND1RC(Direction, shaped_text_get_direction, const RID &);

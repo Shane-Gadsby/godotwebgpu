@@ -1791,6 +1791,21 @@ bool FlowCtx::patch_text(BoxId p_text) {
 		return false;
 	}
 	const String old_text = tb.text;
+	if (tb.style->text_transform == TEXT_TRANSFORM_NONE && tb.text_fragments[0].shaped == b(root).paragraph) {
+		// Other digits in the same places: the text is collapsed as the old one was, and every width stays.
+		const String text = dom.get_display_text(tb.node);
+		const RID made = dom.get(tb.node).display_paragraph ? RID() : paragraph_cache_with_digits(b(root).paragraph, text);
+		if (made.is_valid() && paragraph_cache_hold(made)) {
+			paragraph_cache_release(b(root).paragraph);
+			paragraph_cache_release(tb.text_fragments[0].shaped);
+			b(p_text).text = text;
+			b(p_text).text_fragments.write[0].shaped = made;
+			b(root).paragraph = made;
+			tree.damage.mark_subtree(root);
+			tree.text_patches++;
+			return true;
+		}
+	}
 	Ifc ifc;
 	ifc.root = root;
 	InlineBuilder builder(*this, ifc, BUILD_MIN);

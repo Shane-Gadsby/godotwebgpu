@@ -66,6 +66,11 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 // One more hold on a paragraph the caller already holds (give it back with paragraph_cache_release()). False when the cache does not
 // track it (it is switched off): take a copy instead.
 bool paragraph_cache_hold(RID p_paragraph);
+
+// A copy of a paragraph the caller holds, for a text that differs from its own in digits alone (a score, a timer, a counter), when the
+// font draws them all alike: as wide, with the same breaks, and nothing is shaped. Held once; never handed out to anyone else. An empty
+// RID when there is no such copy.
+RID paragraph_cache_with_digits(RID p_paragraph, const String &p_text);
 bool paragraph_cache_is_shared(RID p_paragraph); // the cache has it: not to be changed
 void paragraph_cache_release(RID p_paragraph);
 // Frees every paragraph nobody holds.
@@ -75,6 +80,7 @@ struct ParagraphCacheStats {
 	int64_t hits = 0; // acquires that found a paragraph
 	int64_t misses = 0; // acquires that did not (the caller shapes)
 	int64_t shared_hits = 0; // hits on a paragraph somebody else was holding at the time
+	int64_t digit_copies = 0; // paragraphs made by paragraph_cache_with_digits(), without shaping
 	int32_t entries = 0;
 	int32_t held = 0; // paragraphs with at least one holder
 	int64_t font_keys_computed = 0; // paragraph_font_key() calls that had to hash the font again (the rest answered from what it knew)

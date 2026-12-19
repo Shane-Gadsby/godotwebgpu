@@ -546,6 +546,7 @@ struct StyleEngine::Impl {
 		LocalVector<uint16_t> patched; // longhands written since the last update that go into the style without a cascade (Node::style_inline_only)
 	};
 	HashMap<NodeId, InlineEntry> inline_cache;
+	static bool write_number_in_place(InlineEntry &r_entry, const String &p_attribute, const StringName &p_property, const String &p_value, bool &r_changed);
 	void begin_inline_write(const Dom &p_dom, NodeId p_node, bool &r_only);
 	void end_inline_write(Dom &p_dom, NodeId p_node, bool p_only, const CssDeclaration &p_decl);
 	bool patch_inline(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, StyleResult &r_result, uint8_t &r_diff);
