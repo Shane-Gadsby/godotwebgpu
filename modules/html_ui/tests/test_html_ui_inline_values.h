@@ -281,6 +281,84 @@ TEST_CASE("[HtmlUI][InlineValues] a number written where the last one was leaves
 	CHECK_MESSAGE(in_place > 100, in_place);
 }
 
+TEST_CASE("[HtmlUI][InlineValues] a bar that gets another width is the page laid out whole, with nothing laid out") {
+	struct Case {
+		const char *body; // #t is the bar
+		bool patched; // the width has to go in place (false: it may not, something around it or in it can tell)
+	};
+	const Case cases[] = {
+		{ "<div class='rel'><div style='position:absolute;left:4px;top:4px;width:200px;height:20px;border:1px solid'><div id='t' style='height:100%;overflow:hidden;white-space:nowrap;padding-left:7px'><span id='x'>HP 100</span></div></div></div>", true },
+		{ "<div style='width:200px;overflow:hidden'><div id='t' style='height:10px'></div></div><p>after</p>", true },
+		{ "<div style='width:200px'><div id='t' style='height:10px'></div></div><p>after</p>", true },
+		{ "<div><div><div id='t' style='height:10px;min-width:20px;max-width:60%'></div></div></div><p>after</p>", true },
+		{ "<div style='width:200px'><div id='t' style='box-sizing:border-box;padding:3px;border:2px solid;height:20px'></div><p>under</p></div>", true },
+		{ "<div class='rel' style='height:40px'><div id='t' style='position:absolute;left:10px;top:3px;height:8px'></div></div>", true },
+		{ "<div style='width:100px;height:30px;overflow:auto'><div id='t' style='height:10px;margin-left:5%'></div></div><p>after</p>", true },
+		{ "<div style='width:200px'><div id='t' style='white-space:nowrap;padding:2px'>HP 100</div></div>", true },
+		{ "<div style='width:200px'><div id='t'>HP 100 and more words to wrap</div></div><p>after</p>", false },
+		{ "<div style='width:200px'><div id='t' style='white-space:nowrap;text-align:right'>HP 100</div></div>", false },
+		{ "<div style='width:200px'><div id='t' style='white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>HP 100</div></div>", false },
+		{ "<div style='width:200px'><div id='t' style='white-space:nowrap'><span style='padding-left:10%'>HP 100</span></div></div>", false },
+		{ "<div style='width:200px'><div id='t' style='white-space:nowrap'>a <b>b</b></div></div>", false },
+		{ "<div style='float:left;border:1px solid'><div id='t' style='height:10px'></div></div><p>after</p>", false },
+		{ "<div style='position:absolute;border:1px solid'><div id='t' style='height:10px'></div></div>", false },
+		{ "<div class='flex'><div style='border:1px solid'><div id='t' style='height:10px'></div></div><div class='grow'>b</div></div>", false },
+		{ "<div class='flex'><div id='t' style='height:10px'></div><div class='grow'>b</div></div>", false },
+		{ "<div class='flex'><div style='width:100px'><div id='t' style='height:10px'></div></div><div class='grow'>b</div></div>", false },
+		{ "<div class='grid'><div><div id='t' style='height:10px'></div></div><div>b</div></div>", false },
+		{ "<span style='display:inline-block;border:1px solid'><div id='t' style='height:10px'></div></span> after", false },
+		{ "<table><tr><td><div id='t' style='height:10px'></div></td><td>b</td></tr></table>", false },
+		{ "<div style='width:200px'><div id='t' style='height:10px;margin:0 auto'></div></div>", false },
+		{ "<div style='width:200px;direction:rtl'><div id='t' style='height:10px'></div></div>", false },
+		{ "<div style='width:200px'><div id='t' style='aspect-ratio:4'></div></div><p>after</p>", false },
+		{ "<div style='width:200px'><div id='t' style='height:20px'><p>a</p></div></div>", false },
+		{ "<div style='width:200px'><div id='t' class='rel' style='height:20px'><div class='abs' style='right:0'>a</div></div></div>", false },
+		{ "<div style='width:200px'><div style='float:left;width:50px;height:30px'></div><div id='t' style='height:10px;overflow:hidden'></div></div>", false },
+		{ "<div style='width:200px;overflow:hidden'><div style='float:left;width:50px;height:30px'></div><div id='t' style='height:10px;overflow:hidden'></div></div>", false },
+		{ "<div style='width:200px'><div id='t' style='height:10px;float:left'></div>text</div>", false },
+		{ "<div style='columns:2'><div id='t' style='height:10px'></div><p>b</p></div>", false },
+		{ "<div style='width:min-content'><div id='t' style='height:10px'></div></div><p>after</p>", false },
+		{ "<div style='writing-mode:vertical-rl'><div id='t' style='height:10px'></div></div>", false },
+	};
+	const char *widths[] = { "10px", "57%", "0%", "100%", "33.3%", "250px", "150%", "0.7px", "41%" };
+	RandomPCG rng(17);
+	for (const Case &c : cases) {
+		IncPage page(c.body, "");
+		write(page, "t", "width", "50%");
+		page.update();
+		const uint32_t before = page.tree.width_patches;
+		int writes = 0;
+		String last;
+		for (int k = 0; k < 40; k++) {
+			const char *width = widths[rng.rand() % std::size(widths)];
+			writes += last == width ? 0 : 1;
+			last = width;
+			write(page, "t", "width", width);
+			const NodeId x = page.id("x");
+			if (k % 3 == 0 && x != INVALID_NODE) {
+				page.dom.set_text(page.dom.get(x).first_child, vformat("HP %d", k * 7));
+			}
+			bool alone = true;
+			if (k % 7 == 3) {
+				write(page, "t", "height", k % 2 ? "12px" : "9px"); // more than the width in one frame
+				alone = false;
+				writes--;
+			}
+			page.update();
+			const String d = page.diff_from_scratch();
+			CHECK_MESSAGE(d.is_empty(), c.body, " step ", k, " width ", width, alone ? "" : " and height", "\n", d);
+			if (!d.is_empty()) {
+				break;
+			}
+		}
+		if (c.patched) {
+			CHECK_MESSAGE((int)(page.tree.width_patches - before) >= writes - 6, c.body, ": ", (int)(page.tree.width_patches - before), " of ", writes);
+		} else {
+			CHECK_MESSAGE(page.tree.width_patches == before, c.body, ": ", (int)(page.tree.width_patches - before));
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][InlineValues] an absolutely positioned box laid out alone is the page laid out whole") {
 	// Where the box sits: in the page, in a positioned box, below a box that is not its containing block, in a scroller, in a clip, in a
 	// flex container, with a fixed box or another positioned box inside.

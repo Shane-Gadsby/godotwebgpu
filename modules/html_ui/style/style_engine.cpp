@@ -3790,7 +3790,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			I.patched_elements++;
 			slot = p_dom.get(child).style_index; // a shared style was copied first
 			if (patch_diff & STYLE_DIFF_LAYOUT) {
+				const Node &pn = p_dom.get(child);
+				const bool width_only = I.patched_width_only && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_width_only);
 				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
+				p_dom.get_mut(child).layout_width_only = width_only;
 			} else if (patch_diff & STYLE_DIFF_PAINT) {
 				p_dom.mark_dirty(child, DIRTY_PAINT);
 			}
@@ -4576,6 +4579,7 @@ bool StyleEngine::Impl::patch_inline(Dom &p_dom, NodeId p_node, const ComputedSt
 			return false; // (the cascade that follows compares with what is already written: the caller keeps r_diff)
 		}
 	}
+	patched_width_only = e->patched.size() == 1 && e->patched[0] == CSS_PROP_WIDTH;
 	e->patched.clear();
 	r_result.note_style(*s);
 	r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++;

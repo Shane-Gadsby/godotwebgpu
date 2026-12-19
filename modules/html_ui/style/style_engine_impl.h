@@ -549,6 +549,7 @@ struct StyleEngine::Impl {
 	static bool write_number_in_place(InlineEntry &r_entry, const String &p_attribute, const StringName &p_property, const String &p_value, bool &r_changed);
 	void begin_inline_write(const Dom &p_dom, NodeId p_node, bool &r_only);
 	void end_inline_write(Dom &p_dom, NodeId p_node, bool p_only, const CssDeclaration &p_decl);
+	bool patched_width_only = false; // whether the last patch_inline() that worked wrote `width` alone
 	bool patch_inline(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, StyleResult &r_result, uint8_t &r_diff);
 	// Presentational hints, interned by their declaration text so elements with the same attributes share one set (and
 	// so a style-sharing hit). Emptied with the rule index: winners point into it.

@@ -1704,6 +1704,143 @@ static bool positioned_stands_alone(FlowCtx &p_ctx, const LayoutTree &p_tree, Bo
 	return true;
 }
 
+// Whether a box's width is the same whatever is in it: nothing above takes its size from the content either, up to a box with a width of
+// its own. (A block fills its containing block; a float, an inline block, a flex or grid item and a table cell ask their content.)
+static bool width_ignores_content(FlowCtx &p_ctx, BoxId p_box) {
+	for (BoxId a = p_box; a != 0; a = p_ctx.b(a).parent) {
+		if (a == INVALID_BOX) {
+			return false;
+		}
+		const Box &ab = p_ctx.b(a);
+		if (!ab.style || ab.type != BOX_BLOCK_CONTAINER || ab.ruby != 0 || ab.orthogonal) {
+			return false;
+		}
+		const ComputedStyle &s = *ab.style;
+		if (s.display >= DISPLAY_TABLE && s.display <= DISPLAY_TABLE_CAPTION) {
+			return false;
+		}
+		if (p_ctx.size_axes(a) & CONTAINER_AXIS_INLINE) {
+			return true;
+		}
+		const bool plain_limits = (s.min_width.kind == Length::FIXED || s.min_width.kind == Length::AUTO) && (s.max_width.kind == Length::FIXED || s.max_width.kind == Length::NONE);
+		if (!plain_limits || ab.parent == INVALID_BOX) {
+			return false;
+		}
+		const BoxType in = p_ctx.b(ab.parent).type;
+		if (in == BOX_FLEX || in == BOX_GRID) {
+			return !p_ctx.is_out_of_flow(a) && (in == BOX_FLEX ? flex_item_ignores_content(p_ctx, a) : grid_item_ignores_content(p_ctx, a));
+		}
+		if (length_is_fixed_px(s.width)) {
+			return true;
+		}
+		if (p_ctx.is_out_of_flow(a) || ab.inline_level || s.float_side != 0 || in != BOX_BLOCK_CONTAINER || (s.width.kind != Length::AUTO && s.width.kind != Length::FIXED)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether a box has nothing that its width could move: no content, or one line of one text that does not wrap and starts at the left.
+static bool content_ignores_width(FlowCtx &p_ctx, const LayoutTree &p_tree, BoxId p_box) {
+	const Box &bx = p_ctx.b(p_box);
+	const ComputedStyle &s = *bx.style;
+	if (bx.first_child == INVALID_BOX) {
+		return bx.lines.is_empty();
+	}
+	if (!bx.has_inline_children || bx.lines.size() != 1 || !bx.paragraph.is_valid() || !bx.inline_fragments.is_empty() || s.direction != DIRECTION_LTR || (s.text_align != TEXT_ALIGN_START && s.text_align != TEXT_ALIGN_LEFT) || s.text_align_last != TEXT_ALIGN_START || s.text_overflow != TEXT_OVERFLOW_CLIP || s.text_indent.kind != Length::FIXED || s.text_indent.has_percent()) {
+		return false;
+	}
+	if (p_tree.positioned_children.has(p_box)) {
+		return false;
+	}
+	// The chain of inline boxes down to the text. (TextFragment::line_max says that the line is nothing but that.)
+	for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.b(c).first_child) {
+		const Box &cb = p_ctx.b(c);
+		if (cb.next_sibling != INVALID_BOX || !cb.style) {
+			return false;
+		}
+		if (cb.type == BOX_TEXT) {
+			return cb.text_fragments.size() == 1 && cb.text_fragments[0].line_max >= 0.0f && cb.style->text_wrap_mode == TEXT_NOWRAP;
+		}
+		if (cb.type != BOX_INLINE || cb.style->position != POSITION_STATIC) {
+			return false;
+		}
+		for (int side = 0; side < 4; side++) {
+			if (cb.style->margin[side].has_percent() || cb.style->padding[side].has_percent()) {
+				return false;
+			}
+		}
+	}
+	return false;
+}
+
+// A script wrote another width for the box and nothing else changed about it: a progress bar, a health bar. When neither what is in the
+// box nor what is around it can tell, the box gets its width and that is the whole layout. Returns the box whose overflow has to be
+// worked out again, or INVALID_BOX (nothing was touched).
+static BoxId patch_width(FlowCtx &p_ctx, LayoutTree &r_tree, const Dom &p_dom, BoxId p_box) {
+	const Box &bx = p_ctx.b(p_box);
+	if (bx.type != BOX_BLOCK_CONTAINER || !bx.style || bx.anonymous || bx.node == INVALID_NODE || bx.parent == INVALID_BOX || bx.parent == 0 || bx.inline_level || bx.ruby != 0 || bx.orthogonal || bx.contents_skipped || bx.forced_width >= 0.0f || bx.pseudo != PSEUDO_ELEMENT_NONE) {
+		return INVALID_BOX;
+	}
+	const ComputedStyle &s = *bx.style;
+	if (s.width.kind != Length::FIXED || s.float_side != 0 || (s.min_width.kind != Length::FIXED && s.min_width.kind != Length::AUTO) || (s.max_width.kind != Length::FIXED && s.max_width.kind != Length::NONE) || s.is_multicol() || (s.display >= DISPLAY_TABLE && s.display <= DISPLAY_TABLE_CAPTION) || p_ctx.size_axes(p_box) != 0 || p_ctx.used_aspect_ratio(p_box) > 0.0f || s.margin[1].kind == Length::AUTO || s.margin[3].kind == Length::AUTO) {
+		return INVALID_BOX;
+	}
+	for (NodeId a = p_dom.get(bx.node).parent; a != INVALID_NODE; a = p_dom.get(a).parent) {
+		if (p_dom.get(a).dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) {
+			return INVALID_BOX; // laid out again with what is above it
+		}
+	}
+	const Box &parent = p_ctx.b(bx.parent);
+	float cb_width = 0.0f;
+	BoxId top = p_box;
+	if (s.position == POSITION_ABSOLUTE) {
+		if (s.inset[3].kind != Length::FIXED || s.inset[1].kind != Length::AUTO || !positioned_stands_alone(p_ctx, r_tree, p_box)) {
+			return INVALID_BOX;
+		}
+		const Rect2 cb = p_ctx.positioned_cb_rect(bx.containing_block);
+		cb_width = cb.size.x;
+	} else {
+		if (s.position != POSITION_STATIC || parent.type != BOX_BLOCK_CONTAINER || !parent.style || parent.has_inline_children || parent.style->direction != DIRECTION_LTR || parent.style->is_multicol() || parent.style->text_align >= TEXT_ALIGN_WEBKIT_LEFT || !width_ignores_content(p_ctx, bx.parent)) {
+			return INVALID_BOX;
+		}
+		if (bx.establishes_bfc) {
+			// Such a box goes beside the floats that leave it room.
+			if (!parent.establishes_bfc) {
+				return INVALID_BOX;
+			}
+			for (BoxId c = parent.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+				if (c != p_box && (!p_ctx.b(c).style || p_ctx.b(c).style->float_side != 0 || p_ctx.b(c).type != BOX_BLOCK_CONTAINER || p_ctx.b(c).first_child != INVALID_BOX)) {
+					return INVALID_BOX;
+				}
+			}
+		}
+		cb_width = parent.content_rect().size.x;
+		top = bx.parent;
+	}
+	if (inside_multicol(p_ctx, p_box) || !content_ignores_width(p_ctx, r_tree, p_box) || r_tree.positioned_children.has(p_box)) {
+		return INVALID_BOX;
+	}
+	// As layout_block() and layout_one_positioned() have it.
+	const float bp_w = bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
+	const float bar_w = bx.scrollbar.left + bx.scrollbar.right;
+	const float v = floor_lu(s.width.resolve(cb_width));
+	const float border_w = snap_lu(p_ctx.eng.clamp_width(p_box, s.box_sizing == BOX_SIZING_BORDER_BOX ? MAX(v, bp_w) : MAX(v, bar_w) + bp_w - bar_w, cb_width));
+	Box &wb = p_ctx.b(p_box);
+	wb.border_rect.size.x = border_w;
+	if (!wb.lines.is_empty()) {
+		wb.lines.write[0].rect.size.x = MAX(0.0f, border_w - bp_w);
+	}
+	for (BoxId a = p_box; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+		p_ctx.b(a).cached_min_content = -1.0f;
+		p_ctx.b(a).cached_max_content = -1.0f;
+		p_ctx.cache_invalidate(a);
+	}
+	r_tree.damage.mark_subtree(p_box);
+	r_tree.width_patches++;
+	return top;
+}
+
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	r_tree.sync_styles(p_dom, p_styles);
 	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_epoch != p_styles.styles.epoch()) {
@@ -1726,10 +1863,24 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		attach(r_tree, p_dom, p_styles);
 		FlowCtx ctx(*this);
 		bool others = false;
+		// What places a box by another one's size, or scrolls with it, is worked out for the whole page.
+		const bool widths = r_tree.regional_overflow && p_dom.get_top_layer().is_empty() && r_tree.top_layer.is_empty() && !r_tree.has_anchored && !r_tree.has_sticky && !r_tree.has_skipped && r_tree.split_groups.is_empty() && !r_tree.has_collapsed_tables;
+		LocalVector<BoxId> width_tops;
 		for (const NodeId id : p_dom.get_dirty_nodes()) {
 			const Node &n = p_dom.get(id);
 			if (id == 0 || n.type == NODE_FREE || !(n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
 				continue;
+			}
+			if (n.type == NODE_ELEMENT && n.layout_width_only && widths) {
+				HashMap<NodeId, BoxId>::ConstIterator wide = r_tree.node_to_box.find(id);
+				const BoxId top = wide ? patch_width(ctx, r_tree, p_dom, wide->value) : INVALID_BOX;
+				if (top != INVALID_BOX) {
+					patched.push_back(id);
+					if (!width_tops.has(top)) {
+						width_tops.push_back(top);
+					}
+					continue;
+				}
 			}
 			HashMap<NodeId, BoxId>::ConstIterator it = n.type == NODE_TEXT ? r_tree.node_to_box.find(id) : HashMap<NodeId, BoxId>::ConstIterator();
 			if (it && n.parent != INVALID_NODE && !(p_dom.get(n.parent).dirty & DIRTY_LAYOUT_SELF) && ctx.patch_text(it->value)) {
@@ -1737,6 +1888,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			} else {
 				others = true;
 			}
+		}
+		if (!width_tops.is_empty()) {
+			ctx.finish_regions(width_tops, ctx.b(0).frame, p_viewport);
 		}
 		if (!others && !patched.is_empty()) {
 			r_tree.last_layout_regional = true; // what the last layout left of the page stands, all of it
