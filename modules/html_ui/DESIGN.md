@@ -2764,6 +2764,10 @@ What a frame of a live page (bars, timers, sliders) changes is written over what
   A bucket holds up to 8 chunks, or 2 once the page only changes what its boxes show (`_choose_bucket_size()`): the bucket is recorded
   whole, so small ones make a change cheap, while a page that keeps gaining and losing boxes walks every bucket and wants few. A heat count
   per chunk was tried and dropped: a page whose changes move around (the inventory) made its buckets again for hundreds of frames.
+  A box that clips what is inside it with a scissor (`ChunkClip`: its own draws, the clip, child chunks or draws of its own, the end of the
+  clip) is changed in place too: its background and its contents are buckets, and the clip's item gets the new rectangle. A rounded clip is
+  a scissor only while nothing inside reaches a corner, so `_update_chunk_clip()` runs `_find_square_clips()` on that box's ops each time
+  and the page is reconciled when the clip needs its mask. A rounded clip inside another rounded one is always reconciled.
 
 Tests: `test_html_ui_inline_values.h` (against a whole restyle and a layout from scratch) and `tests/live_pixels/run.sh` (a page changed for
 120 frames against one made in its last state, pixel for pixel, Vulkan and OpenGL).

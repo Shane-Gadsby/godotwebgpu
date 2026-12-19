@@ -14,6 +14,9 @@ body { margin: 0; background: #14181f; color: #e8ecf2; font: 14px Inter; }
 input { width: 160px; }
 .plain .cell, .plain .fill { border-radius: 0; overflow: visible; }
 .plain .fill { background: #2f7a57; }
+.bars .cell { overflow: visible; }
+.bars .fill { background: #2f7a57; overflow: hidden; white-space: nowrap; box-sizing: border-box; padding: 8px 0 0 8px; }
+.bars .tag, .bars .dot { display: none; }
 </style><div id="root"></div>"""
 
 const CELLS := 72
@@ -21,8 +24,9 @@ const CELLS := 72
 func _initialize() -> void:
 	_run()
 
-# A plain page has no rounded clips, so its boxes are drawn in buckets that are written over in place.
-func _build(plain: bool) -> Control:
+# A plain page has no rounded clips, so its boxes are drawn in buckets that are written over in place. A page of bars has one in every cell,
+# whose rectangle is.
+func _build(kind: String) -> Control:
 	var view: Control = ClassDB.instantiate("HtmlView")
 	view.size = SIZE
 	var html := ""
@@ -32,7 +36,7 @@ func _build(plain: bool) -> Control:
 		html += "<div class='cell' id='c%d'><div class='fill' id='f%d'></div><span class='tag' id='t%d'>%d</span><i class='dot' id='d%d'></i></div>" % [i, i, i, 100 + i, i]
 	html += "</div><div class='row'><input type='range' id='r' min='0' max='100' value='10'><progress id='p' max='100' value='10'></progress></div>"
 	root.add_child(view)
-	view.call("load_html_string", PAGE.replace("<div id=\"root\"></div>", "<div class='%s'>%s</div>" % ["plain" if plain else "", html]), "res://live.html")
+	view.call("load_html_string", PAGE.replace("<div id=\"root\"></div>", "<div class='%s'>%s</div>" % [kind, html]), "res://live.html")
 	return view
 
 # The state of the page is a list of writes by key: the last of each is what a page that never changed is given.
@@ -59,20 +63,32 @@ func _run() -> void:
 	await process_frame
 	var rng := RandomNumberGenerator.new()
 	var failures := 0
-	for seed in 12:
+	for seed in 14:
 		rng.seed = seed + 1
 		var state := {}
 		var plain := seed >= 6
-		var live := _build(plain)
+		var bars := seed >= 12
+		var kind := "bars" if bars else ("plain" if plain else "")
+		var live := _build(kind)
 		# Few changes a frame (a part of the data texture is uploaded) and many (the whole of it).
-		var per_frame: int = [1, 3, 8, 20, 60, 5, 1, 3, 8, 40, 1, 6][seed]
+		var per_frame: int = [1, 3, 8, 20, 60, 5, 1, 3, 8, 40, 1, 6, 2, 12][seed]
 		for frame in 120:
 			for n in per_frame:
 				var i := rng.randi() % CELLS
 				var key := ""
 				var value := ""
-				# A plain page stays one: no cell is hidden or made a layer. The last two change colors alone, which never walks the whole list:
+				# A plain page stays one: no cell is hidden or made a layer. Seeds 10 and 11 change colors alone, which never walks the whole list:
 				# any other change would, and would put right what the short way got wrong.
+				if bars:
+					# Mostly wide enough to keep the label out of the corners, at times not (the clip needs its mask then).
+					key = "f%d/%s" % [i, ["width", "text", "background-color"][rng.randi() % 3]]
+					match key.get_slice("/", 1):
+						"width": value = "%d%%" % (rng.randi_range(0, 20) if rng.randi() % 200 == 0 else rng.randi_range(40, 100))
+						"text": value = str(rng.randi_range(0, 99))
+						_: value = Color.from_hsv(rng.randf(), 0.6, 0.7).to_html(false).insert(0, "#")
+					state[key] = value
+					_apply(live, key, value)
+					continue
 				match 5 if seed >= 10 else rng.randi() % (6 if plain else 9):
 					0, 1: key = "f%d/width" % i; value = "%d%%" % rng.randi_range(0, 100)
 					2: key = "t%d/text" % i; value = str(rng.randi_range(100, 999))
@@ -88,7 +104,7 @@ func _run() -> void:
 		var a: Image = await _shot(live)
 		live.queue_free()
 		await process_frame
-		var fresh := _build(plain)
+		var fresh := _build(kind)
 		for key in state:
 			_apply(fresh, key, state[key])
 		var b: Image = await _shot(fresh)

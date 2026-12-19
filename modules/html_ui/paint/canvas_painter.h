@@ -159,6 +159,7 @@ private:
 		int last_child = -1;
 		int next = -1;
 		int bucket_id = -1; // >= 0: Spec belongs to chunk_buckets[bucket_id]
+		int clip_id = -1; // >= 0: the clip of chunk_clips[clip_id]
 		bool is_bucket_interior = false; // true: hoisted-interiors companion of chunk_buckets[bucket_id]
 	};
 
@@ -209,12 +210,29 @@ private:
 		int layers_open = 0;
 		bool wrapped_layer = false;
 		bool inside_rounded_clip = false;
+		int clip_id = -1; // the one rounded clip around the bucket, when it is in chunk_clips
+		enum Part : uint8_t {
+			PART_CHUNK, // the slices are whole chunks (or a wrapped layer's body)
+			PART_LEAD, // slices[0] is what a clipping box draws before its clip opens
+			PART_BODY, // slices[0] is what it draws inside its clip
+		};
+		Part part = PART_CHUNK;
 		bool has_prior_ink = false;
 		bool nearest = false;
 		bool fill = false;
 		bool simple = false;
 		bool has_interiors = false;
 		bool valid = false;
+	};
+	// A box that clips what is inside it with a scissor, and draws nothing after that: [its own draws, PUSH_CLIP, what is inside, POP_CLIP],
+	// where what is inside is either child chunks or draws of its own (a bar's label). Its
+	// rectangle changes in place (a progress bar's fill), as long as a rounded one still needs no mask (_find_square_clips()).
+	struct ChunkClip {
+		BoxId chunk = INVALID_BOX;
+		Node *node = nullptr;
+		uint64_t layout = 0; // _clip_chunk_layout() of the chunk
+		int body_bucket = -1; // of what it draws itself inside the clip
+		bool rounded = false;
 	};
 	// A bucket is recorded whole when one of its chunks changes, so small ones are cheaper on a page whose boxes stay and change what they
 	// show, and large ones on a page that gains and loses boxes (every bucket is walked then) or stands still (fewer draws).
@@ -271,6 +289,12 @@ private:
 	int structure_churn = STRUCTURE_CHURN_MAX / 2;
 	bool small_buckets = false; // from churn 0 until it is back at half of the maximum, so a page between the two does not swap back and forth
 	bool _choose_bucket_size(const DisplayList &p_list);
+	LocalVector<ChunkClip> chunk_clips;
+	LocalVector<int32_t> chunk_to_clip; // by box id: the chunk_clips entry, or -1
+	static void _walk_chunk(const DisplayList &p_list, const DisplayChunk *p_chunk, LocalVector<ChunkOpRef> &r_ops);
+	static int _clip_chunk_lead(const DisplayChunk *p_c);
+	uint64_t _clip_chunk_layout(const DisplayChunk *p_c, int p_lead) const;
+	bool _update_chunk_clip(ChunkClip &r_clip, const DisplayList &p_list);
 	LocalVector<int32_t> chunk_to_bucket; // indexed by BoxId (-1 when not in a ChunkBucket)
 	LocalVector<uint64_t> non_bucket_chunk_hash; // indexed by BoxId (0 = uncached/must fall back; nonzero = hash of own ops/items of a non-bucket chunk)
 	bool chunk_map_valid = false;
@@ -325,7 +349,7 @@ private:
 	bool _chunk_slice_is_bucketable(const DisplayChunk *p_c, uint32_t p_item_idx, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
 	bool _chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple, uint64_t &r_wrapper_hash) const;
 	bool _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
-	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list);
+	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_clip_checked = false);
 	void _invalidate_ancestors_and_viewports(Node *p_parent);
 	uint64_t _hash_chunk_own_ops(const DisplayChunk *p_c) const;
 	void _rebuild_chunk_to_bucket(const DisplayList &p_list);
@@ -425,6 +449,11 @@ public:
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
 	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
+	// For tests: groups chunks the way p_other does now, so that the two record the same items for the same list.
+	void match_buckets(const CanvasPainter &p_other) {
+		small_buckets = p_other.small_buckets;
+		structure_churn = p_other.structure_churn;
+	}
 	void set_hot_cuts(bool p_enabled) {
 		hot_cuts_enabled = p_enabled;
 		chunk_map_valid = false;
