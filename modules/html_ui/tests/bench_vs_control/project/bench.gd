@@ -13,8 +13,9 @@ extends Control
 # memory, nodes, canvas items; then the input latency of a scripted click. Results go out as JSON ("BENCH_RESULT ...").
 # Arguments after "--": --frames=N --warmup=N --rounds=N --clicks=N --only=a,b --impls=control,html --shots=<dir> (a PNG of each
 # screen after its warm-up frames, to compare the two versions by eye; web: the same arguments in the URL query).
-# --ballast=N draws a 1920x1080 viewport of its own whose shader loops N times a pixel, before the measured one and outside its
-# render times: a UI alone leaves the card at low clocks, where the GPU times and their ratio are not those of a game.
+# --ballast=N draws, every second frame, a 1920x1080 viewport of its own whose shader loops N times a pixel: a UI alone leaves the
+# card at low clocks, where the GPU times and their ratio are not those of a game. The end of the ballast's work can fall into the
+# measured viewport's time (about 0.2 ms, more than the UI), so render_gpu_ms then counts only the frames without it.
 
 const Base := preload("res://screens/base.gd")
 const SCREENS := {
@@ -75,7 +76,8 @@ func _add_ballast(p_loops: int) -> void:
 		return
 	ballast = SubViewport.new()
 	ballast.size = Base.SIZE
-	ballast.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	ballast.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	get_tree().process_frame.connect(_ballast_frame)
 	ballast.disable_3d = true
 	var shader := Shader.new()
 	shader.code = """shader_type canvas_item;
@@ -96,6 +98,10 @@ void fragment() {
 	ballast.add_child(rect)
 	add_child(ballast)
 	RenderingServer.viewport_set_measure_render_time(ballast.get_viewport_rid(), true)
+
+func _ballast_frame() -> void:
+	if Engine.get_process_frames() % 2 == 0:
+		ballast.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func _frames(p_n: int) -> void:
 	for i in p_n:
@@ -249,9 +255,14 @@ func _measure_frames(p_scr, p_impl: String) -> Dictionary:
 			_add(rec, "script_ms", script_prev / 1000.0)
 			_add(rec, "process_ms", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 			_add(rec, "render_cpu_ms", RenderingServer.viewport_get_measured_render_time_cpu(vp_rid))
-			_add(rec, "render_gpu_ms", RenderingServer.viewport_get_measured_render_time_gpu(vp_rid))
+			var gpu := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 			if ballast:
-				_add(rec, "ballast_gpu_ms", RenderingServer.viewport_get_measured_render_time_gpu(ballast.get_viewport_rid()))
+				_add(rec, "gpu_phase_%d" % (Engine.get_process_frames() % 2), gpu)
+				var cost := RenderingServer.viewport_get_measured_render_time_gpu(ballast.get_viewport_rid())
+				if cost > 0.0:
+					_add(rec, "ballast_gpu_ms", cost)
+			else:
+				_add(rec, "render_gpu_ms", gpu)
 			_add(rec, "draw_calls", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
 			_add(rec, "canvas_objects", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
 			if p_scr.view:
@@ -276,6 +287,9 @@ func _measure_frames(p_scr, p_impl: String) -> Dictionary:
 	var out := {}
 	for k in rec:
 		out[k] = _stats(rec[k])
+	if ballast:
+		# The times come back some frames later, always as many: one of the two phases is the one without the ballast, the cheaper one.
+		out["render_gpu_ms"] = out["gpu_phase_0"] if out["gpu_phase_0"].median <= out["gpu_phase_1"].median else out["gpu_phase_1"]
 	return out
 
 # The scripted click: the pointer arrives one frame before, then a press and a release in one frame (a Button and an HTML
