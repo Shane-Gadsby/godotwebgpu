@@ -2747,11 +2747,11 @@ to what changed rather than walking the whole page.
   the 500-slot inventory grid, `display: grid` slots with locked `opacity` items, rounded-clip `square_clips` transitions, 3D
   viewport inner edits, `content-visibility: auto` scrolling and ops-texture row growth).
 
-## Chrome DevTools on the UI main screen (task 406, stage 1)
+## Chrome DevTools on the UI main screen (task 406, stages 1 and 2)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
-highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; CSS (Styles, Computed), editing and
-the grid/flex overlays are later stages, and a running or exported game is a separate, later design (a relay over the remote
+highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
+Computed read, and edited there). DOM editing, the grid/flex overlays, emulation and the console are later stages, and a running or exported game is a separate, later design (a relay over the remote
 debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
@@ -2767,14 +2767,17 @@ Files, one per piece so a stage adds a domain with one file and one line in `Cdp
 - `cdp_protocol.h`, `cdp_page.h`, `cdp_domains.h`: the shared types, the page interface the domains see, the registration functions.
 - `cdp_browser.cpp` (Browser, Target, Page, Runtime, Inspector, Log, Network, Debugger and the "enable" commands the frontend sends
   at start; `Runtime.evaluate` answers that there is no JavaScript), `cdp_dom.cpp` (DOM read), `cdp_overlay.cpp` (highlight, pick
-  mode), `cdp_css.cpp` (only `enable`/`disable` for now).
+  mode), `cdp_css.cpp` (the CSS domain, below) with `cdp_css_model.{h,cpp}` (the pure parts: line/column index, range and text checks,
+  the CSSStyle builders) and `html_ui_cdp_css.cpp` (the screen's half of the CSS interface).
 - `html_ui_cdp.{h,cpp}`: `HtmlUICdp`, the screen's end: the page (`CdpPage`), the settings, the bookkeeping of what was told to
   whom. `HtmlUIEditor` calls `document_reloaded()` (every `_reload_preview()`), `selection_changed()` (end of `_select_node()`),
   `pick_toggled()` and `poll()` (from `NOTIFICATION_PROCESS`, which is on only while listening).
 
 Node ids. A node of the preview's `Dom` is `NodeId + 1` in the protocol (0 means none), and the backend id is the same number.
-Every reload of the preview makes a new document: ids are only good for the document they came from, and each reload sends
-`DOM.documentUpdated` (a finer event is a later refinement). The editor marks every element of the preview with `data-hu-n="<index in
+Every reload of the preview is compared with the tree the sessions were last told (`NodeSnapshot`: per node alive, type, tag, parent,
+next sibling): when the structure is the same the ids stay good, and only what differs is sent (`DOM.attributeModified`,
+`attributeRemoved`, `characterDataModified`), so the frontend keeps its selection and expansion through a CSS edit or typing in the
+Source view; when it is not the same, the document's epoch moves on, ids of the old one are no nodes, and `DOM.documentUpdated` is sent. The editor marks every element of the preview with `data-hu-n="<index in
 the source tree>"` (`_reload_preview()`); DevTools never sees that attribute, and `HtmlUICdp` uses it to map a DOM node to the
 source element the screen selects (`_select_node`, which also shows its start tag in the Source view and its rule in the Styles pane).
 `DOM.getOuterHTML` returns the element's text as written in the source (its span), so DevTools shows the file, not the preview's
@@ -2800,3 +2803,55 @@ Security (any website the user visits can try `ws://127.0.0.1:<port>`):
   not fragmented, text must be UTF-8, binary is refused (1003); an upgrade key that is not 16 bytes of base64 is 400.
 
 Test: `modules/html_ui/tests/cdp_devtools/run.sh` (a raw CDP client in Node against a windowed editor under Xvfb).
+
+### The CSS domain (stage 2)
+
+Everything the Styles and Computed panes call, with the editor's own data and its own edit path. `CSS.enable` sends
+`styleSheetAdded` for every sheet (the linked files, each `<style>` element of the page, the user agent sheet with
+`origin: "user-agent"`), and then `styleSheetChanged`, `styleSheetRemoved` and `styleSheetAdded` as the files change or the page
+reloads: `CdpCssState::sync()` (called from `document_reloaded()`) compares the sheets and their texts with what each session was
+told. Reading: `getStyleSheetText`, `getMatchedStylesForNode` (inline style, matched rules weakest first with the user agent's before
+the page's, one `inherited` entry per ancestor element nearest first, `matchingSelectors` for a list), `getInlineStylesForNode`,
+`getComputedStyleForNode`, and answers (empty or `[]`) for what the frontend asks at start (`getMediaQueries`, `getLayersForNode`,
+`getPlatformFontsForNode`, `trackComputedStyleUpdates`, `getAnimatedStylesForNode`, ...). Animation styles and pseudo-element
+rules are empty (`pseudoElements` is always `[]`; `HtmlView` does not expose a pseudo-element's matches). Methods the frontend
+sends that are not registered are counted in `CdpServer::unknown_methods` (shown by `get_state()` and logged with `--verbose`):
+read that list to decide what a later stage needs.
+
+Sheets and ids. A sheet is keyed by `file:<path>`, `style:<page>:<n>` (the nth `<style>` element) or `ua`; `CdpCssState::get_id()`
+gives each key a protocol id (a decimal string) that stays the same while the sheet exists and when it comes back, so DevTools keeps
+its edits' targets through a reload. The element's inline style has the id `inline:<nodeId>` and is not announced as a sheet. The
+sheet text is the file's (as the editor holds it: unsaved buffer, built-in resource or disk, `HtmlUIStyleFiles::TextSource`); a
+`<style>` sheet's text is that element's content, and its header carries `startLine`/`startColumn` where the content begins in the
+page. Ranges are 0-based lines and UTF-16 columns relative to the sheet text (`CdpTextIndex`; a lone `\r`, `\r\n`, `\n` and `\f`
+end a line), each property has its own `range` and `text`, and a declaration the Styles pane switched off (`/* name: value; */`) is a
+property with `disabled: true` and the comment as its range.
+
+Edits. `setStyleTexts` (a value, a name, a declaration added, deleted or switched off or on: the client sends the style's whole new
+text), `setRuleSelector`, `addRule` and `setStyleSheetText` are text patches on the file through
+`HtmlUICdp::apply_file_edits()`, which hands them to `HtmlUIEditor::_commit_files_text()`: one step of the editor's undo, the Source
+view, the Styles pane and the preview follow, and an inline style is a patch of the `style` attribute (`HtmlSourcePatcher`). Nothing
+writes a file or re-serialises one. A style text from DevTools is patched in minimally (what both texts share at the ends is left
+alone) and keeps the whitespace the block had when the client's text has none (DevTools writes `a {color: red;}`). The originating
+connection is not sent `styleSheetChanged` for its own edit (`edit_origin`), the others are; an edit made in the editor reaches
+every connection the same way. Ranges and text from a client are untrusted, and all of these are refused with protocol error -32000
+(or -32602 for a malformed parameter) and no change:
+- a style range must be exactly the content range of a style block of the sheet as it is now (stale, shifted, out of bounds, inside a
+  surrogate pair, the whole rule, the whole sheet), a selector range exactly the selector of a rule;
+- the user agent sheet (no id of an editable sheet) and an unknown or stale id (an element that has left the page included);
+- a style text must be balanced (closed comments, strings, parentheses and braces, no NUL) so it cannot end its block and inject a
+  rule; a selector has no `{ } ;` and must parse; `addRule` takes exactly one style rule, not inside another rule; a `<style>`
+  text cannot contain `</style`;
+- sizes: 256K characters for a style text, 512K for a sheet, 4096 for a selector, 64 edits per call, two edits of one style;
+- `setMediaText`, `setContainerQueryText`, `setSupportsText`, `setScopeText`, `setKeyframeKey`, `setNavigationText`: "cannot be
+  edited here" (the editor has no write-back for them).
+
+Known gaps: forced pseudo-states (`forcePseudoState`) reach the page but not the Styles pane's toggles; no shorthand expansion
+(`shorthandEntries`); `setEffectivePropertyValueForNode` and DOM.undo/redo are not built (use the editor's undo, which DevTools sees
+as changes).
+
+Test: `tests/cdp_devtools/run.sh` runs two parts at the same time, each with its own editor, scratch copy of the project, port and XDG
+folders: `cdp_test.mjs` (listener, security, DOM, selection; `page.html`) and `css_test.mjs` (the CSS domain: sheets and events,
+matched/inline/computed with ranges checked against the text, each edit kind with the file text compared exactly, undo and redo in
+the editor, edits from the editor, hostile input; `styled.html` and `styled.css`). `cdp_client.mjs` is the shared raw client; the
+`cdp_test` editor plugin has commands for the editor side (`set_file`, `style_edit`, `styles`, `undo`, `redo`, `screenshot`).
