@@ -1776,8 +1776,20 @@ void StyleEngine::set_animate_in_place(bool p_enabled) {
 	impl->animate_in_place = p_enabled;
 }
 
+void StyleEngine::Impl::forget_destroyed(Dom &p_dom) {
+	if (!p_dom.has_destroyed_elements()) {
+		return;
+	}
+	LocalVector<NodeId> gone;
+	p_dom.take_destroyed_elements(gone);
+	for (const NodeId n : gone) {
+		anims.erase(n);
+	}
+}
+
 bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 	Impl &I = *impl;
+	I.forget_destroyed(p_dom);
 	I.now = p_time;
 	if (!I.anims.is_empty()) {
 		I.computed_stamp++; // an animation may change anything that is read from a computed style

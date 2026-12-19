@@ -197,6 +197,15 @@ void FontDisplay::add(const String &p_family, int p_weight, FontStyle p_style, c
 		FontResolver::register_font_face(p_family, p_weight, p_style, known->value, p_ranges);
 		return;
 	}
+	if (!known && delay <= 0.0) {
+		// Another view (or the game) holds it already: there is nothing to wait for, and its text is not hidden meanwhile.
+		const Ref<Font> held = ResourceCache::get_ref(p_path);
+		if (held.is_valid()) {
+			loaded[p_path] = held;
+			FontResolver::register_font_face(p_family, p_weight, p_style, held, p_ranges);
+			return;
+		}
+	}
 	Pending p;
 	p.family = p_family;
 	p.path = p_path;

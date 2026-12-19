@@ -580,6 +580,23 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 // The text that uses one of these families (lower case) is measured and drawn again: its elements are marked for layout and paint,
 // and nothing else is (the rest of the page keeps its boxes).
+bool HtmlView::_tick_fonts(double p_delta) {
+	Vector<String> families;
+	// Another view's block period hid this one's text too: what was drawn meanwhile is drawn again.
+	if (font_release_seen != FontResolver::get_release_serial()) {
+		FontResolver::get_families_released_since(font_release_seen, families);
+	}
+	// A face arrived, or a block period ended: the text set in it is measured and drawn again.
+	const bool arrived = font_display.tick(p_delta, &families);
+	font_release_seen = FontResolver::get_release_serial();
+	_console_font_failures();
+	if (!arrived && families.is_empty()) {
+		return false;
+	}
+	_fonts_arrived(families);
+	return true;
+}
+
 void HtmlView::_fonts_arrived(const Vector<String> &p_families) {
 	if (p_families.is_empty() || !dom.is_alive(dom.get_document())) {
 		layout_forced = true;
@@ -618,11 +635,7 @@ void HtmlView::update_now() {
 	// A synchronous update is for a caller that wants the page as it will look: the fonts on their way are waited for.
 	if (font_display.is_loading()) {
 		font_display.wait_all();
-		Vector<String> families;
-		const bool arrived = font_display.tick(0.0, &families);
-		_console_font_failures();
-		if (arrived) {
-			_fonts_arrived(families);
+		if (_tick_fonts(0.0)) {
 			_update(true);
 		}
 	}
@@ -1090,12 +1103,7 @@ void HtmlView::_frame(double p_delta) {
 	ui_sound.clock += p_delta;
 	ui_sound.wall_usec = OS::get_singleton()->get_ticks_usec();
 	tooltips.tick(*this, p_delta);
-	Vector<String> font_families;
-	const bool fonts_arrived = font_display.tick(p_delta, &font_families);
-	_console_font_failures();
-	if (fonts_arrived) {
-		_fonts_arrived(font_families); // a face arrived, or a block period ended: the text set in it is measured and drawn again
-	}
+	_tick_fonts(p_delta);
 	_images_poll(false);
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.

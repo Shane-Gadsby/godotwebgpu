@@ -654,6 +654,47 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 }
 
 bool HtmlView::dispatch_event(const Ref<HtmlEvent> &p_event, NodeId p_target) {
+	return _dispatch(p_event, p_target, INVALID_NODE);
+}
+
+bool HtmlView::_is_disabled_control(NodeId p_node) const {
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
+		return false;
+	}
+	const HtmlUI::Node &n = dom.get(p_node);
+	if (n.tag != names().button && n.tag != names().input && n.tag != names().select && n.tag != names().textarea) {
+		return false;
+	}
+	if ((n.state & STATE_DISABLED) || dom.has_attribute(p_node, names().disabled)) {
+		return true;
+	}
+	// In a disabled fieldset, but not in its first legend.
+	NodeId below = p_node;
+	for (NodeId a = n.parent; a != INVALID_NODE && dom.get(a).type == NODE_ELEMENT; below = a, a = dom.get(a).parent) {
+		if (dom.get(a).tag != SNAME("fieldset") || !dom.has_attribute(a, names().disabled)) {
+			continue;
+		}
+		NodeId legend = dom.get(a).first_child;
+		while (legend != INVALID_NODE && dom.get(legend).tag != SNAME("legend")) {
+			legend = dom.get(legend).next_sibling;
+		}
+		if (legend == INVALID_NODE || legend != below) {
+			return true;
+		}
+	}
+	return false;
+}
+
+NodeId HtmlView::_disabled_control_at(NodeId p_node) const {
+	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		if (_is_disabled_control(n)) {
+			return n;
+		}
+	}
+	return INVALID_NODE;
+}
+
+bool HtmlView::_dispatch(const Ref<HtmlEvent> &p_event, NodeId p_target, NodeId p_stop) {
 	ERR_FAIL_COND_V(p_event.is_null(), false);
 	ERR_FAIL_COND_V_MSG(p_target == INVALID_NODE || !dom.is_alive(p_target), false, "Cannot dispatch an event to a removed element.");
 	while (dom.get(p_target).internal && dom.get(p_target).parent != INVALID_NODE) {
@@ -669,8 +710,11 @@ bool HtmlView::dispatch_event(const Ref<HtmlEvent> &p_event, NodeId p_target) {
 
 	// The event path: the target up to the document.
 	LocalVector<NodeId> path;
-	for (NodeId n = p_target; n != INVALID_NODE; n = dom.get(n).parent) {
+	for (NodeId n = p_target; n != INVALID_NODE && n != p_stop; n = dom.get(n).parent) {
 		path.push_back(n);
+	}
+	if (path.is_empty()) {
+		return true; // a part of the disabled control itself
 	}
 	const EventNames &names = _event_names(StringName(ev.type));
 	const StringName type = names.type;
@@ -700,7 +744,7 @@ bool HtmlView::dispatch_event(const Ref<HtmlEvent> &p_event, NodeId p_target) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::BINDING, nullptr);
 		bindings.form_event(*this, p_target); // binding: bind:value / bind:checked write the control's value into the model
 	}
-	if (!stopped) {
+	if (!stopped && p_stop == INVALID_NODE) {
 		HtmlConsole::Scope scope(get_instance_id(), p_event.ptr(), HtmlConsole::Scope::SIGNAL, &SNAME("html_event"));
 		emit_signal(SNAME("html_event"), p_event);
 	}
@@ -759,7 +803,13 @@ bool HtmlView::_fire_mouse(const StringName &p_type, NodeId p_target, bool p_bub
 	if (p_target == INVALID_NODE || !dom.is_alive(p_target)) {
 		return true;
 	}
-	if (!_event_wanted(p_type)) {
+	// A disabled form control gets no mousedown, mouseup or click, and neither does anything above it: what is inside it does (as in Chrome).
+	// The pointer events and those of the hover reach it as any element.
+	NodeId stop = INVALID_NODE;
+	if (p_type == SNAME("click") || p_type == SNAME("mousedown") || p_type == SNAME("mouseup") || p_type == SNAME("dblclick")) {
+		stop = _disabled_control_at(p_target);
+	}
+	if (stop == p_target || !_event_wanted(p_type)) {
 		// Nothing listens (no listener, no on: attribute, no connection to html_event): the event would reach no one and cannot be
 		// prevented, so it is not made. What the caller does by default is the same.
 		if (p_mouse.is_valid() && media.has_machines()) {
@@ -775,7 +825,7 @@ bool HtmlView::_fire_mouse(const StringName &p_type, NodeId p_target, bool p_bub
 		ev->related_target = p_related;
 		ev->related_target_generation = dom.get(p_related).generation;
 	}
-	const bool ok = dispatch_event(ev, p_target);
+	const bool ok = _dispatch(ev, p_target, stop);
 	if (p_mouse.is_valid() && media.has_machines()) {
 		media.lottie_pointer(String(p_type), p_target, p_mouse->get_position()); // a <lottie>'s state machine reads the pointer
 	}
@@ -1978,7 +2028,7 @@ void HtmlView::click_node(NodeId p_node) {
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
 		return;
 	}
-	if (dom.has_attribute(p_node, names().disabled)) {
+	if (dom.has_attribute(p_node, names().disabled) || _is_disabled_control(p_node)) {
 		return;
 	}
 	Ref<HtmlEvent> ev = _new_event("click", p_node, true, true);
@@ -2016,7 +2066,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 	// Activation behaviour: the nearest ancestor (or self) that does something when clicked.
 	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (dom.has_attribute(n, names().disabled)) {
+		if (dom.has_attribute(n, names().disabled) || _is_disabled_control(n)) {
 			return;
 		}
 		if (node.tag == names().button || node.tag == names().input) {
@@ -2125,7 +2175,7 @@ void HtmlView::_text_input(NodeId p_node, const Ref<InputEventKey> &p_event) {
 }
 
 void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
-	if (p_node == INVALID_NODE) {
+	if (p_node == INVALID_NODE || _is_disabled_control(p_node)) {
 		return;
 	}
 	keyboard_modality = p_from_keyboard || keyboard_modality;

@@ -637,6 +637,7 @@ uint32_t StyleEngine::create_script_animation(Dom &p_dom, NodeId p_node, const V
 	sa.clock.anchor = I.now;
 	sa.ra.def.easing = EasingFunction();
 	sa.ra.def.easing.kind = EasingFunction::LINEAR;
+	I.forget_destroyed(p_dom);
 	ElementAnim &ea = I.anims[p_node];
 	ea.had_scripts = true;
 	ea.scripts.push_back(sa);

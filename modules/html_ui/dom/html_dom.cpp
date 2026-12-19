@@ -92,6 +92,7 @@ void Dom::clear() {
 	// clear can never match a node made after it.
 	free_list.clear();
 	released_styles.clear();
+	destroyed_elements.clear();
 	compat_mode = COMPAT_NO_QUIRKS;
 	const uint32_t count = nodes.size();
 	if (count == 0) {
@@ -642,6 +643,9 @@ void Dom::destroy_subtree(NodeId p_node) {
 		implicit_anchors.erase(n);
 		if (nodes[n].style_index >= 0) {
 			released_styles.push_back(nodes[n].style_index);
+		}
+		if (nodes[n].type == NODE_ELEMENT) {
+			destroyed_elements.push_back(n);
 		}
 		const uint32_t generation = nodes[n].generation + 1;
 		const bool listed = nodes[n].in_dirty_list;

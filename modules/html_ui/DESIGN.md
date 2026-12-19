@@ -885,6 +885,14 @@ keeps `muted` and `volume` apart, shows the first frame of a video with no poste
 `timeupdate`. Fullscreen is the top layer. `view/html_font_display.{h,cpp}` runs font-display's periods (`FontDisplay`), driven by
 `HtmlView::_frame`; `FontResolver::block_family` hides text of a blocked family.
 
+Font families are shared by every view, so a view in a block period hides that family's text in all of them. `FontResolver` gives each
+release a serial and `HtmlView::_tick_fonts()` draws the text again in every view that has not seen it (task 470). A font the process
+already holds (`ResourceCache`) is registered at once, with no block period.
+
+What the style engine keeps by `NodeId` (the running animations) must not outlive the element: the next node made takes the same id in the
+same frame. `Dom::take_destroyed_elements()` lists them and `StyleEngine::Impl::forget_destroyed()` drops them before anything is looked
+up (task 467).
+
 ## Language service and project index (task 273)
 
 `language/` is the pure C++ HTML/CSS language service behind the editor features of task 268 (highlighting, completion, hover,

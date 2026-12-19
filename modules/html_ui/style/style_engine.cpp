@@ -3586,6 +3586,7 @@ void StyleEngine::Impl::clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, 
 
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
+	I.forget_destroyed(p_dom);
 	ViewportReadWatch<Impl> viewport_watch(I);
 	I.ensure_index();
 	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update

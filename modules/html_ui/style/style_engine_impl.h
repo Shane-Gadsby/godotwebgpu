@@ -647,6 +647,8 @@ struct StyleEngine::Impl {
 
 	// Animation.
 	HashMap<NodeId, ElementAnim> anims;
+	// Drops what is kept for elements that were destroyed. Before anything is looked up for an element that may have taken an old one's id.
+	void forget_destroyed(Dom &p_dom);
 	bool animate_in_place = true; // StyleEngine::set_animate_in_place()
 	StyleEngine::AnimationTickStats anim_stats;
 	ComputedStyle anim_old_values; // The animated fields as they were before a tick, for the diff (anim_update_in_place()).

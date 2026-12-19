@@ -304,6 +304,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   (layouts, style recalculations, nodes, time spent). "Show paint flashing" in the Rendering tab flashes the regions each update paints
   again. Nothing is measured until a panel asks, so an open DevTools that is not recording costs the page nothing.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
+- A disabled button, input, select or textarea (or one in a disabled `fieldset`) gets no `mousedown`, `mouseup` or `click`, and nothing above
+  it does either: no check in the handler is needed. Pointer and hover events still come.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and
 `cancel`/`close` events, plus `on:action.<input_action>`, `holdstart` `holdprogress` `holdcomplete` `holdcancel`, and the gestures `-godot-swipe`,

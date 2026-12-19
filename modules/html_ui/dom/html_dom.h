@@ -240,6 +240,7 @@ private:
 	Vector<String> view_transition_types; // set_view_transition()
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
+	LocalVector<NodeId> destroyed_elements; // for the style engine to forget, because their slots are given to new nodes at once (take_destroyed_elements())
 	LocalVector<int32_t> released_styles; // the style slots of destroyed nodes, for the style engine to let go of (take_released_styles())
 	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	mutable bool id_index_dirty = true;
@@ -446,6 +447,15 @@ public:
 	void add_dirty_bits(NodeId p_node, uint8_t p_flags) { _set_dirty(p_node, p_flags, (p_flags & DIRTY_PAINT) != 0); }
 	// The nodes that may have a dirty bit set: every one that has is in it, some that no longer have are too (see _set_dirty()).
 	const LocalVector<NodeId> &get_dirty_nodes() const { return dirty_nodes; }
+	// The elements destroyed since the last call. What is kept by NodeId is the old element's until it is dropped: the next node made gets
+	// the same id, and is alive.
+	void take_destroyed_elements(LocalVector<NodeId> &r_nodes) {
+		for (const NodeId n : destroyed_elements) {
+			r_nodes.push_back(n);
+		}
+		destroyed_elements.clear();
+	}
+	bool has_destroyed_elements() const { return !destroyed_elements.is_empty(); }
 	// The style slots (Node::style_index) of the nodes destroyed since the last call: each held one reference on its slot.
 	void take_released_styles(LocalVector<int32_t> &r_slots) {
 		for (const int32_t s : released_styles) {

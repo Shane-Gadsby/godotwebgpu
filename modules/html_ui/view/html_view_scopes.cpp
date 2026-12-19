@@ -830,7 +830,7 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 // Hold to confirm
 
 float HtmlView::_hold_duration_of(NodeId p_node) const {
-	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT) {
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT || _is_disabled_control(p_node)) {
 		return 0.0f;
 	}
 	const ComputedStyle *st = _style_of(p_node);

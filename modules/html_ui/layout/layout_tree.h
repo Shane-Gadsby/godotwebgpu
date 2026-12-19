@@ -801,6 +801,10 @@ public:
 	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
 	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
 	static void block_family(const String &p_family, bool p_blocked);
+	// The families are every view's, so a view that waits for one hides its text in all of them. Each view that was drawn meanwhile draws
+	// that text again when the serial moves: the families released since the serial it saw last.
+	static uint32_t get_release_serial();
+	static void get_families_released_since(uint32_t p_serial, Vector<String> &r_families);
 	static bool is_first_family_blocked(const ComputedStyle &p_style);
 	// Splits p_text where the face that draws it changes, for a style whose families have unicode-range faces: runs of [start, end)
 	// with the font chain of each. False (and r_runs untouched) when none does, which is every page without unicode-range: the

@@ -83,6 +83,8 @@ struct State {
 	HashMap<String, Vector<FaceEntry>> faces; // lower-case family -> faces
 	HashSet<String> ranged_families; // the families with a unicode-range face
 	HashMap<String, int> blocked_families; // font-display: families in their block period (lower case -> views waiting)
+	HashMap<String, uint32_t> released_families; // family -> release_serial when its last block period ended
+	uint32_t release_serial = 0;
 	HashMap<String, Ref<Font>> cache;
 	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
 	HashMap<String, bool> system_family_exists;
@@ -343,6 +345,21 @@ void FontResolver::block_family(const String &p_family, bool p_blocked) {
 	count = MAX(0, count + (p_blocked ? 1 : -1));
 	if (count == 0) {
 		s.blocked_families.erase(key);
+		if (!p_blocked) {
+			s.released_families[key] = ++s.release_serial;
+		}
+	}
+}
+
+uint32_t FontResolver::get_release_serial() {
+	return state().release_serial;
+}
+
+void FontResolver::get_families_released_since(uint32_t p_serial, Vector<String> &r_families) {
+	for (const KeyValue<String, uint32_t> &kv : state().released_families) {
+		if (kv.value > p_serial) {
+			r_families.push_back(kv.key);
+		}
 	}
 }
 
@@ -712,6 +729,7 @@ void FontResolver::release_all() {
 	State &s = state();
 	s.private_copies.clear();
 	s.blocked_families.clear();
+	s.released_families.clear();
 	FallbackFonts &f = fallback_state();
 	f.general.clear();
 	f.by_language.clear();

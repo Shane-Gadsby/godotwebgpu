@@ -398,6 +398,8 @@ private:
 	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
 	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
+	uint32_t font_release_seen = HtmlUI::FontResolver::get_release_serial(); // see _tick_fonts()
+	bool _tick_fonts(double p_delta);
 	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
 	// Pictures decode off the main thread (paint/image_decode.h): the update that is not a forced one opens an asynchronous decode scope,
 	// collects the cache keys it found pending in image_waits, and _images_poll() (each frame) takes the arrivals of those keys.
@@ -806,6 +808,9 @@ private:
 
 	// Focus
 	bool _is_focusable(HtmlUI::NodeId p_node) const;
+	bool _is_disabled_control(HtmlUI::NodeId p_node) const; // a form control that is disabled, itself or by its fieldset
+	HtmlUI::NodeId _disabled_control_at(HtmlUI::NodeId p_node) const; // the nearest one, p_node or an ancestor
+	bool _dispatch(const Ref<HtmlEvent> &p_event, HtmlUI::NodeId p_target, HtmlUI::NodeId p_stop); // p_stop and what is above it get nothing
 	int _tab_index(HtmlUI::NodeId p_node) const;
 	HtmlUI::NodeId _focusable_ancestor(HtmlUI::NodeId p_node) const;
 	void _collect_focusable(bool p_tab_order_only, LocalVector<HtmlUI::NodeId> &r_nodes) const;
