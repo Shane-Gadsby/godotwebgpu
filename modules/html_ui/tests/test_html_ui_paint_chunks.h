@@ -1233,4 +1233,43 @@ TEST_CASE("[HtmlUI][Paint][Chunks] a slider that keeps moving gets canvas items 
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Paint][Chunks] a panel whose lines change one at a time draws only the line that changed") {
+	String html = "<div style='position:absolute;left:10px;top:10px;width:300px;height:220px;background:#223;border-radius:8px'><h3>QUESTS</h3>";
+	for (int i = 0; i < 6; i++) {
+		html += vformat("<p id=q%d style='margin:0;height:20px'>Quest %d</p>", i, i);
+	}
+	html += "</div><div style='position:absolute;left:330px;top:10px;width:300px;height:220px'><p id=other>still</p><p>also still</p></div>";
+	HtmlView *view = make_chunk_view(html, true);
+	String error;
+	int first = 0;
+	for (int i = 0; i < 60; i++) {
+		view->get_element_by_id(vformat("q%d", i % 6))->set_text_content(vformat("Quest %d at %d", i % 6, i));
+		view->update_now();
+		const CanvasPainter::Stats &s = view->get_painter().get_stats();
+		if (i == 0) {
+			first = s.texts;
+		} else if (i >= 30) {
+			CHECK_MESSAGE(s.texts == 1, "frame ", i, ": ", s.texts);
+		}
+		CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	}
+	CHECK(first >= 7); // the whole panel, at first
+	// The panel changes otherwise: a line goes to two, one goes away, the background changes, and the page is as a fresh one.
+	const uint32_t texts = 9;
+	view->get_element_by_id("q2")->set_text_content("a line so long that it does not fit the panel and takes two of them");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	view->get_element_by_id("q2")->set_text_content("short");
+	view->get_element_by_id("q4")->set_style("display", "none");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	view->get_element_by_id("q4")->set_style("display", "block");
+	view->get_element_by_id("q3")->set_style("background", "red");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	view->get_painter().replay(view->get_layout_tree(), view->get_display_list(), view->get_canvas_item(), true);
+	CHECK(view->get_painter().get_stats().texts == (int)texts);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaintChunks

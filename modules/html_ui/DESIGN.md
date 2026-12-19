@@ -2794,6 +2794,8 @@ A change of a child's style rebuilds its box. For an element with nothing inside
 
 A chunk bucket is one canvas item and is recorded whole, so a label that shared one with a slider was recorded on every move. `_note_lone_change()` counts the times a bucket is recorded again while text in another of its slices stood still; after `LONE_CHANGES_MIN` the changing chunks go into `lone_chunks` and the next replay groups again, with a bucket each for them (`_bucket_takes()`). At most `LONE_CHUNKS_MAX` of them, cleared by a full replay. `Stats::texts` counts the texts a replay recorded.
 
+A chunk alone in its bucket can have the same trouble inside: a panel whose lines are plain paragraphs is one chunk, and one new line drew them all. When a text of such a chunk stood still through `LONE_CHANGES_MIN` changes, the chunk goes into `cut_chunks` and the next grouping gives it a bucket for each text (`PART_PIECE`, at most `PIECES_MAX`; what is drawn before the first text goes with it). `chunk_to_bucket` names the first piece, and a change of the chunk visits all of them: those whose ops hash the same record nothing. A change in the number of ops groups the page again.
+
 ### A slider a script moves is synced once (task 203)
 
 `FormControls::set_value()` of a range writes the value and sets `parts_wanted`; the next `sync_parts()` places the thumb. It used to write the spacers and check the validity at once and then do both again in the update. No value makes a range invalid. `short_number()` writes the spacers' numbers without `String::num()`.

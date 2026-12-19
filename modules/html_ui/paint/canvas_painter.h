@@ -218,8 +218,12 @@ private:
 			PART_CHUNK, // the slices are whole chunks (or a wrapped layer's body)
 			PART_LEAD, // slices[0] is what a clipping box draws before its clip opens
 			PART_BODY, // slices[0] is what it draws inside its clip
+			PART_PIECE, // slices[0] is some of the ops of a chunk cut in pieces (cut_chunks): the buckets piece_first .. piece_first + pieces - 1
 		};
 		Part part = PART_CHUNK;
+		int piece_first = 0;
+		int pieces = 0;
+		uint32_t piece_ops = 0; // the ops of the whole chunk
 		bool has_prior_ink = false;
 		bool nearest = false;
 		bool fill = false;
@@ -250,9 +254,14 @@ private:
 	static constexpr int LONE_CHANGES_MIN = 8;
 	static constexpr uint32_t LONE_CHUNKS_MAX = 48;
 	HashSet<BoxId> lone_chunks;
+	// A chunk alone in its bucket that keeps changing one of its texts while others stand still (the lines of a panel) is cut in pieces, a
+	// bucket for each text.
+	static constexpr int PIECES_MAX = 12;
+	HashSet<BoxId> cut_chunks;
+	void _cut_chunk(const DisplayChunk *p_chunk, LocalVector<uint32_t> &r_starts) const;
 	bool regroup_lone = false; // the next replay makes the buckets again
 	bool _bucket_takes(const ChunkBucket &p_bucket, BoxId p_chunk) const { return lone_chunks.is_empty() || !(lone_chunks.has(p_chunk) || (!p_bucket.slices.is_empty() && lone_chunks.has(p_bucket.slices[p_bucket.slices.size() - 1].chunk))); }
-	void _note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list);
+	void _note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_text_still);
 
 	RID ops_texture;
 	RID material;

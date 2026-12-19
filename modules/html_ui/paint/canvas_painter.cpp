@@ -5399,6 +5399,40 @@ void CanvasPainter::_build_specs_chunks(const LayoutTree &p_tree, const DisplayL
 		if (ref.op_index == 0 && c && _chunk_slice_is_bucketable(c, ref.item_idx, layers_open, c_nearest, c_fill, c_simple)) {
 			const int len = (int)c->ops.size();
 			Frame &f = frames[frames.size() - 1];
+			if (!cut_chunks.is_empty() && cut_chunks.has(c->box)) {
+				LocalVector<uint32_t> starts;
+				_cut_chunk(c, starts);
+				if (starts.size() > 1) {
+					const int first = (int)chunk_buckets.size();
+					for (uint32_t k = 0; k < starts.size(); k++) {
+						const uint32_t begin = starts[k];
+						const uint32_t end = k + 1 < starts.size() ? starts[k + 1] : (uint32_t)len;
+						flush_run();
+						close_span();
+						ChunkBucket cb;
+						cb.layers_open = layers_open;
+						cb.part = ChunkBucket::PART_PIECE;
+						cb.piece_first = first;
+						cb.pieces = (int)starts.size();
+						cb.piece_ops = (uint32_t)len;
+						cb.inside_rounded_clip = rounded_clips_open > 0;
+						cb.clip_id = rounded_clip_id();
+						cb.nearest = c_nearest;
+						cb.fill = c_fill;
+						cb.simple = c_simple;
+						cb.slices.push_back(BucketSlice(c->box, ref.item_idx, begin, end));
+						f.bucket_id = (int)chunk_buckets.size();
+						chunk_buckets.push_back(cb);
+						for (uint32_t o = begin; o < end; o++) {
+							feed_draw_op(i + (int)o, c_nearest, c_fill, c_simple, 0, false);
+						}
+					}
+					flush_run();
+					close_span();
+					i += len;
+					continue;
+				}
+			}
 			const int old = rounded_clips_open == 0 ? _old_bucket_at(i, c, layers_open) : -1;
 			if (old >= 0) {
 				// Taken over where a new grouping would start a bucket too, and end it at the same chunk, so the items stay those of a fresh replay.
@@ -5791,7 +5825,7 @@ void CanvasPainter::_rebuild_chunk_to_bucket(const DisplayList &p_list) {
 		}
 		for (const BucketSlice &s : b.slices) {
 			if (s.chunk < box_count) {
-				chunk_to_bucket[s.chunk] = (int32_t)bid;
+				chunk_to_bucket[s.chunk] = b.part == ChunkBucket::PART_PIECE ? (int32_t)b.piece_first : (int32_t)bid;
 			}
 		}
 	}
@@ -5858,6 +5892,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	bool nearest = false;
 	bool fill = false;
 	bool simple = false;
+	bool text_still = false; // a chunk changed, and a text of it did not
 	using_chunk_ops = true;
 	for (BucketSlice &s : r_bucket.slices) {
 		if (s.chunk >= p_list.chunks.size() || !p_list.chunks[s.chunk]) {
@@ -5866,7 +5901,17 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 		const DisplayChunk *c = p_list.chunks[s.chunk];
 		uint32_t op_begin = r_bucket.wrapped_layer ? 1 : 0;
 		uint32_t op_end = c->ops.size() - op_begin;
-		if (r_bucket.part != ChunkBucket::PART_CHUNK) {
+		if (r_bucket.part == ChunkBucket::PART_PIECE) {
+			if (c->ops.size() != r_bucket.piece_ops || c->items.size() != c->child_chunk_count + 1 || s.item_idx >= c->items.size()) {
+				return false;
+			}
+			const ChunkItem &it = c->items[s.item_idx];
+			if (it.kind != ChunkItem::OPS || it.begin != 0 || it.end != c->ops.size()) {
+				return false;
+			}
+			op_begin = s.op_begin;
+			op_end = s.op_end;
+		} else if (r_bucket.part != ChunkBucket::PART_CHUNK) {
 			const int lead = _clip_chunk_lead(c);
 			if (lead < 0) {
 				return false;
@@ -5903,14 +5948,17 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 		}
 		if (!known) {
 			bool keep = true;
+			const bool had_facts = s.facts.size() == op_end - op_begin;
 			s.facts.resize(op_end - op_begin);
 			const int first = (int)chunk_ops.size() - (int)(op_end - op_begin);
 			for (uint32_t k = 0; k < op_end - op_begin; k++) {
 				_select_tables(first + (int)k);
 				const PaintOp &op = _op_at(first + (int)k);
 				OpFacts &f = s.facts[k];
+				const uint64_t hash_before = f.hash;
 				f = OpFacts();
 				f.hash = _hash_op(op);
+				text_still = text_still || (had_facts && op.type == PAINT_TEXT && f.hash == hash_before);
 				f.command = !fill && (op.type == PAINT_BOX || op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING || op.type == PAINT_SHADOW);
 				f.has_interior = !fill && r_bucket.layers_open == 0 && _box_interior(op, f.interior);
 				f.bounded = _ink_bounds(op, f.ink);
@@ -6030,7 +6078,7 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 			stats.kept++;
 		}
 	} else {
-		_note_lone_change(r_bucket, p_list);
+		_note_lone_change(r_bucket, p_list, text_still);
 		_recycle_run(r_bucket.run_node, run_spec);
 		if (alloc_failed) {
 			return false;
@@ -6049,12 +6097,41 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	return true;
 }
 
+// Where the pieces of a chunk start: at each text (the lines of one text stay together), what is drawn before the first text with it. Texts
+// share a piece when there are more than PIECES_MAX.
+void CanvasPainter::_cut_chunk(const DisplayChunk *p_chunk, LocalVector<uint32_t> &r_starts) const {
+	LocalVector<uint32_t> texts;
+	BoxId last = INVALID_BOX;
+	for (uint32_t i = 0; i < p_chunk->ops.size(); i++) {
+		const PaintOp &op = p_chunk->ops[i];
+		if (op.type == PAINT_TEXT && op.box != last) {
+			texts.push_back(i);
+			last = op.box;
+		}
+	}
+	const uint32_t step = (texts.size() + PIECES_MAX - 1) / PIECES_MAX;
+	r_starts.push_back(0);
+	for (uint32_t i = MAX(step, 1u); i < texts.size(); i += step) {
+		r_starts.push_back(texts[i]);
+	}
+}
+
 // The bucket is about to be recorded again whole: was it for some of its slices only, with text standing still in another?
-void CanvasPainter::_note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list) {
-	if (r_bucket.slices.size() < 2 || r_bucket.lone_changes >= LONE_CHANGES_MIN || lone_chunks.size() >= LONE_CHUNKS_MAX) {
+void CanvasPainter::_note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_text_still) {
+	if (r_bucket.lone_changes >= LONE_CHANGES_MIN || r_bucket.part != ChunkBucket::PART_CHUNK || r_bucket.wrapped_layer) {
 		return;
 	}
-	bool still_text = false;
+	if (r_bucket.slices.size() == 1) {
+		if (p_text_still && cut_chunks.size() < LONE_CHUNKS_MAX && ++r_bucket.lone_changes >= LONE_CHANGES_MIN) {
+			cut_chunks.insert(r_bucket.slices[0].chunk);
+			regroup_lone = true;
+		}
+		return;
+	}
+	if (lone_chunks.size() >= LONE_CHUNKS_MAX) {
+		return;
+	}
+	bool still_text = p_text_still;
 	for (const BucketSlice &s : r_bucket.slices) {
 		if (s.drawn == 0) {
 			return; // cannot be told
@@ -6137,7 +6214,9 @@ bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const D
 		}
 		if (!seen_buckets.has(bid)) {
 			seen_buckets.insert(bid);
-			dirty_buckets.push_back(bid);
+			for (int k = 0; k < MAX(chunk_buckets[bid].pieces, 1); k++) {
+				dirty_buckets.push_back(bid + k);
+			}
 		}
 	}
 
@@ -6189,6 +6268,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 
 	if (p_full || !root) {
 		lone_chunks.clear();
+		cut_chunks.clear();
 	}
 	const bool use_chunks = chunk_replay_enabled && p_list.chunks_valid && !track_repaints;
 	bool carry_rows_dirty = false;
