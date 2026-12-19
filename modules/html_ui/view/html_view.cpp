@@ -1627,7 +1627,7 @@ void HtmlView::_notification(int p_what) {
 			media.poll();
 			// The display's answers have no notification for some settings (high contrast): the first view to tick asks, every
 			// view sees the serial move when an answer did.
-			SystemEnvironment::tick();
+			SystemEnvironment::tick(Engine::get_singleton()->get_process_frames());
 			if (system_env_serial != SystemEnvironment::get_serial() && env_valid) {
 				queue_update();
 			}

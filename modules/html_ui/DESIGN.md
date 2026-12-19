@@ -2378,7 +2378,8 @@ window the screen, its scale, safe area, rect and the title bar margins (`Window
 `_fill_env_vars()`; a view never asks the display server itself.
 
 - Asked once for the process (the first read), again after `SystemEnvironment::invalidate()` and by `tick()` about every 10 s
-  (`HtmlView`'s internal process calls it, the first view of a frame does the work). Entering a tree asks nothing.
+  (`HtmlView`'s internal process calls it, the first view of a frame does the work), one question a frame: all at once they are a hitch
+  of about 1 ms on Linux (two D-Bus calls, several X11 round trips). Entering a tree asks nothing.
 - `invalidate()` is called on `NOTIFICATION_WM_DPI_CHANGE` and when ThemeDB's `theme_variant_changed` fires (the system's colour scheme
   is what moves it). NOT on `NOTIFICATION_THEME_CHANGED`: every view gets that on entering the tree.
 - `get_serial()` moves when an answer differs from the one before. A view that sees it move (internal process) queues an update; the
