@@ -70,6 +70,12 @@ bool cdp_read_range(const Variant &p_value, int64_t &r_start_line, int64_t &r_st
 // refused, so an edit cannot reach outside the rule it was made for.
 bool cdp_is_safe_css(const String &p_text, bool p_allow_braces);
 
+// Whether writing p_replacement over [p_begin, p_end) of p_file would run into the text on either side into something neither part was: a
+// comment opened by a `/` and a `*` that were not together before (`/` ending the new text before a `*` in the file, a `*` starting it after
+// a `/`, or the two neighbours of a deletion), or a backslash at the end of one side escaping the first character of the other when that is a
+// brace, a semicolon, a quote, a parenthesis, a slash or a line break.
+bool cdp_edit_joins_badly(const String &p_file, int p_begin, int p_end, const String &p_replacement);
+
 // The selectors of a selector list: [begin, end) of each, without the whitespace around it, split at the commas that are not inside
 // brackets, parentheses, strings or comments.
 void cdp_split_selectors(const String &p_text, int p_begin, int p_end, Vector<SourceSpan> &r_selectors);

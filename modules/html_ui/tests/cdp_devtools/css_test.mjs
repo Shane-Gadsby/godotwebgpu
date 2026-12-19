@@ -487,6 +487,53 @@ async function main() {
 	await refused('an edit with an unterminated comment', 'CSS.setStyleTexts', { edits: [{ ...good, text: ' color: red; /* ' }] });
 	await refused('an edit with an unterminated string', 'CSS.setStyleTexts', { edits: [{ ...good, text: ' content: "x; ' }] });
 	await refused('an edit with an unbalanced parenthesis', 'CSS.setStyleTexts', { edits: [{ ...good, text: ' width: calc(1px; ' }] });
+	// A backslash that ends the text escapes whatever the file has next: the `}` or `;` that ends the block (stage 3 closed this hole).
+	await refused('an edit that ends in a lone backslash (it would escape the closing brace)', 'CSS.setStyleTexts', { edits: [{ ...good, text: 'color: red\\' }] });
+	await refused('...with a space and a semicolon before it', 'CSS.setStyleTexts', { edits: [{ ...good, text: ' color: red; margin: 0\\' }] });
+	await refused('an edit that is one backslash', 'CSS.setStyleTexts', { edits: [{ ...good, text: '\\' }] });
+	await refused('an edit that ends in three backslashes (the last is unpaired)', 'CSS.setStyleTexts', { edits: [{ ...good, text: 'color: red\\\\\\' }] });
+	await refused('an edit with a backslash before a line break outside a string', 'CSS.setStyleTexts', { edits: [{ ...good, text: 'color: red\\\n; ' }] });
+	await refused('an edit with a backslash and a carriage return', 'CSS.setStyleTexts', { edits: [{ ...good, text: 'color: red\\\r' }] });
+	await refused('an edit with a string that ends in a lone backslash', 'CSS.setStyleTexts', { edits: [{ ...good, text: 'content: "a\\' }] });
+	await refused('an edit with an unterminated string that ends in a backslash and a quote', 'CSS.setStyleTexts', { edits: [{ ...good, text: 'content: "a\\"' }] });
+	await refused('an edit in a <style> element that ends in a lone backslash', 'CSS.setStyleTexts', { edits: [{ styleSheetId: ids.style, range: (await matched(N.note)).matchedCSSRules.map((r) => r.rule).find((r) => r.styleSheetId === ids.style).style.range, text: 'color: red\\' }] });
+	await refused('an inline style that ends in a lone backslash', 'CSS.setStyleTexts', { edits: [{ styleSheetId: 'inline:' + N.title.nodeId, range: R(0, 0, 0, 30), text: 'letter-spacing: 2px\\' }] });
+	await refused('a selector that ends in a lone backslash', 'CSS.setRuleSelector', { styleSheetId: ids.css, range: (await ruleNow(N.note, '.card p')).selectorList.range, selector: '.card p\\' });
+	await refused('a rule text that ends in a lone backslash', 'CSS.addRule', { styleSheetId: ids.css, ruleText: 'a { color: red }\\', location: endOf(css0) });
+	await refused('a rule text with a lone backslash before its closing brace', 'CSS.addRule', { styleSheetId: ids.css, ruleText: 'a { color: red\\}', location: endOf(css0) });
+	// What stays valid: an escaped backslash, an escaped space, an escape in a string, a line continued in a string (CR LF too).
+	for (const [name, text, want] of [
+		['an escaped backslash at the end', 'content: "x"; font-family: a\\\\', 'font-family: a\\\\'],
+		['an escape before a space', ' color: red\\ ; ', 'color: red\\ ;'],
+		['an escaped quote in a string', ' content: "a\\"b"; ', 'content: "a\\"b";'],
+		['a string continued over a line break', ' content: "a\\\nb"; ', 'content: "a\\\nb";'],
+		['a string continued over CR LF', ' content: "a\\\r\nb"; ', 'content: "a\\\r\nb";'],
+	]) {
+		x = await ws.rpc('CSS.setStyleTexts', { edits: [{ ...good, text }] });
+		check(`${name} is accepted and written as given`, !x.error && read(CSS_FILE).includes(want), JSON.stringify(x).slice(0, 200));
+		await editor({ cmd: 'set_file', path: 'res://' + CSS_FILE, text: css0 });
+	}
+	// The same text in a <style> element may not end the element, in a rule or a selector either.
+	{
+		const sr = (await matched(N.note)).matchedCSSRules.map((r) => r.rule).find((r) => r.styleSheetId === ids.style);
+		await refused('a <style> rule edit that ends the element', 'CSS.setStyleTexts', { edits: [{ styleSheetId: ids.style, range: sr.style.range, text: ' color: red </style><b onclick=x> ' }] });
+		await refused('a <style> selector edit that ends the element', 'CSS.setRuleSelector', { styleSheetId: ids.style, range: sr.selectorList.range, selector: '.a</STYLE ><b>' });
+	}
+	// New text joined to what is already in the file: a `/` left before the `*` of a new rule would open a comment that swallows the rest.
+	await editor({ cmd: 'set_file', path: 'res://' + CSS_FILE, text: css0 + '/\n' });
+	{
+		const withSlash = css0 + '/\n';
+		x = await ws.rpc('CSS.addRule', { styleSheetId: ids.css, ruleText: '*{ margin: 0 }', location: rangeOf(withSlash, withSlash.length - 1, withSlash.length - 1) });
+		check('a rule starting with * added right after a lone slash would open a comment: refused, file untouched', x.error?.code === -32000 && read(CSS_FILE) === withSlash, JSON.stringify(x).slice(0, 200) + ' ' + JSON.stringify(read(CSS_FILE).slice(-40)));
+	}
+	await editor({ cmd: 'set_file', path: 'res://' + CSS_FILE, text: css0 + '\\' });
+	{
+		const withBackslash = css0 + '\\';
+		x = await ws.rpc('CSS.addRule', { styleSheetId: ids.css, ruleText: 'a { color: red }', location: endOf(withBackslash) });
+		check('a rule added right after a lone backslash would be escaped by it: refused, file untouched', x.error?.code === -32000 && read(CSS_FILE) === withBackslash, JSON.stringify(x).slice(0, 200));
+	}
+	await editor({ cmd: 'set_file', path: 'res://' + CSS_FILE, text: css0 });
+	check('(the stylesheet is back for what follows)', read(CSS_FILE) === css0);
 	// A NUL cannot live in the engine's strings: the JSON parser drops it, so the edit is the text without it. Either way the file never holds one.
 	x = await ws.rpc('CSS.setStyleTexts', { edits: [{ ...good, text: ' color: red;\u0000 ' }] });
 	check('an edit with a NUL: refused, or written without it', (x.error ? true : !read(CSS_FILE).includes('\u0000')) && !read(CSS_FILE).includes('\u0000'), JSON.stringify(x).slice(0, 200));

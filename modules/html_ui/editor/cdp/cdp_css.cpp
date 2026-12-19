@@ -578,6 +578,26 @@ static void _add_file_edit(Vector<CdpFileEdit> &r_edits, const String &p_file, c
 	r_edits.push_back(e);
 }
 
+static bool _contains_style_end(const String &p_text) {
+	return p_text.to_lower().contains("</style");
+}
+
+// An edit of a sheet's own text, as a patch of the file the sheet is in. False with the reason when the new text cannot be written there: in a
+// <style> element a `</style` ends the element and starts markup, and anywhere the new text must not run into the text around it into a
+// comment or an escape (a `/` before a `*`, a backslash before a brace).
+static bool _add_sheet_edit(CdpPage *p_page, bool p_in_style_element, Vector<CdpFileEdit> &r_edits, const String &p_file, const SourceEdit &p_edit, String &r_error) {
+	if (p_in_style_element && _contains_style_end(p_edit.replacement)) {
+		r_error = "The text cannot be written inside a <style> element.";
+		return false;
+	}
+	if (cdp_edit_joins_badly(p_page->get_file_text(p_file), p_edit.begin, p_edit.end, p_edit.replacement)) {
+		r_error = "The text would join the text around it into a comment or an escape.";
+		return false;
+	}
+	_add_file_edit(r_edits, p_file, p_edit);
+	return true;
+}
+
 static bool _read_text_param(const Dictionary &p_params, const char *p_name, int p_limit, String &r_text, CdpResponse &r_response) {
 	const Variant *v = p_params.getptr(p_name);
 	if (!v || v->get_type() != Variant::STRING) {
@@ -679,7 +699,11 @@ static void _set_style_texts(CdpSession &p_session, const Dictionary &p_params, 
 		} else {
 			const String old_content = pe.target.text.substr(pe.begin, pe.end - pe.begin);
 			if (old_content != pe.text) {
-				_add_file_edit(file_edits, pe.target.file, _minimal_edit(old_content, _keep_outer_whitespace(old_content, pe.text), pe.target.base + pe.begin));
+				String edit_error;
+				if (!_add_sheet_edit(page, sheets.get(pe.target.sheet).kind == CdpSheet::SHEET_STYLE, file_edits, pe.target.file, _minimal_edit(old_content, _keep_outer_whitespace(old_content, pe.text), pe.target.base + pe.begin), edit_error)) {
+					r_response.fail(CDP_ERROR_SERVER, edit_error);
+					return;
+				}
 			}
 		}
 	}
@@ -766,7 +790,11 @@ static void _set_rule_selector(CdpSession &p_session, const Dictionary &p_params
 	const String old_selector = target.text.substr(begin, end - begin);
 	Vector<CdpFileEdit> file_edits;
 	if (old_selector != selector) {
-		_add_file_edit(file_edits, target.file, _minimal_edit(old_selector, selector, target.base + begin));
+		String edit_error;
+		if (!_add_sheet_edit(page, sheets.get(target.sheet).kind == CdpSheet::SHEET_STYLE, file_edits, target.file, _minimal_edit(old_selector, selector, target.base + begin), edit_error)) {
+			r_response.fail(CDP_ERROR_SERVER, edit_error);
+			return;
+		}
 		const String error = page->apply_file_edits(file_edits, "Edit selector in DevTools", p_session.get_connection_id());
 		if (!error.is_empty()) {
 			r_response.fail(CDP_ERROR_SERVER, error);
@@ -786,10 +814,6 @@ static void _set_rule_selector(CdpSession &p_session, const Dictionary &p_params
 		}
 	}
 	r_response.fail(CDP_ERROR_SERVER, "The rule is not where it was expected after the edit.");
-}
-
-static bool _contains_style_end(const String &p_text) {
-	return p_text.to_lower().contains("</style");
 }
 
 static void _add_rule(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
@@ -840,7 +864,11 @@ static void _add_rule(CdpSession &p_session, const Dictionary &p_params, CdpResp
 		suffix = "\n";
 	}
 	Vector<CdpFileEdit> file_edits;
-	_add_file_edit(file_edits, target.file, SourceEdit(target.base + at, target.base + at, prefix + rule_text + suffix));
+	String edit_error;
+	if (!_add_sheet_edit(page, sheets.get(target.sheet).kind == CdpSheet::SHEET_STYLE, file_edits, target.file, SourceEdit(target.base + at, target.base + at, prefix + rule_text + suffix), edit_error)) {
+		r_response.fail(CDP_ERROR_SERVER, edit_error);
+		return;
+	}
 	const String error = page->apply_file_edits(file_edits, "Add style rule in DevTools", p_session.get_connection_id());
 	if (!error.is_empty()) {
 		r_response.fail(CDP_ERROR_SERVER, error);
@@ -879,7 +907,11 @@ static void _set_style_sheet_text(CdpSession &p_session, const Dictionary &p_par
 	}
 	if (text != target.text) {
 		Vector<CdpFileEdit> file_edits;
-		_add_file_edit(file_edits, target.file, _minimal_edit(target.text, text, target.base));
+		String edit_error;
+		if (!_add_sheet_edit(page, sheets.get(target.sheet).kind == CdpSheet::SHEET_STYLE, file_edits, target.file, _minimal_edit(target.text, text, target.base), edit_error)) {
+			r_response.fail(CDP_ERROR_SERVER, edit_error);
+			return;
+		}
 		const String error = page->apply_file_edits(file_edits, "Edit style sheet in DevTools", p_session.get_connection_id());
 		if (!error.is_empty()) {
 			r_response.fail(CDP_ERROR_SERVER, error);

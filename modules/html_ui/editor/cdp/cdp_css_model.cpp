@@ -142,6 +142,10 @@ bool cdp_read_range(const Variant &p_value, int64_t &r_start_line, int64_t &r_st
 
 // ---- Text checks ----
 
+static _FORCE_INLINE_ bool _is_line_break(char32_t p_c) {
+	return p_c == '\n' || p_c == '\r' || p_c == '\f';
+}
+
 bool cdp_is_safe_css(const String &p_text, bool p_allow_braces) {
 	Vector<char32_t> stack;
 	const int n = p_text.length();
@@ -151,7 +155,12 @@ bool cdp_is_safe_css(const String &p_text, bool p_allow_braces) {
 			return false;
 		}
 		if (c == '\\') {
-			i++; // The next character is escaped (a line break after it too).
+			// An escape needs a character after it, and outside a string a line break is not one. A backslash that ends the text would
+			// escape whatever the file has next (the `}` or `;` that ends the block), and the block would run on into the rest of the sheet.
+			if (i + 1 >= n || _is_line_break(p_text[i + 1])) {
+				return false;
+			}
+			i++;
 			continue;
 		}
 		if (c == '/' && i + 1 < n && p_text[i + 1] == '*') {
@@ -166,7 +175,18 @@ bool cdp_is_safe_css(const String &p_text, bool p_allow_braces) {
 			int j = i + 1;
 			bool closed = false;
 			for (; j < n; j++) {
+				if (p_text[j] == 0) {
+					return false;
+				}
 				if (p_text[j] == '\\') {
+					// Inside a string a backslash and a line break continue the string (CR LF is one line break); the backslash must have
+					// something to escape.
+					if (j + 1 >= n) {
+						return false;
+					}
+					if (p_text[j + 1] == '\r' && j + 2 < n && p_text[j + 2] == '\n') {
+						j++;
+					}
 					j++;
 				} else if (p_text[j] == c) {
 					closed = true;
@@ -199,6 +219,44 @@ bool cdp_is_safe_css(const String &p_text, bool p_allow_braces) {
 		}
 	}
 	return stack.is_empty();
+}
+
+// Whether the backslashes that end p_text[0, p_end) leave one of them waiting to escape the next character.
+static bool _ends_in_open_escape(const String &p_text, int p_end) {
+	int count = 0;
+	for (int i = p_end - 1; i >= 0 && p_text[i] == '\\'; i--) {
+		count++;
+	}
+	return (count & 1) == 1;
+}
+
+static bool _is_structural(char32_t p_c) {
+	return p_c == '{' || p_c == '}' || p_c == ';' || p_c == '"' || p_c == '\'' || p_c == '(' || p_c == ')' || p_c == '/' || _is_line_break(p_c);
+}
+
+bool cdp_edit_joins_badly(const String &p_file, int p_begin, int p_end, const String &p_replacement) {
+	if (p_begin < 0 || p_end < p_begin || p_end > p_file.length()) {
+		return true;
+	}
+	const char32_t prev = p_begin > 0 ? p_file[p_begin - 1] : 0;
+	const char32_t next = p_end < p_file.length() ? p_file[p_end] : 0;
+	// The two sides of each join as the file will have them: the new text between its neighbours, or when nothing is written the
+	// neighbours side by side.
+	const bool empty = p_replacement.is_empty();
+	const char32_t first = empty ? next : p_replacement[0];
+	const char32_t last = empty ? prev : p_replacement[p_replacement.length() - 1];
+	// A `/` that closes a comment (`*/`) does not open another with the `*` after it.
+	const bool prev_closes_comment = p_begin >= 2 && p_file[p_begin - 2] == '*';
+	if ((prev == '/' && first == '*' && !prev_closes_comment) || (last == '/' && next == '*')) {
+		return true;
+	}
+	if (first != 0 && _ends_in_open_escape(p_file, p_begin) && _is_structural(first)) {
+		return true;
+	}
+	if (next != 0 && !empty && _ends_in_open_escape(p_replacement, p_replacement.length()) && _is_structural(next)) {
+		return true;
+	}
+	return false;
 }
 
 void cdp_split_selectors(const String &p_text, int p_begin, int p_end, Vector<SourceSpan> &r_selectors) {
