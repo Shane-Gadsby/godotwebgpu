@@ -82,7 +82,8 @@ void Pointers::fill_mouse(const Ref<HtmlEvent> &p_event, const Ref<InputEventMou
 	const bool emulated = is_emulated(p_mouse);
 	p_event->pointer_id = emulated ? 2 : 1;
 	p_event->is_primary = true;
-	p_event->pointer_type = emulated ? "touch" : "mouse";
+	static const String TYPE_TOUCH("touch"), TYPE_MOUSE("mouse"); // shared: one event of many needs no text of its own
+	p_event->pointer_type = emulated ? TYPE_TOUCH : TYPE_MOUSE;
 	float pressure = p_mouse->get_button_mask().is_empty() ? 0.0f : 0.5f;
 	Ref<InputEventMouseMotion> mm = p_mouse;
 	if (mm.is_valid() && (mm->get_pressure() > 0.0f || mm->get_tilt() != Vector2() || mm->get_pen_inverted())) {

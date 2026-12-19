@@ -601,8 +601,8 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 		}
 		if (!capture_pass) {
 			// The `on:<type>` attribute is the first non-capturing listener, as if registered when the element was parsed.
-			const String *method = dom.get_attribute(p_node, p_on_attr);
-			if (script_handlers_enabled && method && !method->strip_edges().is_empty()) {
+			const String *method = script_handlers_enabled && dom.has_seen_on_attribute(p_on_attr) ? dom.get_attribute(p_node, p_on_attr) : nullptr;
+			if (method && !method->strip_edges().is_empty()) {
 				OnHandler *h = _get_on_handler(p_node, p_on_attr, *method);
 				if (h && (h->callable.is_valid() || !h->receiver.is_empty())) {
 					_call_on_handler(*h, p_event);

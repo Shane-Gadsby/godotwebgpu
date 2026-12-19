@@ -2749,6 +2749,11 @@ to what changed rather than walking the whole page.
   `Node::VIEWPORT`. Replaying an unchanged `DisplayList` returns in O(1) via `build_serial`. Structural transitions, shader or batch
   kind changes, hoisted-interior transitions, geometry edits inside a rounded clip (`inside_rounded_clip`) or ops-texture growth
   (`alloc_failed`) fall back cleanly to `_build_specs_chunks()` and `_reconcile()`.
+- **What stays on the fast path (task 203, 2026-12-20).** Three things that used to send a frame to the slow path no longer do. A group
+  `_reconcile()` keeps whole binds the buckets and clips inside it (`_bind_kept()`), so the next change inside an opacity or clip group
+  finds its canvas item. A wrapped layer's opacity and transform are not part of its hash: `_apply_layer()` sets them in place. One
+  childless chunk that takes another's place in the same parent (a tooltip moving to the next item) is a `SwappedChunk`, handed over by
+  `_swap_chunk()`, not a `structure_changed`. Tests: the two last `[ChunkPainter]` cases, which compare each step with a fresh replay.
 - **Tests.** `[HtmlUI][Perf][Damage]` (step a); `[HtmlUI][Paint][Chunks]` (step b: field-for-field `DisplayList` equivalence and
   chunk/op counts against `PaintCache::enabled = false` across a 500-slot inventory grid, escaping tooltips, z-index transitions,
   `content-visibility` scrolling, 2D/3D transforms, clips, filters, opacity, fixed/sticky, collapsed tables and container scrolling);
