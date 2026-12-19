@@ -287,6 +287,11 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   default, port 9333, `chrome://inspect`), not to a running game. Besides the Elements, Styles and Console, its Accessibility pane and
   "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
   files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
+  The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
+  listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
+  `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
+  not reach it (what covers it, `pointer-events: none`, `inert`, `disabled`, an `overflow` that cuts it). The preview does not run handlers
+  and binds the page's `html-sample-model`, so the values there are the sample's.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and

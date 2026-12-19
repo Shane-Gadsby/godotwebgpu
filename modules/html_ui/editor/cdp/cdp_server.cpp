@@ -143,6 +143,7 @@ void CdpServer::_build_methods() {
 	cdp_register_emulation(methods);
 	cdp_register_accessibility(methods);
 	cdp_register_resources(methods);
+	cdp_register_events(methods);
 }
 
 Error CdpServer::start(int p_port, CdpPage *p_page) {

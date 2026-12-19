@@ -3165,3 +3165,59 @@ character is drawn with: the first font in the style's chain with a glyph for it
 
 Test: `modules/html_ui/tests/test_html_ui_cdp_domains.h` (`[HtmlUI][DevTools]`: a stub page and the command table, no editor) and
 `a11y_test.mjs`, the sixth part of the CDP `run.sh` (page `a11y.html`, with a font, a picture and a missing file).
+
+### Events, data and the pointer (task 432)
+
+Three questions about an element, answered by the view on request (`view/html_view_devtools.{h,cpp}`: `HtmlView::get_listener_infos()`,
+`get_binding_infos()` and `explain_pointer()`, C++ only, so there is no script API and no class XML), and shown by DevTools
+(`editor/cdp/cdp_events.cpp`). A view that nobody asks pays nothing: no state is kept for them, and the on-demand code reads what the view
+holds anyway.
+
+Handlers. `get_listener_infos()` gives, in the order the dispatch runs them, the `on:<type>` attributes (the value as written, the method and
+receiver parsed by the function the dispatch uses, the line of the attribute in the page, and the method's script and line when the target
+is found: what the first event resolved, else where it would look: the component's script, the view's, the scene owner's, a model) and then
+the listeners a script added (`add_event_listener()`: type, capture, the object's class, the script and line of the method, a lambda as
+`<anonymous lambda>`, and `freed` when the object is gone). `enabled` is `script_handlers_enabled`: in the preview it is false, so the pane
+says "handlers do not run in this preview" and does not claim a method is missing. `DOMDebugger.getEventListeners` answers one node, or its
+subtree (`depth`, -1 for all, at most 2,000 elements), with the handler as a `function` object (`fn:N`, whose `[[FunctionLocation]]` is its place),
+the page or the script as a script the client was told of (`Debugger.scriptParsed`, sent as the listeners are listed, only to a client that has
+the Debugger on; `Debugger.getScriptSource` gives the text of those scripts and no other file; the page's text is the screen's own, an
+unsaved edit included). So the Event Listeners pane lists them with a link to `page.html:17` or `script.gd:5` that opens in Sources. An
+inner class of a script has no file of its own and is listed by class and method. Not supported, and refused with the reason: breakpoints,
+pausing and DOM, XHR and event-listener breakpoints (there is no JavaScript to stop in). The `html_event` signal is not an element's listener
+and is not listed.
+
+Data. `get_binding_infos()` gives each `bind:*` attribute of the element, its expression (for `bind:for`, the list after `in`) and what it reads
+now, evaluated where the element is (a row reads its own row), or why it cannot (`unavailable` when there is no model yet or the path is not
+there). DevTools has no panel for data, so it is shown where DevTools shows an element's own data: the Elements panel's **Properties** pane lists the
+element's `listeners`, `bindings` and `pointer`, and in the Console `$0.bindings` (and `$('selector').bindings`, `document.querySelector('selector').bindings`) is an array
+of rows, each closed as `bind:text="player.name" = Ada` and open as the attribute, the expression, and the value, a list or object as
+something that can be opened. They are not in the editor's own panes: the preview binds the page's `html-sample-model` and not a game's
+model, so the values are the sample's, and what a developer wants (the live values of a running game) belongs with the game relay of the
+second phase of task 406. Both are `Runtime.getProperties` of the element's object (`listeners` and `bindings` only when there is something, `pointer`
+always). Up to 512 objects a client holds are kept (the oldest is forgotten first); a value that is
+an Object is shown by its class name, never opened.
+
+The pointer. `explain_pointer(node, point)` (the centre of the node's box by default) asks the hit test, the same one a click uses
+(`_node_at()`), and explains by what it finds: the click `lands` on the element, `bubbles` (it lands on something inside and reaches the
+element as the event's current target), or is `blocked`. The reasons it can give, each as a sentence: the view ignores the mouse
+(`mouse_filter`) or is not visible; the element has no box (`display: none`, a false `bind:if`, a parent not rendered); the box has no area;
+`pointer-events: none` and `visibility: hidden` (the click goes to what is under); an ancestor with `content-visibility: hidden`; an
+`inert` subtree, a modal or `HtmlView.inert` (the event is dropped and nothing under it gets it, judged on the element the point reaches);
+`disabled` (note that the engine still runs the click listeners of a disabled control and skips only the control's own action, unlike a
+browser); an ancestor with `overflow` that does not contain the point (scrolled or cut out of view); and another element on top, with its
+z-index or "positioned". Also `hit`, `coveredBy`, `clippedBy` as elements and `clickHandlersFromHit`: the elements from the hit up to the root
+that have an `on:click` or a click listener. They are shown by `$0.pointer` as an object whose elements are links into the Elements panel.
+
+Console members. `Runtime.evaluate` takes `.listeners`, `.bindings` or `.pointer` after `$0`, `$('selector')` or
+`document.querySelector('selector')` and nothing else (a list has no members; any other member is a `TypeError` that names the three; a
+member of nothing is the browser's "Cannot read properties of null").
+
+Limits. The preview runs no handler, so what is listed is what the page declares; a game's handlers (and `html_event` listeners that a game's
+script added) come with the relay. The click report is for one point (the centre, or a given point) and for the current layout: it is not a
+trace of an event that has happened, and a hover or press changes nothing in it. An element's other properties (the ones a browser lists:
+`className`, `offsetWidth`, ...) are not there, and `Runtime.callFunctionOn` stays the no-JavaScript error.
+
+Test: `modules/html_ui/tests/test_html_ui_devtools_events.h` (`[HtmlUI][DevTools][Events]`: the view's three answers and the command table)
+and `events_test.mjs`, the seventh part of the CDP `run.sh` (page `events.html`; the editor plugin has an `add_listener` command that adds
+a listener of its own script, `quiet_listener.gd`).

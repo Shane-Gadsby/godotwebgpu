@@ -32,6 +32,7 @@
 
 #include "cdp_accessibility.h"
 #include "cdp_console.h"
+#include "cdp_events.h"
 #include "cdp_protocol.h"
 
 #include "core/templates/hash_set.h"
@@ -59,6 +60,7 @@ private:
 	int bad_messages = 0;
 	CdpConsoleState console_state;
 	CdpAccessibilityState accessibility_state;
+	CdpEventsState events_state;
 
 	void _send(const Dictionary &p_message);
 
@@ -82,6 +84,8 @@ public:
 	CdpConsoleState &get_console_state() { return console_state; }
 	// The accessibility tree the client was last given (cdp_accessibility.cpp).
 	CdpAccessibilityState &get_accessibility_state() { return accessibility_state; }
+	// The scripts, functions and values the client was given (cdp_events.cpp).
+	CdpEventsState &get_events_state() { return events_state; }
 
 	// What the client knows of the document: cleared when it asks for the document again, and when the document is replaced.
 	HashSet<int64_t> &get_children_sent() { return children_sent; }

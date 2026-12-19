@@ -55,6 +55,14 @@ Dictionary cdp_node_remote_object(CdpSession &p_session, NodeId p_node);
 void cdp_register_accessibility(CdpMethodTable &r_methods); // Accessibility (cdp_accessibility.cpp).
 // The page was loaded again: the clients that have the Accessibility domain are given the new root.
 void cdp_accessibility_document_reloaded(CdpServer &p_server, CdpPage &p_page);
+void cdp_register_events(CdpMethodTable &r_methods); // DOMDebugger.getEventListeners, Debugger's scripts, and what the console lists under an element (cdp_events.cpp).
+// The properties the console lists for an element (its listeners, bindings and click), and for the objects they hold (cdp_events.cpp).
+void cdp_events_node_properties(CdpSession &p_session, NodeId p_node, Array &r_properties);
+// `$0.listeners`, `.bindings` or `.pointer`: the one member as an object the console can open.
+Dictionary cdp_events_node_member(CdpSession &p_session, NodeId p_node, const String &p_member);
+bool cdp_events_object_properties(CdpSession &p_session, const String &p_object_id, Array &r_properties, Array &r_internal);
+// A file as the protocol writes it: file:// and the absolute path.
+String cdp_file_url(const String &p_file);
 void cdp_register_resources(CdpMethodTable &r_methods); // Page.getResourceTree and getResourceContent, CSS.getPlatformFontsForNode (cdp_resources.cpp).
 void cdp_register_console(CdpMethodTable &r_methods); // Runtime, Log: the console, and the queries of Runtime.evaluate (cdp_console.cpp).
 void cdp_register_browser(CdpMethodTable &r_methods); // Browser, Target, Page, Runtime, Inspector, Log and the domains the frontend only switches on (cdp_browser.cpp).
