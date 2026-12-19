@@ -272,9 +272,11 @@ class TextServerAdvanced : public TextServerExtension {
 		bool hb_precise_tried = false;
 		int8_t digits_state = 0; // Whether the ten digits are interchangeable at this size (DigitsState).
 		uint32_t digit_glyphs[10] = {};
-		// For DIGITS_KERNED, the pairs of characters looked at so far (the characters, the script, the language): their glyphs, or a null
-		// pair when the two are kerned or drawn as something else together.
-		HashMap<Vector3i, Vector2i> digit_pairs;
+		// For DIGITS_KERNED, the pairs of characters looked at so far in one script and language (a text in another starts them again): their
+		// glyphs, or a null pair when the two are kerned or drawn as something else together.
+		HashMap<uint32_t, Vector2i> digit_pairs;
+		hb_script_t digit_pairs_script = HB_SCRIPT_INVALID;
+		String digit_pairs_language;
 #if HB_VERSION_ATLEAST(13, 0, 0)
 		hb_face_t *hb_face = nullptr;
 		bool color_paint = false;
@@ -840,8 +842,9 @@ class TextServerAdvanced : public TextServerExtension {
 
 	hb_font_t *_font_get_hb_handle(const RID &p_font, int64_t p_font_size, bool &r_is_color) const;
 	hb_font_t *_font_get_hb_precise_handle(const RID &p_font, int64_t p_font_size) const;
-	const uint32_t *_font_get_digits(const RID &p_font, int64_t p_font_size, bool &r_kerned) const; // The glyphs of 0 to 9 when one can stand in for another, or null.
-	Vector2i _font_get_unkerned_pair(const RID &p_font, int64_t p_font_size, char32_t p_left, char32_t p_right, hb_script_t p_script, const String &p_language) const;
+	// The size of a font whose digits can stand in for each other (digits_state), or null. The font's mutex must be held, here and below.
+	FontForSizeAdvanced *_font_get_digits(FontAdvanced *p_font_data, const RID &p_font, int64_t p_font_size) const;
+	Vector2i _font_get_unkerned_pair(FontForSizeAdvanced *p_ffsd, const RID &p_font, int64_t p_font_size, char32_t p_left, char32_t p_right) const;
 	static bool _enables_feature(const Dictionary &p_features);
 	bool _font_is_color(const RID &p_font) const;
 

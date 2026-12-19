@@ -5177,13 +5177,9 @@ static int8_t _get_digits_shaping(hb_face_t *p_face, const uint32_t *p_glyphs, i
 }
 #endif
 
-const uint32_t *TextServerAdvanced::_font_get_digits(const RID &p_font_rid, int64_t p_size, bool &r_kerned) const {
+TextServerAdvanced::FontForSizeAdvanced *TextServerAdvanced::_font_get_digits(FontAdvanced *p_font_data, const RID &p_font_rid, int64_t p_size) const {
 #ifdef MODULE_FREETYPE_ENABLED
-	FontAdvanced *fd = _get_font_data(p_font_rid);
-	if (!fd) {
-		return nullptr;
-	}
-	MutexLock lock(fd->mutex);
+	FontAdvanced *fd = p_font_data;
 	FontForSizeAdvanced *ffsd = nullptr;
 	if (!_ensure_cache_for_size(fd, _get_size(fd, p_size), ffsd)) {
 		return nullptr;
@@ -5211,28 +5207,19 @@ const uint32_t *TextServerAdvanced::_font_get_digits(const RID &p_font_rid, int6
 		}
 		ffsd->digits_state = fd->digits_shaping;
 	}
-	r_kerned = ffsd->digits_state == DIGITS_KERNED;
-	return ffsd->digits_state > 0 ? ffsd->digit_glyphs : nullptr;
+	return ffsd->digits_state > 0 ? ffsd : nullptr;
 #else
 	return nullptr;
 #endif
 }
 
 // The glyphs of two characters side by side when neither moves or changes the other, or a null pair.
-Vector2i TextServerAdvanced::_font_get_unkerned_pair(const RID &p_font_rid, int64_t p_size, char32_t p_left, char32_t p_right, hb_script_t p_script, const String &p_language) const {
+Vector2i TextServerAdvanced::_font_get_unkerned_pair(FontForSizeAdvanced *p_ffsd, const RID &p_font_rid, int64_t p_size, char32_t p_left, char32_t p_right) const {
 	if (p_left < 0x20 || p_right < 0x20 || p_left > 0x7e || p_right > 0x7e) {
 		return Vector2i(); // Marks and the characters nothing is drawn for are looked past, so the pair would be another one.
 	}
-	FontAdvanced *fd = _get_font_data(p_font_rid);
-	if (!fd) {
-		return Vector2i();
-	}
-	MutexLock lock(fd->mutex);
-	FontForSizeAdvanced *ffsd = nullptr;
-	if (!_ensure_cache_for_size(fd, _get_size(fd, p_size), ffsd)) {
-		return Vector2i();
-	}
-	const Vector3i key((p_left << 8) | p_right, (int32_t)p_script, (int32_t)p_language.hash());
+	FontForSizeAdvanced *ffsd = p_ffsd;
+	const uint32_t key = (p_left << 8) | p_right;
 	if (const Vector2i *known = ffsd->digit_pairs.getptr(key)) {
 		return *known;
 	}
@@ -5241,8 +5228,8 @@ Vector2i TextServerAdvanced::_font_get_unkerned_pair(const RID &p_font_rid, int6
 	const uint32_t text[2] = { p_left, p_right };
 	hb_buffer_t *buffer = hb_buffer_create();
 	hb_buffer_set_direction(buffer, HB_DIRECTION_LTR);
-	hb_buffer_set_script(buffer, (p_script == HB_TAG('Z', 's', 'y', 'e')) ? HB_SCRIPT_COMMON : p_script);
-	hb_buffer_set_language(buffer, hb_language_from_string(p_language.ascii().get_data(), -1));
+	hb_buffer_set_script(buffer, (ffsd->digit_pairs_script == HB_TAG('Z', 's', 'y', 'e')) ? HB_SCRIPT_COMMON : ffsd->digit_pairs_script);
+	hb_buffer_set_language(buffer, hb_language_from_string(ffsd->digit_pairs_language.ascii().get_data(), -1));
 	hb_buffer_add_utf32(buffer, text, 2, 0, 2);
 	hb_shape(font, buffer, nullptr, 0);
 	Vector2i pair;
@@ -5257,10 +5244,7 @@ Vector2i TextServerAdvanced::_font_get_unkerned_pair(const RID &p_font_rid, int6
 		pair = Vector2i(info[0].codepoint, info[1].codepoint);
 	}
 	hb_buffer_destroy(buffer);
-	if (ffsd->digit_pairs.size() >= 4096) {
-		ffsd->digit_pairs.clear();
-	}
-	ffsd->digit_pairs[key] = pair;
+	ffsd->digit_pairs[key] = pair; // (printable ASCII beside a digit: a couple of thousand at the most)
 	return pair;
 }
 
@@ -5310,10 +5294,24 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 
 	// The glyphs first: nothing is made unless every digit that changed is drawn by a glyph of its own.
 	LocalVector<Glyph> glyphs(sd->glyphs);
+	struct FontLock {
+		FontAdvanced *fd = nullptr;
+		void set(FontAdvanced *p_fd) {
+			if (fd) {
+				fd->mutex.unlock();
+			}
+			fd = p_fd;
+			if (fd) {
+				fd->mutex.lock();
+			}
+		}
+		~FontLock() { set(nullptr); }
+	} font_lock;
 	RID font;
 	int font_size = -1;
-	const uint32_t *digits = nullptr;
+	FontForSizeAdvanced *ffsd = nullptr;
 	bool kerned = false;
+	uint32_t touched_before = UINT32_MAX; // The last glyph that changed.
 	for (uint32_t g = 0; g < glyphs.size(); g++) {
 		Glyph &gl = glyphs[g];
 		if (gl.flags & GRAPHEME_IS_RTL) {
@@ -5332,38 +5330,48 @@ RID TextServerAdvanced::shaped_text_duplicate_with_digits(const RID &p_shaped, c
 		if (gl.font_rid != font || gl.font_size != font_size) {
 			font = gl.font_rid;
 			font_size = gl.font_size;
-			digits = _font_get_digits(font, font_size, kerned);
-			if (digits && _enables_feature(_font_get_opentype_feature_overrides(font))) {
-				digits = nullptr;
+			ffsd = nullptr;
+			font_lock.set(_get_font_data(font));
+			if (font_lock.fd && !_enables_feature(font_lock.fd->feature_overrides)) {
+				ffsd = _font_get_digits(font_lock.fd, font, font_size);
+			}
+			kerned = ffsd && ffsd->digits_state == DIGITS_KERNED;
+			if (kerned) {
+				if (sd->run_kinds != 1) {
+					return RID();
+				}
+				if (ffsd->digit_pairs_script != sd->run_script || ffsd->digit_pairs_language != sd->run_language) {
+					ffsd->digit_pairs.clear();
+					ffsd->digit_pairs_script = sd->run_script;
+					ffsd->digit_pairs_language = sd->run_language;
+				}
 			}
 		}
 		const int at = gl.start;
-		if (!digits || (uint32_t)gl.index != digits[from[at] - '0']) {
+		if (!ffsd || (uint32_t)gl.index != ffsd->digit_glyphs[from[at] - '0']) {
 			return RID();
 		}
 		if (kerned) {
 			// Neither the old digit nor the new one may move, or be moved by, what is next to it.
-			if (sd->run_kinds != 1) {
-				return RID();
-			}
 			for (const char32_t *text : { from, to }) {
-				if (g > 0) {
+				if (g > 0 && touched_before != g - 1) { // (a pair with a digit before it that changed too has been looked at)
 					const Glyph &left = sd->glyphs[g - 1];
-					const Vector2i pair = left.end == at && left.start == at - 1 && left.count == 1 ? _font_get_unkerned_pair(font, font_size, text[at - 1], text[at], sd->run_script, sd->run_language) : Vector2i();
-					if (pair == Vector2i() || (from[at - 1] == to[at - 1] && left.index != pair.x)) {
+					const Vector2i pair = left.end == at && left.start == at - 1 && left.count == 1 ? _font_get_unkerned_pair(ffsd, font, font_size, text[at - 1], text[at]) : Vector2i();
+					if (pair == Vector2i() || left.index != pair.x) {
 						return RID();
 					}
 				}
 				if (g + 1 < sd->glyphs.size()) {
 					const Glyph &right = sd->glyphs[g + 1];
-					const Vector2i pair = right.start == at + 1 && right.end == at + 2 && right.count == 1 ? _font_get_unkerned_pair(font, font_size, text[at], text[at + 1], sd->run_script, sd->run_language) : Vector2i();
+					const Vector2i pair = right.start == at + 1 && right.end == at + 2 && right.count == 1 ? _font_get_unkerned_pair(ffsd, font, font_size, text[at], text[at + 1]) : Vector2i();
 					if (pair == Vector2i() || (from[at + 1] == to[at + 1] && right.index != pair.y)) {
 						return RID();
 					}
 				}
 			}
 		}
-		gl.index = digits[to[at] - '0'];
+		touched_before = g;
+		gl.index = ffsd->digit_glyphs[to[at] - '0'];
 		changed--;
 	}
 	if (changed != 0) {
