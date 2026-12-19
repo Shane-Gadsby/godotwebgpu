@@ -2786,6 +2786,10 @@ A list whose structure changed (a tooltip opened) is grouped again whole, but a 
 
 Shaped texts nobody holds are kept in the order they were let go of. Past the limit (4,096, or twice the most that were held) each release frees the two oldest, where it used to empty the whole cache: a HUD that shows new numbers every frame freed thousands of texts in one frame. `held_peak` goes down by one for each text freed, so the room a large page needed is given back.
 
+### A slider a script moves is synced once (task 203)
+
+`FormControls::set_value()` of a range writes the value and sets `parts_wanted`; the next `sync_parts()` places the thumb. It used to write the spacers and check the validity at once and then do both again in the update. No value makes a range invalid. `short_number()` writes the spacers' numbers without `String::num()`.
+
 ### One plain word is not searched for line breaks (task 203)
 
 `is_single_plain_word()`: a paragraph that is one word of ASCII letters and digits, or a number (`1,234`, `12:34`, `50/100`, `75%`), has no opportunity to break, so `InlineBuilder::shape()` skips `shaped_text_update_breaks()`, which makes a break iterator for every new text. Not for text with a space: the space's mark is what word spacing is added to.

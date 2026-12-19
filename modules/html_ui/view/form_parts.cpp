@@ -270,6 +270,32 @@ void FormControls::_set_part_style(HtmlView &p_view, NodeId p_part, const String
 	dom.set_attribute(p_part, attr_style(), p_style);
 }
 
+// A number that is not negative with up to 6 decimals, without the zeros at its end: what String::num() writes, several times as fast.
+static String short_number(double p_value) {
+	uint64_t v = (uint64_t)Math::round(p_value * 1e6);
+	char text[32];
+	int at = sizeof(text) - 1;
+	text[at] = 0;
+	uint64_t fraction = v % 1000000;
+	if (fraction) {
+		int digits = 6;
+		for (; fraction % 10 == 0; digits--) {
+			fraction /= 10;
+		}
+		for (; digits > 0; digits--) {
+			text[--at] = '0' + fraction % 10;
+			fraction /= 10;
+		}
+		text[--at] = '.';
+	}
+	v /= 1000000;
+	do {
+		text[--at] = '0' + v % 10;
+		v /= 10;
+	} while (v);
+	return String(text + at);
+}
+
 // A part's style written as "<property>:<number>" from a number: the text is built only when the number is not the one the part
 // already has, to the 6 decimals it is written with (the slider's two spacers every frame a script moves a thumb).
 void FormControls::_set_part_number(HtmlView &p_view, NodeId p_part, const char *p_property, double p_value) {
@@ -306,7 +332,7 @@ void FormControls::_set_part_number(HtmlView &p_view, NodeId p_part, const char 
 			}
 		}
 	}
-	p_view.style_engine.set_inline_number(dom, p_part, StringName(p_property), String::num(p_value, 6));
+	p_view.style_engine.set_inline_number(dom, p_part, StringName(p_property), p_value >= 0.0 && p_value < 1e9 ? short_number(p_value) : String::num(p_value, 6));
 }
 
 // Does the change the DOM logged for p_touch stay inside the controls it sits in? Marks those controls (and a select around an option)
@@ -388,9 +414,10 @@ void FormControls::_rescan_controls(const Dom &p_dom) {
 
 void FormControls::sync_parts(HtmlView &p_view, bool p_full) {
 	Dom &dom = p_view.dom;
-	if (dom.get_version() == parts_version) {
+	if (dom.get_version() == parts_version && !parts_wanted) {
 		return;
 	}
+	parts_wanted = false;
 	// What changed since the last time: the logged attribute, text and state changes, when every one of them stays inside the controls
 	// it sits in (see _touch_is_local()), else the whole tree is scanned, as it is after any insertion, removal or new node (a long list
 	// of changes counts as one too). A page with forty controls and one slider moving costs one control, not forty.

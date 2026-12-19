@@ -540,8 +540,10 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 				break; // the value it has: no thumb to move, nothing to repaint or validate
 			}
 			write_attr_quiet(p_view, dom, p_node, names().value, nv);
-			_sync_range(p_view, p_node);
-			_touch(p_view, p_node);
+			parts_wanted = true; // The next update places the thumb. No value of a range is invalid.
+			dom.mark_dirty(p_node, DIRTY_PAINT);
+			p_view.queue_update();
+			p_view.a11y.mark_dirty();
 		} break;
 		case KIND_SELECT: {
 			LocalVector<NodeId> options;
