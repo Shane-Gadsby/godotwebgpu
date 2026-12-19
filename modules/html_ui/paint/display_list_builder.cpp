@@ -992,6 +992,7 @@ class Builder {
 	HashSet<BoxId> dirty_subtree;
 	HashSet<BoxId> dirty_self;
 	HashSet<BoxId> follow_up_dirty_self;
+	LocalVector<BoxId> created_chunks; // by this build
 	uint32_t stats_chunks_rebuilt = 0;
 	uint32_t stats_chunks_kept = 0;
 	uint32_t stats_ops_rebuilt = 0;
@@ -4789,6 +4790,63 @@ class Builder {
 		}
 	}
 
+	// The child chunks of a chunk that was made again, against the ones it had: unmounts what went, and says what kind of change it was. One
+	// childless chunk in the place of another (a tooltip that shows at the next item) is a swap, which the painter draws in place; anything else
+	// is a change of structure.
+	void note_child_chunks(const DisplayChunk *p_chunk, BoxId p_id, const LocalVector<BoxId> &p_before) {
+		if (p_before.is_empty()) {
+			out.structure_changed = out.structure_changed || p_chunk->child_chunk_count > 0;
+			return;
+		}
+		BoxId gone = INVALID_BOX;
+		BoxId came = INVALID_BOX;
+		int differing = p_chunk->child_chunk_count == p_before.size() ? 0 : 2;
+		uint32_t ci = 0;
+		if (differing == 0) {
+			for (const ChunkItem &it : p_chunk->items) {
+				if (it.kind != ChunkItem::CHILD) {
+					continue;
+				}
+				if (it.begin != p_before[ci]) {
+					gone = p_before[ci];
+					came = it.begin;
+					if (++differing > 1) {
+						break;
+					}
+				}
+				ci++;
+			}
+		}
+		const bool swap = differing == 1 && is_childless_chunk(gone) && !out.chunks[gone]->mounted && out.chunks[gone]->parent_chunk == p_id && is_childless_chunk(came) && created_chunks.has(came);
+		if (swap) {
+			out.swapped_chunks.push_back({ gone, came });
+		} else if (differing > 0) {
+			out.structure_changed = true;
+		}
+		for (BoxId cid : p_before) {
+			if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == p_id) {
+				unmount_chunk_subtree(cid);
+				out.structure_changed = out.structure_changed || !swap;
+			}
+		}
+	}
+
+	bool is_childless_chunk(BoxId p_id) const {
+		return p_id < out.chunks.size() && out.chunks[p_id] && out.chunks[p_id]->child_chunk_count == 0;
+	}
+
+	// A chunk that is new and took no other's place changed the structure, whoever made it.
+	void check_created_chunks() {
+		for (uint32_t i = 0; i < created_chunks.size() && !out.structure_changed; i++) {
+			bool swapped = false;
+			for (const DisplayList::SwappedChunk &s : out.swapped_chunks) {
+				swapped = swapped || s.came == created_chunks[i];
+			}
+			out.structure_changed = !swapped;
+		}
+		created_chunks.clear();
+	}
+
 	static void propagate_child_flags_to_parent(const DisplayChunk *p_child, DisplayChunk *p_parent) {
 		if (p_child->had_backdrop_desc) {
 			p_parent->had_backdrop_desc = true;
@@ -4819,7 +4877,7 @@ class Builder {
 		} else {
 			ch = memnew(DisplayChunk);
 			out.chunks[p_id] = ch;
-			out.structure_changed = true;
+			created_chunks.push_back(p_id);
 		}
 		ch->box = p_id;
 		ch->parent_chunk = p_parent_chunk;
@@ -4868,31 +4926,7 @@ class Builder {
 		cur_chunk = saved_chunk;
 		cur_op_cursor = saved_cursor;
 
-		if (!prev_children.is_empty()) {
-			bool child_order_same = (ch->child_chunk_count == prev_children.size());
-			uint32_t ci = 0;
-			if (child_order_same) {
-				for (const ChunkItem &it : ch->items) {
-					if (it.kind == ChunkItem::CHILD) {
-						if (it.begin != prev_children[ci++]) {
-							child_order_same = false;
-							break;
-						}
-					}
-				}
-			}
-			if (!child_order_same) {
-				out.structure_changed = true;
-			}
-			for (BoxId cid : prev_children) {
-				if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == p_id) {
-					unmount_chunk_subtree(cid);
-					out.structure_changed = true;
-				}
-			}
-		} else if (ch->child_chunk_count > 0) {
-			out.structure_changed = true;
-		}
+		note_child_chunks(ch, p_id, prev_children);
 
 		const uint64_t ver = out.next_chunk_version++;
 		ch->version = ver;
@@ -5744,31 +5778,7 @@ class Builder {
 		cur_chunk = nullptr;
 		cur_op_cursor = 0;
 
-		if (!prev_children.is_empty()) {
-			bool child_order_same = (ch->child_chunk_count == prev_children.size());
-			uint32_t ci = 0;
-			if (child_order_same) {
-				for (const ChunkItem &it : ch->items) {
-					if (it.kind == ChunkItem::CHILD) {
-						if (it.begin != prev_children[ci++]) {
-							child_order_same = false;
-							break;
-						}
-					}
-				}
-			}
-			if (!child_order_same) {
-				out.structure_changed = true;
-			}
-			for (BoxId cid : prev_children) {
-				if (cid < out.chunks.size() && out.chunks[cid] && !out.chunks[cid]->mounted && out.chunks[cid]->parent_chunk == 0) {
-					unmount_chunk_subtree(cid);
-					out.structure_changed = true;
-				}
-			}
-		} else if (ch->child_chunk_count > 0) {
-			out.structure_changed = true;
-		}
+		note_child_chunks(ch, 0, prev_children);
 
 		const uint64_t ver = out.next_chunk_version++;
 		ch->version = ver;
@@ -6435,6 +6445,8 @@ class Builder {
 		incremental_abort = false;
 		out.structure_changed = false;
 		out.changed_chunks.clear();
+		out.swapped_chunks.clear();
+		created_chunks.clear();
 		propagated_bg_box = out.prev_propagated_bg_box;
 		stats_chunks_rebuilt = 0;
 		stats_chunks_kept = 0;
@@ -6476,6 +6488,7 @@ class Builder {
 		if (incremental_abort) {
 			return false;
 		}
+		check_created_chunks();
 		if (UpdateBudget::exceeded()) {
 			out.clear();
 			pc->invalidate();
@@ -6549,6 +6562,8 @@ class Builder {
 		}
 		out.structure_changed = true;
 		out.changed_chunks.clear();
+		out.swapped_chunks.clear();
+		created_chunks.clear();
 		out.prev_root_box = root_box;
 		out.prev_cull_on = cull_on;
 		out.prev_had_blend = (ctx.styles && ctx.styles->may_have_blend) || !isolate_needed.is_empty();
@@ -6645,6 +6660,7 @@ DisplayList &DisplayList::operator=(const DisplayList &p_other) {
 	chunks_valid = p_other.chunks_valid;
 	structure_changed = p_other.structure_changed;
 	changed_chunks = p_other.changed_chunks;
+	swapped_chunks = p_other.swapped_chunks;
 	next_chunk_version = p_other.next_chunk_version;
 	build_serial = p_other.build_serial;
 	total_ops = p_other.total_ops;
@@ -6697,6 +6713,7 @@ DisplayList &DisplayList::operator=(DisplayList &&p_other) noexcept {
 	chunks_valid = p_other.chunks_valid;
 	structure_changed = p_other.structure_changed;
 	changed_chunks = std::move(p_other.changed_chunks);
+	swapped_chunks = std::move(p_other.swapped_chunks);
 	next_chunk_version = p_other.next_chunk_version;
 	build_serial = p_other.build_serial;
 	total_ops = p_other.total_ops;

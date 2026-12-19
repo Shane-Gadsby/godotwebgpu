@@ -380,6 +380,7 @@ private:
 	bool _ops_range_is_bucketable(const DisplayChunk *p_c, uint32_t p_begin, uint32_t p_end, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
 	bool _chunk_slice_is_bucketable(const DisplayChunk *p_c, uint32_t p_item_idx, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple) const;
 	bool _chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, int p_layers_open, bool &r_nearest, bool &r_fill, bool &r_simple, uint64_t &r_wrapper_hash) const;
+	bool _swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p_list);
 	bool _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
 	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_clip_checked = false);
 	void _invalidate_ancestors_and_viewports(Node *p_parent);
@@ -390,6 +391,8 @@ private:
 	uint64_t _hash_op_compute(const PaintOp &p_op) const;
 	int _run_rows(int p_begin, int p_end) const;
 	void _reconcile(Node *p_node, int p_spec);
+	void _bind_node(Node *p_node, const Spec &p_spec);
+	void _bind_kept(Node *p_node, int p_spec);
 	Node *_create_node(Node *p_parent, int p_spec);
 	void _record_run(Node *p_node, const Spec &p_spec);
 	void _setup_run(Node *p_node, const Spec &p_spec);

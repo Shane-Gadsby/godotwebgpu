@@ -1055,6 +1055,102 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] a clipping box that changes size is cha
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a box that fades is drawn in place, also after the whole list was walked for something else") {
+	String html = "<style>body{margin:0;font:13px sans-serif}#g{display:grid;grid-template-columns:repeat(6,60px);gap:4px}"
+				  ".c{display:grid;width:60px;height:40px;background:#2b3243;border:2px solid #445;border-radius:6px}.f{opacity:.4}</style><div id='g'>";
+	for (int i = 0; i < 18; i++) {
+		html += vformat("<div class='c%s' id='c%d'><span id='t%d'>%d</span></div>", i % 3 == 0 ? " f" : "", i, i, i);
+	}
+	html += "</div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(480, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+
+	auto in_place = [&](const String &p_label) {
+		view->update_now();
+		CHECK_MESSAGE(view->get_painter().get_stats().chunk_fast_path, p_label);
+		check_painter_equiv(view, p_label);
+	};
+	// A box goes: the whole list is walked, and the faded boxes are kept as they are.
+	view->get_element_by_id("c17")->remove();
+	view->update_now();
+	REQUIRE_FALSE(view->get_painter().get_stats().chunk_fast_path);
+	check_painter_equiv(view, "one box less");
+	view->get_element_by_id("t3")->set_text_content("77");
+	in_place("text in a faded box");
+	view->get_element_by_id("c6")->set_style("background-color", "#853");
+	in_place("color of a faded box");
+	// Another opacity or place is the same layer with other numbers.
+	for (const char *opacity : { "0.5", "0.62", "0.01" }) {
+		view->get_element_by_id("c9")->set_style("opacity", opacity);
+		in_place(String("opacity ") + opacity);
+	}
+	view->get_element_by_id("c9")->set_style("transform", "translateX(7px)");
+	view->update_now();
+	check_painter_equiv(view, "transform added");
+	for (const char *transform : { "translateX(9px)", "translate(3px,4px) scale(.8)", "rotate(20deg)" }) {
+		view->get_element_by_id("c9")->set_style("transform", transform);
+		in_place(transform);
+	}
+	view->get_element_by_id("c9")->set_style("opacity", "1");
+	view->get_element_by_id("c9")->set_style("transform", "none");
+	view->update_now();
+	check_painter_equiv(view, "plain again");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] a box that shows where another was hidden takes its place") {
+	String html = "<style>body{margin:0;font:13px sans-serif}#g{display:grid;grid-template-columns:repeat(8,50px);gap:4px}.c{width:50px;height:30px;background:#2b3243;border-radius:4px}"
+				  ".tip{display:none;position:absolute;z-index:5;background:#000;border:1px solid #fb0;border-radius:4px;padding:4px}.on{background:#3a4560}.on .tip{display:block}"
+				  ".soft{opacity:.7}.deep b{position:relative;z-index:1}</style><div id='g'>";
+	for (int i = 0; i < 40; i++) {
+		html += vformat("<div class='c' id='c%d'>%d<div class='tip%s' id='p%d'>Item <b>%d</b></div></div>", i, i, i % 10 == 7 ? " soft" : (i % 10 == 8 ? " deep" : ""), i, i * 3);
+	}
+	html += "</div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(480, 300));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->get_element_by_id("c0")->add_class("on");
+	view->update_now();
+
+	int fast = 0;
+	for (int i = 1; i < 40; i++) {
+		view->get_element_by_id(vformat("c%d", i - 1))->remove_class("on");
+		view->get_element_by_id(vformat("c%d", i))->add_class("on");
+		view->update_now();
+		fast += view->get_painter().get_stats().chunk_fast_path ? 1 : 0;
+		check_painter_equiv(view, vformat("tip %d", i));
+	}
+	CHECK_MESSAGE(fast >= 18, "in place: ", fast); // Not where the kind of the tip changes, nor while the size of the buckets settles.
+
+	// Whatever comes and goes together, the picture is that of a page drawn from nothing.
+	RandomPCG rng(406);
+	for (int step = 0; step < 300; step++) {
+		String log = itos(step);
+		const int writes = 1 + rng.rand() % 3;
+		for (int i = 0; i < writes; i++) {
+			const String id = vformat("c%d", rng.rand() % 40);
+			const bool on = rng.rand() % 2;
+			if (on) {
+				view->get_element_by_id(id)->add_class("on");
+			} else {
+				view->get_element_by_id(id)->remove_class("on");
+			}
+			log += vformat(" %s=%d", id, int(on));
+		}
+		view->update_now();
+		check_painter_equiv(view, log);
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] rounded clip corner transition inside chunked container re-evaluates square_clips") {
 	const String html =
 			"<style>body{margin:0}"

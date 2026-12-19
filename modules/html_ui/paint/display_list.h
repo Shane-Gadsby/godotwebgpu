@@ -473,6 +473,12 @@ struct DisplayList {
 	bool chunks_valid = false;
 	bool structure_changed = false; // chunk hierarchy or order changed on the last build
 	LocalVector<BoxId> changed_chunks; // chunks rebuilt on the last build
+	// Childless chunks that took the place of another in the same parent on the last build, one after the other: not a change of structure.
+	struct SwappedChunk {
+		BoxId gone = INVALID_BOX;
+		BoxId came = INVALID_BOX;
+	};
+	LocalVector<SwappedChunk> swapped_chunks;
 	uint64_t next_chunk_version = 1;
 	uint64_t build_serial = 0; // incremented on every build_display_list() so CanvasPainter can skip unchanged lists in O(1)
 	uint32_t total_ops = 0;
@@ -527,6 +533,7 @@ struct DisplayList {
 		chunks_valid = false;
 		structure_changed = false;
 		changed_chunks.clear();
+		swapped_chunks.clear();
 		total_ops = 0;
 		chunks_total = 0;
 		chunks_using_time = 0;

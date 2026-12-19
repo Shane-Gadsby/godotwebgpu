@@ -4425,6 +4425,39 @@ bool CanvasPainter::_rewrite_rows(Node *p_node, const Spec &p_spec) {
 	return true;
 }
 
+// The bucket or the clip a spec was made for is drawn by this node.
+void CanvasPainter::_bind_node(Node *p_node, const Spec &p_spec) {
+	if (p_spec.bucket_id >= 0 && p_spec.bucket_id < (int)chunk_buckets.size()) {
+		ChunkBucket &b = chunk_buckets[p_spec.bucket_id];
+		b.parent = p_node->parent;
+		if (p_spec.is_bucket_interior) {
+			b.interior_node = p_node;
+		} else {
+			b.run_node = p_node;
+			b.valid = true;
+		}
+	}
+	if (p_spec.clip_id >= 0 && p_spec.clip_id < (int)chunk_clips.size()) {
+		chunk_clips[p_spec.clip_id].node = p_node;
+	}
+}
+
+// A group that is kept with everything in it is not reconciled, and the buckets in it are new ones all the same: without their nodes, the
+// next change inside the group could not be drawn in place and would go through the whole list.
+void CanvasPainter::_bind_kept(Node *p_node, int p_spec) {
+	int s = specs[p_spec].first_child;
+	for (Node *child : p_node->children) {
+		if (s < 0 || child->key != specs[s].key) {
+			return; // Not what the content hash promised: such a bucket stays unbound, which is only slower.
+		}
+		_bind_node(child, specs[s]);
+		if (specs[s].first_child >= 0) {
+			_bind_kept(child, s);
+		}
+		s = specs[s].next;
+	}
+}
+
 // Makes p_node's children the nodes of spec p_spec: nodes with the same key are kept, the rest are freed or recorded.
 void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 	LocalVector<Node *> old;
@@ -4571,6 +4604,9 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 				}
 			} else {
 				stats.kept++;
+				if (spec.first_child >= 0) {
+					_bind_kept(node, spec_of[k]);
+				}
 			}
 		} else if (spec.kind == Node::RUN && spare_next < spare.size()) {
 			node = _recycle_run(spare[spare_next++], spec);
@@ -4578,19 +4614,7 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			node = _create_node(p_node, spec_of[k]);
 		}
 		node->parent = p_node;
-		if (spec.bucket_id >= 0 && spec.bucket_id < (int)chunk_buckets.size()) {
-			ChunkBucket &b = chunk_buckets[spec.bucket_id];
-			b.parent = p_node;
-			if (spec.is_bucket_interior) {
-				b.interior_node = node;
-			} else {
-				b.run_node = node;
-				b.valid = true;
-			}
-		}
-		if (spec.clip_id >= 0 && spec.clip_id < (int)chunk_clips.size()) {
-			chunk_clips[spec.clip_id].node = node;
-		}
+		_bind_node(node, spec);
 		if (node->index != (int)k) {
 			// Sibling canvas items are sorted by draw index (unstable otherwise): keep the list's order.
 			rs->canvas_item_set_draw_index(node->item, (int)k);
@@ -5069,7 +5093,7 @@ bool CanvasPainter::_chunk_wrapped_layer_is_bucketable(const DisplayChunk *p_c, 
 		return false;
 	}
 	active_tables = p_c->tables;
-	uint64_t wh = hmix(hmix(0x1A7E2001ULL, _hash_op(push)), _layer_params(push));
+	uint64_t wh = hmix(0x1A7E2001ULL, _hash_op(push)); // without its transform and opacity, which its item takes in place (_layer_params())
 	if (push.viewport_index >= 0 && push.viewport_index < _viewports().size()) {
 		wh = hmix(wh, _viewport_hash(_viewports()[push.viewport_index]));
 	} else if (push.filter_index >= 0 && push.filter_index < _filters().size()) {
@@ -5795,7 +5819,7 @@ void CanvasPainter::_invalidate_ancestors_and_viewports(Node *p_parent) {
 }
 
 uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c) const {
-	if (!p_c || !p_c->mounted || p_c->items.size() > 64) {
+	if (!p_c || !p_c->mounted || p_c->items.size() > 1024) {
 		return 0;
 	}
 	const ChunkTables *saved_tables = active_tables;
@@ -5803,6 +5827,10 @@ uint64_t CanvasPainter::_hash_chunk_own_ops(const DisplayChunk *p_c) const {
 	uint64_t h = hmix(hmix(0xB0C4E701ULL, p_c->ops.size()), ((uint64_t)p_c->items.size() << 32) | p_c->child_chunk_count);
 	for (uint32_t i = 0; i < p_c->items.size(); i++) {
 		const ChunkItem &it = p_c->items[i];
+		if (it.kind == ChunkItem::CHILD) {
+			h = hmix(h, (uint64_t)it.kind << 60); // Which child it is: DisplayList::structure_changed and swapped_chunks.
+			continue;
+		}
 		h = hmix(h, ((uint64_t)it.kind << 60) | ((uint64_t)it.begin << 30) | it.end);
 	}
 	for (uint32_t i = 0; i < p_c->ops.size(); i++) {
@@ -6089,6 +6117,21 @@ bool CanvasPainter::_update_chunk_bucket(ChunkBucket &r_bucket, const DisplayLis
 	run_spec.op_end = n;
 
 	bool changed = false;
+	if (r_bucket.wrapped_layer) {
+		// An element that fades or moves: the same layer with another opacity or transform.
+		const DisplayChunk *c = p_list.chunks[r_bucket.slices[0].chunk];
+		Node *layer = r_bucket.parent;
+		active_tables = c->tables;
+		const PaintOp &push = c->ops[0];
+		const uint64_t params = _layer_params(push);
+		if (layer->params != params) {
+			if (layer->kind != Node::LAYER) {
+				return false;
+			}
+			_apply_layer(layer, push);
+			changed = true;
+		}
+	}
 	if (run_hoists && hoist_key != r_bucket.interior_node->key) {
 		Spec inner_spec;
 		inner_spec.kind = Node::RUN;
@@ -6201,12 +6244,64 @@ bool CanvasPainter::_choose_bucket_size(const DisplayList &p_list) {
 	return true;
 }
 
+// A chunk took another's place: its slice of the bucket is the new one's, which _update_chunk_bucket() then draws (or finds it does not fit).
+bool CanvasPainter::_swap_chunk(BoxId p_gone, BoxId p_came, const DisplayList &p_list) {
+	if (p_gone >= chunk_to_bucket.size() || p_came >= p_list.chunks.size() || !p_list.chunks[p_came] || chunk_to_bucket[p_gone] < 0 || chunk_to_clip[p_gone] >= 0) {
+		return false;
+	}
+	const int32_t bid = chunk_to_bucket[p_gone];
+	ChunkBucket &b = chunk_buckets[bid];
+	if (b.part != ChunkBucket::PART_CHUNK) {
+		return false;
+	}
+	const DisplayChunk *c = p_list.chunks[p_came];
+	const uint32_t edge = b.wrapped_layer ? 1 : 0;
+	if (c->ops.size() <= edge * 2) {
+		return false;
+	}
+	for (BucketSlice &s : b.slices) {
+		if (s.chunk != p_gone) {
+			continue;
+		}
+		const bool alone = s.alone;
+		s = BucketSlice(p_came, 0, edge, (uint32_t)c->ops.size() - edge);
+		s.alone = alone;
+		s.whole = alone && _draws_whole(c, s.op_begin, s.op_end);
+		chunk_to_bucket[p_gone] = -1;
+		non_bucket_chunk_hash[p_gone] = 0;
+		chunk_to_bucket[p_came] = bid;
+		// What was learned of the place holds for what is in it now.
+		if (lone_chunks.erase(p_gone)) {
+			lone_chunks.insert(p_came);
+		}
+		return true;
+	}
+	return false;
+}
+
 bool CanvasPainter::_try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list) {
 	tree = &p_tree;
 	list = &p_list;
 	LocalVector<int32_t> dirty_buckets;
 	HashSet<int32_t> seen_buckets;
 	LocalVector<int32_t> dirty_clips; // few: searched
+	if (p_list.chunks.size() > chunk_to_bucket.size()) {
+		// Boxes the tree got since the map was made.
+		const uint32_t had = chunk_to_bucket.size();
+		chunk_to_bucket.resize(p_list.chunks.size());
+		chunk_to_clip.resize(p_list.chunks.size());
+		non_bucket_chunk_hash.resize(p_list.chunks.size());
+		for (uint32_t i = had; i < p_list.chunks.size(); i++) {
+			chunk_to_bucket[i] = -1;
+			chunk_to_clip[i] = -1;
+			non_bucket_chunk_hash[i] = 0;
+		}
+	}
+	for (const DisplayList::SwappedChunk &swap : p_list.swapped_chunks) {
+		if (!_swap_chunk(swap.gone, swap.came, p_list)) {
+			return false;
+		}
+	}
 	for (BoxId cid : p_list.changed_chunks) {
 		if (cid >= chunk_to_bucket.size()) {
 			return false;
