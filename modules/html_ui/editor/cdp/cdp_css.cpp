@@ -857,11 +857,14 @@ static void _add_rule(CdpSession &p_session, const Dictionary &p_params, CdpResp
 	}
 	// At the end of the sheet the rule is set apart from what comes before it as the editor's own Styles pane does.
 	String prefix, suffix;
-	if (at == target.text.length() && !target.text.strip_edges().is_empty()) {
-		prefix = target.text.ends_with("\n\n") ? String() : (target.text.ends_with("\n") ? String("\n") : String("\n\n"));
-		suffix = "\n";
-	} else if (at == target.text.length()) {
-		suffix = "\n";
+	if (at == target.text.length()) {
+		// A client may bring its own line breaks (the DevTools frontend's rule text starts with two): they count as the separation.
+		const int lead = rule_text.begins_with("\n\n") ? 2 : (rule_text.begins_with("\n") ? 1 : 0);
+		const int trail = target.text.ends_with("\n\n") ? 2 : (target.text.ends_with("\n") ? 1 : 0);
+		if (!target.text.strip_edges().is_empty()) {
+			prefix = String("\n").repeat(MAX(0, 2 - lead - trail));
+		}
+		suffix = rule_text.ends_with("\n") ? String() : String("\n");
 	}
 	Vector<CdpFileEdit> file_edits;
 	String edit_error;

@@ -574,6 +574,15 @@ String HtmlUICdp::apply_dom_edit(const CdpDomEdit &p_edit, NodeId &r_result) {
 	return String();
 }
 
+// A change to the page's text that did not come from the Source view puts its caret somewhere in the new text, and the screen then selects
+// the element the caret is in (_sync_from_caret): DevTools would see its selection jump to a neighbour (to the <body> after a new style
+// rule was added to a <style> element). The caret goes to the start tag of the selected element, as it does when that element is picked.
+void HtmlUICdp::_keep_caret_on_selection() {
+	if (editor->selected_node >= 0) {
+		editor->_select_source_location(editor->selected_node);
+	}
+}
+
 // What the editor's history holds on top now, noted when a client made it: only that can be undone from DevTools.
 void HtmlUICdp::_note_commit() {
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
@@ -619,6 +628,7 @@ String HtmlUICdp::undo_dom_edit(bool p_redo) {
 	if (!(p_redo ? ur->redo_history(d.history) : ur->undo_history(d.history))) {
 		return p_redo ? "Could not redo." : "Could not undo.";
 	}
+	_keep_caret_on_selection();
 	from.resize(from.size() - 1);
 	DoneAction moved = d;
 	List<EditorUndoRedoManager::Action> &other = p_redo ? h.undo_stack : h.redo_stack;

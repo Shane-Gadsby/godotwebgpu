@@ -375,6 +375,29 @@ async function main() {
 	r = await run('DOM.undo', {});
 	check('refused edits left nothing to undo', !!r.res.error);
 
+	// ---- the selection stays where it was (the Source view's caret goes with it) ----
+	await fresh();
+	await editor({ cmd: 'click', selector: '#a' });
+	await sleep(400);
+	const selected = async () => (await editor({ cmd: 'state' })).state.selected_id;
+	r = await run('DOM.setAttributeValue', { nodeId: id('title'), name: 'data-n', value: '1' });
+	await sleep(500);
+	check('an attribute of another element changed: the selected element stays selected, and DevTools is not told of another', ok(r) && (await selected()) === 'a' && !r.events.some((e) => e.method === 'Overlay.inspectNodeRequested'), `${await selected()} ${JSON.stringify(r.events.map((e) => e.method))}`);
+	r = await run('DOM.undo', {});
+	await sleep(500);
+	check('...and after DOM.undo', ok(r) && (await selected()) === 'a' && !r.events.some((e) => e.method === 'Overlay.inspectNodeRequested'), `${await selected()} ${JSON.stringify(r.events.map((e) => e.method))}`);
+	{
+		const sheet = (await ws.rpc('CSS.createStyleSheet', { frameId: ctx.target })).result?.styleSheetId;
+		await ws.rpc('CSS.enable', {});
+		const text = (await ws.rpc('CSS.getStyleSheetText', { styleSheetId: sheet })).result?.text ?? '';
+		const lines = text.split('\n');
+		const end = { startLine: lines.length - 1, startColumn: lines[lines.length - 1].length, endLine: lines.length - 1, endColumn: lines[lines.length - 1].length };
+		const b = ws.events.length;
+		const added = await ws.rpc('CSS.addRule', { styleSheetId: sheet, ruleText: '\n\nli#a {\n}', location: end });
+		await sleep(900);
+		check('a rule added to the <style> element as the "+" button of the Styles pane sends it (its own two line breaks are the separation, no more are added): the file has it and the selection stays', !added.error && read().includes('.note { color: #8a3b00; }\n\n\nli#a {\n}\n</style>') && (await selected()) === 'a' && !ws.events.slice(b).some((e) => e.method === 'Overlay.inspectNodeRequested'), `${await selected()} ${JSON.stringify(added).slice(0, 150)} ${JSON.stringify(ws.events.slice(b).map((e) => e.method))}`);
+	}
+
 	// ---- the editor's undo, and an edit of the user's in between ----
 	await fresh();
 	await run('DOM.setAttributeValue', { nodeId: id('a'), name: 'data-n', value: '1' });

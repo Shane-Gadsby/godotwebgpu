@@ -2893,6 +2893,13 @@ U+FFFD). Sizes: 256 characters for an attribute name, 256K for a value, 64K and 
 or markup, 64 for a tag name. Edits that change nothing (the same value, a move to where the element is, removing an attribute that
 is not there) are answered and are no undo step.
 
+Selection after an edit. A change to the page's text that does not come from the Source view leaves the Source view's caret in the new
+text, and the screen selects the element under the caret a moment later (`_sync_from_caret`): DevTools saw its selection jump to the
+`<body>` after "+" added a rule to a `<style>` element. A DevTools edit (and `DOM.undo`/`redo`) therefore puts the caret on the start
+tag of the selected element afterwards (`_keep_caret_on_selection()`). An edit that makes an element (rename, `setOuterHTML`, `moveTo`,
+`copyTo`) selects that element. A rule added at the end of a sheet is set apart by one blank line, counting the line breaks the client's
+rule text has of its own (the frontend's starts with two).
+
 Undo. `DOM.undo`/`redo` run the editor's own undo, but only for the change DevTools made. `HtmlUICdp` notes each DevTools commit (its
 history, the action's timestamp and name, the sizes of the history's two stacks and the `UndoRedo` version) and runs `undo_history()`
 only when the top of that history is that action, unchanged. Anything the user did in the editor after it (a Styles pane edit, typing,

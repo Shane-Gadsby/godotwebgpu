@@ -266,6 +266,7 @@ String HtmlUICdp::_apply_edits(const Vector<CdpFileEdit> &p_edits, const String 
 	editor->_commit_files_text(p_action, writes);
 	editor->pending_select_offset = -1;
 	edit_origin = 0;
+	_keep_caret_on_selection();
 	if (ur && ur->has_history(history) && ur->get_or_create_history(history).undo_stack.size() > before) {
 		_note_commit();
 	}

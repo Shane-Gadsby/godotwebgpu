@@ -109,6 +109,7 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 	Vector<DoneAction> done_actions; // What clients changed and the editor's history still has on top, last last.
 	Vector<DoneAction> undone_actions;
 	void _note_commit();
+	void _keep_caret_on_selection();
 	String _check_editable();
 	int _source_leaf_for(HtmlUI::NodeId p_node);
 	String _edit_attributes(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits);
