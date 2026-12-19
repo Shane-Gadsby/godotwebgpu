@@ -35,6 +35,7 @@ TEST_FORCE_LINK(test_node_2d)
 #include "core/config/project_settings.h"
 #include "core/input/input_map.h"
 #include "core/object/callable_mp.h"
+#include "scene/2d/animated_sprite_2d.h"
 #include "scene/2d/line_2d.h"
 #include "scene/2d/node_2d.h"
 #include "scene/2d/polygon_2d.h"
@@ -47,6 +48,7 @@ TEST_FORCE_LINK(test_node_2d)
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
+#include "scene/resources/atlas_texture.h"
 #include "scene/resources/image_texture.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/placeholder_textures.h"
@@ -319,9 +321,9 @@ TEST_CASE("[SceneTree][Node2D] Layout size") {
 				checked++;
 			}
 		}
-		// Size, origin and box (5), fitting the children (1), the anchors preset (1), anchors, offsets and the aspect hidden
+		// Size, origin and box (5), fitting the children (2), the anchors preset (1), anchors, offsets and the aspect hidden
 		// without anchors (11).
-		CHECK(checked == 18);
+		CHECK(checked == 19);
 		memdelete(sprite);
 	}
 }
@@ -713,6 +715,21 @@ TEST_CASE("[SceneTree][Node2D] Anchors to the viewport") {
 	memdelete(viewport);
 }
 
+// A texture whose pixels can be missing, as on the web until a readback arrives.
+class LateTexture2D : public Texture2D {
+	GDCLASS(LateTexture2D, Texture2D);
+
+public:
+	Ref<Image> image;
+
+	virtual int get_width() const override { return 20; }
+	virtual int get_height() const override { return 10; }
+	virtual RID get_rid() const override { return RID(); }
+	virtual bool has_alpha() const override { return true; }
+	virtual Ref<Image> get_image() const override { return image; }
+	virtual void draw_rect_region(RID p_canvas_item, const Rect2 &p_rect, const Rect2 &p_src_rect, const Color &p_modulate = Color(1, 1, 1), bool p_transpose = false, bool p_clip_uv = true) const override {}
+};
+
 TEST_CASE("[SceneTree][Node2D] Size from the children (layout_fit_children)") {
 	Window *root = SceneTree::get_singleton()->get_root();
 	Node2D *group = memnew(Node2D);
@@ -807,6 +824,139 @@ TEST_CASE("[SceneTree][Node2D] Size from the children (layout_fit_children)") {
 		CHECK(group->get_layout_rect() == Rect2(0, -10, 110, 230));
 		CHECK(background->get_rect() == Rect2(0, -10, 110, 230));
 		CHECK(panel->get_layout_rect().size.is_equal_approx(Size2(110, 230)));
+	}
+
+	SUBCASE("What is inside children without a size counts, and is followed") {
+		group->set_layout_fit_children(true);
+		MessageQueue::get_singleton()->flush();
+		Node2D *plain = memnew(Node2D);
+		plain->set_position(Vector2(200, 0));
+		Node2D *leaf = memnew(Node2D);
+		leaf->set_layout_box_size(Size2(10, 10));
+		plain->add_child(leaf);
+		group->add_child(plain);
+		CHECK(group->get_layout_rect() == Rect2(10, -10, 200, 70));
+		leaf->set_position(Vector2(50, 0));
+		CHECK(group->get_layout_rect() == Rect2(10, -10, 250, 70));
+		leaf->reparent(b, false); // Inside a sprite, and reaching outside of it.
+		CHECK(group->get_layout_rect() == Rect2(10, -10, 150, 70));
+		leaf->hide();
+		CHECK(group->get_layout_rect() == Rect2(10, -10, 100, 70));
+	}
+
+	SUBCASE("Pixel perfect: only what can be seen of a sprite") {
+		// 20x10, seen from (4, 2) to (10, 5).
+		Ref<Image> image = Image::create_empty(20, 10, false, Image::FORMAT_RGBA8);
+		image->fill_rect(Rect2i(4, 2, 6, 3), Color(1, 1, 1));
+		Ref<ImageTexture> sheet = ImageTexture::create_from_image(image);
+		a->hide();
+		b->set_texture(sheet);
+		b->set_centered(false);
+		group->set_layout_fit_children(true);
+		CHECK(group->get_layout_rect() == Rect2(100, 0, 20, 10));
+		group->set_layout_fit_pixel_perfect(true);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(104, 2, 6, 3)));
+
+		b->set_flip_h(true);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(110, 2, 6, 3)));
+		b->set_flip_v(true);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(110, 5, 6, 3)));
+		b->set_flip_h(false);
+		b->set_flip_v(false);
+		b->set_scale(Vector2(2, 3));
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(108, 6, 12, 9)));
+		b->set_scale(Vector2(1, 1));
+
+		// Regions and frames of a sheet.
+		b->set_region_rect(Rect2(8, 0, 10, 10));
+		b->set_region_enabled(true);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(100, 2, 2, 3)));
+		b->set_region_enabled(false);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(104, 2, 6, 3)));
+		b->set_hframes(2);
+		b->set_frame(1); // Nothing to see in this half.
+		CHECK(group->get_layout_rect() == Rect2());
+		b->set_hframes(1);
+
+		// An atlas: the part from (3, 1) on, 5x5, at (3, 1) in a texture of 11x7.
+		Ref<AtlasTexture> atlas;
+		atlas.instantiate();
+		atlas->set_atlas(sheet);
+		atlas->set_region(Rect2(3, 1, 5, 5));
+		atlas->set_margin(Rect2(3, 1, 6, 2));
+		b->set_texture(atlas);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(104, 2, 4, 3)));
+
+		group->set_layout_fit_pixel_perfect(false);
+		CHECK(group->get_layout_rect() == Rect2(100, 0, 11, 7));
+	}
+
+	SUBCASE("Pixel perfect: pixels that change, and pixels that come late") {
+		Ref<Image> image = Image::create_empty(20, 10, false, Image::FORMAT_RGBA8);
+		image->fill_rect(Rect2i(4, 2, 6, 3), Color(1, 1, 1));
+		Ref<LateTexture2D> late;
+		late.instantiate();
+
+		// As from a scene file: everything is set before the node is in the tree.
+		Node2D *loaded = memnew(Node2D);
+		loaded->set_layout_fit_children(true);
+		loaded->set_layout_fit_pixel_perfect(true);
+		Sprite2D *sprite = memnew(Sprite2D);
+		sprite->set_centered(false);
+		sprite->set_texture(late);
+		loaded->add_child(sprite);
+		CHECK(loaded->get_layout_rect() == Rect2(0, 0, 20, 10)); // The rectangle, until there are pixels.
+		root->add_child(loaded);
+		SceneTree::get_singleton()->process(0);
+		CHECK(loaded->get_layout_rect() == Rect2(0, 0, 20, 10));
+		late->image = image; // Without a signal, as a readback.
+		SceneTree::get_singleton()->process(0);
+		SceneTree::get_singleton()->process(0);
+		CHECK(loaded->get_layout_rect().is_equal_approx(Rect2(4, 2, 6, 3)));
+
+		image->fill_rect(Rect2i(0, 0, 1, 1), Color(1, 1, 1));
+		late->emit_changed();
+		CHECK(loaded->get_layout_rect().is_equal_approx(Rect2(0, 0, 10, 5)));
+		memdelete(loaded);
+	}
+
+	SUBCASE("Pixel perfect: tight around a rotated child, inside a plain node, and frame by frame") {
+		// A diamond: turned by 45 degrees, its bounds are half those of its turned rectangle.
+		Ref<Image> image = Image::create_empty(20, 20, false, Image::FORMAT_RGBA8);
+		for (int y = 0; y < 20; y++) {
+			for (int x = 0; x < 20; x++) {
+				if (Math::abs(x - 9.5) + Math::abs(y - 9.5) <= 10) {
+					image->set_pixel(x, y, Color(1, 1, 1));
+				}
+			}
+		}
+		a->hide();
+		Node2D *plain = memnew(Node2D);
+		group->add_child(plain);
+		b->reparent(plain, false);
+		b->set_position(Vector2());
+		b->set_texture(ImageTexture::create_from_image(image));
+		plain->set_rotation(Math::PI / 4);
+		group->set_layout_fit_children(true);
+		CHECK(group->get_layout_rect().size.is_equal_approx(Size2(20, 20) * Math::SQRT2));
+		group->set_layout_fit_pixel_perfect(true);
+		CHECK(group->get_layout_rect().size.is_equal_approx(Size2(11, 11) * Math::SQRT2));
+		b->hide();
+
+		Ref<SpriteFrames> frames;
+		frames.instantiate();
+		Ref<Image> dot = Image::create_empty(10, 10, false, Image::FORMAT_RGBA8);
+		dot->set_pixel(3, 4, Color(1, 1, 1));
+		frames->add_frame("default", ImageTexture::create_from_image(dot));
+		dot->set_pixel(9, 4, Color(1, 1, 1));
+		frames->add_frame("default", ImageTexture::create_from_image(dot));
+		AnimatedSprite2D *animated = memnew(AnimatedSprite2D);
+		animated->set_centered(false);
+		animated->set_sprite_frames(frames);
+		group->add_child(animated);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(3, 4, 1, 1)));
+		animated->set_frame(1);
+		CHECK(group->get_layout_rect().is_equal_approx(Rect2(3, 4, 7, 1)));
 	}
 
 	SUBCASE("Pointer input hits the whole group") {

@@ -86,6 +86,14 @@ Node2D::LayoutContent AnimatedSprite2D::_get_layout_content(Rect2 &r_rect) const
 	return LAYOUT_CONTENT_SCALED;
 }
 
+bool AnimatedSprite2D::_get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const {
+	if (frames.is_null() || !frames->has_animation(animation) || frame < 0 || frame >= frames->get_frame_count(animation)) {
+		return false;
+	}
+	const Ref<Texture2D> t = frames->get_frame_texture(animation, frame);
+	return t.is_valid() && _get_texture_outline(t, Rect2(Point2(), t->get_size()), _get_rect(), hflip, vflip, r_points, r_waiting);
+}
+
 Rect2 AnimatedSprite2D::get_anchorable_rect() const {
 	return _get_rect();
 }
@@ -244,6 +252,7 @@ void AnimatedSprite2D::_notification(int p_what) {
 						_calc_frame_speed_scale();
 						frame_progress = 0.0;
 						queue_redraw();
+						_notify_layout_parent(); // Frames differ in size and in what can be seen of them.
 						emit_signal(SceneStringName(frame_changed));
 					}
 					double to_process = MIN((1.0 - frame_progress) / abs_speed, remaining);
@@ -275,6 +284,7 @@ void AnimatedSprite2D::_notification(int p_what) {
 						_calc_frame_speed_scale();
 						frame_progress = 1.0;
 						queue_redraw();
+						_notify_layout_parent(); // Frames differ in size and in what can be seen of them.
 						emit_signal(SceneStringName(frame_changed));
 					}
 					double to_process = MIN(frame_progress / abs_speed, remaining);
@@ -355,6 +365,7 @@ void AnimatedSprite2D::set_sprite_frames(const Ref<SpriteFrames> &p_frames) {
 
 	notify_property_list_changed();
 	queue_redraw();
+	_notify_layout_parent();
 	update_configuration_warnings();
 	emit_signal("sprite_frames_changed");
 }
@@ -403,6 +414,7 @@ void AnimatedSprite2D::set_frame_and_progress(int p_frame, real_t p_progress) {
 		return; // No change, don't redraw.
 	}
 	queue_redraw();
+	_notify_layout_parent(); // Frames differ in size and in what can be seen of them.
 	emit_signal(SceneStringName(frame_changed));
 }
 
@@ -456,6 +468,7 @@ void AnimatedSprite2D::set_flip_h(bool p_flip) {
 
 	hflip = p_flip;
 	queue_redraw();
+	_notify_layout_parent(); // Its pixels reach another way, to a parent that fits them.
 }
 
 bool AnimatedSprite2D::is_flipped_h() const {
@@ -469,6 +482,7 @@ void AnimatedSprite2D::set_flip_v(bool p_flip) {
 
 	vflip = p_flip;
 	queue_redraw();
+	_notify_layout_parent();
 }
 
 bool AnimatedSprite2D::is_flipped_v() const {
@@ -605,6 +619,7 @@ void AnimatedSprite2D::set_animation(const StringName &p_name) {
 
 	notify_property_list_changed();
 	queue_redraw();
+	_notify_layout_parent();
 }
 
 StringName AnimatedSprite2D::get_animation() const {

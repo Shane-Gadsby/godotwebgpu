@@ -96,6 +96,16 @@ Node2D::LayoutContent Sprite2D::_get_layout_content(Rect2 &r_rect) const {
 	return LAYOUT_CONTENT_SCALED;
 }
 
+bool Sprite2D::_get_layout_outline(Vector<Point2> &r_points, bool &r_waiting) const {
+	if (texture.is_null()) {
+		return false;
+	}
+	Rect2 src_rect, dst_rect;
+	bool filter_clip_enabled;
+	_get_rects(src_rect, dst_rect, filter_clip_enabled);
+	return _get_texture_outline(texture, src_rect, Rect2(dst_rect.position, dst_rect.size.abs()), hflip, vflip, r_points, r_waiting);
+}
+
 Rect2 Sprite2D::get_anchorable_rect() const {
 	return get_rect();
 }
@@ -238,6 +248,7 @@ void Sprite2D::set_flip_h(bool p_flip) {
 
 	hflip = p_flip;
 	queue_redraw();
+	_notify_layout_parent(); // Its pixels reach another way, to a parent that fits them.
 }
 
 bool Sprite2D::is_flipped_h() const {
@@ -251,6 +262,7 @@ void Sprite2D::set_flip_v(bool p_flip) {
 
 	vflip = p_flip;
 	queue_redraw();
+	_notify_layout_parent();
 }
 
 bool Sprite2D::is_flipped_v() const {
@@ -264,7 +276,7 @@ void Sprite2D::set_region_enabled(bool p_region_enabled) {
 
 	region_enabled = p_region_enabled;
 	_emit_region_rect_enabled();
-	queue_redraw();
+	_layout_content_changed();
 }
 
 bool Sprite2D::is_region_enabled() const {
@@ -486,6 +498,8 @@ void Sprite2D::_texture_changed() {
 	// the editor redraw the sprite with the updated texture.
 	if (texture.is_valid()) {
 		queue_redraw();
+		_forget_texture_outline(texture);
+		_notify_layout_parent();
 	}
 }
 

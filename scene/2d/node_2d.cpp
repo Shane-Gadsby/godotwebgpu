@@ -31,9 +31,13 @@
 #include "node_2d.h"
 
 #include "core/input/input_event.h"
+#include "core/math/geometry_2d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/atlas_texture.h"
+#include "scene/resources/bit_map.h"
 #include "servers/display/accessibility_server.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -515,6 +519,9 @@ void Node2D::_notification(int p_notification) {
 
 		case NOTIFICATION_ENTER_CANVAS: {
 			_pointer_bounds_changed(); // Another canvas: another coordinate space for the spatial index.
+			if (layout_fit_children) {
+				_layout_child_changed(); // Measured outside the tree, if at all, where it cannot wait for a texture's pixels.
+			}
 			if (layout_mode == LAYOUT_MODE_ANCHORS) {
 				_layout_anchors_connect();
 				_layout_anchors_apply();
@@ -782,6 +789,11 @@ Rect2 Node2D::_compute_layout_fit_rect() const {
 	// Anchored children are left out: they fill the result instead, so measuring them would feed back.
 	Rect2 extent;
 	bool found = false;
+	if (layout_fit_children && layout_fit_pixel_perfect) {
+		layout_fit_waiting = false;
+		_add_layout_visible_bounds(Transform2D(), extent, found, layout_fit_waiting);
+		return extent;
+	}
 	for (int i = 0; i < get_child_count(false); i++) {
 		CanvasItem *item = Object::cast_to<CanvasItem>(get_child(i, false));
 		if (!item || !item->is_visible() || item->is_set_as_top_level()) {
@@ -792,7 +804,7 @@ Rect2 Node2D::_compute_layout_fit_rect() const {
 			if (node->layout_mode == LAYOUT_MODE_ANCHORS) {
 				continue;
 			}
-			const Rect2 rect = node->get_layout_rect();
+			const Rect2 rect = node->_get_layout_extent();
 			if (rect.size == Size2()) {
 				continue;
 			}
@@ -814,8 +826,272 @@ Rect2 Node2D::_compute_layout_fit_rect() const {
 	return extent;
 }
 
+SafeNumeric<uint32_t> Node2D::layout_fitting_nodes;
+
+// What this node takes of a parent that fits its children: its own size and what is inside it, in its own coordinates.
+Rect2 Node2D::_get_layout_extent() const {
+	Rect2 content;
+	if (_get_layout_content(content) == LAYOUT_CONTENT_NONE && _is_layout_box_used()) {
+		return _get_layout_box(); // A size of its own, or the extent of the children it fits.
+	}
+	const Rect2 inside = _compute_layout_fit_rect();
+	if (content.size == Size2()) {
+		return inside;
+	}
+	return inside.size == Size2() ? content : content.merge(inside);
+}
+
+static void _expand_layout_extent(const Transform2D &p_xform, const Point2 *p_points, int p_count, Rect2 &r_extent, bool &r_found) {
+	for (int i = 0; i < p_count; i++) {
+		const Point2 point = p_xform.xform(p_points[i]);
+		if (r_found) {
+			r_extent.expand_to(point);
+		} else {
+			r_extent = Rect2(point, Size2());
+			r_found = true;
+		}
+	}
+}
+
+static void _expand_layout_extent(const Transform2D &p_xform, const Rect2 &p_rect, Rect2 &r_extent, bool &r_found) {
+	if (p_rect.size == Size2()) {
+		return;
+	}
+	const Point2 corners[4] = { p_rect.position, p_rect.position + Size2(p_rect.size.x, 0), p_rect.get_end(), p_rect.position + Size2(0, p_rect.size.y) };
+	_expand_layout_extent(p_xform, corners, 4, r_extent, r_found);
+}
+
+// Adds what can be seen of everything inside this node. The points themselves are transformed, not rectangles around them, so
+// the result is tight around rotated children too.
+void Node2D::_add_layout_visible_bounds(const Transform2D &p_xform, Rect2 &r_extent, bool &r_found, bool &r_waiting) const {
+	for (int i = 0; i < get_child_count(false); i++) {
+		const CanvasItem *item = Object::cast_to<CanvasItem>(get_child(i, false));
+		if (!item || !item->is_visible() || item->is_set_as_top_level()) {
+			continue;
+		}
+		const Transform2D xform = p_xform * item->get_transform();
+		if (const Node2D *node = Object::cast_to<Node2D>(item)) {
+			if (node->layout_mode == LAYOUT_MODE_ANCHORS) {
+				continue;
+			}
+			Rect2 content;
+			const LayoutContent type = node->_get_layout_content(content);
+			if (type == LAYOUT_CONTENT_NONE && !node->layout_fit_children && node->_is_layout_box_used()) {
+				_expand_layout_extent(xform, node->_get_layout_box(), r_extent, r_found);
+				continue; // It was given a size.
+			}
+			if (type == LAYOUT_CONTENT_SCALED) { // (What has a fixed size draws nothing: a collision shape, a notifier.)
+				Vector<Point2> outline;
+				if (node->_get_layout_outline(outline, r_waiting)) {
+					_expand_layout_extent(xform, outline.ptr(), outline.size(), r_extent, r_found);
+				} else {
+					_expand_layout_extent(xform, content, r_extent, r_found);
+				}
+			}
+			node->_add_layout_visible_bounds(xform, r_extent, r_found, r_waiting);
+		} else if (const Control *control = Object::cast_to<Control>(item)) {
+			if (control->get_anchor(SIDE_LEFT) == 0 && control->get_anchor(SIDE_TOP) == 0 && control->get_anchor(SIDE_RIGHT) == 0 && control->get_anchor(SIDE_BOTTOM) == 0) {
+				_expand_layout_extent(xform, Rect2(Point2(), control->get_size()), r_extent, r_found);
+			}
+		}
+	}
+}
+
+// The textures measured so far, shared by every node that shows them. An outline goes around the pixels that can be seen in one
+// part of a texture, in its pixels; a convex one is all that bounds need, under any transform.
+struct TextureOutlines {
+	struct Key {
+		ObjectID texture;
+		Rect2 part;
+		bool operator==(const Key &p_other) const { return texture == p_other.texture && part == p_other.part; }
+		static uint32_t hash(const Key &p_key) {
+			uint32_t h = hash_murmur3_one_64(p_key.texture);
+			h = hash_murmur3_one_real(p_key.part.position.x, h);
+			h = hash_murmur3_one_real(p_key.part.position.y, h);
+			h = hash_murmur3_one_real(p_key.part.size.x, h);
+			return hash_fmix32(hash_murmur3_one_real(p_key.part.size.y, h));
+		}
+	};
+	static constexpr uint32_t MAX_OUTLINES = 1024;
+	static constexpr uint32_t MAX_OPAQUE = 8;
+	Mutex mutex;
+	HashMap<Key, Vector<Point2>, Key> outlines;
+	// One bit a pixel. Kept for the last few, so that the frames of a sheet read its image back once.
+	HashMap<ObjectID, Ref<BitMap>> opaque;
+
+	Ref<BitMap> get_opaque(const Ref<Texture2D> &p_texture, bool &r_waiting) {
+		const ObjectID id = p_texture->get_instance_id();
+		const Ref<BitMap> *found = opaque.getptr(id);
+		if (found) {
+			return *found;
+		}
+		Ref<Image> image = p_texture->get_image();
+		if (image.is_null() || image->is_empty()) {
+			r_waiting = true;
+			return Ref<BitMap>();
+		}
+		if (image->is_compressed()) {
+			image = image->duplicate();
+			if (image->decompress() != OK) {
+				return Ref<BitMap>();
+			}
+		}
+		Ref<BitMap> bits;
+		bits.instantiate();
+		bits->create_from_image_alpha(image); // The same test as Sprite2D.is_pixel_opaque().
+		if (opaque.size() >= MAX_OPAQUE) {
+			opaque.remove(opaque.begin()); // The oldest.
+		}
+		opaque.insert(id, bits);
+		return bits;
+	}
+};
+
+static TextureOutlines &_texture_outlines() {
+	static TextureOutlines outlines;
+	return outlines;
+}
+
+bool Node2D::_get_texture_outline(const Ref<Texture2D> &p_texture, const Rect2 &p_source, const Rect2 &p_rect, bool p_flip_h, bool p_flip_v, Vector<Point2> &r_points, bool &r_waiting) {
+	if (!p_source.has_area() || !Rect2(Point2(), p_texture->get_size()).encloses(p_source)) {
+		return false; // (A region larger than the texture repeats it.)
+	}
+	// An atlas is a part of another texture, with a margin around it where nothing is drawn.
+	Ref<Texture2D> texture = p_texture;
+	Rect2 source = p_source;
+	Rect2 part = p_source;
+	for (Ref<AtlasTexture> atlas = texture; atlas.is_valid(); atlas = texture) {
+		texture = atlas->get_atlas();
+		if (texture.is_null()) {
+			return false;
+		}
+		Rect2 region(atlas->get_region().position, atlas->get_region().size.floor());
+		region.size.x = region.size.x == 0 ? texture->get_width() : region.size.x;
+		region.size.y = region.size.y == 0 ? texture->get_height() : region.size.y;
+		const Vector2 shift = region.position - atlas->get_margin().position;
+		source.position += shift;
+		part.position += shift;
+		part = part.intersection(region);
+	}
+	const Size2 texture_size = texture->get_size();
+	part = part.intersection(Rect2(Point2(), texture_size));
+	r_points.clear();
+	if (!part.has_area()) {
+		return true; // Nothing of it can be seen.
+	}
+
+	TextureOutlines &cache = _texture_outlines();
+	MutexLock lock(cache.mutex);
+	const TextureOutlines::Key key = { texture->get_instance_id(), part };
+	const Vector<Point2> *outline = cache.outlines.getptr(key);
+	if (!outline) {
+		const Ref<BitMap> opaque = cache.get_opaque(texture, r_waiting);
+		if (opaque.is_null()) {
+			return false;
+		}
+		const Size2i size = opaque->get_size();
+		const Vector2 pixels = Vector2(size) / texture_size; // A texture can have another size than its image.
+		const Point2 begin = part.position * pixels;
+		const Point2 end = part.get_end() * pixels;
+		const int left = MAX(0, (int)Math::floor(begin.x + 0.001));
+		const int right = MIN(size.x, (int)Math::ceil(end.x - 0.001));
+		const int top = MAX(0, (int)Math::floor(begin.y + 0.001));
+		const int bottom = MIN(size.y, (int)Math::ceil(end.y - 0.001));
+		Vector<Point2> corners;
+		for (int y = top; y < bottom; y++) {
+			int first = left;
+			while (first < right && !opaque->get_bit(first, y)) {
+				first++;
+			}
+			if (first == right) {
+				continue;
+			}
+			int last = right - 1;
+			while (!opaque->get_bit(last, y)) {
+				last--;
+			}
+			for (const Point2 &corner : { Point2(first, y), Point2(last + 1, y), Point2(first, y + 1), Point2(last + 1, y + 1) }) {
+				corners.push_back((corner / pixels).clamp(part.position, part.get_end()));
+			}
+		}
+		if (cache.outlines.size() >= TextureOutlines::MAX_OUTLINES) {
+			cache.outlines.clear();
+		}
+		outline = &cache.outlines.insert(key, corners.is_empty() ? corners : Geometry2D::convex_hull(corners))->value;
+	}
+	r_points.resize(outline->size());
+	Point2 *w = r_points.ptrw();
+	for (int i = 0; i < outline->size(); i++) {
+		Point2 p = ((*outline)[i] - source.position) / source.size;
+		if (p_flip_h) {
+			p.x = 1 - p.x;
+		}
+		if (p_flip_v) {
+			p.y = 1 - p.y;
+		}
+		w[i] = p_rect.position + p_rect.size * p;
+	}
+	return true;
+}
+
+void Node2D::_forget_texture_outline(const Ref<Texture2D> &p_texture) {
+	Ref<Texture2D> texture = p_texture;
+	for (Ref<AtlasTexture> atlas = texture; atlas.is_valid(); atlas = texture) {
+		texture = atlas->get_atlas();
+	}
+	if (texture.is_null()) {
+		return;
+	}
+	TextureOutlines &cache = _texture_outlines();
+	MutexLock lock(cache.mutex);
+	const ObjectID id = texture->get_instance_id();
+	cache.opaque.erase(id);
+	Vector<TextureOutlines::Key> gone;
+	for (const KeyValue<TextureOutlines::Key, Vector<Point2>> &kv : cache.outlines) {
+		if (kv.key.texture == id) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (const TextureOutlines::Key &key : gone) {
+		cache.outlines.erase(key);
+	}
+}
+
+// Frees what was measured, before the engine's classes go away.
+void Node2D::clear_texture_outlines() {
+	TextureOutlines &cache = _texture_outlines();
+	MutexLock lock(cache.mutex);
+	cache.outlines = HashMap<TextureOutlines::Key, Vector<Point2>, TextureOutlines::Key>();
+	cache.opaque = HashMap<ObjectID, Ref<BitMap>>();
+}
+
+void Node2D::_layout_fit_retry() {
+	if (layout_fit_waiting) {
+		_layout_child_changed();
+	}
+}
+
+void Node2D::set_layout_fit_pixel_perfect(bool p_enabled) {
+	ERR_THREAD_GUARD;
+	if (layout_fit_pixel_perfect == p_enabled) {
+		return;
+	}
+	layout_fit_pixel_perfect = p_enabled;
+	layout_fit_waiting = false;
+	layout_fit_retries = 0;
+	_layout_child_changed();
+}
+
+bool Node2D::is_layout_fit_pixel_perfect() const {
+	return layout_fit_pixel_perfect;
+}
+
 void Node2D::_layout_child_changed() {
+	if (layout_fitting_nodes.get() == 0) {
+		return;
+	}
 	if (!layout_fit_children) {
+		_notify_layout_parent(); // A parent further up may measure what is inside this node.
 		return;
 	}
 	layout_fit_dirty = true;
@@ -834,6 +1110,15 @@ void Node2D::_layout_fit_update() {
 		return;
 	}
 	const Rect2 rect = _get_layout_box();
+	if (!layout_fit_waiting) {
+		layout_fit_retries = 0;
+	} else if (is_inside_tree() && layout_fit_retries < 120) {
+		layout_fit_retries++;
+		const Callable retry = callable_mp(this, &Node2D::_layout_fit_retry);
+		if (!get_tree()->is_connected(SNAME("process_frame"), retry)) {
+			get_tree()->connect(SNAME("process_frame"), retry, CONNECT_ONE_SHOT);
+		}
+	}
 	if (rect == layout_fit_notified_rect) {
 		return;
 	}
@@ -847,6 +1132,11 @@ void Node2D::set_layout_fit_children(bool p_enabled) {
 		return;
 	}
 	layout_fit_children = p_enabled;
+	if (p_enabled) {
+		layout_fitting_nodes.increment();
+	} else {
+		layout_fitting_nodes.decrement();
+	}
 	layout_fit_dirty = true;
 	layout_fit_notified_rect = _get_layout_box();
 	// Also makes top-left Control children switch between placing from the box's corner and from the origin.
@@ -1404,6 +1694,9 @@ void Node2D::_validate_property(PropertyInfo &p_property) const {
 	Rect2 content;
 	const LayoutContent content_type = _get_layout_content(content);
 	if (content_type == LAYOUT_CONTENT_NONE) {
+		if (p_property.name == "layout_fit_pixel_perfect" && !layout_fit_children) {
+			p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+		}
 		if (layout_fit_children) {
 			if (p_property.name == "layout_box_size" || p_property.name == "layout_origin") {
 				p_property.usage = PROPERTY_USAGE_NONE;
@@ -1413,7 +1706,7 @@ void Node2D::_validate_property(PropertyInfo &p_property) const {
 		}
 		return;
 	}
-	if (p_property.name == "layout_fit_children") {
+	if (p_property.name == "layout_fit_children" || p_property.name == "layout_fit_pixel_perfect") {
 		p_property.usage = PROPERTY_USAGE_NONE; // Only a box can fit its children: content has a size of its own.
 	} else if (p_property.name == "layout_box_size" || p_property.name == "layout_origin") {
 		p_property.usage = PROPERTY_USAGE_NONE;
@@ -1493,6 +1786,8 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_layout_box_size"), &Node2D::get_layout_box_size);
 	ClassDB::bind_method(D_METHOD("set_layout_fit_children", "enabled"), &Node2D::set_layout_fit_children);
 	ClassDB::bind_method(D_METHOD("is_layout_fit_children"), &Node2D::is_layout_fit_children);
+	ClassDB::bind_method(D_METHOD("set_layout_fit_pixel_perfect", "enabled"), &Node2D::set_layout_fit_pixel_perfect);
+	ClassDB::bind_method(D_METHOD("is_layout_fit_pixel_perfect"), &Node2D::is_layout_fit_pixel_perfect);
 	ClassDB::bind_method(D_METHOD("set_layout_origin", "origin"), &Node2D::set_layout_origin);
 	ClassDB::bind_method(D_METHOD("get_layout_origin"), &Node2D::get_layout_origin);
 	ClassDB::bind_method(D_METHOD("get_layout_rect"), &Node2D::get_layout_rect);
@@ -1576,6 +1871,7 @@ void Node2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_width", PROPERTY_HINT_RANGE, "0,99999,0.01,or_greater,hide_control,suffix:px", PROPERTY_USAGE_EDITOR), "set_layout_width", "get_layout_width");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "layout_height", PROPERTY_HINT_RANGE, "0,99999,0.01,or_greater,hide_control,suffix:px", PROPERTY_USAGE_EDITOR), "set_layout_height", "get_layout_height");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "layout_fit_children"), "set_layout_fit_children", "is_layout_fit_children");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "layout_fit_pixel_perfect"), "set_layout_fit_pixel_perfect", "is_layout_fit_pixel_perfect");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_origin", PROPERTY_HINT_RANGE, "0,1,0.01,or_less,or_greater"), "set_layout_origin", "get_layout_origin");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NONE), "set_layout_size", "get_layout_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "layout_box_size", PROPERTY_HINT_NONE, "suffix:px", PROPERTY_USAGE_NO_EDITOR), "set_layout_box_size", "get_layout_box_size");
@@ -1646,4 +1942,10 @@ void Node2D::_bind_methods() {
 
 Node2D::Node2D() {
 	_define_ancestry(AncestralClass::NODE_2D);
+}
+
+Node2D::~Node2D() {
+	if (layout_fit_children) {
+		layout_fitting_nodes.decrement();
+	}
 }

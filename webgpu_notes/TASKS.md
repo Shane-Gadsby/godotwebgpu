@@ -13318,6 +13318,14 @@ the wiki page of the same name. Tests: `--test-case="*layout_fit_children*"` (fa
   a change from one deferred `_layout_fit_update()` per node, which calls `_layout_content_changed()` only when the box
   really changed.
 
+**Pixel perfect (19 December 2026).** `layout_fit_pixel_perfect`, shown below `layout_fit_children`, measures what can be seen
+instead of rectangles. Each texture part keeps a convex outline of its opaque pixels (`Node2D::_get_texture_outline()`, shared
+by all nodes, atlases resolved to their base sheet), and the outline's points are transformed, so rotated children fit tightly.
+A sheet is read back once, not once per frame. Pixels that are not there yet (web readback) give the rectangle and a new
+measure each frame, for up to 120 frames. In both modes a child without a size now counts with what is inside it; before, sprites
+under a plain Node2D were left out. The headless renderer ignores texture updates, so the unit tests use a texture class
+of their own for pixels that change.
+
 ### 4.139 Node2D pointer input, the follow-ups: tooltips, drag and drop, focus, opaque pixels, a spatial index (December 2026)
 
 The follow-ups 4.137 left. Docs: the manual's "Pointer input on 2D nodes", the wiki page of the same name, the differences
