@@ -2747,12 +2747,12 @@ to what changed rather than walking the whole page.
   the 500-slot inventory grid, `display: grid` slots with locked `opacity` items, rounded-clip `square_clips` transitions, 3D
   viewport inner edits, `content-visibility: auto` scrolling and ops-texture row growth).
 
-## Chrome DevTools on the UI main screen (task 406, stages 1 and 2)
+## Chrome DevTools on the UI main screen (task 406, stages 1 to 3)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
-Computed read, and edited there). DOM editing, the grid/flex overlays, emulation and the console are later stages, and a running or exported game is a separate, later design (a relay over the remote
-debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+Computed read, and edited there); stage 3 edits the DOM from the Elements panel. The grid/flex overlays, emulation and the console are
+later stages, and a running or exported game is a separate, later design (a relay over the remote debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
 is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
@@ -2768,16 +2768,24 @@ Files, one per piece so a stage adds a domain with one file and one line in `Cdp
 - `cdp_browser.cpp` (Browser, Target, Page, Runtime, Inspector, Log, Network, Debugger and the "enable" commands the frontend sends
   at start; `Runtime.evaluate` answers that there is no JavaScript), `cdp_dom.cpp` (DOM read), `cdp_overlay.cpp` (highlight, pick
   mode), `cdp_css.cpp` (the CSS domain, below) with `cdp_css_model.{h,cpp}` (the pure parts: line/column index, range and text checks,
-  the CSSStyle builders) and `html_ui_cdp_css.cpp` (the screen's half of the CSS interface).
+  the CSSStyle builders) and `html_ui_cdp_css.cpp` (the screen's half of the CSS interface), `cdp_dom_edit.cpp` (the DOM editing
+  commands, below) with `html_ui_cdp_dom.cpp` (the screen's half: the source patches and the undo mapping) and
+  `cdp_tree_diff.{h,cpp}` (what stays the same between two readings of the page).
 - `html_ui_cdp.{h,cpp}`: `HtmlUICdp`, the screen's end: the page (`CdpPage`), the settings, the bookkeeping of what was told to
   whom. `HtmlUIEditor` calls `document_reloaded()` (every `_reload_preview()`), `selection_changed()` (end of `_select_node()`),
   `pick_toggled()` and `poll()` (from `NOTIFICATION_PROCESS`, which is on only while listening).
 
-Node ids. A node of the preview's `Dom` is `NodeId + 1` in the protocol (0 means none), and the backend id is the same number.
-Every reload of the preview is compared with the tree the sessions were last told (`NodeSnapshot`: per node alive, type, tag, parent,
-next sibling): when the structure is the same the ids stay good, and only what differs is sent (`DOM.attributeModified`,
-`attributeRemoved`, `characterDataModified`), so the frontend keeps its selection and expansion through a CSS edit or typing in the
-Source view; when it is not the same, the document's epoch moves on, ids of the old one are no nodes, and `DOM.documentUpdated` is sent. The editor marks every element of the preview with `data-hu-n="<index in
+Node ids. The preview's `Dom` is read again for every change, so its `NodeId` is not a protocol id: `HtmlUICdp` holds a protocol id
+for every node a client was shown (`node_to_id`/`id_to_node`, a counter that only goes up, so an id is never given to another node, and
+an id of a node that is gone is simply unknown). Every reload of the preview is compared with the tree the sessions were last told
+(`NodeSnapshot`: per node alive, type, tag, parent, next sibling, text, attributes) by `CdpTreeDiff`: when the shape is the same the
+ids carry over and only what differs is sent (`DOM.attributeModified`, `attributeRemoved`, `characterDataModified`); when children were
+added, removed or moved it matches the same children at both ends of a child list (compared deeply, field by field, so a hash collision
+cannot pair two nodes that differ) and the longest run of the same elements in the middle (name and `id` first, then the same name), and
+sends `DOM.childNodeRemoved`, `childNodeInserted` (with the whole new subtree and `previousNodeId`) and `childNodeCountUpdated` for the
+parents a session has the children of; the frontend keeps its expanded tree and its selection through an edit. The diff checks its own
+result (a matched node has a matched parent, order is kept); when it is not sure, or the page is too different, it falls back to what
+stage 1 did: the document's epoch moves on, all ids are forgotten and `DOM.documentUpdated` is sent. Right beats fine-grained. The editor marks every element of the preview with `data-hu-n="<index in
 the source tree>"` (`_reload_preview()`); DevTools never sees that attribute, and `HtmlUICdp` uses it to map a DOM node to the
 source element the screen selects (`_select_node`, which also shows its start tag in the Source view and its rule in the Styles pane).
 `DOM.getOuterHTML` returns the element's text as written in the source (its span), so DevTools shows the file, not the preview's
@@ -2847,11 +2855,54 @@ every connection the same way. Ranges and text from a client are untrusted, and 
   edited here" (the editor has no write-back for them).
 
 Known gaps: forced pseudo-states (`forcePseudoState`) reach the page but not the Styles pane's toggles; no shorthand expansion
-(`shorthandEntries`); `setEffectivePropertyValueForNode` and DOM.undo/redo are not built (use the editor's undo, which DevTools sees
-as changes).
+(`shorthandEntries`); `setEffectivePropertyValueForNode` is not built.
 
-Test: `tests/cdp_devtools/run.sh` runs two parts at the same time, each with its own editor, scratch copy of the project, port and XDG
-folders: `cdp_test.mjs` (listener, security, DOM, selection; `page.html`) and `css_test.mjs` (the CSS domain: sheets and events,
-matched/inline/computed with ranges checked against the text, each edit kind with the file text compared exactly, undo and redo in
-the editor, edits from the editor, hostile input; `styled.html` and `styled.css`). `cdp_client.mjs` is the shared raw client; the
-`cdp_test` editor plugin has commands for the editor side (`set_file`, `style_edit`, `styles`, `undo`, `redo`, `screenshot`).
+A style edit is also refused when its text would join badly with the file around it (`cdp_edit_joins_badly()`): new text that ends in a
+lone backslash, in an escape that swallows the next structural character, or in `/` before a `*` that follows; text that starts with
+`*` after a `/`; and a `</style` in the sheet of a `<style>` element. A style text may not end in an unpaired backslash, inside a string
+or outside one, nor have one before a line break.
+
+### DOM editing (stage 3)
+
+`DOM.setAttributeValue`, `setAttributesAsText` (add, change, rename in place, remove, several at once; the text is read as the
+attributes of a `<div>`), `removeAttribute`, `setNodeValue` (text and comments), `setNodeName`, `setOuterHTML` ("Edit as HTML"),
+`removeNode`, `moveTo` (drag and drop in the tree), `copyTo`, and `undo`, `redo` and `markUndoableState`. Each is a text patch on the
+page's source built by `HtmlSourcePatcher` (the same functions the screen's own tools use: the quote style of an attribute is kept
+and a value is escaped for it, text is escaped as text, a moved element keeps its text) and applied through `_apply_edits()` ->
+`HtmlUIEditor::_commit_files_text()`: **one undo step per command**, and the Source view, the Styles pane, the preview and the
+selection follow. Nothing re-serialises or writes a file. A command answers once the page is changed (rename, move and copy answer the
+`nodeId` of the element at its new place), and DevTools is told by the same diff as for any change made in the editor, so an edit made
+in the Source view, the designer or by undo reaches DevTools the same way a DevTools edit does.
+
+The source an element has: an element is the source element whose `data-hu-n` it carries, a text or comment node is the source
+text/comment that begins and ends where it does (the preview's spans are converted from the marked text back to the source's). A node
+with no place in the source (made by the parser: an implied `<tbody>`; by a component; by a script) cannot be edited. Edits are made
+only while the preview is the text the editor has (the screen's source and the one the preview was read from are the same), or they are
+refused with "try again".
+
+Refused with a protocol error and no change: a node that is unknown, stale, the document or not in the source; `<html>`, `<head>` and
+`<body>` removed, moved, copied, renamed or replaced by something else (their attributes and children may change; `setOuterHTML` on one
+takes exactly one element of the same name); moving an element into itself or what is inside it, or before a node that is not a child
+of the target; putting anything inside a void element, `<script>`, `<style>`, `<textarea>`, `<title>` or `<template>`; a new tag name
+that is not a plain name, is a void or raw-text element, a table, `html`/`head`/`body`/`svg`/`math`/`template` and so on, or the
+rename of any of those; an attribute name with a space, quote, `<>/=` or a control character, or the editor's own `data-hu-n`; text that
+would end a comment (`-->`, `--!>`, a start with `>` or `->`) or a `<script>`/`<style>` (`</script`, `</style`); markup for
+`setOuterHTML` that is not whole (an element with no end tag that is not void, a stray end tag, a doctype, an unclosed comment, tag or
+quote, a `<body>` in the page, frames, the editor's mark); a NUL in any message of a command (Godot's JSON reader would write
+U+FFFD). Sizes: 256 characters for an attribute name, 256K for a value, 64K and 256 attributes for an attributes text, 512K for text
+or markup, 64 for a tag name. Edits that change nothing (the same value, a move to where the element is, removing an attribute that
+is not there) are answered and are no undo step.
+
+Undo. `DOM.undo`/`redo` run the editor's own undo, but only for the change DevTools made. `HtmlUICdp` notes each DevTools commit (its
+history, the action's timestamp and name, the sizes of the history's two stacks and the `UndoRedo` version) and runs `undo_history()`
+only when the top of that history is that action, unchanged. Anything the user did in the editor after it (a Styles pane edit, typing,
+the editor's own undo) makes `DOM.undo` an error ("the editor's undo history has moved on") and drops the notes: it cannot undo an
+unrelated edit. `DOM.markUndoableState` is accepted and does nothing (every command is its own step).
+
+Test: `modules/html_ui/tests/cdp_devtools/run.sh` runs three parts at the same time, each with its own editor, scratch copy of the
+project, port and XDG folders: `cdp_test.mjs` (listener, security, DOM, selection; `page.html`), `css_test.mjs` (the CSS domain: sheets
+and events, matched/inline/computed with ranges checked against the text, each edit kind with the file text compared exactly, undo and
+redo in the editor, edits from the editor, hostile input; `styled.html` and `styled.css`) and `dom_test.mjs` (the editing commands with
+the file text compared exactly, the events, undo and redo, the selection afterwards, hostile input, edits from the editor, two clients,
+and a client that never reads; `dom.html`). `cdp_client.mjs` is the shared raw client; the `cdp_test` editor plugin has commands for the
+editor side (`set_file`, `source_replace`, `file_text`, `style_edit`, `styles`, `undo`, `redo`, `clear_history`, `screenshot`).

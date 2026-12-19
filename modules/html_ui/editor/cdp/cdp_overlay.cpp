@@ -57,7 +57,7 @@ static bool _highlight_target(CdpSession &p_session, const Dictionary &p_params,
 		return false;
 	}
 	HtmlView *view = p_session.get_page()->get_view();
-	if (!view || !cdp_to_node(id, r_node) || !view->get_dom().is_alive(r_node)) {
+	if (!view || !p_session.get_page()->id_to_node(id, r_node) || !view->get_dom().is_alive(r_node)) {
 		r_response.fail(CDP_ERROR_SERVER, "No node with given id found");
 		return false;
 	}

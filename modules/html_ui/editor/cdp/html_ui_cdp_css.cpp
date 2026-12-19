@@ -38,6 +38,8 @@
 #include "cdp_css_model.h"
 #include "html_ui_cdp.h"
 
+#include "editor/editor_undo_redo_manager.h"
+
 using namespace HtmlUI;
 
 // The CSS domain's end of the UI main screen: the sheets as the screen has their text, the Styles pane's sections for any element, and the
@@ -225,6 +227,10 @@ bool HtmlUICdp::make_inline_style_edit(NodeId p_node, const String &p_value, Cdp
 }
 
 String HtmlUICdp::apply_file_edits(const Vector<CdpFileEdit> &p_edits, const String &p_action, uint32_t p_origin) {
+	return _apply_edits(p_edits, p_action, p_origin, -1);
+}
+
+String HtmlUICdp::_apply_edits(const Vector<CdpFileEdit> &p_edits, const String &p_action, uint32_t p_origin, int p_select_offset) {
 	Vector<DesignerWrite> writes;
 	for (const CdpFileEdit &fe : p_edits) {
 		const String old_text = _file_text(fe.file);
@@ -252,8 +258,17 @@ String HtmlUICdp::apply_file_edits(const Vector<CdpFileEdit> &p_edits, const Str
 		return String();
 	}
 	edit_origin = p_origin;
+	// The element the edit makes is the one the screen selects once the page is read again.
+	editor->pending_select_offset = p_select_offset;
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	const int history = ur ? ur->get_history_id_for_object(editor) : EditorUndoRedoManager::INVALID_HISTORY;
+	const int before = ur && ur->has_history(history) ? ur->get_or_create_history(history).undo_stack.size() : -1;
 	editor->_commit_files_text(p_action, writes);
+	editor->pending_select_offset = -1;
 	edit_origin = 0;
+	if (ur && ur->has_history(history) && ur->get_or_create_history(history).undo_stack.size() > before) {
+		_note_commit();
+	}
 	// The file must say what was written: a file that could not be written (read only, a script editor refusing) is an error, not a silent no-op.
 	for (const DesignerWrite &w : writes) {
 		if (_file_text(w.file) != w.new_text) {

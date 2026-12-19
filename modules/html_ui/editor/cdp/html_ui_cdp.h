@@ -32,6 +32,7 @@
 
 #include "cdp_page.h"
 #include "cdp_server.h"
+#include "cdp_tree_diff.h"
 
 #include "core/templates/hash_map.h"
 
@@ -56,46 +57,80 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 	HtmlUI::NodeId _dom_node_for_source(int p_source_node);
 	int _source_node_for(HtmlUI::NodeId p_node);
 
+	// What the preview was loaded from: an edit is a patch of the source the page has now, so the source and the tree the marks index must be
+	// the ones the preview shows. And the text and comment nodes of the page by where they begin in the source (the preview's text has the
+	// marks in it, which shift every offset after them).
+	String loaded_source;
+	Vector<int> mark_at; // Where each mark was put in the source, and how long it is, in document order.
+	Vector<int> mark_length;
+	HashMap<int, int> leaf_by_begin; // The source tree's text and comment nodes by the offset they begin at.
+	void _rebuild_marks();
+	int _source_offset(int p_marked_offset);
+
 	bool applying_remote_selection = false;
 	bool selection_pending = false; // The screen's selection changed since the clients were told.
-	int told_source_node = -1;
+	int64_t told_node_id = 0; // The node of the selection the clients were last told.
 	uint32_t told_epoch = 0;
 	bool remote_pick = false; // A client has the preview's pick mode on.
 	bool pick_answered = false; // The click that ends pick mode has already been reported as a node.
 
 	void _send_selection();
 
+	// The numbers the protocol names nodes by (CdpPage::node_to_id): one per node a client has been told of, kept through every reload that
+	// can match the old tree to the new one.
+	Vector<int64_t> id_by_node;
+	HashMap<int64_t, HtmlUI::NodeId> node_by_id;
+	int64_t next_id = 1;
+	void _forget_ids();
+
 	// What the clients know of the document, to tell a reload that changed attributes and text from one that changed the tree: ids stay
 	// good across the first, so a client's selection and open nodes survive an edit.
-	struct NodeSnapshot {
-		bool alive = false;
-		bool listed = false; // The node is in the tree the clients are sent.
-		uint8_t type = 0;
-		bool internal = false;
-		StringName tag;
-		HtmlUI::NodeId parent = HtmlUI::INVALID_NODE;
-		HtmlUI::NodeId next = HtmlUI::INVALID_NODE;
-		uint32_t text_hash = 0;
-		Vector<String> attributes; // name, value, name, value ... without the editor's mark.
-	};
+	typedef HtmlUI::CdpNodeSnapshot NodeSnapshot;
 	Vector<NodeSnapshot> snapshot;
 	bool snapshot_valid = false;
 	uint32_t edit_origin = 0; // The connection whose edit is being written: it is not told its own change again.
 	void _take_snapshot(Vector<NodeSnapshot> &r_snapshot);
-	bool _same_tree(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new);
-	void _send_changes(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new);
+	void _send_changes(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new, const HtmlUI::CdpTreeDiff *p_diff);
+	void _send_structure(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new, const HtmlUI::CdpTreeDiff &p_diff);
 
 	// The CSS half (html_ui_cdp_css.cpp).
 	int _own_source_node(HtmlUI::NodeId p_node); // The source element an element of the page is, by its own mark; -1 for one the parser made.
 	String _file_text(const String &p_file);
+	String _apply_edits(const Vector<HtmlUI::CdpFileEdit> &p_edits, const String &p_action, uint32_t p_origin, int p_select_offset);
+
+	// The DOM half (html_ui_cdp_dom.cpp): the changes of the Elements panel as patches of the source, and the undo of them.
+	struct DoneAction {
+		int history = 0;
+		double timestamp = 0;
+		String name;
+		int stack_size = 0;
+		uint64_t version = 0;
+	};
+	Vector<DoneAction> done_actions; // What clients changed and the editor's history still has on top, last last.
+	Vector<DoneAction> undone_actions;
+	void _note_commit();
+	String _check_editable();
+	int _source_leaf_for(HtmlUI::NodeId p_node);
+	String _edit_attributes(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits);
+	String _edit_text(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits);
+	String _edit_rename(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits, int &r_select);
+	String _edit_outer_html(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits, int &r_select);
+	String _edit_remove(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits);
+	String _edit_move(const HtmlUI::CdpDomEdit &p_edit, Vector<HtmlUI::SourceEdit> &r_edits, int &r_select);
+	HtmlUI::NodeId _dom_node_at_start_tag(int p_offset);
 
 public:
 	// CdpPage.
+	virtual int64_t node_to_id(HtmlUI::NodeId p_node) override;
+	virtual bool id_to_node(int64_t p_id, HtmlUI::NodeId &r_node) override;
+	virtual String apply_dom_edit(const HtmlUI::CdpDomEdit &p_edit, HtmlUI::NodeId &r_result) override;
+	virtual String undo_dom_edit(bool p_redo) override;
 	virtual HtmlView *get_view() override;
 	virtual uint32_t get_document_epoch() const override { return epoch; }
 	virtual String get_page_url() const override;
 	virtual String get_page_title() const override;
 	virtual String get_source_outer_html(HtmlUI::NodeId p_node) override;
+	virtual String get_file_text(const String &p_file) override { return _file_text(p_file); }
 	virtual HtmlUI::NodeId get_selected_node() override;
 	virtual void select_node(HtmlUI::NodeId p_node) override;
 	virtual void highlight_node(HtmlUI::NodeId p_node) override;

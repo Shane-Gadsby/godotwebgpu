@@ -16,7 +16,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
@@ -34,7 +34,8 @@ for PART in $PARTS; do
 	(
 		export XDG_CONFIG_HOME="$P/home/config" XDG_DATA_HOME="$P/home/data" XDG_CACHE_HOME="$P/home/cache"
 		export CDP_TEST_DIR="$P/cdp" CDP_TEST_PORT=$((BASE_PORT + N)) CDP_TEST_PROJECT="$P/project"
-		[[ "$PART" != cdp_test ]] && export CDP_TEST_PAGE=styled.html
+		[[ "$PART" == css_test ]] && export CDP_TEST_PAGE=styled.html
+		[[ "$PART" == dom_test ]] && export CDP_TEST_PAGE=dom.html
 		export HERE EDITOR PART WORK="$P"
 		timeout "${TIMEOUT:-600}" xvfb-run -a -s "-screen 0 1600x1000x24" bash "$HERE/inner.sh" > "$P/test.log" 2>&1
 		echo $? > "$P/exit"

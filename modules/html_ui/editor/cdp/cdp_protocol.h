@@ -72,19 +72,10 @@ struct CdpResponse {
 typedef void (*CdpHandler)(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response);
 typedef HashMap<String, CdpHandler> CdpMethodTable;
 
-// A node of the page is `NodeId + 1` in the protocol (0 means "no node" there), and the backend id is the same number: ids only live
-// as long as the document, and every reload sends DOM.documentUpdated.
-_FORCE_INLINE_ int64_t cdp_node_id(NodeId p_node) {
-	return (int64_t)p_node + 1;
-}
-
-_FORCE_INLINE_ bool cdp_to_node(int64_t p_id, NodeId &r_node) {
-	if (p_id < 1 || p_id > (int64_t)INT32_MAX) {
-		return false;
-	}
-	r_node = (NodeId)(p_id - 1);
-	return true;
-}
+// What the protocol calls a node (nodeId and backendNodeId are the same number here) is not the page's NodeId: the page's DOM is parsed again
+// from the source on every change, and its ids start over, while a client's open nodes and selection must survive an edit. The page keeps the
+// numbers (CdpPage::node_to_id() and id_to_node()): one a client has been told keeps naming the same node through every change the page can
+// match (cdp_tree_diff.h), and is never given to another one.
 
 // A numeric parameter (CDP numbers arrive as ints or floats); false when it is missing or not a number.
 bool cdp_get_number(const Dictionary &p_params, const String &p_key, double &r_value);

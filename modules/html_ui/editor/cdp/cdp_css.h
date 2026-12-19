@@ -50,7 +50,7 @@ class CdpCssState {
 	HashMap<String, String> told; // key -> what the clients with CSS enabled were told of the sheet (its text and where it is).
 	int next_id = 1;
 
-	static String _signature(const CdpSheet &p_sheet);
+	static String _signature(CdpPage &p_page, const CdpSheet &p_sheet);
 
 public:
 	// The id of a sheet, made when it is first asked for.

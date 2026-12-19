@@ -52,7 +52,7 @@ private:
 	uint32_t connection_id = 0;
 	HashSet<String> enabled_domains;
 	// The nodes whose child list this client has been sent (DOM.getDocument, DOM.requestChildNodes, DOM.setChildNodes events).
-	HashSet<NodeId> children_sent;
+	HashSet<int64_t> children_sent;
 	uint32_t document_epoch = 0;
 	int bad_messages = 0;
 
@@ -75,7 +75,7 @@ public:
 	bool is_domain_enabled(const String &p_domain) const { return enabled_domains.has(p_domain); }
 
 	// What the client knows of the document: cleared when it asks for the document again, and when the document is replaced.
-	HashSet<NodeId> &get_children_sent() { return children_sent; }
+	HashSet<int64_t> &get_children_sent() { return children_sent; }
 	void reset_document_state();
 	// The document this client's node ids belong to.
 	uint32_t get_document_epoch() const { return document_epoch; }

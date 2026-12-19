@@ -39,9 +39,16 @@ namespace HtmlUI {
 // The element-or-text node a command names (nodeId, backendNodeId or objectId) in the page's document; false with the error filled in.
 bool cdp_node_param(CdpSession &p_session, const Dictionary &p_params, NodeId &r_node, CdpResponse &r_response);
 
+// The node as the protocol describes it, p_depth levels of its children with it (-1: all); the session notes the nodes whose children it was
+// sent. The page's own events use it to tell a client of a node that is new.
+Dictionary cdp_describe_node(CdpSession &p_session, const Dom &p_dom, NodeId p_node, int p_depth);
+// Tells the session about every node on the way from the document to the node, so it can name the node.
+void cdp_push_node_path(CdpSession &p_session, const Dom &p_dom, NodeId p_node);
+
 void cdp_register_browser(CdpMethodTable &r_methods); // Browser, Target, Page, Runtime, Inspector, Log and the domains the frontend only switches on (cdp_browser.cpp).
 void cdp_register_dom(CdpMethodTable &r_methods); // DOM (cdp_dom.cpp).
 void cdp_register_overlay(CdpMethodTable &r_methods); // Overlay (cdp_overlay.cpp).
 void cdp_register_css(CdpMethodTable &r_methods); // CSS (cdp_css.cpp).
+void cdp_register_dom_edit(CdpMethodTable &r_methods); // DOM, the commands that change the page (cdp_dom_edit.cpp).
 
 } // namespace HtmlUI

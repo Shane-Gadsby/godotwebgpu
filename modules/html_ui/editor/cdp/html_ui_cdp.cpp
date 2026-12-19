@@ -32,6 +32,7 @@
 
 #include "../../view/html_view.h"
 #include "../html_ui_editor_plugin.h"
+#include "cdp_domains.h"
 #include "cdp_session.h"
 
 #include "core/config/project_settings.h"
@@ -65,6 +66,38 @@ String HtmlUICdp::get_page_url() const {
 
 String HtmlUICdp::get_page_title() const {
 	return editor->path.is_empty() ? String("UI (no page open)") : editor->path.get_file();
+}
+
+// ---- Node ids ----
+
+void HtmlUICdp::_forget_ids() {
+	id_by_node.clear();
+	node_by_id.clear();
+}
+
+int64_t HtmlUICdp::node_to_id(NodeId p_node) {
+	HtmlView *view = get_view();
+	if (!view || !view->get_dom().is_alive(p_node)) {
+		return 0;
+	}
+	if (p_node >= (NodeId)id_by_node.size()) {
+		id_by_node.resize_initialized(MAX<int64_t>(view->get_dom().size(), (int64_t)p_node + 1));
+	}
+	if (id_by_node[p_node] == 0) {
+		id_by_node.write[p_node] = next_id++;
+		node_by_id[id_by_node[p_node]] = p_node;
+	}
+	return id_by_node[p_node];
+}
+
+bool HtmlUICdp::id_to_node(int64_t p_id, NodeId &r_node) {
+	HtmlView *view = get_view();
+	HashMap<int64_t, NodeId>::ConstIterator it = node_by_id.find(p_id);
+	if (!view || !it || !view->get_dom().is_alive(it->value)) {
+		return false;
+	}
+	r_node = it->value;
+	return true;
 }
 
 // ---- The page and the source ----
@@ -151,7 +184,7 @@ void HtmlUICdp::select_node(NodeId p_node) {
 	applying_remote_selection = true;
 	editor->_select_node(source_node);
 	applying_remote_selection = false;
-	told_source_node = source_node;
+	told_node_id = node_to_id(p_node);
 	told_epoch = epoch;
 }
 
@@ -194,21 +227,26 @@ void HtmlUICdp::selection_changed() {
 void HtmlUICdp::_send_selection() {
 	selection_pending = false;
 	const int source_node = editor->selected_node;
-	if (source_node < 0 || (source_node == told_source_node && told_epoch == epoch)) {
+	if (source_node < 0) {
 		return;
 	}
 	const NodeId node = _dom_node_for_source(source_node);
 	if (node == INVALID_NODE) {
 		return;
 	}
-	told_source_node = source_node;
+	// The node, not the element's place in the source: an edit that shifts every place after it leaves the selection where it was.
+	const int64_t id = node_to_id(node);
+	if (id == told_node_id && told_epoch == epoch) {
+		return;
+	}
+	told_node_id = id;
 	told_epoch = epoch;
 	if (remote_pick) {
 		pick_answered = true;
 	}
 	// What Chrome sends when the user picks a node on the page; the frontend reveals the node in the Elements panel.
 	Dictionary params;
-	params["backendNodeId"] = cdp_node_id(node);
+	params["backendNodeId"] = id;
 	server.broadcast_event("Overlay.inspectNodeRequested", params);
 }
 
@@ -247,10 +285,11 @@ void HtmlUICdp::_take_snapshot(Vector<NodeSnapshot> &r_snapshot) {
 		n.internal = node.internal;
 		n.tag = node.tag;
 		n.parent = node.parent;
+		n.first_child = node.first_child;
 		n.next = node.next_sibling;
 		n.listed = !node.internal && (node.type != NODE_TEXT || !node.text.strip_edges().is_empty());
 		if (node.type == NODE_TEXT || node.type == NODE_COMMENT) {
-			n.text_hash = node.text.hash();
+			n.text = node.text;
 		} else if (node.type == NODE_ELEMENT) {
 			for (const Attribute &a : node.attributes) {
 				if (String(a.name) == SOURCE_MARK) {
@@ -275,31 +314,25 @@ static bool _same_strings(const Vector<String> &p_a, const Vector<String> &p_b) 
 	return true;
 }
 
-bool HtmlUICdp::_same_tree(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new) {
-	if (p_old.size() != p_new.size()) {
-		return false;
-	}
-	for (int i = 0; i < p_old.size(); i++) {
-		const NodeSnapshot &a = p_old[i], &b = p_new[i];
-		if (a.alive != b.alive || a.listed != b.listed || a.type != b.type || a.internal != b.internal || a.tag != b.tag || a.parent != b.parent || a.next != b.next) {
-			return false;
-		}
-	}
-	return true;
-}
-
-// The tree is the same: what changed on its nodes is told the way a browser tells it.
-void HtmlUICdp::_send_changes(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new) {
+// What changed on the nodes both trees have, told the way a browser tells it. p_diff names the old node of each new one; none means the
+// trees have the same shape and a node is its own old self.
+void HtmlUICdp::_send_changes(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new, const CdpTreeDiff *p_diff) {
 	HtmlView *view = get_view();
 	for (int i = 0; i < p_new.size(); i++) {
-		const NodeSnapshot &a = p_old[i], &b = p_new[i];
+		const NodeSnapshot &b = p_new[i];
 		if (!b.alive || !b.listed) {
 			continue;
 		}
+		const NodeId old_node = p_diff ? p_diff->old_of_new[i] : (NodeId)i;
+		if (old_node == INVALID_NODE || old_node >= (NodeId)p_old.size()) {
+			continue;
+		}
+		const NodeSnapshot &a = p_old[old_node];
 		if (b.type == NODE_ELEMENT) {
 			if (_same_strings(a.attributes, b.attributes)) {
 				continue;
 			}
+			const int64_t id = node_to_id(i);
 			for (int j = 0; j + 1 < a.attributes.size(); j += 2) {
 				bool kept = false;
 				for (int k = 0; k + 1 < b.attributes.size(); k += 2) {
@@ -307,7 +340,7 @@ void HtmlUICdp::_send_changes(const Vector<NodeSnapshot> &p_old, const Vector<No
 				}
 				if (!kept) {
 					Dictionary params;
-					params["nodeId"] = cdp_node_id(i);
+					params["nodeId"] = id;
 					params["name"] = a.attributes[j];
 					server.broadcast_event("DOM.attributeRemoved", params);
 				}
@@ -319,46 +352,167 @@ void HtmlUICdp::_send_changes(const Vector<NodeSnapshot> &p_old, const Vector<No
 				}
 				if (!same) {
 					Dictionary params;
-					params["nodeId"] = cdp_node_id(i);
+					params["nodeId"] = id;
 					params["name"] = b.attributes[k];
 					params["value"] = b.attributes[k + 1];
 					server.broadcast_event("DOM.attributeModified", params);
 				}
 			}
-		} else if (a.text_hash != b.text_hash && view) {
+		} else if (a.text != b.text && view) {
 			Dictionary params;
-			params["nodeId"] = cdp_node_id(i);
+			params["nodeId"] = node_to_id(i);
 			params["characterData"] = view->get_dom().get(i).text;
 			server.broadcast_event("DOM.characterDataModified", params);
 		}
 	}
 }
 
+// The tree has other nodes than the clients were told of, and the match says which are still there: the clients are told what went, what
+// came and where, and keep everything else (their open nodes, their selection). The protocol ids follow the match.
+void HtmlUICdp::_send_structure(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new, const CdpTreeDiff &p_diff) {
+	HtmlView *view = get_view();
+	if (!view) {
+		return;
+	}
+	const Dom &dom = view->get_dom();
+	// The numbers the clients know follow their nodes into the new tree; a node that is new has none until a client is told of it.
+	const Vector<int64_t> old_ids = id_by_node;
+	id_by_node.clear();
+	node_by_id.clear();
+	id_by_node.resize_initialized(p_new.size());
+	for (int n = 0; n < p_new.size(); n++) {
+		const NodeId o = p_diff.old_of_new[n];
+		if (o != INVALID_NODE && o < (NodeId)old_ids.size() && old_ids[o] != 0) {
+			id_by_node.write[n] = old_ids[o];
+			node_by_id[old_ids[o]] = n;
+		}
+	}
+	// The changes to the child lists, parent by parent in document order.
+	struct ParentChange {
+		NodeId parent = INVALID_NODE;
+		int64_t id = 0;
+		Vector<int64_t> removed;
+		Vector<NodeId> children; // The new child list.
+		bool count_changed = false;
+	};
+	LocalVector<ParentChange> changes;
+	{
+		LocalVector<NodeId> stack;
+		stack.push_back(0);
+		Vector<NodeId> old_children, new_children;
+		while (!stack.is_empty()) {
+			const NodeId n = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const NodeId o = p_diff.old_of_new[n];
+			CdpTreeDiff::listed_children(p_new, n, new_children);
+			for (int i = new_children.size() - 1; i >= 0; i--) {
+				stack.push_back(new_children[i]);
+			}
+			if (o == INVALID_NODE) {
+				continue; // A node that is new comes with its children.
+			}
+			CdpTreeDiff::listed_children(p_old, o, old_children);
+			ParentChange change;
+			change.parent = n;
+			change.id = n < (NodeId)id_by_node.size() ? id_by_node[n] : 0;
+			bool structural = old_children.size() != new_children.size();
+			for (NodeId oc : old_children) {
+				if (p_diff.new_of_old[oc] == INVALID_NODE) {
+					structural = true;
+					if (oc < (NodeId)old_ids.size() && old_ids[oc] != 0) {
+						change.removed.push_back(old_ids[oc]);
+					}
+				}
+			}
+			for (NodeId nc : new_children) {
+				structural = structural || p_diff.old_of_new[nc] == INVALID_NODE;
+			}
+			if (!structural || change.id == 0) {
+				continue; // Nobody was told of this node's children.
+			}
+			change.children = new_children;
+			change.count_changed = old_children.size() != new_children.size();
+			changes.push_back(change);
+		}
+	}
+	server.for_each_session([&](CdpSession *p_session) {
+		for (const ParentChange &change : changes) {
+			if (!p_session->get_children_sent().has(change.id)) {
+				if (change.count_changed) {
+					Dictionary params;
+					params["nodeId"] = change.id;
+					params["childNodeCount"] = change.children.size();
+					p_session->send_event("DOM.childNodeCountUpdated", params);
+				}
+				continue;
+			}
+			for (int64_t removed : change.removed) {
+				Dictionary params;
+				params["parentNodeId"] = change.id;
+				params["nodeId"] = removed;
+				p_session->send_event("DOM.childNodeRemoved", params);
+			}
+			int64_t previous = 0;
+			for (NodeId c : change.children) {
+				if (p_diff.old_of_new[c] == INVALID_NODE) {
+					Dictionary params;
+					params["parentNodeId"] = change.id;
+					params["previousNodeId"] = previous;
+					params["node"] = cdp_describe_node(*p_session, dom, c, -1);
+					p_session->send_event("DOM.childNodeInserted", params);
+				}
+				previous = node_to_id(c);
+			}
+		}
+	});
+	// Attributes and text of the nodes that stayed.
+	_send_changes(p_old, p_new, &p_diff);
+}
+
 void HtmlUICdp::document_reloaded() {
 	map_valid = false;
 	dom_by_source.clear();
+	loaded_source = editor->source;
+	mark_at.clear();
+	mark_length.clear();
+	leaf_by_begin.clear();
 	if (!server.is_listening() || server.get_session_count() == 0) {
 		// Every node id a client may come to hold is of the document it fetches then.
 		epoch++;
 		snapshot_valid = false;
+		_forget_ids();
 		return;
 	}
 	Vector<NodeSnapshot> now;
 	_take_snapshot(now);
-	if (snapshot_valid && _same_tree(snapshot, now)) {
+	if (snapshot_valid && CdpTreeDiff::same_shape(snapshot, now)) {
 		// The same tree: the ids still name the same nodes, so the clients keep their place and are told what changed on them.
-		_send_changes(snapshot, now);
+		_send_changes(snapshot, now, nullptr);
 		snapshot = now;
 	} else {
-		// Every node id the clients hold is of the old document.
-		epoch++;
-		snapshot = now;
-		snapshot_valid = true;
-		server.for_each_session([&](CdpSession *p_session) {
-			p_session->reset_document_state();
-			p_session->set_document_epoch(epoch);
-		});
-		server.broadcast_event("DOM.documentUpdated", Dictionary());
+		CdpTreeDiff diff;
+		if (snapshot_valid) {
+			diff.compute(snapshot, now);
+		}
+		if (snapshot_valid && diff.ok) {
+			// Other nodes, but some of the old ones are still there: the clients are told what went and what came.
+			_send_structure(snapshot, now, diff);
+			snapshot = now;
+			// The selection is told again: it may be a node that is new.
+			told_node_id = 0;
+		} else {
+			// Nothing to tell the old document from the new one: every node id the clients hold is of the old document.
+			epoch++;
+			snapshot = now;
+			snapshot_valid = true;
+			_forget_ids();
+			told_node_id = 0;
+			server.for_each_session([&](CdpSession *p_session) {
+				p_session->reset_document_state();
+				p_session->set_document_epoch(epoch);
+			});
+			server.broadcast_event("DOM.documentUpdated", Dictionary());
+		}
 	}
 	// The screen selects again after a reload; the clients are told once it has.
 	if (editor->selected_node >= 0) {

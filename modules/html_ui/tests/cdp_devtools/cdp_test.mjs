@@ -184,7 +184,7 @@ async function main() {
 	await ok('Overlay.enable', {});
 	await ok('Overlay.setShowGridOverlays', { gridNodeHighlightConfigs: [] });
 	await ok('DOM.markUndoableState', {});
-	for (const [method, params] of [['CSS.startRuleUsageTracking', {}], ['Foo.bar', {}], ['DOM.setAttributeValue', {}], ['', {}], ['Browser.' + 'x'.repeat(5000), {}]]) {
+	for (const [method, params] of [['CSS.startRuleUsageTracking', {}], ['Foo.bar', {}], ['DOM.getSearchResults', {}], ['', {}], ['Browser.' + 'x'.repeat(5000), {}]]) {
 		const m = await ws.rpc(method, params);
 		check(`unknown method "${method.slice(0, 30)}" is a -32601 error`, m.error?.code === -32601 && typeof m.error.message === 'string' && m.error.message.length < 400, JSON.stringify(m).slice(0, 200));
 	}
@@ -354,11 +354,13 @@ async function main() {
 	tree = await documentTree(ws);
 	check('...with the new heading', find(tree, (n) => attr(n, 'id') === 'title')?.children?.[0]?.nodeValue === 'Stock');
 	before = ws.events.length;
+	const shieldBefore = find(tree, (n) => attr(n, 'id') === 'shield').nodeId;
 	await editor({ cmd: 'file_text', from: '<p id="footer">', to: '<span id="added">x</span><p id="footer">' });
-	ev = await ws.waitEvent('DOM.documentUpdated', 4000, before);
-	check('an element added to the page: a new document (DOM.documentUpdated)', !!ev, JSON.stringify(ws.events.slice(before).map((e) => e.method)));
+	ev = await ws.waitEvent('DOM.childNodeInserted', 4000, before);
+	check('an element added to the page: DOM.childNodeInserted, with the element and where it goes', ev?.params?.node?.nodeName === 'SPAN' && attr(ev.params.node, 'id') === 'added' && ev.params.previousNodeId === find(tree, (n) => attr(n, 'id') === 'shield').nodeId && ev.params.parentNodeId === find(tree, (n) => n.nodeName === 'BODY').nodeId, JSON.stringify(ev)?.slice(0, 300));
+	check('...and no new document: the client keeps its tree and its ids', !ws.events.slice(before).some((e) => e.method === 'DOM.documentUpdated'), JSON.stringify(ws.events.slice(before).map((e) => e.method)));
 	tree = await documentTree(ws);
-	check('...which has the element', !!find(tree, (n) => attr(n, 'id') === 'added'));
+	check('...which has the element, and every node the id it had', !!find(tree, (n) => attr(n, 'id') === 'added') && find(tree, (n) => attr(n, 'id') === 'shield').nodeId === shieldBefore);
 	// The screen selects an element again after a reload: the client is told.
 	before = ws.events.length;
 	await editor({ cmd: 'click', selector: '#shield' });

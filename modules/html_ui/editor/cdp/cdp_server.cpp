@@ -138,6 +138,7 @@ void CdpServer::_build_methods() {
 	cdp_register_dom(methods);
 	cdp_register_overlay(methods);
 	cdp_register_css(methods);
+	cdp_register_dom_edit(methods);
 }
 
 Error CdpServer::start(int p_port, CdpPage *p_page) {

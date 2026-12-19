@@ -197,6 +197,14 @@ bool CdpSession::handle_message(const String &p_text) {
 		_send(reply);
 		return true;
 	}
+	// Godot's JSON reader turns a NUL (raw or as \\u0000) into U+FFFD and logs an error: a command would then act on a character nobody sent.
+	if (p_text.contains("\\u0000") || p_text.contains_char(0)) {
+		error["code"] = CDP_ERROR_INVALID_PARAMS;
+		error["message"] = "A message cannot hold a NUL character";
+		reply["error"] = error;
+		_send(reply);
+		return true;
+	}
 	CdpResponse response;
 	handler->value(*this, params, response);
 	if (response.is_error()) {

@@ -157,7 +157,7 @@ static bool _resolve_target(CdpSession &p_session, SheetSet &p_sheets, const Var
 		const String number = id.substr(String(INLINE_PREFIX).length());
 		NodeId node;
 		Dom *dom = _dom_of(p_session);
-		if (!p_allow_inline || !number.is_valid_int() || !dom || !cdp_to_node(number.to_int(), node) || !dom->is_alive(node) || dom->get(node).type != NODE_ELEMENT) {
+		if (!p_allow_inline || !number.is_valid_int() || !dom || !p_session.get_page()->id_to_node(number.to_int(), node) || !dom->is_alive(node) || dom->get(node).type != NODE_ELEMENT) {
 			r_response.fail(CDP_ERROR_SERVER, "No style sheet with given id found");
 			return false;
 		}
@@ -354,7 +354,7 @@ static Dictionary _inline_style(CdpSession &p_session, NodeId p_node) {
 	CssSourceScanner::scan_declaration_list(value, declarations);
 	Vector<DisabledDeclaration> disabled;
 	CssSourcePatcher::find_disabled_declarations_in_list(value, disabled);
-	const String id = known ? vformat("%s%d", INLINE_PREFIX, (int64_t)cdp_node_id(p_node)) : String();
+	const String id = known ? vformat("%s%d", INLINE_PREFIX, p_session.get_page()->node_to_id(p_node)) : String();
 	style = cdp_build_style(id, index, 0, value.length(), declarations, disabled);
 	if (!known) {
 		// Without an id the client reads the text from the properties, which have none: give it the whole text.
@@ -1020,8 +1020,8 @@ void CdpCssState::reset() {
 	next_id = 1;
 }
 
-String CdpCssState::_signature(const CdpSheet &p_sheet) {
-	return vformat("%d:%d:%d|%s", p_sheet.start_line, p_sheet.start_column, (int)p_sheet.owner, p_sheet.text);
+String CdpCssState::_signature(CdpPage &p_page, const CdpSheet &p_sheet) {
+	return vformat("%d:%d:%d|%s", p_sheet.start_line, p_sheet.start_column, p_sheet.owner == INVALID_NODE ? 0 : p_page.node_to_id(p_sheet.owner), p_sheet.text);
 }
 
 static String _file_url(const String &p_path) {
@@ -1037,7 +1037,7 @@ Dictionary CdpCssState::make_header(CdpPage &p_page, const CdpServer &p_server, 
 	h["origin"] = p_sheet.kind == CdpSheet::SHEET_USER_AGENT ? "user-agent" : "regular";
 	h["title"] = "";
 	if (p_sheet.owner != INVALID_NODE) {
-		h["ownerNode"] = cdp_node_id(p_sheet.owner);
+		h["ownerNode"] = p_page.node_to_id(p_sheet.owner);
 	}
 	h["disabled"] = false;
 	h["isInline"] = p_sheet.kind == CdpSheet::SHEET_STYLE;
@@ -1061,7 +1061,7 @@ void CdpCssState::announce(CdpSession &p_session) {
 		Dictionary params;
 		params["header"] = make_header(*p_session.get_page(), *p_session.get_server(), s);
 		p_session.send_event("CSS.styleSheetAdded", params);
-		told[s.key] = _signature(s);
+		told[s.key] = _signature(*p_session.get_page(), s);
 	}
 }
 
@@ -1078,7 +1078,7 @@ void CdpCssState::sync(CdpServer &p_server, CdpPage &p_page, uint32_t p_skip_con
 	HashSet<String> present;
 	for (const CdpSheet &s : sheets) {
 		present.insert(s.key);
-		const String signature = _signature(s);
+		const String signature = _signature(p_page, s);
 		HashMap<String, String>::Iterator it = told.find(s.key);
 		const bool added = !it;
 		if (!added && it->value == signature) {

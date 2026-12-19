@@ -425,7 +425,7 @@ async function main() {
 	await editor({ cmd: 'set_file', path: 'res://' + HTML_FILE, text: html0.replace('<link rel="stylesheet" href="styled.css">\n', '') });
 	ev = await ws.waitEvent('CSS.styleSheetRemoved', 3000, before);
 	check('a <link> taken out of the page: styleSheetRemoved with the file\'s id', ev?.params?.styleSheetId === ids.css, JSON.stringify(events(before).map((e) => e.method)));
-	check('...and the page has a new document (its tree changed)', !!(await ws.waitEvent('DOM.documentUpdated', 3000, before)));
+	check('...and the <link> leaves the tree the client has (DOM.childNodeRemoved, not a new document)', !!(await ws.waitEvent('DOM.childNodeRemoved', 3000, before)) && !events(before, 'DOM.documentUpdated').length, JSON.stringify(events(before).map((e) => e.method)));
 	root = await documentTree(ws); N = nodes();
 	before = ws.events.length;
 	await editor({ cmd: 'set_file', path: 'res://' + HTML_FILE, text: html0 });

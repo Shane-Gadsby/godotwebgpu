@@ -95,8 +95,9 @@ static Array _make_children(CdpSession &p_session, const Dom &p_dom, NodeId p_pa
 static Dictionary _make_node(CdpSession &p_session, const Dom &p_dom, NodeId p_node, int p_depth, int p_level, bool p_track) {
 	const Node &n = p_dom.get(p_node);
 	Dictionary d;
-	d["nodeId"] = cdp_node_id(p_node);
-	d["backendNodeId"] = cdp_node_id(p_node);
+	const int64_t id = p_session.get_page()->node_to_id(p_node);
+	d["nodeId"] = id;
+	d["backendNodeId"] = id;
 	switch (n.type) {
 		case NODE_DOCUMENT: {
 			d["nodeType"] = 9;
@@ -137,14 +138,14 @@ static Dictionary _make_node(CdpSession &p_session, const Dom &p_dom, NodeId p_n
 		} break;
 	}
 	if (n.parent != INVALID_NODE) {
-		d["parentId"] = cdp_node_id(n.parent);
+		d["parentId"] = p_session.get_page()->node_to_id(n.parent);
 	}
 	if (n.type == NODE_DOCUMENT || n.type == NODE_ELEMENT) {
 		const int count = _child_count(p_dom, p_node);
 		d["childNodeCount"] = count;
 		if (count > 0 && p_depth != 0 && p_level < MAX_TREE_DEPTH) {
 			if (p_track) {
-				p_session.get_children_sent().insert(p_node);
+				p_session.get_children_sent().insert(id);
 			}
 			d["children"] = _make_children(p_session, p_dom, p_node, p_depth > 0 ? p_depth - 1 : -1, p_level + 1, p_track);
 		}
@@ -171,7 +172,7 @@ bool cdp_node_param(CdpSession &p_session, const Dictionary &p_params, NodeId &r
 		return false;
 	}
 	const Dom *dom = _dom_of(p_session);
-	if (!dom || !cdp_to_node(id, r_node) || !_is_listed(*dom, r_node)) {
+	if (!dom || !p_session.get_page()->id_to_node(id, r_node) || !_is_listed(*dom, r_node)) {
 		r_response.fail(CDP_ERROR_SERVER, "Could not find node with given id");
 		return false;
 	}
@@ -180,8 +181,9 @@ bool cdp_node_param(CdpSession &p_session, const Dictionary &p_params, NodeId &r
 
 static void _send_children(CdpSession &p_session, const Dom &p_dom, NodeId p_parent, int p_depth) {
 	Dictionary params;
-	params["parentId"] = cdp_node_id(p_parent);
-	p_session.get_children_sent().insert(p_parent);
+	const int64_t parent_id = p_session.get_page()->node_to_id(p_parent);
+	params["parentId"] = parent_id;
+	p_session.get_children_sent().insert(parent_id);
 	params["nodes"] = _make_children(p_session, p_dom, p_parent, p_depth, 1, true);
 	p_session.send_event("DOM.setChildNodes", params);
 }
@@ -194,10 +196,18 @@ static void _push_path(CdpSession &p_session, const Dom &p_dom, NodeId p_node) {
 		chain.push_back(n);
 	}
 	for (int i = chain.size() - 1; i >= 0; i--) {
-		if (!p_session.get_children_sent().has(chain[i])) {
+		if (!p_session.get_children_sent().has(p_session.get_page()->node_to_id(chain[i]))) {
 			_send_children(p_session, p_dom, chain[i], 0);
 		}
 	}
+}
+
+Dictionary cdp_describe_node(CdpSession &p_session, const Dom &p_dom, NodeId p_node, int p_depth) {
+	return _make_node(p_session, p_dom, p_node, p_depth, 0);
+}
+
+void cdp_push_node_path(CdpSession &p_session, const Dom &p_dom, NodeId p_node) {
+	_push_path(p_session, p_dom, p_node);
 }
 
 static String _outer_html(CdpSession &p_session, const Dom &p_dom, NodeId p_node) {
@@ -275,7 +285,7 @@ static void _dom_resolve_node(CdpSession &p_session, const Dictionary &p_params,
 	object["subtype"] = "node";
 	object["className"] = n.type == NODE_ELEMENT ? "HTMLElement" : (n.type == NODE_DOCUMENT ? "HTMLDocument" : "Text");
 	object["description"] = n.type == NODE_ELEMENT ? _element_description(n) : String(n.type == NODE_DOCUMENT ? "#document" : "#text");
-	object["objectId"] = vformat("node:%d", (int64_t)cdp_node_id(node));
+	object["objectId"] = vformat("node:%d", p_session.get_page()->node_to_id(node));
 	r_response.result["object"] = object;
 }
 
@@ -289,9 +299,9 @@ static void _dom_push_nodes_by_backend_ids(CdpSession &p_session, const Dictiona
 	Array out;
 	for (const Variant &v : Array(*ids)) {
 		NodeId node;
-		if (dom && (v.get_type() == Variant::INT || v.get_type() == Variant::FLOAT) && cdp_to_node((int64_t)v, node) && _is_listed(*dom, node)) {
+		if (dom && (v.get_type() == Variant::INT || v.get_type() == Variant::FLOAT) && p_session.get_page()->id_to_node((int64_t)v, node) && _is_listed(*dom, node)) {
 			_push_path(p_session, *dom, node);
-			out.push_back(cdp_node_id(node));
+			out.push_back(p_session.get_page()->node_to_id(node));
 		} else {
 			out.push_back(0);
 		}
@@ -355,9 +365,9 @@ static void _dom_get_node_for_location(CdpSession &p_session, const Dictionary &
 		return;
 	}
 	_push_path(p_session, view->get_dom(), node);
-	r_response.result["backendNodeId"] = cdp_node_id(node);
+	r_response.result["backendNodeId"] = p_session.get_page()->node_to_id(node);
 	r_response.result["frameId"] = p_session.get_server()->get_target_id();
-	r_response.result["nodeId"] = cdp_node_id(node);
+	r_response.result["nodeId"] = p_session.get_page()->node_to_id(node);
 }
 
 static void _dom_get_outer_html(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {

@@ -12,6 +12,7 @@ extends EditorPlugin
 #   {"cmd": "style_edit", "op": "set_value", "selector": "h1", "property": "color", "value": "red"}  an edit in the editor's own Styles pane
 #   {"cmd": "screenshot", "path": "/tmp/x.png"}  the editor window as a PNG
 #   {"cmd": "undo"} / {"cmd": "redo"}      the editor's undo and redo of the UI screen's history
+#   {"cmd": "clear_history"}              the editor's undo history of the UI screen is emptied
 #   {"cmd": "setting", "enable": true, "port": 9333}     the editor settings
 #   {"cmd": "quit"}
 
@@ -178,6 +179,10 @@ func _do(cmd: Dictionary) -> Dictionary:
 			var did: bool = history.undo() if cmd["cmd"] == "undo" else history.redo()
 			await get_tree().create_timer(0.5).timeout
 			return {"done": did, "state": screen.get_preview_state(), "rows": screen.test_describe_styles()}
+		"clear_history":
+			var manager := EditorInterface.get_editor_undo_redo()
+			manager.clear_history(manager.get_object_history_id(screen), true)
+			return {"done": true}
 		"setting":
 			var settings := EditorInterface.get_editor_settings()
 			if cmd.has("port"):
