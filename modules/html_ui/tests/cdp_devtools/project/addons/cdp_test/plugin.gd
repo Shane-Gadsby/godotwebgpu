@@ -145,7 +145,6 @@ func _do(cmd: Dictionary) -> Dictionary:
 			code.text = code.text.replace(cmd["from"], cmd["to"])
 			code.text_changed.emit()
 			await get_tree().create_timer(1.0).timeout
-			screen.flush_preview()
 			await _frames(3)
 			return {"state": screen.get_preview_state()}
 		"file_text":

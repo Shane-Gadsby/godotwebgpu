@@ -381,6 +381,7 @@ private:
 	void _update_stage_size();
 	void _apply_zoom();
 	void _show_status(const String &p_message, bool p_error = false);
+	void _devtools_settings_changed();
 
 	void _file_changed_on_disk(const PackedStringArray &p_resources);
 	void _device_selected(int p_index);

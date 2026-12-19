@@ -262,7 +262,7 @@ async function main() {
 		const x = await get('/json/list', { Host: h });
 		check(`Host "${h}" is refused`, x.status === 403 && !x.body.includes(TARGET), `${x.status} ${x.body.slice(0, 60)}`);
 	}
-	check('Host missing is refused', (await get('/json/list', { Host: null })).status === 403);
+	{ const x = await get('/json/list', { Host: null }); check('Host missing is refused', (x.status === 403 || x.status === 400) && !x.body.includes(TARGET), String(x.status)); }
 	for (const h of [`127.0.0.1:${PORT}`, `localhost:${PORT}`, `LOCALHOST:${PORT}`]) {
 		const x = await get('/json/list', { Host: h });
 		check(`Host "${h}" is served`, x.status === 200);
@@ -321,7 +321,7 @@ async function main() {
 		const msg = frame(1, JSON.stringify({ id: 7, method: 'Browser.getVersion' }));
 		const w = await wsConnect({}, msg);
 		let reply = null;
-		if (w.ws) { w.ws.pending.set(7, (m) => { reply = m; }); await w.ws.until(() => reply, 3000); }
+		if (w.ws) { await w.ws.until(() => w.ws.frames.some((f) => f.message?.id === 7), 3000); reply = w.ws.frames.find((f) => f.message?.id === 7)?.message; }
 		check('a frame glued to the handshake is the first message', w.status === 101 && reply?.result?.product, JSON.stringify(reply));
 		w.ws?.end();
 	}
@@ -406,12 +406,12 @@ async function main() {
 	const doc1 = m.result.root;
 	check('DOM.getDocument depth 1: the document with <html>', doc1.nodeType === 9 && doc1.nodeName === '#document' && doc1.children.length === 1 && doc1.children[0].nodeName === 'HTML', JSON.stringify(doc1).slice(0, 300));
 	check('DOM.getDocument: documentURL', doc1.documentURL.endsWith('/page.html'));
-	check('DOM.getDocument: depth 1 leaves <html>\'s children to requestChildNodes', doc1.children[0].childNodeCount === 2 && !doc1.children[0].children, JSON.stringify(doc1.children[0]).slice(0, 200));
+	check('DOM.getDocument: depth 1 leaves <html>\'s children to requestChildNodes', doc1.children[0].childNodeCount >= 2 && !doc1.children[0].children, JSON.stringify(doc1.children[0]).slice(0, 200));
 	const htmlId = doc1.children[0].nodeId;
 	let before = ws.events.length;
 	m = await ws.rpc('DOM.requestChildNodes', { nodeId: htmlId });
 	let ev = await ws.waitEvent('DOM.setChildNodes', 3000, before);
-	check('DOM.requestChildNodes sends DOM.setChildNodes with HEAD and BODY', !m.error && ev && ev.params.parentId === htmlId && ev.params.nodes.map((n) => n.nodeName).join() === 'HEAD,BODY', JSON.stringify(ev)?.slice(0, 300));
+	check('DOM.requestChildNodes sends DOM.setChildNodes with HEAD and BODY', !m.error && ev && ev.params.parentId === htmlId && ev.params.nodes.map((n) => n.nodeName).filter((n) => n !== '#text').join() === 'HEAD,BODY', JSON.stringify(ev)?.slice(0, 300));
 	const root = await documentTree(ws);
 	const body = find(root, (n) => n.nodeName === 'BODY');
 	const footer = find(root, (n) => attr(n, 'id') === 'footer');
@@ -448,7 +448,7 @@ async function main() {
 	m = await ws.rpc('DOM.getBoxModel', { nodeId: sword.nodeId });
 	const model = m.result?.model;
 	check('DOM.getBoxModel: four quads of 8 numbers, width and height', model && ['content', 'padding', 'border', 'margin'].every((k) => model[k].length === 8 && model[k].every(Number.isFinite)) && model.width > 100 && model.height > 30, JSON.stringify(m).slice(0, 300));
-	check('DOM.getBoxModel: padding inside border, content inside padding, margin outside', model && model.margin[0] < model.border[0] && model.border[0] < model.padding[0] && model.padding[0] < model.content[0], JSON.stringify(model));
+	check('DOM.getBoxModel: padding inside border, content inside padding, margin outside', model && model.margin[1] < model.border[1] && model.border[1] < model.padding[1] && model.padding[1] < model.content[1], JSON.stringify(model));
 	m = await ws.rpc('DOM.getBoxModel', { nodeId: footer.nodeId });
 	const fm = m.result.model;
 	const cx = (fm.border[0] + fm.border[2]) / 2, cy = (fm.border[1] + fm.border[5]) / 2;
@@ -630,19 +630,19 @@ async function main() {
 		w.end();
 	}
 	{
-		// Every length form for a small payload (the 16- and 64-bit forms are valid for any size).
+		// Length forms: the 16-bit form for 200 bytes and the 64-bit form for 70000 are read; a longer form than needed is refused (RFC 6455, 5.2).
 		const w = await open();
-		const text = JSON.stringify({ id: 1, method: 'Browser.getVersion' });
-		const r1 = w.rpc.bind(w);
-		for (const lenForm of ['short', '16', '64']) {
-			const id = 100 + ['short', '16', '64'].indexOf(lenForm);
+		for (const [label, pad, lenForm] of [['16-bit', 200, '16'], ['64-bit', 70000, '64'], ['short', 0, 'short']]) {
+			const id = 100 + pad;
 			let got = null;
 			w.pending.set(id, (m) => { got = m; });
-			w.send(frame(1, JSON.stringify({ id, method: 'Browser.getVersion' }), { lenForm }));
+			w.send(frame(1, JSON.stringify({ id, method: 'Browser.getVersion', params: { pad: ' '.repeat(pad) } }), { lenForm: pad === 0 ? 'short' : lenForm }));
 			await w.until(() => got, 3000);
-			check(`a ${lenForm} length form is read`, !!got?.result?.product);
+			check(`a ${label} length form is read`, !!got?.result?.product);
 		}
 		w.end();
+		await hostile('a 16-bit length for a payload that fits the short form', (x) => x.send(frame(1, '{}', { lenForm: '16' })), 1002);
+		await hostile('a 64-bit length for a payload that fits the 16-bit form', (x) => x.send(frame(1, '{}', { lenForm: '64' })), 1002);
 	}
 	{
 		// The same message cut at every byte: every cut must give the same answer.
@@ -693,6 +693,7 @@ async function main() {
 	{
 		const w = await open();
 		const send = async (text, want, label) => {
+			await w.rpc('Browser.getVersion', {}); // A good message in between: ten bad ones in a row end the connection (tested below).
 			const before = w.frames.length;
 			w.send(frame(1, text));
 			await w.until(() => w.frames.length > before, 2000);

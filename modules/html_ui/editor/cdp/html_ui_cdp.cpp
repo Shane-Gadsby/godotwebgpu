@@ -257,6 +257,7 @@ void HtmlUICdp::settings_changed() {
 	const bool enabled = settings->has_setting(SETTING_ENABLE) && bool(settings->get_setting(SETTING_ENABLE));
 	const int port = settings->has_setting(SETTING_PORT) ? int(settings->get_setting(SETTING_PORT)) : 9333;
 	if (!enabled) {
+		failed_port = 0;
 		if (server.is_listening()) {
 			server.stop();
 			print_line("UI screen: DevTools listener stopped.");
@@ -264,10 +265,11 @@ void HtmlUICdp::settings_changed() {
 		editor->set_process(false);
 		return;
 	}
-	if (server.is_listening() && server.get_port() == port) {
+	if ((server.is_listening() && server.get_port() == port) || failed_port == port) {
 		return;
 	}
 	const Error err = server.start(port, this);
+	failed_port = err == OK ? 0 : port; // Not tried again on every unrelated setting change.
 	if (err != OK) {
 		WARN_PRINT(vformat("The UI screen could not listen for Chrome DevTools on 127.0.0.1:%d (%s). Is the port in use? It is set in the editor settings, Network > Html UI Devtools.", port, error_names[err]));
 		editor->set_process(false);

@@ -616,6 +616,10 @@ void CdpServer::_handle_frames(Connection *p_connection) {
 			}
 			length = ((uint64_t)c->input[at + 2] << 8) | c->input[at + 3];
 			header_size = 4;
+			if (length < 126) { // The shortest form of a length is the only one allowed (RFC 6455, 5.2).
+				_close_websocket(c, 1002);
+				return;
+			}
 		} else if (length == 127) {
 			if (available < 10) {
 				break;
@@ -625,6 +629,10 @@ void CdpServer::_handle_frames(Connection *p_connection) {
 				length = (length << 8) | c->input[at + 2 + i];
 			}
 			header_size = 10;
+			if (length < 65536) {
+				_close_websocket(c, 1002);
+				return;
+			}
 		}
 		const bool control = opcode >= 8;
 		if (control && (length > 125 || !fin)) {

@@ -47,6 +47,7 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 	HtmlUIEditor *editor = nullptr;
 	HtmlUI::CdpServer server;
 	uint32_t epoch = 1;
+	int failed_port = 0; // The port the listener could not take, so it is not retried until the setting changes.
 
 	// Which node of the page is which element of the source (the data-hu-n attribute), for the current document.
 	HashMap<int, HtmlUI::NodeId> dom_by_source;

@@ -1096,17 +1096,22 @@ void HtmlUIEditor::_notification(int p_what) {
 			if (EditorFileSystem::get_singleton()) {
 				EditorFileSystem::get_singleton()->connect("resources_reload", callable_mp(this, &HtmlUIEditor::_file_changed_on_disk));
 			}
-			cdp->settings_changed();
-		} break;
-		case EditorSettings::NOTIFICATION_EDITOR_SETTINGS_CHANGED: {
-			if (EditorSettings::get_singleton()->check_changed_settings_in_group("network/html_ui_devtools")) {
-				cdp->settings_changed();
+			// A script's set_setting() does not send NOTIFICATION_EDITOR_SETTINGS_CHANGED (only the settings dialog does): the signal is on every change.
+			if (EditorSettings::get_singleton()) {
+				EditorSettings::get_singleton()->connect("settings_changed", callable_mp(this, &HtmlUIEditor::_devtools_settings_changed));
 			}
+			cdp->settings_changed();
 		} break;
 		case NOTIFICATION_PROCESS: {
 			// Only while the DevTools listener is on: the setting off means no process at all.
 			cdp->poll();
 		} break;
+	}
+}
+
+void HtmlUIEditor::_devtools_settings_changed() {
+	if (cdp) {
+		cdp->settings_changed();
 	}
 }
 
