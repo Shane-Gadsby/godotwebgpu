@@ -141,6 +141,8 @@ void CdpServer::_build_methods() {
 	cdp_register_css(methods);
 	cdp_register_dom_edit(methods);
 	cdp_register_emulation(methods);
+	cdp_register_accessibility(methods);
+	cdp_register_resources(methods);
 }
 
 Error CdpServer::start(int p_port, CdpPage *p_page) {

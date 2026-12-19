@@ -552,6 +552,7 @@ void HtmlUICdp::document_reloaded() {
 		selection_pending = true;
 	}
 	server.get_css().sync(server, *this, edit_origin);
+	cdp_accessibility_document_reloaded(server, *this);
 	// The overlays follow their elements to the new page: the ids are the clients' now, and what was drawn from the old ones is drawn again.
 	overlay_reloads = editor->stats.reloads;
 	if (!client_overlays.is_empty()) {

@@ -95,13 +95,6 @@ static void _page_get_frame_tree(CdpSession &p_session, const Dictionary &p_para
 	r_response.result["frameTree"] = tree;
 }
 
-static void _page_get_resource_tree(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
-	Dictionary tree;
-	tree["frame"] = _frame(p_session);
-	tree["resources"] = Array();
-	r_response.result["frameTree"] = tree;
-}
-
 static void _page_get_navigation_history(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	Dictionary entry;
 	entry["id"] = 1;
@@ -178,7 +171,6 @@ void cdp_register_browser(CdpMethodTable &r_methods) {
 
 	ENABLE_DOMAIN("Page")
 	r_methods["Page.getFrameTree"] = _page_get_frame_tree;
-	r_methods["Page.getResourceTree"] = _page_get_resource_tree;
 	r_methods["Page.getNavigationHistory"] = _page_get_navigation_history;
 	r_methods["Page.getLayoutMetrics"] = _page_get_layout_metrics;
 	r_methods["Page.addScriptToEvaluateOnNewDocument"] = _page_add_script;

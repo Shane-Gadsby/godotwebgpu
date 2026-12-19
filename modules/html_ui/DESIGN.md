@@ -2806,7 +2806,7 @@ A chunk alone in its bucket can have the same trouble inside: a panel whose line
 
 `is_plain_words()`: such words with single spaces between them (`Wave 12`, `Find 3/12 herbs`) break after each space and nowhere else, so `shape()` writes the opportunities itself. Word spacing, `text-align: justify` and ruby need the TextServer's marks on the spaces, and ask for them, also when the paragraph was another element's that did not. A test compares both rules with ICU on random strings in nine languages.
 
-## Chrome DevTools on the UI main screen (task 406, stages 1 to 4, and the console of task 435)
+## Chrome DevTools on the UI main screen (task 406, stages 1 to 4, and the tasks 431 to 435)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
@@ -3124,3 +3124,44 @@ name check on a returned object; measured on 100,000 headless clicks it is 0.05 
 Test: `modules/html_ui/tests/test_html_ui_console.h` (`[HtmlUI][Console]`, one case per case above and for nesting, removal, other threads,
 the page's own entries and the bound) and `console_test.mjs`, the fifth part of the CDP `run.sh` (page `console.html`); the editor plugin has
 a `console_fire` command that adds a failing listener (a script error, or a freed object) to an element and clicks it.
+
+### The accessibility tree and the files of a page (task 434)
+
+`Accessibility` (`editor/cdp/cdp_accessibility.{h,cpp}`) answers `enable`, `disable`, `getRootAXNode`, `getFullAXTree` (`depth`),
+`getChildAXNodes`, `getAXNodeAndAncestors`, `getPartialAXTree` (`fetchRelatives`) and `queryAXTree` (`accessibleName`, `role`) from the
+model the view builds for a screen reader (`A11yTree`, `view/html_accessibility.cpp`): the same roles, names, descriptions, states and
+relations, so what DevTools shows is what a screen reader is told. The model is built by `Accessibility::build()` into the client's own
+copy when it asks (and again when the document, the focus or a second changed), never by the view's per frame work: a page with no client
+that has the domain pays nothing, and the view's own tree, speech queue and sync with the accessibility server are not touched. A node is
+named by the protocol number of its DOM node, with `:before`, `:after` or `:marker` for generated content, which the tree lists as static
+text of its own and which has no `backendDOMNodeId`. Roles are ARIA's names, with `RootWebArea` for the document, `StaticText` for text and
+`generic`. The name carries one `sources` entry where the page says where it came from (`aria-labelledby`, `aria-label`, `alt`, `title`,
+else the content); it is read from the attributes and is a best guess for a name the builder composed in some other way. Properties
+(`focusable`, `focused`, `disabled`, `invalid`, `level`, `checked` as a tristate, `expanded`, `selected`, `valuemin`, `valuemax`,
+`valuetext`, `hasPopup`, `orientation`, `live`, `atomic`, `modal`, `readonly`, `required`, `keyshortcuts`, `roledescription`, `url`, and the
+relations `labelledby`, `describedby`, `controls`, `flowto`, `errormessage`, `activedescendant` with the related nodes and their text) come
+from the node. An element the tree does not expose (a plain `div`, content that is not rendered, `aria-hidden`) answers as an ignored node
+with `ignoredReasons` (`notRendered`, `ariaHiddenElement`, `ariaHiddenSubtree`, `presentationalRole`, `emptyText`, `uninteresting`) and the
+nearest exposed ancestor as its parent, so the Accessibility pane has something to say for every selected element. When the document is
+loaded again (every edit of the source), a client that enabled the domain is sent `Accessibility.loadComplete` with the new root, and the
+frontend reads the tree again. The Elements panel's "Show accessibility tree" switch and the Accessibility pane both work. Limits: there
+are no `nodesUpdated` events between reloads (a change the page makes to itself is read when the frontend asks again), `pressed` is not
+modelled, and the tree has only what an exposed node has: a hidden node's name is not computed.
+
+The files of a page (`editor/cdp/cdp_resources.cpp`). The engine keeps no list of what a page loaded, so `Page.getResourceTree` reads it
+from the page when asked: the linked and `@import`ed style sheets, the `src`, `srcset`, `poster`, `data` and `href` of `img`, `input`,
+`video`, `audio`, `source`, `track`, `script`, `embed`, `object`, `iframe` and `link` (icons, preloads), and every `url()` of the style sheets,
+`<style>` elements and `style` attributes (comments skipped), resolved against the file that wrote them as the view does. `data:` urls,
+`http:` urls and fragments are not files. A file is listed once, with its type (`Stylesheet`, `Image`, `Font`, `Media`, `Script`, `Other`), its
+mime type from its extension and its size; a file that is missing, or that `html_ui/security/allowed_roots` does not let the view read, is
+`failed`. `Page.getResourceContent` answers only for the page (as the screen has its text now, an unsaved edit included) and for a listed
+file that is not `failed`: a style sheet as text from the screen's own text, other text types as text, the rest base64. Nothing outside the
+list can be read, however the url is written. The Sources panel's Page tree and the Application panel's Frames list therefore show the
+page, its sheets, pictures and fonts. A file only a script or a binding names is not on the list. `CSS.getPlatformFontsForNode` (the Computed
+pane's "Rendered Fonts") gives, for the text directly in an element (white space collapsed, at most 20,000 characters), the font each
+character is drawn with: the first font in the style's chain with a glyph for it (`FontResolver::resolve_for_char()`, and the text server's
+`font_has_char()`), with the family and style the font file names, a glyph count, and `isCustomFont` when the font is one of the page's
+`@font-face` files (`FontResolver::is_face_font()`, by name and style name, so two fonts that share both are not told apart).
+
+Test: `modules/html_ui/tests/test_html_ui_cdp_domains.h` (`[HtmlUI][DevTools]`: a stub page and the command table, no editor) and
+`a11y_test.mjs`, the sixth part of the CDP `run.sh` (page `a11y.html`, with a font, a picture and a missing file).

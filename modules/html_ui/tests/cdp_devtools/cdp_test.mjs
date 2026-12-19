@@ -159,7 +159,7 @@ async function main() {
 	await ok('Target.getTargetInfo', {}, (x) => x.targetInfo.type === 'page');
 	await ok('Target.activateTarget', { targetId: ctx.target });
 	await ok('Page.enable', {});
-	await ok('Page.getResourceTree', {}, (x) => x.frameTree.frame.url.endsWith('/page.html') && x.frameTree.resources.length === 0);
+	await ok('Page.getResourceTree', {}, (x) => x.frameTree.frame.url.endsWith('/page.html') && x.frameTree.resources.some((r) => r.url.endsWith('/style.css') && r.type === 'Stylesheet') && x.frameTree.resources.every((r) => typeof r.url === 'string' && typeof r.type === 'string'));
 	await ok('Page.getFrameTree', {}, (x) => !!x.frameTree.frame.id);
 	await ok('Page.getNavigationHistory', {}, (x) => x.entries.length === 1);
 	await ok('Page.getLayoutMetrics', {}, (x) => x.layoutViewport.clientWidth > 0);

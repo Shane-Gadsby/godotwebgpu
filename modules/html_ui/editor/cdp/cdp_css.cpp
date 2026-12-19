@@ -966,10 +966,6 @@ static void _get_media_queries(CdpSession &, const Dictionary &, CdpResponse &r_
 	r_response.result["medias"] = Array(); // codespell:ignore medias (the protocol's own key)
 }
 
-static void _get_platform_fonts(CdpSession &, const Dictionary &, CdpResponse &r_response) {
-	r_response.result["fonts"] = Array();
-}
-
 static void _get_layers(CdpSession &, const Dictionary &, CdpResponse &r_response) {
 	Dictionary root;
 	root["name"] = "";
@@ -1131,7 +1127,6 @@ void cdp_register_css(CdpMethodTable &r_methods) {
 	r_methods["CSS.createStyleSheet"] = _create_style_sheet;
 	r_methods["CSS.forcePseudoState"] = _force_pseudo_state;
 	r_methods["CSS.getMediaQueries"] = _get_media_queries;
-	r_methods["CSS.getPlatformFontsForNode"] = _get_platform_fonts;
 	r_methods["CSS.getLayersForNode"] = _get_layers;
 	r_methods["CSS.getEnvironmentVariables"] = _get_environment_variables;
 	r_methods["CSS.trackComputedStyleUpdatesForNode"] = _empty;

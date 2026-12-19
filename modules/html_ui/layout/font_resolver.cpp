@@ -1039,6 +1039,30 @@ Ref<Font> FontResolver::resolve_for_char(const ComputedStyle &p_style, char32_t 
 	return bitmap;
 }
 
+bool FontResolver::is_face_font(RID p_font_rid) {
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (!ts || !p_font_rid.is_valid()) {
+		return false;
+	}
+	const String name = ts->font_get_name(p_font_rid);
+	const String style_name = ts->font_get_style_name(p_font_rid);
+	for (const KeyValue<String, Vector<FaceEntry>> &kv : state().faces) {
+		for (const FaceEntry &f : kv.value) {
+			if (f.font.is_null()) {
+				continue;
+			}
+			const TypedArray<RID> rids = f.font->get_rids();
+			for (int i = 0; i < rids.size(); i++) {
+				const RID rid = rids[i];
+				if (rid == p_font_rid || (ts->font_get_name(rid) == name && ts->font_get_style_name(rid) == style_name)) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
 uint64_t FontResolver::unicode_range_key(const ComputedStyle &p_style) {
 	State &s = state();
 	if (s.ranged_families.is_empty()) {

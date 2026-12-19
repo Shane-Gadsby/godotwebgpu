@@ -284,7 +284,9 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
 - Chrome DevTools can attach to the page open on the editor's UI screen (editor setting `network/html_ui_devtools/enable`, off by
-  default, port 9333, `chrome://inspect`), not to a running game.
+  default, port 9333, `chrome://inspect`), not to a running game. Besides the Elements, Styles and Console, its Accessibility pane and
+  "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
+  files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and
