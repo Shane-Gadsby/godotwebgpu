@@ -725,6 +725,28 @@ static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_
 	RenderingServer::get_singleton()->free_rid(fresh_item);
 }
 
+// A positioned box with a z-index is painted by a chunk above the box it is in (that one makes no stacking context), and moves with it.
+TEST_CASE("[HtmlUI][Paint][Chunks] a popup painted above its box moves with the box") {
+	const String html = "<style>body{margin:0;font:12px sans-serif}#g{display:flex;gap:2px}.c{position:relative;width:36px;height:24px;background:#234}.off{display:none}"
+						".tip{position:absolute;left:10px;top:20px;width:90px;height:30px;z-index:5;background:#112}.in{position:absolute;left:4px;top:4px;width:9px;height:9px;background:#fa0}"
+						".sub{position:absolute;left:50px;top:20px;width:20px;height:20px;background:#0af}</style>"
+						"<div id='g'><div class='c' id='a'>a</div><div class='c' id='b'>b<div class='tip'>tip<div class='in'></div></div></div>"
+						"<div class='c' id='d'>d<div class='sub'>s<div class='tip'>deep</div></div></div></div>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(400, 200));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(400, 200));
+	check_equiv(inc, fresh, "initial");
+	for (int step = 0; step < 4; step++) {
+		for (HtmlView *v : { inc, fresh }) {
+			v->get_element_by_id("a")->toggle_class("off");
+			v->update_now();
+		}
+		CHECK_FALSE(inc->get_paint_cache().full_rebuild);
+		check_equiv(inc, fresh, vformat("the box before it goes or comes back, step %d", step));
+	}
+	memdelete(inc);
+	memdelete(fresh);
+}
+
 TEST_CASE("[HtmlUI][Paint][ChunkPainter] 500-slot inventory uses chunk fast path, never flattens and matches fresh replay") {
 	const String html = inventory_html(500);
 	HtmlView *view = memnew(HtmlView);

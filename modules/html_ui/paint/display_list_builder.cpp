@@ -6312,7 +6312,8 @@ class Builder {
 			for (BoxId c : dirty_subtree) {
 				sub_list.push_back(c);
 			}
-			for (BoxId c : sub_list) {
+			for (uint32_t si = 0; si < sub_list.size(); si++) { // (grows as it goes)
+				const BoxId c = sub_list[si];
 				if (c >= out.chunks.size() || !out.chunks[c]) {
 					continue;
 				}
@@ -6329,6 +6330,29 @@ class Builder {
 						const BoxId esc = enclosing_sc_or_clip_chunk(c);
 						if (esc != INVALID_BOX) {
 							dirty_self.insert(esc);
+						}
+						// What is inside this box and painted by a chunk above it moved with it, and is not reached from its chunk.
+						LocalVector<BoxId> st;
+						st.push_back(c);
+						while (!st.is_empty()) {
+							const BoxId id = st[st.size() - 1];
+							st.resize(st.size() - 1);
+							if (id != c && id < out.chunks.size() && out.chunks[id] && out.chunks[id]->mounted) {
+								BoxId a = out.chunks[id]->parent_chunk;
+								while (a != INVALID_BOX && a != c) {
+									a = box(a).parent;
+								}
+								if (a != c) {
+									if (!dirty_subtree.has(id)) {
+										dirty_subtree.insert(id);
+										sub_list.push_back(id);
+									}
+									continue;
+								}
+							}
+							for (BoxId k = box(id).first_child; k != INVALID_BOX; k = box(k).next_sibling) {
+								st.push_back(k);
+							}
 						}
 					}
 				}

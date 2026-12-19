@@ -2771,3 +2771,7 @@ What a frame of a live page (bars, timers, sliders) changes is written over what
 
 Tests: `test_html_ui_inline_values.h` (against a whole restyle and a layout from scratch) and `tests/live_pixels/run.sh` (a page changed for
 120 frames against one made in its last state, pixel for pixel, Vulkan and OpenGL).
+
+### A popup painted above its box moves with it (task 203)
+
+A positioned box with a `z-index` inside a box that makes no stacking context is painted by a chunk above that box. When layout moves the box, `try_incremental_build()` marks such descendants for a rebuild as well: they are not reached from the box's own chunk, and their background stayed where it was while their text moved.
