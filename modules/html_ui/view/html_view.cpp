@@ -555,8 +555,7 @@ static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
 }
 
 void HtmlView::queue_update() {
-	update_queued = true;
-	_hit_changed();
+	update_queued = true; // (what is under the pointer is where the last update left it until the next one: the hit memo stays)
 }
 
 void HtmlView::note_node_changed(NodeId p_node) {
@@ -2031,14 +2030,14 @@ BoxId HtmlView::_hit_box(const Vector2 &p_pos) const {
 	const uint32_t stamp = style_engine.get_computed_stamp();
 	const Vector2 scroll = layout_tree.boxes.is_empty() ? Vector2() : layout_tree.boxes[0].scroll_position();
 	HitMemo &m = hit_memo;
-	if (m.filled && m.pos == p_pos && m.dom_version == dom.get_version() && m.layouts == layouts && m.stamp == stamp && m.scroll == scroll) {
+	if (m.filled && m.pos == p_pos && m.content_version == dom.get_content_version() && m.layouts == layouts && m.stamp == stamp && m.scroll == scroll) {
 		return m.box;
 	}
 	const BoxId b = layout_tree.hit_test(p_pos, stamp);
 	m.filled = true;
 	m.pos = p_pos;
 	m.box = b;
-	m.dom_version = dom.get_version();
+	m.content_version = dom.get_content_version();
 	m.layouts = layouts;
 	m.stamp = stamp;
 	m.scroll = scroll;

@@ -1127,7 +1127,7 @@ bool DragDrop::put_down(HtmlView &p_view) {
 }
 
 bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
-	if (p_event->is_class("InputEventMouse") || p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag") || !InputMap::get_singleton()) {
+	if (Object::cast_to<InputEventMouse>(p_event.ptr()) || Object::cast_to<InputEventScreenTouch>(p_event.ptr()) || Object::cast_to<InputEventScreenDrag>(p_event.ptr()) || !InputMap::get_singleton()) {
 		return false;
 	}
 	if (phase == PHASE_ACTIVE && !foreign) {

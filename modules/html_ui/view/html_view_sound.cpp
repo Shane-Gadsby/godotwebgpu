@@ -280,7 +280,8 @@ bool HtmlView::play_element_sound(NodeId p_node, const String &p_event) {
 }
 
 NodeId HtmlView::_sound_target(NodeId p_node, SoundEvent p_event) const {
-	static const StringName t_label("label"), t_option("option"), t_summary("summary"), a_disabled("disabled");
+	static const StringName t_label("label"), t_option("option"), t_summary("summary");
+	static const AttrName a_disabled("disabled");
 	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n); n = dom.get(n).parent) {
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.type != NODE_ELEMENT) {

@@ -217,6 +217,19 @@ struct Box {
 	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	const ComputedStyle *style = nullptr; // Anonymous boxes point at an owned anonymous style (LayoutTree::anonymous_styles)
+	// The links and what a hit test asks of every child it passes over stay up here, in the first 64 bytes: a box is some 1 KB, and a walk over
+	// siblings that reads further into it misses the cache once more for each of them.
+	BoxId parent = INVALID_BOX;
+	BoxId first_child = INVALID_BOX;
+	BoxId last_child = INVALID_BOX;
+	BoxId next_sibling = INVALID_BOX;
+	bool position_hidden = false; // position-visibility hid it: not painted, not hit (anchor_layout.cpp)
+	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
+	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
+	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
+	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
+	bool hit_ink_valid = false;
+	Rect2 hit_ink;
 	// Writing modes (layout/layout_frame.h). `frame` is the box's own flow (FlowFrame of its writing-mode); while the tree is being laid
 	// out, `style` is the physical style seen from `view_frame`, the frame of the layout that places the box (its parent's, or its
 	// containing block's for an absolutely positioned box), and `pstyle` the physical one. Outside a layout, and in a tree with no
@@ -244,14 +257,8 @@ struct Box {
 	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it
 	float cached_cross_max = -1.0f;
 
-	BoxId parent = INVALID_BOX;
-	BoxId first_child = INVALID_BOX;
-	BoxId last_child = INVALID_BOX;
-	BoxId next_sibling = INVALID_BOX;
 	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
-	bool position_hidden = false; // position-visibility hid it: not painted, not hit (anchor_layout.cpp)
 	bool content_image = false; // A replaced box made by `content: <image>` on an element or a pseudo-element: it paints the image its style's single_content_image() names
-	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
 
 	// Results. Position of the border box in view space; size of the border box.
 	Rect2 border_rect;
@@ -277,11 +284,6 @@ struct Box {
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
 	Vector2 rel_shift; // how far position: relative moved the box from where the flow put it (positioned_layout.cpp): the scrollable overflow counts it where it was
-	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
-	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
-	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
-	Rect2 hit_ink;
-	bool hit_ink_valid = false;
 	// The ink of this box and of what is inside it, as compute_overflow() last settled it (what the box adds to its parent's scrollable
 	// overflow, before the parent applies the box's transform): kept so a layout of a region can recompute the boxes above it from their
 	// children's, and stop where one's did not change.

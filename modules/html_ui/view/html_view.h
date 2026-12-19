@@ -750,13 +750,13 @@ private:
 	HtmlUI::NodeId _node_at(const Vector2 &p_pos) const;
 	// One hit test for the several that ask about the same point while one pointer event is routed (the viewport's has_point() and
 	// _gui_find_control, the scrollbars, then the element under it). The last answer is kept while nothing it depends on has changed:
-	// the DOM version, the layout counters, the style stamp, the document scroll, and everything that moves content without any of
-	// them (a scroll, a frame, a queued update) calls _hit_changed().
+	// the DOM's content (:hover and :active, which a press sets, are not content), the layout counters, the style stamp, the document
+	// scroll, and everything that moves content without any of them (a scroll, a frame, an update) calls _hit_changed().
 	struct HitMemo {
 		bool filled = false;
 		Vector2 pos;
 		HtmlUI::BoxId box = HtmlUI::INVALID_BOX;
-		uint64_t dom_version = 0;
+		uint64_t content_version = 0;
 		uint32_t layouts = 0;
 		uint32_t stamp = 0;
 		Vector2 scroll;
@@ -1356,6 +1356,7 @@ public:
 		queue_update();
 	}
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
+	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);
 		_frame(p_delta);
