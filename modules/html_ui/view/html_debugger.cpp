@@ -35,6 +35,10 @@
 #include "html_inspector.h"
 #include "html_view.h"
 
+#ifdef TOOLS_ENABLED
+#include "../editor/cdp/game_devtools.h"
+#endif
+
 #include "core/debugger/engine_debugger.h"
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
@@ -74,6 +78,7 @@ class HtmlUIDebugHelper : public ::Node {
 		uint64_t h = 1469598103934665603ULL;
 		for (HtmlView *v : HtmlView::get_live_views()) {
 			h = (h ^ (uint64_t)v->get_instance_id()) * 1099511628211ULL;
+			h = (h ^ (uint64_t)v->get_epoch()) * 1099511628211ULL; // Another page in it.
 		}
 		return h;
 	}
@@ -196,6 +201,12 @@ HtmlUIDebugHelper *ensure_helper() {
 
 Error capture(void *p_user, const String &p_message, const Array &p_args, bool &r_captured) {
 	r_captured = true;
+#ifdef TOOLS_ENABLED
+	if (p_message.begins_with("cdp_")) {
+		HtmlUI::GameDevTools::capture(p_message, p_args); // Chrome DevTools, carried here by the editor.
+		return OK;
+	}
+#endif
 	HtmlUIDebugHelper *helper = ensure_helper();
 	if (p_message == "pick_mode") {
 		if (helper) {
@@ -226,6 +237,9 @@ namespace HtmlUI {
 
 void html_debugger_initialize() {
 	GDREGISTER_INTERNAL_CLASS(HtmlUIDebugHelper);
+#ifdef TOOLS_ENABLED
+	GDREGISTER_INTERNAL_CLASS(GameDevTools);
+#endif
 	EngineDebugger::register_message_capture("html_ui", EngineDebugger::Capture(nullptr, &capture));
 }
 

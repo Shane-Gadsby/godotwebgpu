@@ -46,6 +46,7 @@ struct CdpNodeSnapshot {
 	bool alive = false;
 	bool listed = false; // The node is in the tree the clients are sent.
 	uint8_t type = 0;
+	uint32_t generation = 0; // Dom's: another node in the same place has another.
 	bool internal = false;
 	StringName tag;
 	NodeId parent = INVALID_NODE;
@@ -71,6 +72,10 @@ public:
 	// run), and what does not match is new or gone. Matched nodes keep their order, so the changes are removals, insertions and changes
 	// of attributes and text, in that order, and nothing moves.
 	void compute(const Vector<CdpNodeSnapshot> &p_old, const Vector<CdpNodeSnapshot> &p_new);
+
+	// The match of two readings of one document that lives on: a node is the same node while its place in the arena and its generation are.
+	// A node that went to another parent, or to another place among its siblings, is gone from the one and new in the other.
+	void compute_same_document(const Vector<CdpNodeSnapshot> &p_old, const Vector<CdpNodeSnapshot> &p_new);
 
 	// The listed children of a node in tree order.
 	static void listed_children(const Vector<CdpNodeSnapshot> &p_tree, NodeId p_node, Vector<NodeId> &r_children);

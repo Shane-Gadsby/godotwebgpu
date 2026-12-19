@@ -2835,7 +2835,7 @@ not content. The links, flags and `hit_ink` of `Box` are in its first 64 bytes, 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
 highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; stage 2 is the CSS domain (Styles and
 Computed read, and edited there); stage 3 edits the DOM from the Elements panel; stage 4 is the Layout pane's grid and flex overlays and
-emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running or exported game is a separate, later design (a relay over the remote debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+emulation (the preview's size and preferences); the console (task 435) lists what went wrong in the page and, as a game will use it, in the handlers of its events. A running game is "Chrome DevTools on a running game" below; an exported game has none of this code. The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
 
 Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
 is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
@@ -3217,7 +3217,7 @@ there). DevTools has no panel for data, so it is shown where DevTools shows an e
 element's `listeners`, `bindings` and `pointer`, and in the Console `$0.bindings` (and `$('selector').bindings`, `document.querySelector('selector').bindings`) is an array
 of rows, each closed as `bind:text="player.name" = Ada` and open as the attribute, the expression, and the value, a list or object as
 something that can be opened. They are not in the editor's own panes: the preview binds the page's `html-sample-model` and not a game's
-model, so the values are the sample's, and what a developer wants (the live values of a running game) belongs with the game relay of the
+model, so the values are the sample's, and what a developer wants (the live values of a running game) belongs with the game page of the
 second phase of task 406. Both are `Runtime.getProperties` of the element's object (`listeners` and `bindings` only when there is something, `pointer`
 always). Up to 512 objects a client holds are kept (the oldest is forgotten first); a value that is
 an Object is shown by its class name, never opened.
@@ -3248,7 +3248,7 @@ a listener of its own script, `quiet_listener.gd`).
 
 ### Animations (task 431)
 
-The Animations panel, the keyframes in the Styles pane, and the timing edits, on the preview only (a running game is the later phase).
+The Animations panel, the keyframes in the Styles pane, and the timing edits, on the preview only (a running game has them through its own page, below).
 
 The Animation domain (`editor/cdp/cdp_animation.cpp`) describes the CSS animations and transitions the view has (`HtmlView::get_animation_snapshots()`,
 `view/html_view_devtools.cpp`, C++ only: the engine's `get_animations()` for the document, with no `HtmlAnimation` handle made, because a handle
@@ -3331,7 +3331,34 @@ from when the client enabled the domain, and the preview's own: `DisplayListDura
 regions an update recorded again flash red and fade). It does nothing when another debug draw is on, and the last client leaving turns it off
 (`cdp_performance_reset()`). The other compositor overlays (frame rate, layout shift regions, scroll bottlenecks) stay accepted and empty.
 
-Not done: the running game (phase 2 of task 406); an event for each phase inside the paint (display list replay, canvas items); the GPU.
+Not done: an event for each phase inside the paint (display list replay, canvas items); the GPU.
 
 Tests: `tests/test_html_ui_devtools_performance.h` (`[HtmlUI][DevTools][Performance]`: the sample, the sums, a trace and its sending, one event
 for each update, the profile, the paint flashing) and `performance_test.mjs`, the ninth part of the CDP `run.sh` (page `animations.html`).
+
+## Chrome DevTools on a running game (task 406, phase 2)
+
+While a project runs from the editor, the listener's list has one target for each of its HtmlViews beside the page of the UI screen. The game
+answers for itself: Run Project starts the editor's own binary, so every domain is already in the process that has the page. The editor only
+carries the text, over the debugger connection that is there anyway; the game opens no socket.
+
+- `editor/cdp/cdp_view_page.{h,cpp}` (`CdpViewPage`): what the page of the UI screen (`HtmlUICdp`) and a page of a game share: protocol node ids,
+  the snapshot the clients were told of, the DOM events of a change, emulation.
+- `editor/cdp/html_ui_cdp_games.cpp` (`HtmlUICdp` as the server's `CdpRelay`): the targets, one relayed connection per client, the messages
+  both ways, and the files. A target's id is a hash of the listener's id, the debugger session and the node path: hard to guess, and the same in
+  the next run, so DevTools' Reconnect works.
+- `editor/cdp/game_devtools.{h,cpp}`: in the game, `GameDevTools` (an internal node of the root window, made when the first client attaches) and one
+  `GamePage` per view, keyed by node path: the view of a scene that is loaded again is a new document of the same connection.
+
+A script can change a page at any time, so the page is compared with what the clients know before each message is answered, and otherwise at most
+every 100 ms, and less often when a comparison is slow (it may take a twentieth of the time). `CdpTreeDiff::compute_same_document()` needs no
+guessing: a node is the same when its place in the arena and its generation are. Among siblings, the longest run still in the old order keeps its
+ids, and the rest are sent as removed and inserted. Messages are handled in the debugger's capture, which also runs in the break loop, so a game
+stopped at a breakpoint answers; answers go out at once, in pieces of a million characters at most (the debugger's message limit is 8 MiB).
+
+What an edit does: a rule of a style sheet is applied to every live view that uses the file, and `cdp_write` asks the editor to write it, which it
+does through `_commit_files_text()` (an undo step, open buffers, the preview) only when the file still says what the game had; otherwise the client
+gets a warning in its console. Edits of elements, attributes, text and the style attribute are made in the game only: the game's tree is what
+its scripts made of the file, so there is no place in the file to write them to. DevTools' undo works for both.
+
+Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by the editor), and `[HtmlUI][DevTools][Game]`.

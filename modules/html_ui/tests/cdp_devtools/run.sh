@@ -16,6 +16,8 @@
 #                 an element's bindings and why a click does or does not land (listed in the console), hostile input.
 #   animation_test.mjs  animations (board task 431): the Animation domain (events, rate, pause, seek, timing edits as patches of the source),
 #                 the @keyframes rules in the CSS domain and their edits, the animated styles of an element.
+#   game_test.mjs  a running game (Run Project): its pages in the list, the page as the game's script changes it, style edits in the game and
+#                 in the files, page edits, undo, picking, a paused game, a scene loaded again, the game stopped and run again. SHOTS=<dir>.
 # Prints "[CDP-TEST] PASS|FAIL <name>" per check and exits with the number that failed.
 #
 #   run.sh [editor binary]     EDITOR_BIN overrides the editor; PARTS="css_test" runs one part; KEEP=1 keeps the scratch copies;
@@ -27,7 +29,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
@@ -47,7 +49,7 @@ for PART in $PARTS; do
 	cp -r "$WORK/master/project" "$P/project"
 	(
 		export XDG_CONFIG_HOME="$P/home/config" XDG_DATA_HOME="$P/home/data" XDG_CACHE_HOME="$P/home/cache"
-		export CDP_TEST_DIR="$P/cdp" CDP_TEST_PORT=$((BASE_PORT + N)) CDP_TEST_PROJECT="$P/project"
+		export CDP_TEST_DIR="$P/cdp" CDP_TEST_PORT=$((BASE_PORT + N * 10)) CDP_TEST_PROJECT="$P/project"
 		[[ "$PART" == css_test ]] && export CDP_TEST_PAGE=styled.html
 		[[ "$PART" == dom_test ]] && export CDP_TEST_PAGE=dom.html
 		[[ "$PART" == overlay_test ]] && export CDP_TEST_PAGE=layout.html

@@ -159,6 +159,14 @@ LayoutFlexGeometry _flex_of(Object *p_element) {
 
 } // namespace
 
+LayoutGridGeometry HtmlUILayoutOverlay::read_grid(Object *p_view, Object *p_element) {
+	return _grid_of(p_view, p_element);
+}
+
+LayoutFlexGeometry HtmlUILayoutOverlay::read_flex(Object *p_element) {
+	return _flex_of(p_element);
+}
+
 void HtmlUIEditor::_refresh_layout(bool p_force) {
 	if (!layout_pane || !layout_overlay) {
 		return;

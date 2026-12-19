@@ -100,6 +100,10 @@ public:
 	// The flexing arrows of every flex overlay (a tick and an arrow per item that grew or shrank from its base size).
 	int get_arrow_count() const;
 
+	// The geometry of a grid or flex container of a view, read off its computed style and boxes (html_ui_layout_edit.cpp).
+	static HtmlUI::LayoutGridGeometry read_grid(Object *p_view, Object *p_element);
+	static HtmlUI::LayoutFlexGeometry read_flex(Object *p_element);
+
 	HtmlUILayoutOverlay();
 };
 

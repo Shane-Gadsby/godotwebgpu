@@ -210,6 +210,9 @@ void HtmlView::_tooling_warn_css() {
 				continue;
 			}
 			warned_css.insert(key);
+			if (css_warnings_quiet) {
+				continue;
+			}
 			_err_print_error("HtmlView", file.utf8().get_data(), line, w.message, false, ERR_HANDLER_WARNING);
 		}
 	}

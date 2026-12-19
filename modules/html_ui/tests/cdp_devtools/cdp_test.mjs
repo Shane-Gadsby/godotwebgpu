@@ -134,12 +134,12 @@ async function main() {
 		check('a request that is never finished is answered 408 and closed within 8 s', r.status === 408 && r.closed && Date.now() - t0 < 8000, `${r.status} closed=${r.closed} ${Date.now() - t0} ms`);
 	}
 	{
-		// A client that opens connections and says nothing: the cap is 8; those over it are closed at once.
+		// A client that opens connections and says nothing: the cap is 10; those over it are closed at once.
 		const socks = [];
 		for (let i = 0; i < 20; i++) { const s = net.connect(ctx.port, '127.0.0.1'); s.on('error', () => {}); socks.push(s); }
 		await sleep(600);
 		const dropped = socks.filter((s) => s.destroyed || s.readyState !== 'open').length;
-		check('20 idle connections: those over the cap of 8 are closed', dropped >= 10, `${dropped} closed`);
+		check('20 idle connections: those over the cap of 10 are closed', dropped >= 10, `${dropped} closed`);
 		for (const s of socks) s.destroy();
 		await sleep(800);
 		await alive('20 idle connections');

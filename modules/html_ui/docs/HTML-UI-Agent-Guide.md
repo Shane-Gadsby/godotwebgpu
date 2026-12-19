@@ -283,14 +283,17 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   handler; the view's console (`get_console()` in C++, the DevTools Console in the editor) lists every failure of a handler (the event,
   the element, the handler, the reason, the script line), and a handler that works adds nothing. A listener whose object was freed is
   also printed once: remove listeners before freeing their object.
-- Chrome DevTools can attach to the page open on the editor's UI screen (editor setting `network/html_ui_devtools/enable`, off by
-  default, port 9333, `chrome://inspect`), not to a running game. Besides the Elements, Styles and Console, its Accessibility pane and
+- Chrome DevTools can attach to the page open on the editor's UI screen and to every `HtmlView` of a game run from the editor (editor
+  setting `network/html_ui_devtools/enable`, off by default, port 9333, `chrome://inspect`; not an exported game). In a game the
+  entries are titled `Game: hud.html (/root/Main/Hud)`, scripts and handlers run, it answers while paused or stopped at a breakpoint,
+  a style sheet rule edited there is also written to its file, and edits of elements, attributes, text and `element.style` live in the
+  game only. Besides the Elements, Styles and Console, its Accessibility pane and
   "Show accessibility tree" show what a screen reader is told (roles, names, states), and the Sources and Application panels list the
   files the page loads with their sizes (a file that is missing or outside `html_ui/security/allowed_roots` is marked failed).
   The Elements panel's Event Listeners pane lists an element's `on:*` attributes (with the line of the page that writes them) and the
   listeners a script added (with the script and line of the method). The Properties pane and, in the Console, `$0.listeners`, `$0.bindings` and `$0.pointer` (also on
   `$('selector')`) list the same, the `bind:*` attributes with what each reads now, and why a click at the element lands, bubbles or does
-  not reach it (what covers it, `pointer-events: none`, `inert`, `disabled`, an `overflow` that cuts it). The preview does not run handlers
+  not reach it (what covers it, `pointer-events: none`, `inert`, `disabled`, an `overflow` that cuts it). The preview (not a game) does not run handlers
   and binds the page's `html-sample-model`, so the values there are the sample's.
   Its Animations panel lists the page's CSS animations and transitions (play, pause, seek and slow them down); dragging the ends of an
   animation's bar writes `animation-duration` / `animation-delay` (or `transition-*`) into the style sheet that declares them, and the

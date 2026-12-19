@@ -30,9 +30,7 @@
 
 #pragma once
 
-#include "cdp_page.h"
-#include "cdp_server.h"
-#include "cdp_tree_diff.h"
+#include "cdp_view_page.h"
 
 #include "core/templates/hash_map.h"
 
@@ -48,10 +46,8 @@ class HtmlUIEditor;
 //
 // The screen calls document_reloaded(), selection_changed() and pick_toggled() where those happen, poll() once a frame while
 // is_listening(), and settings_changed() when the editor settings change.
-class HtmlUICdp : public HtmlUI::CdpPage {
+class HtmlUICdp : public HtmlUI::CdpViewPage, public HtmlUI::CdpRelay {
 	HtmlUIEditor *editor = nullptr;
-	HtmlUI::CdpServer server;
-	uint32_t epoch = 1;
 	int failed_port = 0; // The port the listener could not take, so it is not retried until the setting changes.
 
 	// Which node of the page is which element of the source (the data-hu-n attribute), for the current document.
@@ -80,23 +76,7 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 
 	void _send_selection();
 
-	// The numbers the protocol names nodes by (CdpPage::node_to_id): one per node a client has been told of, kept through every reload that
-	// can match the old tree to the new one.
-	Vector<int64_t> id_by_node;
-	HashMap<int64_t, HtmlUI::NodeId> node_by_id;
-	int64_t next_id = 1;
-	void _forget_ids();
-
-	// What the clients know of the document, to tell a reload that changed attributes and text from one that changed the tree: ids stay
-	// good across the first, so a client's selection and open nodes survive an edit.
-	typedef HtmlUI::CdpNodeSnapshot NodeSnapshot;
-	Vector<NodeSnapshot> snapshot;
-	bool snapshot_valid = false;
 	uint32_t edit_origin = 0; // The connection whose edit is being written: it is not told its own change again.
-	void _take_snapshot(Vector<NodeSnapshot> &r_snapshot);
-	void _send_changes(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new, const HtmlUI::CdpTreeDiff *p_diff);
-	void _send_structure(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new, const HtmlUI::CdpTreeDiff &p_diff);
-
 	// The CSS half (html_ui_cdp_css.cpp).
 	int _own_source_node(HtmlUI::NodeId p_node); // The source element an element of the page is, by its own mark; -1 for one the parser made.
 	String _file_text(const String &p_file);
@@ -132,34 +112,51 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 		Vector<HtmlUI::CdpFlexOverlay> flexes;
 	};
 	Vector<ClientOverlays> client_overlays; // In the order the clients last asked, last last.
-	struct ClientEmulation {
-		uint32_t connection = 0;
-		uint64_t serials[7] = {}; // When the client last changed each setting (EMULATED_*): the later one has a setting both ask for.
-		HtmlUI::CdpEmulation state;
-	};
-	Vector<ClientEmulation> emulations;
-	uint64_t emulation_serial = 0;
 	String emulation_path; // The page the emulation was asked for.
-	// What the preview had before a client touched a setting, to put back: the view's own preferences and its device pixel ratio.
-	bool applied[7] = {};
-	int baseline[7] = {};
-	float baseline_ratio = 0;
 	uint32_t overlay_reloads = 0; // editor->stats.reloads when the ids the overlays name were last made to follow the page.
-	enum { EMULATED_SCHEME,
-		EMULATED_MOTION,
-		EMULATED_CONTRAST,
-		EMULATED_FORCED,
-		EMULATED_VISION,
-		EMULATED_RATIO,
-		EMULATED_SIZE,
-		EMULATED_COUNT };
-	static int64_t _emulated_value(const HtmlUI::CdpEmulation &p_state, int p_setting);
-	void _apply_emulation();
+	virtual HtmlView *_emulated_view() override;
+	virtual void _set_emulated_size(bool p_on, int p_width, int p_height) override;
+	virtual void _emulation_asked() override;
+	virtual void _emulation_applied() override { _refresh_layout_overlays(); }
 	void _refresh_layout_overlays();
 	void _prune_overlays();
 	void _drop_client(uint32_t p_connection);
 
+	// The games that run with the debugger attached (html_ui_cdp_games.cpp): a game answers for its own pages, and this listener lists them and
+	// carries the messages over the debugger's connection.
+	struct GameView {
+		int session = 0;
+		String path; // The HtmlView's node path in the game.
+		String document;
+	};
+	struct GameConnection {
+		int session = 0;
+		String path;
+		String partial; // A long message the game sends in pieces, so far.
+	};
+	ObjectID game_debugger; // The debugger plugin that reaches the games.
+	Vector<GameView> game_views;
+	HashMap<uint32_t, GameConnection> game_connections;
+	String _game_target_id(int p_session, const String &p_path) const;
+	void _game_send(int p_session, const String &p_message, const Array &p_args);
+	void _game_write(const Array &p_args);
+
 public:
+	// CdpRelay: the listener's clients of a game's page.
+	virtual void get_relay_targets(Vector<Target> &r_targets) override;
+	virtual bool relay_open(uint32_t p_connection, const String &p_target) override;
+	virtual void relay_receive(uint32_t p_connection, const String &p_text) override;
+	virtual void relay_closed(uint32_t p_connection) override;
+
+	// What the debugger plugin hears from a game.
+	void set_game_debugger(ObjectID p_debugger) { game_debugger = p_debugger; }
+	void game_views_changed(int p_session, const Array &p_views);
+	void game_stopped(int p_session);
+	// The "cdp_" messages of a game (game_devtools.h lists them). False: not one of them.
+	bool game_message(int p_session, const String &p_message, const Array &p_args);
+	// The UI main screen's, or nullptr when there is none.
+	static HtmlUICdp *get_singleton();
+
 	// What the screen draws for the clients' grid and flex overlays: the elements as source tree nodes (the Layout pane's own numbers),
 	// and the settings of the client that asked last.
 	struct LayoutItem {
@@ -179,12 +176,9 @@ public:
 	void get_layout_request(LayoutRequest &r_request);
 
 	// CdpPage.
-	virtual int64_t node_to_id(HtmlUI::NodeId p_node) override;
-	virtual bool id_to_node(int64_t p_id, HtmlUI::NodeId &r_node) override;
 	virtual String apply_dom_edit(const HtmlUI::CdpDomEdit &p_edit, HtmlUI::NodeId &r_result) override;
 	virtual String undo_dom_edit(bool p_redo) override;
 	virtual HtmlView *get_view() override;
-	virtual uint32_t get_document_epoch() const override { return epoch; }
 	virtual String get_page_url() const override;
 	virtual String get_page_title() const override;
 	virtual String get_source_outer_html(HtmlUI::NodeId p_node) override;
@@ -200,8 +194,6 @@ public:
 	virtual void set_grid_overlays(uint32_t p_connection, const Vector<HtmlUI::CdpGridOverlay> &p_overlays) override;
 	virtual void set_flex_overlays(uint32_t p_connection, const Vector<HtmlUI::CdpFlexOverlay> &p_overlays) override;
 	virtual void clear_overlays(uint32_t p_connection) override;
-	virtual HtmlUI::CdpEmulation get_emulation(uint32_t p_connection) override;
-	virtual void set_emulation(uint32_t p_connection, const HtmlUI::CdpEmulation &p_emulation) override;
 	virtual void get_sheets(Vector<HtmlUI::CdpSheet> &r_sheets) override;
 	virtual Array get_style_sections(HtmlUI::NodeId p_node) override;
 	virtual bool get_inline_style(HtmlUI::NodeId p_node, String &r_value, bool &r_has) override;
@@ -225,4 +217,5 @@ public:
 	Dictionary get_state() const;
 
 	explicit HtmlUICdp(HtmlUIEditor *p_editor);
+	virtual ~HtmlUICdp();
 };

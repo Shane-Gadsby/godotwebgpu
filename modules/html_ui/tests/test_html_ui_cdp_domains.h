@@ -39,6 +39,7 @@
 #include "modules/html_ui/editor/cdp/cdp_page.h"
 #include "modules/html_ui/editor/cdp/cdp_server.h"
 #include "modules/html_ui/editor/cdp/cdp_session.h"
+#include "modules/html_ui/editor/cdp/cdp_tree_diff.h"
 #include "modules/html_ui/view/html_view.h"
 
 // The domains of the UI main screen's DevTools listener that read the page (editor/cdp/): called through the command table, as the session
@@ -369,6 +370,60 @@ TEST_CASE("[HtmlUI][DevTools][Resources] CSS.getPlatformFontsForNode counts the 
 	CHECK(glyphs == 11); // "Hello there"
 	CHECK(Array(f.call("CSS.getPlatformFontsForNode", params_of("nodeId", f.page.node_to_id(f.by_id("d")))).result["fonts"]).size() == 0);
 	CHECK(f.call("CSS.getPlatformFontsForNode", params_of("nodeId", 9999999)).is_error());
+}
+
+TEST_CASE("[HtmlUI][DevTools][Game] a page a script changed: what is the same node, what came, went and moved") {
+	using HtmlUI::CdpNodeSnapshot;
+	using HtmlUI::CdpTreeDiff;
+	// A document with the children given, each a place and a generation.
+	auto page = [](const Vector<Pair<int, int>> &p_children) {
+		Vector<CdpNodeSnapshot> nodes;
+		nodes.resize(8);
+		for (CdpNodeSnapshot &n : nodes) {
+			n.alive = false;
+			n.listed = false;
+		}
+		CdpNodeSnapshot &root = nodes.write[0];
+		root.alive = root.listed = true;
+		HtmlUI::NodeId previous = HtmlUI::INVALID_NODE;
+		for (const Pair<int, int> &c : p_children) {
+			CdpNodeSnapshot &n = nodes.write[c.first];
+			n.alive = n.listed = true;
+			n.type = HtmlUI::NODE_ELEMENT;
+			n.tag = "p";
+			n.generation = c.second;
+			n.parent = 0;
+			if (previous == HtmlUI::INVALID_NODE) {
+				nodes.write[0].first_child = c.first;
+			} else {
+				nodes.write[previous].next = c.first;
+			}
+			previous = c.first;
+		}
+		return nodes;
+	};
+	const Vector<CdpNodeSnapshot> before = page({ { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 } });
+	CdpTreeDiff diff;
+	diff.compute_same_document(before, page({ { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 } }));
+	REQUIRE(diff.ok);
+	for (int i = 0; i <= 4; i++) {
+		CHECK(diff.old_of_new[i] == (HtmlUI::NodeId)i);
+	}
+	// 2 went and another node took its place in the arena; 5 is new.
+	diff.compute_same_document(before, page({ { 1, 1 }, { 2, 2 }, { 3, 1 }, { 5, 1 }, { 4, 1 } }));
+	CHECK(diff.old_of_new[2] == HtmlUI::INVALID_NODE);
+	CHECK(diff.new_of_old[2] == HtmlUI::INVALID_NODE);
+	CHECK(diff.old_of_new[5] == HtmlUI::INVALID_NODE);
+	CHECK(diff.old_of_new[3] == 3);
+	CHECK(diff.old_of_new[4] == 4);
+	// The last one moved to the front: it alone is sent again.
+	diff.compute_same_document(before, page({ { 4, 1 }, { 1, 1 }, { 2, 1 }, { 3, 1 } }));
+	CHECK(diff.old_of_new[4] == HtmlUI::INVALID_NODE);
+	CHECK(diff.old_of_new[1] == 1);
+	CHECK(diff.old_of_new[2] == 2);
+	CHECK(diff.old_of_new[3] == 3);
+	diff.compute_same_document(Vector<CdpNodeSnapshot>(), before);
+	CHECK_FALSE(diff.ok);
 }
 
 } // namespace TestHtmlUICdpDomains

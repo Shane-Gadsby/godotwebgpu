@@ -43,6 +43,22 @@ namespace HtmlUI {
 class CdpPage;
 class CdpSession;
 
+// Pages of another process the listener lists beside its own: a client of one is carried to it and back as text (a running game's pages,
+// html_ui_cdp_games.cpp). The checks of who may connect are the listener's and the same for every target.
+class CdpRelay {
+public:
+	struct Target {
+		String id;
+		String title;
+		String url;
+	};
+	virtual ~CdpRelay() {}
+	virtual void get_relay_targets(Vector<Target> &r_targets) = 0;
+	virtual bool relay_open(uint32_t p_connection, const String &p_target) = 0;
+	virtual void relay_receive(uint32_t p_connection, const String &p_text) = 0;
+	virtual void relay_closed(uint32_t p_connection) = 0;
+};
+
 // The listener a DevTools frontend connects to (DESIGN.md, "Chrome DevTools"): HTTP for the discovery endpoints Chrome polls and the
 // WebSocket upgrade for /devtools/page/<id>, on 127.0.0.1 only, with its own small WebSocket server. WebSocketPeer is not used: it reads
 // the handshake off the socket itself, so the Host and Origin headers could not be checked before it accepts (cdp_server.cpp).
@@ -56,8 +72,9 @@ class CdpSession;
 //     does not finish its request or does not read what it is sent is dropped, and malformed input drops the connection.
 class CdpServer {
 public:
-	static constexpr int MAX_CONNECTIONS = 8;
+	static constexpr int MAX_CONNECTIONS = 10;
 	static constexpr int MAX_SESSIONS = 4;
+	static constexpr int MAX_RELAYED = 4; // Clients of the relay's pages, besides those.
 	static constexpr int MAX_REQUEST_BYTES = 8192; // The request line and headers.
 	static constexpr int MAX_MESSAGE_BYTES = 1 << 20; // One WebSocket message from a client.
 	static constexpr int MAX_OUTPUT_BYTES = 32 << 20; // What may wait unread for a client.
@@ -84,6 +101,7 @@ private:
 		uint64_t opened_msec = 0;
 		uint64_t output_progress_msec = 0;
 		CdpSession *session = nullptr;
+		bool relayed = false; // A client of one of the relay's pages: its messages go there.
 		LocalVector<uint8_t> message; // A fragmented message so far.
 		int message_opcode = 0;
 		bool dead = false;
@@ -93,12 +111,16 @@ private:
 	int port = 0;
 	String target_id;
 	CdpPage *page = nullptr;
+	CdpRelay *relay = nullptr;
+	void (*output)(void *, uint32_t, const String &) = nullptr; // start_remote(): where the sessions' messages go.
+	void *output_userdata = nullptr;
 	CdpMethodTable methods;
 	CdpCssState css;
 	Vector<String> unknown_methods; // What clients asked for that no domain answers (the first few distinct ones), for the tests and for what to build next.
 	LocalVector<Connection *> connections;
 	uint32_t next_connection_id = 1;
 	int sessions = 0;
+	int relayed = 0;
 
 	void _build_methods();
 	Connection *_find(uint32_t p_id);
@@ -108,19 +130,30 @@ private:
 	void _handle_request(Connection *p_connection, int p_header_end);
 	void _handle_frames(Connection *p_connection);
 	void _respond(Connection *p_connection, int p_code, const String &p_status, const String &p_content_type, const String &p_body);
-	bool _upgrade(Connection *p_connection, const String &p_key); // False: the key was refused and answered.
+	bool _upgrade(Connection *p_connection, const String &p_key, const String &p_relay_target); // False: the key was refused and answered.
 	void _queue(Connection *p_connection, const uint8_t *p_data, size_t p_size);
 	void _send_frame(Connection *p_connection, int p_opcode, const uint8_t *p_data, size_t p_size);
 	void _close_websocket(Connection *p_connection, int p_code);
 	void _drop(Connection *p_connection);
 	void _end_session(Connection *p_connection);
-	Dictionary _target_info() const;
-	String _websocket_url() const;
+	Dictionary _target_info(const String &p_id, const String &p_title, const String &p_url) const;
 
 public:
 	// Starts listening on 127.0.0.1:p_port; stop() first when already listening.
 	Error start(int p_port, CdpPage *p_page);
 	void stop();
+
+	// The pages of other processes to list, or nullptr.
+	void set_relay(CdpRelay *p_relay) { relay = p_relay; }
+	void relay_text(uint32_t p_connection_id, const String &p_text) { send_text(p_connection_id, p_text); }
+	void relay_close(uint32_t p_connection_id, int p_code = 1001);
+
+	// The other end of a relay, in the process the page is in: no socket; the sessions are opened, fed and closed by the owner, and what they
+	// send goes to p_output.
+	void start_remote(CdpPage *p_page, const String &p_target_id, void (*p_output)(void *, uint32_t, const String &), void *p_userdata);
+	void open_remote_session(uint32_t p_connection_id);
+	bool receive_remote(uint32_t p_connection_id, const String &p_text); // False: the client sent too much that is not the protocol.
+	void close_remote_session(uint32_t p_connection_id);
 	bool is_listening() const { return listener.is_valid() && listener->is_listening(); }
 	int get_port() const { return port; }
 	const String &get_target_id() const { return target_id; }

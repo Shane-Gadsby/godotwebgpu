@@ -248,11 +248,14 @@ class HtmlUIEditorDebugger : public EditorDebuggerPlugin {
 	GDCLASS(HtmlUIEditorDebugger, EditorDebuggerPlugin);
 
 	HashMap<int, ObjectID> tabs;
+	void _stopped(int p_session);
 
 public:
 	virtual bool has_capture(const String &p_capture) const override;
 	virtual bool capture(const String &p_message, const Array &p_data, int p_session) override;
 	virtual void setup_session(int p_session) override;
+	// A message to the game of a session ("html_ui:" is put before it), when one runs.
+	void send(int p_session, const String &p_message, const Array &p_args);
 };
 
 // Adds the debugger plugin to the editor (an EditorPlugin is what can).

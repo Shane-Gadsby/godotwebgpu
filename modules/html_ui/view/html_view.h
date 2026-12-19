@@ -669,6 +669,7 @@ private:
 	void _tooling_free();
 	void _tooling_warn_css();
 	HashSet<String> warned_css; // the lint findings already reported to the debugger
+	bool css_warnings_quiet = false;
 	void _tooling_after_update(uint64_t p_restyled_before, bool p_laid_out, bool p_painted);
 	void _tooling_tick(double p_delta);
 	void _sync_forced_state();
@@ -1280,6 +1281,9 @@ public:
 	uint32_t get_min_size_derived_count() const { return min_size_derived; } // measurements taken from the main layout instead of a second one (test seam)
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
+	// An edit on its way (DevTools sends a value with every key): what it makes wrong is not told, then or later.
+	void set_css_warnings_quiet(bool p_quiet) { css_warnings_quiet = p_quiet; }
+	const String &get_parsed_source() const { return html_source; } // The text the document was parsed from.
 	String get_base_path() const { return base_path; }
 	// The console (DESIGN.md, "The console"): what went wrong in this page, above all in its event handlers.
 	HtmlUI::HtmlConsole &get_console() { return console; }

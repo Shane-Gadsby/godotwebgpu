@@ -25,6 +25,7 @@ extends EditorPlugin
 #                                           script error, "freed": its object was freed) to the element and clicks it; "again" only clicks
 #   {"cmd": "add_listener", "selector": "#buy", "type": "click", "capture": false}  adds a listener of the plugin's own to the element
 #   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
+#   {"cmd": "play"} / {"cmd": "stop"}     the game (game.tscn) is run, in a window of its own, and the stop button
 #   {"cmd": "quit"}
 
 var dir := OS.get_environment("CDP_TEST_DIR")
@@ -147,6 +148,13 @@ func _do(cmd: Dictionary) -> Dictionary:
 	match cmd.get("cmd", ""):
 		"state":
 			return {"state": screen.get_preview_state()}
+		"play":
+			EditorInterface.get_editor_settings().set_setting("run/window_placement/game_embed_mode", -1)
+			EditorInterface.play_custom_scene("res://game.tscn")
+			return {}
+		"stop":
+			EditorInterface.stop_playing_scene()
+			return {}
 		"click":
 			await _click_at(_element_point(cmd.selector))
 			await get_tree().create_timer(0.3).timeout

@@ -195,6 +195,9 @@ void CdpServer::stop() {
 	port = 0;
 	page = nullptr;
 	sessions = 0;
+	relayed = 0;
+	output = nullptr;
+	output_userdata = nullptr;
 }
 
 CdpServer::~CdpServer() {
@@ -211,6 +214,14 @@ CdpServer::Connection *CdpServer::_find(uint32_t p_id) {
 }
 
 void CdpServer::_end_session(Connection *p_connection) {
+	if (p_connection->relayed) {
+		p_connection->relayed = false;
+		relayed--;
+		if (relay) {
+			relay->relay_closed(p_connection->id);
+		}
+		return;
+	}
 	if (!p_connection->session) {
 		return;
 	}
@@ -402,19 +413,16 @@ void CdpServer::_respond(Connection *p_connection, int p_code, const String &p_s
 	p_connection->input.clear();
 }
 
-String CdpServer::_websocket_url() const {
-	return vformat("127.0.0.1:%d/devtools/page/%s", port, target_id);
-}
-
-Dictionary CdpServer::_target_info() const {
+Dictionary CdpServer::_target_info(const String &p_id, const String &p_title, const String &p_url) const {
+	const String websocket_url = vformat("127.0.0.1:%d/devtools/page/%s", port, p_id);
 	Dictionary d;
 	d["description"] = "";
-	d["devtoolsFrontendUrl"] = "devtools://devtools/bundled/inspector.html?ws=" + _websocket_url();
-	d["id"] = target_id;
-	d["title"] = page->get_page_title();
+	d["devtoolsFrontendUrl"] = "devtools://devtools/bundled/inspector.html?ws=" + websocket_url;
+	d["id"] = p_id;
+	d["title"] = p_title;
 	d["type"] = "page";
-	d["url"] = page->get_page_url();
-	d["webSocketDebuggerUrl"] = "ws://" + _websocket_url();
+	d["url"] = p_url;
+	d["webSocketDebuggerUrl"] = "ws://" + websocket_url;
 	return d;
 }
 
@@ -503,6 +511,19 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 	if (query >= 0) {
 		path = path.left(query);
 	}
+	Vector<CdpRelay::Target> relay_targets;
+	if (relay) {
+		relay->get_relay_targets(relay_targets);
+	}
+	const String activate = "/json/activate/";
+	// The target a path names: this listener's own page, or one of the relay's.
+	const String path_id = path.begins_with(activate) ? path.substr(activate.length()) : path.trim_prefix("/devtools/page/");
+	String relay_target;
+	for (const CdpRelay::Target &t : relay_targets) {
+		if (_ids_equal(path_id, t.id)) {
+			relay_target = t.id;
+		}
+	}
 	if (path == "/json/version") {
 		Dictionary d;
 		d["Browser"] = "Godot/" + String(GODOT_VERSION_FULL_BUILD);
@@ -513,12 +534,16 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 		_respond(c, 200, "OK", "application/json; charset=UTF-8", JSON::stringify(d, "\t", false));
 	} else if (path == "/json" || path == "/json/list" || path == "/json/list/") {
 		Array list;
-		list.push_back(_target_info());
+		// The game that runs is what was started last: its pages come first.
+		for (const CdpRelay::Target &t : relay_targets) {
+			list.push_back(_target_info(t.id, t.title, t.url));
+		}
+		list.push_back(_target_info(target_id, page->get_page_title(), page->get_page_url()));
 		_respond(c, 200, "OK", "application/json; charset=UTF-8", JSON::stringify(list, "\t", false));
-	} else if (path == "/json/activate/" + target_id) {
+	} else if (path.begins_with(activate) && (!relay_target.is_empty() || _ids_equal(path_id, target_id))) {
 		_respond(c, 200, "OK", "text/plain", "Target activated");
 	} else if (path.begins_with("/devtools/page/")) {
-		if (!_ids_equal(path.substr(String("/devtools/page/").length()), target_id)) {
+		if (relay_target.is_empty() && !_ids_equal(path_id, target_id)) {
 			_respond(c, 404, "Not Found", "text/plain", "No such target");
 			return;
 		}
@@ -534,12 +559,12 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 			_respond(c, 400, "Bad Request", "text/plain", "Missing Sec-WebSocket-Key");
 			return;
 		}
-		if (sessions >= MAX_SESSIONS) {
+		if (relay_target.is_empty() ? sessions >= MAX_SESSIONS : relayed >= MAX_RELAYED) {
 			_respond(c, 503, "Service Unavailable", "text/plain", "Too many DevTools sessions");
 			return;
 		}
 		// A refused key is answered and closes the connection (which also empties its input): nothing of the request is consumed then.
-		if (_upgrade(c, headers["sec-websocket-key"])) {
+		if (_upgrade(c, headers["sec-websocket-key"], relay_target)) {
 			// What came after the request on the same connection is the first frames.
 			const uint32_t rest = c->input.size() - p_header_end;
 			if (rest > 0) {
@@ -552,7 +577,7 @@ void CdpServer::_handle_request(Connection *p_connection, int p_header_end) {
 	}
 }
 
-bool CdpServer::_upgrade(Connection *p_connection, const String &p_key) {
+bool CdpServer::_upgrade(Connection *p_connection, const String &p_key, const String &p_relay_target) {
 	// The key is 16 random bytes in base64: 24 characters.
 	uint8_t decoded[18];
 	size_t decoded_size = 0;
@@ -568,6 +593,15 @@ bool CdpServer::_upgrade(Connection *p_connection, const String &p_key) {
 	const CharString head = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n").utf8();
 	_queue(p_connection, (const uint8_t *)head.get_data(), head.length());
 	p_connection->state = Connection::STATE_WEBSOCKET;
+	if (!p_relay_target.is_empty()) {
+		p_connection->relayed = true;
+		relayed++;
+		if (!relay->relay_open(p_connection->id, p_relay_target)) {
+			_close_websocket(p_connection, 1001); // The page went away as the client came.
+			return false;
+		}
+		return true;
+	}
 	p_connection->session = memnew(CdpSession(this, page, &methods, p_connection->id));
 	sessions++;
 	return true;
@@ -717,6 +751,10 @@ void CdpServer::_handle_frames(Connection *p_connection) {
 					}
 					c->input.resize(rest);
 					at = 0;
+					if (c->relayed) {
+						relay->relay_receive(c->id, text);
+						continue;
+					}
 					if (c->session && !c->session->handle_message(text)) {
 						_close_websocket(c, 1008);
 						return;
@@ -755,6 +793,10 @@ void CdpServer::send_text(uint32_t p_connection_id, const String &p_text) {
 	if (!c || c->dead || c->state != Connection::STATE_WEBSOCKET) {
 		return;
 	}
+	if (output) {
+		output(output_userdata, p_connection_id, p_text);
+		return;
+	}
 	const CharString utf8 = p_text.utf8();
 	_send_frame(c, 1, (const uint8_t *)utf8.get_data(), utf8.length());
 }
@@ -763,6 +805,56 @@ void CdpServer::broadcast_event(const String &p_method, const Dictionary &p_para
 	for (Connection *c : connections) {
 		if (c->session && !c->dead) {
 			c->session->send_event(p_method, p_params);
+		}
+	}
+}
+
+// ---- Pages of another process ----
+
+void CdpServer::relay_close(uint32_t p_connection_id, int p_code) {
+	Connection *c = _find(p_connection_id);
+	if (c && !c->dead && c->relayed && c->state == Connection::STATE_WEBSOCKET) {
+		_close_websocket(c, p_code);
+	}
+}
+
+void CdpServer::start_remote(CdpPage *p_page, const String &p_target_id, void (*p_output)(void *, uint32_t, const String &), void *p_userdata) {
+	stop();
+	ERR_FAIL_NULL(p_page);
+	ERR_FAIL_NULL(p_output);
+	page = p_page;
+	target_id = p_target_id;
+	output = p_output;
+	output_userdata = p_userdata;
+	_build_methods();
+}
+
+void CdpServer::open_remote_session(uint32_t p_connection_id) {
+	ERR_FAIL_NULL(output);
+	if (_find(p_connection_id)) {
+		return;
+	}
+	Connection *c = memnew(Connection);
+	c->id = p_connection_id;
+	c->state = Connection::STATE_WEBSOCKET;
+	c->session = memnew(CdpSession(this, page, &methods, p_connection_id));
+	connections.push_back(c);
+	sessions++;
+}
+
+bool CdpServer::receive_remote(uint32_t p_connection_id, const String &p_text) {
+	Connection *c = _find(p_connection_id);
+	return c && c->session && c->session->handle_message(p_text);
+}
+
+void CdpServer::close_remote_session(uint32_t p_connection_id) {
+	for (uint32_t i = 0; i < connections.size(); i++) {
+		if (connections[i]->id == p_connection_id) {
+			Connection *c = connections[i];
+			connections.remove_at(i);
+			_drop(c);
+			memdelete(c);
+			return;
 		}
 	}
 }

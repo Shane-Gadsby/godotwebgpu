@@ -332,4 +332,65 @@ void CdpTreeDiff::compute(const Vector<CdpNodeSnapshot> &p_old, const Vector<Cdp
 	ok = true;
 }
 
+void CdpTreeDiff::compute_same_document(const Vector<CdpNodeSnapshot> &p_old, const Vector<CdpNodeSnapshot> &p_new) {
+	old_of_new.clear();
+	new_of_old.clear();
+	old_of_new.resize(p_new.size());
+	new_of_old.resize(p_old.size());
+	old_of_new.fill(INVALID_NODE);
+	new_of_old.fill(INVALID_NODE);
+	ok = !p_old.is_empty() && !p_new.is_empty();
+	if (!ok) {
+		return;
+	}
+	old_of_new.write[0] = 0;
+	new_of_old.write[0] = 0;
+	LocalVector<NodeId> stack;
+	stack.push_back(0);
+	Vector<NodeId> old_children, new_children;
+	HashMap<NodeId, int> old_place;
+	while (!stack.is_empty()) {
+		const NodeId n = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		listed_children(p_old, n, old_children);
+		listed_children(p_new, n, new_children);
+		old_place.clear();
+		for (int i = 0; i < old_children.size(); i++) {
+			old_place[old_children[i]] = i;
+		}
+		// The new children that were children before, and the longest run of them that is still in the old order (patience sorting).
+		LocalVector<NodeId> nodes;
+		LocalVector<int> places, previous, tails;
+		for (NodeId c : new_children) {
+			HashMap<NodeId, int>::ConstIterator it = old_place.find(c);
+			if (!it || p_old[c].generation != p_new[c].generation || p_old[c].type != p_new[c].type || p_old[c].tag != p_new[c].tag) {
+				continue;
+			}
+			const int at = nodes.size();
+			nodes.push_back(c);
+			places.push_back(it->value);
+			uint32_t low = 0, high = tails.size();
+			while (low < high) {
+				const uint32_t middle = (low + high) / 2;
+				if (places[tails[middle]] < it->value) {
+					low = middle + 1;
+				} else {
+					high = middle;
+				}
+			}
+			previous.push_back(low > 0 ? tails[low - 1] : -1);
+			if (low == tails.size()) {
+				tails.push_back(at);
+			} else {
+				tails[low] = at;
+			}
+		}
+		for (int at = tails.is_empty() ? -1 : tails[tails.size() - 1]; at >= 0; at = previous[at]) {
+			old_of_new.write[nodes[at]] = nodes[at];
+			new_of_old.write[nodes[at]] = nodes[at];
+			stack.push_back(nodes[at]);
+		}
+	}
+}
+
 } // namespace HtmlUI

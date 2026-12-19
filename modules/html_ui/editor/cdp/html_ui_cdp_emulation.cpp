@@ -50,16 +50,7 @@ void HtmlUICdp::_drop_client(uint32_t p_connection) {
 			changed = true;
 		}
 	}
-	bool emulated = false;
-	for (int i = emulations.size() - 1; i >= 0; i--) {
-		if (emulations[i].connection == p_connection) {
-			emulations.remove_at(i);
-			emulated = true;
-		}
-	}
-	if (emulated) {
-		_apply_emulation();
-	}
+	_drop_emulation(p_connection);
 	if (changed) {
 		_refresh_layout_overlays();
 	}
@@ -86,6 +77,18 @@ void HtmlUICdp::_prune_overlays() {
 			client_overlays.remove_at(i);
 		}
 	}
+}
+
+HtmlView *HtmlUICdp::_emulated_view() {
+	return Object::cast_to<HtmlView>(editor->view); // The preview, with a page open or not: what it had is put back.
+}
+
+void HtmlUICdp::_set_emulated_size(bool p_on, int p_width, int p_height) {
+	editor->_set_emulated_size(p_on, p_width, p_height);
+}
+
+void HtmlUICdp::_emulation_asked() {
+	emulation_path = editor->path;
 }
 
 void HtmlUICdp::_refresh_layout_overlays() {
@@ -183,167 +186,4 @@ void HtmlUICdp::get_layout_request(LayoutRequest &r_request) {
 			r_request.flexes.push_back(item);
 		}
 	}
-}
-
-// ---- Emulation ----
-
-CdpEmulation HtmlUICdp::get_emulation(uint32_t p_connection) {
-	for (const ClientEmulation &e : emulations) {
-		if (e.connection == p_connection) {
-			return e.state;
-		}
-	}
-	return CdpEmulation();
-}
-
-// What a client asks for one setting, as a number (-1: nothing).
-int64_t HtmlUICdp::_emulated_value(const CdpEmulation &p_state, int p_setting) {
-	switch (p_setting) {
-		case EMULATED_SCHEME:
-			return p_state.color_scheme;
-		case EMULATED_MOTION:
-			return p_state.reduced_motion;
-		case EMULATED_CONTRAST:
-			return p_state.contrast;
-		case EMULATED_FORCED:
-			return p_state.forced_colors;
-		case EMULATED_VISION:
-			return p_state.color_vision;
-		case EMULATED_RATIO:
-			return p_state.pixel_ratio > 0 ? (int64_t)(p_state.pixel_ratio * 1000) : -1;
-		default:
-			return p_state.metrics ? (int64_t)p_state.width * 100000 + p_state.height : -1;
-	}
-}
-
-void HtmlUICdp::set_emulation(uint32_t p_connection, const CdpEmulation &p_emulation) {
-	ClientEmulation entry;
-	entry.connection = p_connection;
-	for (int i = emulations.size() - 1; i >= 0; i--) {
-		if (emulations[i].connection == p_connection) {
-			entry = emulations[i];
-			emulations.remove_at(i);
-		}
-	}
-	// A setting the client changed is now its latest; one it asked for again with the same value is not a change, so a client that
-	// repeats itself does not take a setting from the client that changed it after.
-	for (int s = 0; s < EMULATED_COUNT; s++) {
-		const int64_t now = _emulated_value(p_emulation, s);
-		if (now >= 0 && now != _emulated_value(entry.state, s)) {
-			entry.serials[s] = ++emulation_serial;
-		}
-	}
-	entry.state = p_emulation;
-	if (!p_emulation.is_empty()) {
-		emulations.push_back(entry);
-		emulation_path = editor->path;
-	}
-	_apply_emulation();
-}
-
-// The preview shows, for each setting, what the client that asked for it last wants; with none asking, what it had.
-void HtmlUICdp::_apply_emulation() {
-	HtmlView *view = Object::cast_to<HtmlView>(editor->view);
-	// One entry per setting of CdpEmulation that is one value: 0 colour scheme, 1 reduced motion, 2 contrast, 3 forced colours, 4 vision.
-	for (int s = 0; s < 5; s++) {
-		int value = -1;
-		uint64_t best = 0;
-		for (const ClientEmulation &e : emulations) {
-			const int64_t v = _emulated_value(e.state, s);
-			if (v >= 0 && e.serials[s] >= best) {
-				best = e.serials[s];
-				value = v;
-			}
-		}
-		if (!view) {
-			continue;
-		}
-		int current = 0;
-		switch (s) {
-			case 0:
-				current = view->get_color_scheme();
-				break;
-			case 1:
-				current = view->get_reduced_motion();
-				break;
-			case 2:
-				current = view->get_contrast();
-				break;
-			case 3:
-				current = view->get_forced_colors();
-				break;
-			default:
-				current = view->get_color_vision();
-				break;
-		}
-		if (value >= 0 && !applied[s]) {
-			applied[s] = true;
-			baseline[s] = current;
-		} else if (value < 0 && applied[s]) {
-			applied[s] = false;
-			value = baseline[s];
-		}
-		if (value < 0 || value == current) {
-			continue;
-		}
-		switch (s) {
-			case 0:
-				view->set_color_scheme((HtmlView::ColorScheme)value);
-				break;
-			case 1:
-				view->set_reduced_motion((HtmlView::MotionPreference)value);
-				break;
-			case 2:
-				view->set_contrast((HtmlView::ContrastPreference)value);
-				break;
-			case 3:
-				view->set_forced_colors((HtmlView::ForcedColors)value);
-				break;
-			default:
-				view->set_color_vision((HtmlView::ColorVision)value);
-				break;
-		}
-	}
-	// The device pixel ratio: only what the page reads (media queries, image-set(), SVG), not a bigger preview.
-	{
-		float ratio = 0;
-		uint64_t best = 0;
-		for (const ClientEmulation &e : emulations) {
-			if (e.state.pixel_ratio > 0 && e.serials[EMULATED_RATIO] >= best) {
-				best = e.serials[EMULATED_RATIO];
-				ratio = e.state.pixel_ratio;
-			}
-		}
-		if (view) {
-			if (ratio > 0) {
-				if (!applied[5]) {
-					applied[5] = true;
-					baseline_ratio = view->get_raster_scale();
-				}
-				view->set_raster_scale(ratio);
-			} else if (applied[5]) {
-				applied[5] = false;
-				view->set_raster_scale(baseline_ratio);
-			}
-		}
-	}
-	// The size.
-	{
-		bool metrics = false;
-		int width = 0, height = 0;
-		uint64_t best = 0;
-		for (const ClientEmulation &e : emulations) {
-			if (e.state.metrics && e.serials[EMULATED_SIZE] >= best) {
-				best = e.serials[EMULATED_SIZE];
-				metrics = true;
-				width = e.state.width;
-				height = e.state.height;
-			}
-		}
-		editor->_set_emulated_size(metrics, width, height);
-	}
-	if (view) {
-		view->update_now();
-	}
-	_refresh_layout_overlays();
 }

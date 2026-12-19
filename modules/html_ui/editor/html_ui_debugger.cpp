@@ -30,6 +30,7 @@
 
 #include "html_ui_debugger.h"
 
+#include "cdp/html_ui_cdp.h"
 #include "html_ui_computed_pane.h"
 #include "html_ui_styles_pane.h"
 #include "style_files.h"
@@ -1347,8 +1348,31 @@ bool HtmlUIEditorDebugger::capture(const String &p_message, const Array &p_data,
 	if (!tab || !p_message.begins_with("html_ui:")) {
 		return false;
 	}
+	if (HtmlUICdp *cdp = HtmlUICdp::get_singleton()) {
+		const String message = p_message.substr(8);
+		cdp->set_game_debugger(get_instance_id());
+		if (cdp->game_message(p_session, message, p_data)) {
+			return true;
+		}
+		if (message == "views" && p_data.size() > 0) {
+			cdp->game_views_changed(p_session, p_data[0]);
+		}
+	}
 	tab->handle_message(p_message.substr(8), p_data);
 	return true;
+}
+
+void HtmlUIEditorDebugger::send(int p_session, const String &p_message, const Array &p_args) {
+	Ref<EditorDebuggerSession> session = get_session(p_session);
+	if (session.is_valid() && session->is_active()) {
+		session->send_message("html_ui:" + p_message, p_args);
+	}
+}
+
+void HtmlUIEditorDebugger::_stopped(int p_session) {
+	if (HtmlUICdp *cdp = HtmlUICdp::get_singleton()) {
+		cdp->game_stopped(p_session);
+	}
 }
 
 void HtmlUIEditorDebugger::setup_session(int p_session) {
@@ -1358,6 +1382,7 @@ void HtmlUIEditorDebugger::setup_session(int p_session) {
 	tab->set_session(session);
 	session->connect("started", callable_mp(tab, &HtmlUIDebuggerTab::started));
 	session->connect("stopped", callable_mp(tab, &HtmlUIDebuggerTab::stopped));
+	session->connect("stopped", callable_mp(this, &HtmlUIEditorDebugger::_stopped).bind(p_session));
 	session->add_session_tab(tab);
 	tabs[p_session] = tab->get_instance_id();
 }
