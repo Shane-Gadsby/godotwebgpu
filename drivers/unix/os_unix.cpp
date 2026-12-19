@@ -1125,6 +1125,15 @@ String OS_Unix::get_executable_path() const {
 		WARN_PRINT("Couldn't get executable path from /proc/self/exe, using argv[0]");
 		return OS::get_executable_path();
 	}
+	// The kernel adds this to the path when the file was replaced or removed while it runs, as when an editor is updated under an open
+	// one. The file that took its place is what starting this program again (running the project, for one) has to use.
+	const String deleted = " (deleted)";
+	if (b.ends_with(deleted) && !FileAccess::exists(b)) {
+		const String replaced = b.trim_suffix(deleted);
+		if (FileAccess::exists(replaced)) {
+			return replaced;
+		}
+	}
 	return b;
 #elif defined(__OpenBSD__)
 	char resolved_path[MAXPATHLEN];
