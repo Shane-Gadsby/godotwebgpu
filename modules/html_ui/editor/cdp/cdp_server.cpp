@@ -146,6 +146,8 @@ void CdpServer::_build_methods() {
 	cdp_register_events(methods);
 	cdp_register_animation(methods);
 	cdp_register_performance(methods);
+	cdp_register_screencast(methods);
+	cdp_register_input(methods);
 }
 
 Error CdpServer::start(int p_port, CdpPage *p_page) {

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "cdp_page.h"
+#include "cdp_screencast.h"
 #include "cdp_server.h"
 #include "cdp_tree_diff.h"
 
@@ -44,6 +45,7 @@ class CdpViewPage : public CdpPage {
 protected:
 	CdpServer server;
 	uint32_t epoch = 1;
+	CdpScreencaster screencaster;
 
 	// The numbers the protocol names nodes by (CdpPage::node_to_id): one per node a client has been told of, kept through every reload that
 	// can match the old tree to the new one.
@@ -100,6 +102,7 @@ public:
 	virtual int64_t node_to_id(NodeId p_node) override;
 	virtual bool id_to_node(int64_t p_id, NodeId &r_node) override;
 	virtual uint32_t get_document_epoch() const override { return epoch; }
+	virtual CdpScreencaster *get_screencaster() override { return &screencaster; }
 	virtual CdpEmulation get_emulation(uint32_t p_connection) override;
 	virtual void set_emulation(uint32_t p_connection, const CdpEmulation &p_emulation) override;
 };

@@ -383,9 +383,10 @@ async function main() {
 	r = await wsE.rpc('Emulation.setTouchEmulationEnabled', { enabled: 'yes' });
 	check('touch emulation with a non-boolean is -32602', r.error?.code === -32602, JSON.stringify(r));
 	r = await wsE.rpc('Page.startScreencast', { format: 'jpeg' });
-	check('Page.startScreencast is not built: the client is told, not left waiting', r.error?.code === -32601, JSON.stringify(r));
-	const bad404 = (await state()).devtools.unknown_methods.filter((m) => m.startsWith('Emulation.'));
-	check('no Emulation method is unknown to the listener (only Page.startScreencast is, on purpose)', bad404.length === 0, JSON.stringify(bad404));
+	check('Page.startScreencast is answered (the picture pane is screencast_test.mjs\'s)', !r.error, JSON.stringify(r));
+	await wsE.rpc('Page.stopScreencast', {});
+	const bad404 = (await state()).devtools.unknown_methods.filter((m) => m.startsWith('Emulation.') || m === 'Page.startScreencast');
+	check('no Emulation method, and not startScreencast, is unknown to the listener', bad404.length === 0, JSON.stringify(bad404));
 	check('the page\'s file, the undo history and the saved metadata did not change', await unchanged(before1), why);
 
 	// ---- put back: the client leaves ----

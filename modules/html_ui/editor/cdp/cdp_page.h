@@ -46,6 +46,8 @@ class HtmlView;
 
 namespace HtmlUI {
 
+class CdpScreencaster;
+
 // One style sheet of the page, as the editor has it: the text of the file (or of the <style> element) the screen would patch.
 struct CdpSheet {
 	enum Kind {
@@ -230,6 +232,11 @@ public:
 
 	// A client left (or was dropped): the page undoes what that client asked for, and may undo what it did.
 	virtual void session_closed(uint32_t p_connection, int p_sessions_left) = 0;
+
+	// ---- The picture (Page.startScreencast, Page.captureScreenshot and the pane's input) ----
+
+	// What the page keeps of its pictures, or nullptr for a page that has none to give.
+	virtual CdpScreencaster *get_screencaster() { return nullptr; }
 };
 
 } // namespace HtmlUI
