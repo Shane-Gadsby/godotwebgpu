@@ -45,8 +45,13 @@ namespace HtmlUI {
 static constexpr int MAX_TREE_DEPTH = 256; // How deep one reply nests, whatever the client asks: a hostile page must not exhaust the stack.
 static const char *SOURCE_MARK = "data-hu-n";
 
+// Whitespace-only text between elements is not sent, as Chrome's own DOM agent leaves it out: the Elements panel would list a `" "` row between every two tags.
 static bool _is_listed(const Dom &p_dom, NodeId p_node) {
-	return p_dom.is_alive(p_node) && !p_dom.get(p_node).internal;
+	if (!p_dom.is_alive(p_node) || p_dom.get(p_node).internal) {
+		return false;
+	}
+	const Node &n = p_dom.get(p_node);
+	return n.type != NODE_TEXT || !n.text.strip_edges().is_empty();
 }
 
 static Dom *_dom_of(CdpSession &p_session) {

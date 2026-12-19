@@ -418,6 +418,7 @@ async function main() {
 	const sword = find(root, (n) => attr(n, 'id') === 'sword');
 	const shield = find(root, (n) => attr(n, 'id') === 'shield');
 	check('DOM.getDocument depth -1: the whole tree', body && footer && sword && shield && find(root, (n) => attr(n, 'id') === 'title').children[0].nodeValue === 'Inventory', 'missing nodes');
+	check('whitespace-only text between tags is not sent (as Chrome leaves it out)', !find(root, (n) => n.nodeType === 3 && n.nodeValue.trim() === ''));
 	check('the editor\'s data-hu-n mark is never sent', !JSON.stringify(root).includes('data-hu-n'));
 	check('nodes carry attributes as name/value pairs and parentId', JSON.stringify(sword.attributes) === JSON.stringify(['class', 'card', 'id', 'sword']) && sword.parentId === body.nodeId, JSON.stringify(sword.attributes));
 	check('child counts match the children', find(root, (n) => n.nodeName === 'H1').childNodeCount === 1 && root.childNodeCount === 1);
