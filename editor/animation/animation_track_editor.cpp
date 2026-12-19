@@ -9833,6 +9833,12 @@ void AnimationMarkerEdit::_marker_rename_new_name_changed(const String &p_text) 
 	marker_rename_confirm->get_ok_button()->set_disabled(p_text.is_empty());
 }
 
+// The markers are drawn over the whole timeline (z_index), and the editor's input follows the drawing order: the buttons at both ends of the
+// timeline, which are under the markers, are left to take their own clicks.
+bool AnimationMarkerEdit::has_point(const Point2 &p_point) const {
+	return Control::has_point(p_point) && (!timeline || (p_point.x >= timeline->get_name_limit() && p_point.x <= get_size().width - timeline->get_buttons_width()));
+}
+
 AnimationMarkerEdit::AnimationMarkerEdit() {
 	play_position = memnew(Control);
 	play_position->set_mouse_filter(MOUSE_FILTER_PASS);
