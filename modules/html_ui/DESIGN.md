@@ -2746,3 +2746,19 @@ to what changed rather than walking the whole page.
   `[HtmlUI][Paint][ChunkPainter]` (step c: `recorded_digest`, `check_integrity`, unflattened `flat_dirty` check and work counting on
   the 500-slot inventory grid, `display: grid` slots with locked `opacity` items, rounded-clip `square_clips` transitions, 3D
   viewport inner edits, `content-visibility: auto` scrolling and ops-texture row growth).
+
+## A script's small changes, written in place (task 203, 2026-12-19)
+
+What a frame of a live page (bars, timers, sliders) changes is written over what is there, at every stage:
+
+- **Style** (`StyleEngine::patch_inline()`): a plain number, px or percentage written to an inline `width`, `left`, `flex-grow`, `opacity`
+  and the like goes into the element's computed style with no cascade. `Node::style_inline_only` says the writes are all that marked the
+  element; any other mark takes it back. The cascade still runs when a rule could win (`!important`), when a selector reads the `style`
+  attribute, and with transitions, animations, `inherit` on a property that does not inherit, or `attr()`.
+- **Boxes** (`take_freed_ids()`): a rebuilt subtree of the same shape takes the box ids of the one it replaces, so what is kept by box id
+  (display list chunks, painter buckets) stays valid.
+- **Painter**: the facts of each op are kept per chunk version (`BucketSlice::facts`), and only the rows written are sent to the data
+  texture (`RenderingServer::texture_2d_update_rows()`, C++ only), or all of it when that is more than half.
+
+Tests: `test_html_ui_inline_values.h` (against a whole restyle and a layout from scratch) and `tests/live_pixels/run.sh` (a page changed for
+120 frames against one made in its last state, pixel for pixel, Vulkan and OpenGL).

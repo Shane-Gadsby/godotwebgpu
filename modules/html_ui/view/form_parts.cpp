@@ -256,7 +256,7 @@ void FormControls::_set_part_number(HtmlView &p_view, NodeId p_part, const char 
 			}
 		}
 	}
-	_set_part_style(p_view, p_part, String(p_property) + ":" + String::num(p_value, 6));
+	p_view.style_engine.set_inline_number(dom, p_part, StringName(p_property), String::num(p_value, 6));
 }
 
 // Does the change the DOM logged for p_touch stay inside the controls it sits in? Marks those controls (and a select around an option)

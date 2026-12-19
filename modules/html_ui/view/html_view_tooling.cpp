@@ -238,6 +238,7 @@ Dictionary HtmlView::get_update_stats() const {
 	d["recorded_items"] = painter.get_stats().created;
 	d["kept_items"] = painter.get_stats().kept;
 	d["restyled_elements"] = (int64_t)tooling.restyled_last;
+	d["patched_elements_total"] = (int64_t)style_engine.get_patched_element_count();
 	d["laid_out"] = tooling.laid_out_last;
 	d["full_layout"] = tooling.full_layout_last;
 	int relaid = 0;
@@ -259,6 +260,7 @@ Dictionary HtmlView::get_update_stats() const {
 	d["owner_rebuilds"] = (int64_t)layout_tree.owner_rebuilds;
 	d["child_rebuilds"] = (int64_t)layout_tree.child_rebuilds;
 	d["text_patches"] = (int64_t)layout_tree.text_patches;
+	d["reused_boxes"] = (int64_t)layout_tree.reused_boxes;
 	d["update_serial"] = (int64_t)tooling.update_serial;
 	{
 		const StyleEngine::StyleCounts counts = style_engine.count_styles(dom, style_result);

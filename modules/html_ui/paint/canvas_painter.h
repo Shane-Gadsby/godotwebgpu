@@ -84,6 +84,7 @@ public:
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
+		int uploaded_rows = 0; // rows of the texture it uploaded
 		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
 		bool chunk_fast_path = false; // the last replay updated only changed chunks without walking the full display list
 		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
@@ -169,17 +170,37 @@ private:
 		uint32_t item_idx = 0;
 	};
 
+	// What _update_chunk_bucket() works out of an op, kept while the op's chunk is the same (DisplayChunk::version).
+	struct OpFacts {
+		uint64_t hash = 0; // _hash_op()
+		uint64_t commands = 0; // _hash_op_commands() with no interior hoisted
+		Rect2 interior; // _box_interior()
+		Rect2 ink; // _ink_bounds()
+		bool command = false; // the op has a row: its commands and its row are hashed apart
+		bool has_interior = false;
+		bool bounded = false;
+	};
 	// One contiguous slice of ops within a DisplayChunk.
 	struct BucketSlice {
 		BoxId chunk = INVALID_BOX;
 		uint32_t item_idx = 0;
 		uint32_t op_begin = 0;
 		uint32_t op_end = 0;
+		uint64_t version = 0; // the chunk version `facts` and the three flags are of, or 0
+		bool nearest = false;
+		bool fill = false;
+		bool simple = false;
+		LocalVector<OpFacts> facts;
+
+		BucketSlice() {}
+		BucketSlice(BoxId p_chunk, uint32_t p_item_idx, uint32_t p_op_begin, uint32_t p_op_end) :
+				chunk(p_chunk), item_idx(p_item_idx), op_begin(p_op_begin), op_end(p_op_end) {}
 	};
 
 	// A self-contained bucket of consecutive plain chunk slices sharing one RUN node (and optional hoisted-interiors RUN node).
 	// When any chunk in the bucket changes without structural changes, only this bucket is re-hashed and rewritten/re-recorded in place.
 	struct ChunkBucket {
+		float facts_scale = 0.0f; // the render scale of the slices' facts
 		LocalVector<BucketSlice> slices;
 		Node *parent = nullptr;
 		Node *run_node = nullptr;
@@ -211,6 +232,7 @@ private:
 	int next_row = 0; // rows handed out to the node being recorded (page-major: page = row / tex_rows)
 	int row_limit = 0;
 	bool rows_dirty = false; // rows were written since the last upload
+	LocalVector<Vector2i> dirty_rows; // which ones: (first row of the texture, count), unsorted, until they are uploaded
 	bool alloc_failed = false;
 
 	Node *root = nullptr;

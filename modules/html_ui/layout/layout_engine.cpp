@@ -1074,7 +1074,7 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 				if (bx2.style->direction == DIRECTION_RTL && margin_left < 0.0f && cb.style->margin[3].kind == Length::FIXED && !cb.style->margin[3].has_percent()) {
 					margin_left = MAX(margin_left, cb.style->margin[3].px);
 				}
-				add_inflow(Rect2(cb.border_rect.position - cb.rel_shift - Vector2(margin_left, cb.margin.top), cb.border_rect.size + Vector2(margin_left + cb.margin.right, cb.margin.top + cb.margin.bottom)));
+				add_inflow(Rect2(cb.border_rect.position - cb.rel_shift - Vector2(margin_left, cb.margin.top), (cb.border_rect.size + Vector2(margin_left + cb.margin.right, cb.margin.top + cb.margin.bottom)).maxf(0.0f))); // (negative margins can be wider than the box: an empty progress bar's fill)
 			}
 			for (int i = 0; i < bx2.lines.size(); i++) {
 				add_inflow(bx2.lines[i].rect);
@@ -1538,8 +1538,111 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 	}
 	p_tree.positioned_children.erase(p_id);
 	p_tree.dropped_children.erase(p_id);
+	p_tree.sticky_boxes.erase(p_id);
 	bx = Box();
 	p_tree.dead_boxes++;
+}
+
+// The boxes of some subtrees, in an order that only their shape decides: what a rebuilt subtree is held against, box for box.
+struct SubtreeShape {
+	struct Entry {
+		BoxId id;
+		NodeId node;
+		int parent; // index of the parent's entry, or -1 for a root
+		uint8_t pseudo;
+		bool dropped; // in its parent's LayoutTree::dropped_children, not among its children
+	};
+	LocalVector<Entry> entries;
+
+	void add(const LayoutTree &p_tree, BoxId p_root, bool p_dropped) {
+		const uint32_t from = entries.size();
+		const Box &rb = p_tree.boxes[p_root];
+		entries.push_back({ p_root, rb.node, -1, (uint8_t)rb.pseudo, p_dropped });
+		for (uint32_t i = from; i < entries.size(); i++) {
+			const BoxId id = entries[i].id;
+			for (BoxId c = p_tree.boxes[id].first_child; c != INVALID_BOX; c = p_tree.boxes[c].next_sibling) {
+				entries.push_back({ c, p_tree.boxes[c].node, (int)i, (uint8_t)p_tree.boxes[c].pseudo, false });
+			}
+			// What the builder left out of its list of children (white space) goes with it.
+			if (const LocalVector<BoxId> *dropped = p_tree.dropped_children.getptr(id)) {
+				for (BoxId c : *dropped) {
+					entries.push_back({ c, p_tree.boxes[c].node, (int)i, (uint8_t)p_tree.boxes[c].pseudo, true });
+				}
+			}
+		}
+	}
+
+	bool same_as(const SubtreeShape &p_other) const {
+		if (entries.size() != p_other.entries.size()) {
+			return false;
+		}
+		for (uint32_t i = 0; i < entries.size(); i++) {
+			const Entry &a = entries[i], &o = p_other.entries[i];
+			if (a.node != o.node || a.parent != o.parent || a.pseudo != o.pseudo || a.dropped != o.dropped) {
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
+// Boxes built anew at the end of the tree (from p_first_new on) take the ids of the freed boxes they replace, when they are the same
+// boxes one for one: what is kept by box id (the display list's chunks, the painter's buckets) then stays what it was, and the tree does
+// not grow with every edit. p_owner is the box they hang from. False, with nothing changed, when the shapes differ.
+bool take_freed_ids(LayoutTree &p_tree, BoxId p_owner, const SubtreeShape &p_old, const SubtreeShape &p_new, uint32_t p_first_new) {
+	const uint32_t count = p_new.entries.size();
+	if (count == 0 || p_tree.boxes.size() - p_first_new != count || !p_tree.split_groups.is_empty() || !p_tree.mc_undo.is_empty() || !p_tree.mc_plan.is_empty() || !p_tree.mc_planned.is_empty() || !p_tree.mc_nested.is_empty() || !p_old.same_as(p_new)) {
+		// (what a multi-column layout wrote down of its boxes is by id, and is about the boxes that are gone)
+		return false;
+	}
+	LocalVector<BoxId> ids;
+	ids.resize(count);
+	for (uint32_t i = 0; i < count; i++) {
+		ids[p_new.entries[i].id - p_first_new] = p_old.entries[i].id;
+	}
+	auto moved = [&](BoxId &r_id) {
+		if (r_id != INVALID_BOX && (uint32_t)r_id >= p_first_new) {
+			r_id = ids[(uint32_t)r_id - p_first_new];
+		}
+	};
+	auto move_dropped = [&](BoxId p_from, BoxId p_to) {
+		LocalVector<BoxId> *dropped = p_tree.dropped_children.getptr(p_from);
+		if (!dropped) {
+			return;
+		}
+		LocalVector<BoxId> list(*dropped);
+		for (BoxId &d : list) {
+			moved(d);
+		}
+		p_tree.dropped_children.erase(p_from);
+		p_tree.dropped_children.insert(p_to, list);
+	};
+	for (uint32_t i = 0; i < count; i++) {
+		const BoxId from = p_first_new + i, to = ids[i];
+		Box &bx = p_tree.boxes[to];
+		bx = std::move(p_tree.boxes[from]);
+		moved(bx.parent);
+		moved(bx.first_child);
+		moved(bx.last_child);
+		moved(bx.next_sibling);
+		moved(bx.containing_block);
+		moved(bx.split_primary);
+		moved(bx.split_tail);
+		if (bx.node != INVALID_NODE) {
+			HashMap<NodeId, BoxId>::Iterator it = p_tree.node_to_box.find(bx.node);
+			if (it && it->value == from) {
+				it->value = to;
+			}
+		}
+		move_dropped(from, to);
+	}
+	moved(p_tree.boxes[p_owner].first_child);
+	moved(p_tree.boxes[p_owner].last_child);
+	move_dropped(p_owner, p_owner);
+	p_tree.boxes.resize(p_first_new);
+	p_tree.dead_boxes -= count;
+	p_tree.reused_boxes += count;
+	return true;
 }
 
 } // namespace
@@ -1805,28 +1908,30 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 
 	// 3. Rebuild the owners' boxes. This cannot be undone: from here a failure is a full layout.
-	const uint32_t first_new = r_tree.boxes.size();
+	LocalVector<BoxId> fresh; // the boxes built here
+	auto built = [&](BoxId p_owner, const SubtreeShape &p_old, const SubtreeShape &p_new, uint32_t p_first_new) {
+		const bool taken = take_freed_ids(r_tree, p_owner, p_old, p_new, p_first_new);
+		if (taken) {
+			for (const SubtreeShape::Entry &e : p_old.entries) {
+				fresh.push_back(e.id);
+			}
+		} else {
+			for (uint32_t i = p_first_new; i < r_tree.boxes.size(); i++) {
+				fresh.push_back(i);
+			}
+		}
+		return taken;
+	};
 	bool positioned_changed = false;
 	for (uint32_t ki = 0; ki < kept.size(); ki++) {
 		const BoxId ob = kept[ki];
 		const OwnerPlan &plan = plans[kept_plans[ki]];
-		auto doom = [&](BoxId p_root) {
-			LocalVector<BoxId> doomed;
-			doomed.push_back(p_root);
-			for (uint32_t i = 0; i < doomed.size(); i++) {
-				for (BoxId c = ctx.b(doomed[i]).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-					doomed.push_back(c);
-				}
-				// What the builder left out of its list of children (white space) goes with it.
-				const LocalVector<BoxId> *dropped = r_tree.dropped_children.getptr(doomed[i]);
-				if (dropped) {
-					for (BoxId c : *dropped) {
-						doomed.push_back(c);
-					}
-				}
-			}
+		auto doom = [&](BoxId p_root, SubtreeShape &r_shape, bool p_dropped = false) {
+			const uint32_t from = r_shape.entries.size();
+			r_shape.add(r_tree, p_root, p_dropped);
 			// Children first would be neater; order does not matter to tombstone_box().
-			for (BoxId d : doomed) {
+			for (uint32_t i = from; i < r_shape.entries.size(); i++) {
+				const BoxId d = r_shape.entries[i].id;
 				const Box &db = ctx.b(d);
 				if (db.style && db.type != BOX_TEXT && (db.style->position == POSITION_ABSOLUTE || db.style->position == POSITION_FIXED)) {
 					positioned_changed = true;
@@ -1836,21 +1941,24 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		};
 		if (plan.full) {
 			r_tree.owner_rebuilds++;
-			LocalVector<BoxId> first;
-			for (BoxId c = ctx.b(ob).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-				first.push_back(c);
-			}
-			{
-				const LocalVector<BoxId> *dropped = r_tree.dropped_children.getptr(ob);
-				if (dropped) {
+			auto list_children = [&](LocalVector<BoxId> &r_first) {
+				for (BoxId c = ctx.b(ob).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					r_first.push_back(c);
+				}
+				const uint32_t in_tree = r_first.size();
+				if (const LocalVector<BoxId> *dropped = r_tree.dropped_children.getptr(ob)) {
 					for (BoxId c : *dropped) {
-						first.push_back(c);
+						r_first.push_back(c);
 					}
 				}
-				r_tree.dropped_children.erase(ob);
-			}
-			for (BoxId c : first) {
-				doom(c);
+				return in_tree;
+			};
+			LocalVector<BoxId> first;
+			const uint32_t in_tree = list_children(first);
+			r_tree.dropped_children.erase(ob);
+			SubtreeShape old_shape;
+			for (uint32_t i = 0; i < first.size(); i++) {
+				doom(first[i], old_shape, i >= in_tree);
 			}
 			{
 				// The owner may have been a root of inline content: its lines and paragraph belong to the children just freed.
@@ -1861,7 +1969,15 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				}
 				owner_box.paragraph = RID();
 			}
+			const uint32_t first_new = r_tree.boxes.size();
 			ctx.rebuild_children(ob);
+			SubtreeShape new_shape;
+			LocalVector<BoxId> now;
+			const uint32_t now_in_tree = list_children(now);
+			for (uint32_t i = 0; i < now.size(); i++) {
+				new_shape.add(r_tree, now[i], i >= now_in_tree);
+			}
+			built(ob, old_shape, new_shape, first_new);
 			r_tree.damage.structural = true;
 			r_tree.damage.mark_subtree(ob);
 		} else {
@@ -1876,14 +1992,17 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(plan.children[k]);
 				olds.push_back(it && plan.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT && plan.kinds[k] != FlowCtx::CHILD_REBUILD_NOTHING ? it->value : INVALID_BOX);
 			}
-			for (BoxId old : olds) {
-				if (old != INVALID_BOX) {
-					doom(old);
+			LocalVector<SubtreeShape> old_shapes;
+			old_shapes.resize(olds.size());
+			for (uint32_t k = 0; k < olds.size(); k++) {
+				if (olds[k] != INVALID_BOX) {
+					doom(olds[k], old_shapes[k]);
 				}
 			}
 			// The children the DOM took away (their indexes below count the list without them).
 			for (BoxId g : plan.gone) {
-				doom(g);
+				SubtreeShape gone;
+				doom(g, gone);
 				kids.erase(g);
 				r_tree.child_kind_counts[1]++;
 			}
@@ -1895,7 +2014,15 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				r_tree.child_kind_counts[kind == FlowCtx::CHILD_REBUILD_REPLACE ? 0 : (kind == FlowCtx::CHILD_REBUILD_REMOVE ? 1 : 2)]++;
 				BoxId nb = INVALID_BOX;
 				if (kind != FlowCtx::CHILD_REBUILD_REMOVE) {
+					const uint32_t first_new = r_tree.boxes.size();
 					nb = ctx.rebuild_child(ob, plan.children[k]);
+					SubtreeShape new_shape;
+					if (nb != INVALID_BOX) {
+						new_shape.add(r_tree, nb, false);
+					}
+					if (built(ob, old_shapes[k], new_shape, first_new)) {
+						nb = olds[k];
+					}
 					r_tree.damage.mark_subtree(nb);
 				}
 				if (kind == FlowCtx::CHILD_REBUILD_REPLACE) {
@@ -1933,7 +2060,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 	}
 	// What the new boxes may not be (they would reach across their siblings, which the cache cannot see).
-	for (uint32_t i = first_new; i < r_tree.boxes.size(); i++) {
+	for (const BoxId i : fresh) {
 		const Box &nb = r_tree.boxes[i];
 		if (nb.style) {
 			// The style a box is seen with in a frame is a copy made once per style and frame: this style may have changed in place.

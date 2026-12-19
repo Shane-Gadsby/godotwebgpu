@@ -1659,6 +1659,16 @@ void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image,
 	_texture_2d_update(p_texture, p_image, p_layer, false);
 }
 
+void TextureStorage::texture_2d_update_rows(RID p_texture, const Vector<uint8_t> &p_data, const Vector<Vector2i> &p_spans) {
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	ERR_FAIL_NULL(tex);
+	ERR_FAIL_COND(tex->is_render_target || tex->type != TextureStorage::TYPE_2D || tex->format != Image::FORMAT_RGBA8 || tex->validated_format != Image::FORMAT_RGBA8);
+#ifdef TOOLS_ENABLED
+	tex->image_cache_2d.unref();
+#endif
+	RD::get_singleton()->texture_update_rows(tex->rd_texture, p_data, p_spans);
+}
+
 void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &p_data) {
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL(tex);

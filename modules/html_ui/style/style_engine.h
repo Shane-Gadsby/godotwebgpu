@@ -308,6 +308,8 @@ public:
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	// Returns false when nothing changed (the value is the one already written, a value that does not parse, or one taken back that was never set): nothing is marked.
 	bool set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
+	// The style attribute of a control's part that is one number (`flex-grow:0.25`), as that number is written.
+	void set_inline_number(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_number);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;
 
 	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).
@@ -393,6 +395,7 @@ public:
 	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
 	// check an invalidation restyled only what it should.
 	uint64_t get_restyled_element_count() const;
+	uint64_t get_patched_element_count() const; // of them, the ones whose inline values were written into their style without a cascade
 	bool get_container_size(NodeId p_node, Vector2 &r_size) const; // False: not a container, or no size reported yet.
 
 	// Keyframes by name, for the animation code and the editor.
