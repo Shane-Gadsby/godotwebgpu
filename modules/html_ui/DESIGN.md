@@ -2746,3 +2746,57 @@ to what changed rather than walking the whole page.
   `[HtmlUI][Paint][ChunkPainter]` (step c: `recorded_digest`, `check_integrity`, unflattened `flat_dirty` check and work counting on
   the 500-slot inventory grid, `display: grid` slots with locked `opacity` items, rounded-clip `square_clips` transitions, 3D
   viewport inner edits, `content-visibility: auto` scrolling and ops-texture row growth).
+
+## Chrome DevTools on the UI main screen (task 406, stage 1)
+
+Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the
+highlight and the pick tool shared with the screen. Stage 1 reads the DOM and shares selection; CSS (Styles, Computed), editing and
+the grid/flex overlays are later stages, and a running or exported game is a separate, later design (a relay over the remote
+debugger). The code is `editor/cdp/`; nothing in it runs unless the editor setting is on.
+
+Settings (`EditorSettings`): `network/html_ui_devtools/enable` (default `false`; no socket is opened and nothing is polled while it
+is off) and `network/html_ui_devtools/port` (default 9333). Opening it: `chrome://inspect` > Configure... > `localhost:9333`, then
+"inspect" on the page; or `devtools://devtools/bundled/inspector.html?ws=127.0.0.1:9333/devtools/page/<id>` (the id is in `/json/list`).
+
+Files, one per piece so a stage adds a domain with one file and one line in `CdpServer::_build_methods()`:
+- `cdp_server.{h,cpp}`: the listener (`TCPServer` on 127.0.0.1 only), HTTP discovery (`/json/version`, `/json`, `/json/list`,
+  `/json/activate/<id>`) and its own WebSocket framing for `/devtools/page/<id>`. It does not use `WebSocketPeer`: that reads the
+  upgrade request off the socket itself, with no place to refuse a Host or Origin before it accepts, and the endpoint needs no
+  `modules/websocket` (so there is nothing to guard for builds without it).
+- `cdp_session.{h,cpp}`: one client's messages: JSON parse, the command table, replies and the events of the domains it enabled.
+- `cdp_protocol.h`, `cdp_page.h`, `cdp_domains.h`: the shared types, the page interface the domains see, the registration functions.
+- `cdp_browser.cpp` (Browser, Target, Page, Runtime, Inspector, Log, Network, Debugger and the "enable" commands the frontend sends
+  at start; `Runtime.evaluate` answers that there is no JavaScript), `cdp_dom.cpp` (DOM read), `cdp_overlay.cpp` (highlight, pick
+  mode), `cdp_css.cpp` (only `enable`/`disable` for now).
+- `html_ui_cdp.{h,cpp}`: `HtmlUICdp`, the screen's end: the page (`CdpPage`), the settings, the bookkeeping of what was told to
+  whom. `HtmlUIEditor` calls `document_reloaded()` (every `_reload_preview()`), `selection_changed()` (end of `_select_node()`),
+  `pick_toggled()` and `poll()` (from `NOTIFICATION_PROCESS`, which is on only while listening).
+
+Node ids. A node of the preview's `Dom` is `NodeId + 1` in the protocol (0 means none), and the backend id is the same number.
+Every reload of the preview makes a new document: ids are only good for the document they came from, and each reload sends
+`DOM.documentUpdated` (a finer event is a later refinement). The editor marks every element of the preview with `data-hu-n="<index in
+the source tree>"` (`_reload_preview()`); DevTools never sees that attribute, and `HtmlUICdp` uses it to map a DOM node to the
+source element the screen selects (`_select_node`, which also shows its start tag in the Source view and its rule in the Styles pane).
+`DOM.getOuterHTML` returns the element's text as written in the source (its span), so DevTools shows the file, not the preview's
+serialisation. Elements the parser made (`<head>`, `<body>`) have no source and are serialised from the DOM.
+
+Selection and highlight. DevTools' `DOM.setInspectedNode` calls `_select_node()`; a selection made on the screen (a click in the
+preview, the tree, the caret) sends `Overlay.inspectNodeRequested` with the node, which the frontend reveals in Elements; a
+selection DevTools made is not sent back to it. `Overlay.highlightNode`/`hideHighlight` are the preview's own hover overlay
+(`_show_hover`), `Overlay.setInspectMode searchForNode` is the pick button (the next click selects, as it does for the screen, and
+reports `inspectNodeRequested`; Esc reports `Overlay.inspectModeCanceled`). The last client leaving ends pick mode and the highlight.
+
+Security (any website the user visits can try `ws://127.0.0.1:<port>`):
+- The Host header must be `127.0.0.1` or `localhost` with this listener's port (DNS rebinding); two Host headers, a missing one,
+  a missing port, an IPv6 literal and look-alike names are refused (403).
+- A request with an Origin must have `devtools://devtools` or the listener's own origin; every other value, `null` included, is 403,
+  for the JSON endpoints as well as the upgrade. A request with none (a tool, not a web page) is served.
+- The target id is 128 random bits, new at every start of the listener; no response carries an `Access-Control-*` header.
+- Bounds: 8 connections (more are closed), 4 sessions (503), 8 KiB of request line and headers (431), 64 headers, no body, a request
+  that is not complete in 5 s (408), 1 MiB per WebSocket message (close 1009, refused on the frame header, before the payload is read),
+  32 MiB of unread output or 10 s of no progress writing to a client (dropped), 32 frames handled per client per frame, JSON nested
+  past 32 levels refused before it is parsed, ten messages in a row that are not CDP close the connection (1008).
+- WebSocket framing is strict: client frames must be masked, no reserved bits or opcodes, control frames at most 125 bytes and
+  not fragmented, text must be UTF-8, binary is refused (1003); an upgrade key that is not 16 bytes of base64 is 400.
+
+Test: `modules/html_ui/tests/cdp_devtools/run.sh` (a raw CDP client in Node against a windowed editor under Xvfb).

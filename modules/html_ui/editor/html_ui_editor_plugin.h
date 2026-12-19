@@ -71,6 +71,7 @@ class HtmlUIComputedPane;
 class HtmlUILayoutPane;
 class HtmlUIChangesPane;
 class HtmlUILayoutOverlay;
+class HtmlUICdp;
 
 namespace HtmlUI {
 struct DesignerWrite;
@@ -206,7 +207,9 @@ private:
 	friend class HtmlUIDesigner; // the visual page designer (html_ui_designer.cpp)
 	friend class HtmlUIDesignOverlay;
 	friend class HtmlUIDesignPane;
+	friend class HtmlUICdp; // Chrome DevTools on the preview (cdp/html_ui_cdp.cpp)
 	HtmlUIEditorTools *tools = nullptr;
+	HtmlUICdp *cdp = nullptr;
 	HtmlUIDesigner *designer = nullptr;
 
 	enum PanelTab {
@@ -456,6 +459,7 @@ public:
 
 	HtmlUIEditorTools *get_tools() const { return tools; }
 	HtmlUIDesigner *get_designer() const { return designer; }
+	HtmlUICdp *get_cdp() const { return cdp; }
 	const Vector<int> &get_selection() const { return selection; }
 	HtmlUIStylesPane *get_styles_pane() const { return styles_pane; }
 	HtmlUIComputedPane *get_computed_pane() const { return computed_pane; }

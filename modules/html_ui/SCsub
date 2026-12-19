@@ -139,6 +139,8 @@ for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"
     env_html_ui.add_source_files(module_obj, sub + "*.cpp")
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
+    # Chrome DevTools on the UI main screen (editor/cdp/): a CDP listener on 127.0.0.1, off by default.
+    env_html_ui.add_source_files(module_obj, "editor/cdp/*.cpp")
     # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
     env_html_ui.add_source_files(module_obj, "language/*.cpp")
 

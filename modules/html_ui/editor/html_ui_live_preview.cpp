@@ -33,6 +33,7 @@
 // rule in the page. Everything is read from the code editor's own LangDocument, which the language service made on a worker
 // thread: the preview never analyses the text again.
 
+#include "cdp/html_ui_cdp.h"
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
@@ -550,5 +551,9 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	d["preview_pending"] = preview_pending;
 	d["document_current"] = html_code_editor->is_document_current();
 	d["status"] = status_label->get_text();
+	d["picking"] = pick_active;
+	d["has_hover"] = overlay->has_hover_box();
+	d["hover_label"] = overlay->get_hover_label();
+	d["devtools"] = cdp->get_state();
 	return d;
 }

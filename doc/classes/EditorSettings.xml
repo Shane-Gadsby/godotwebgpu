@@ -1348,6 +1348,13 @@
 		<member name="network/debug/remote_port" type="int" setter="" getter="">
 			The port to listen to when starting the remote debugger. Godot will try to use port numbers above the configured number if the configured number is already taken by another application.
 		</member>
+		<member name="network/html_ui_devtools/enable" type="bool" setter="" getter="">
+			If [code]true[/code], the editor listens on [code]127.0.0.1[/code] for [url=https://chromedevtools.github.io/devtools-protocol/]Chrome DevTools Protocol[/url] clients, so Chrome's DevTools can show the page open on the [b]UI[/b] main screen: its Elements tree, with the selected element, the highlight and the pick tool shared with the screen. Open [code]chrome://inspect[/code], choose [b]Configure...[/b], add [code]localhost:[member network/html_ui_devtools/port][/code], and inspect the page. The default is [code]false[/code]: nothing listens, and nothing is polled.
+			Only this PC can connect, and only requests whose [code]Host[/code] header names [code]127.0.0.1[/code] or [code]localhost[/code] are answered, and a WebSocket from a web page other than DevTools is refused, so a website you visit cannot reach it. It is still a way to read the page and the selection of the editor: turn it on while you use it.
+		</member>
+		<member name="network/html_ui_devtools/port" type="int" setter="" getter="">
+			The port the [member network/html_ui_devtools/enable] listener uses. If it is taken, the listener does not start and the editor prints a warning.
+		</member>
 		<member name="network/http_proxy/host" type="String" setter="" getter="">
 			The host to use to contact the HTTP and HTTPS proxy in the editor (for the asset store and export template downloads). See also [member network/http_proxy/port].
 			[b]Note:[/b] Godot currently doesn't automatically use system proxy settings, so you have to enter them manually here if needed.

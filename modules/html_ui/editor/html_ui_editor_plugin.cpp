@@ -31,6 +31,7 @@
 #include "html_ui_editor_plugin.h"
 
 #include "../style/css_lint.h"
+#include "cdp/html_ui_cdp.h"
 #include "css_source_patcher.h"
 #include "designer_patch.h"
 #include "editor_html_language.h"
@@ -65,6 +66,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/settings/editor_settings.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
@@ -708,6 +710,7 @@ HtmlUIEditor::HtmlUIEditor() {
 	set_icon_name("Control");
 	set_available_layouts(EditorDock::DOCK_LAYOUT_MAIN_SCREEN | EditorDock::DOCK_LAYOUT_FLOATING);
 	set_default_slot(EditorDock::DOCK_SLOT_MAIN_SCREEN);
+	cdp = memnew(HtmlUICdp(this));
 	_build_ui();
 }
 
@@ -1076,6 +1079,10 @@ void HtmlUIEditor::_build_ui() {
 void HtmlUIEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PREDELETE: {
+			if (cdp) {
+				memdelete(cdp);
+				cdp = nullptr;
+			}
 			if (designer) {
 				memdelete(designer);
 				designer = nullptr;
@@ -1089,6 +1096,16 @@ void HtmlUIEditor::_notification(int p_what) {
 			if (EditorFileSystem::get_singleton()) {
 				EditorFileSystem::get_singleton()->connect("resources_reload", callable_mp(this, &HtmlUIEditor::_file_changed_on_disk));
 			}
+			cdp->settings_changed();
+		} break;
+		case EditorSettings::NOTIFICATION_EDITOR_SETTINGS_CHANGED: {
+			if (EditorSettings::get_singleton()->check_changed_settings_in_group("network/html_ui_devtools")) {
+				cdp->settings_changed();
+			}
+		} break;
+		case NOTIFICATION_PROCESS: {
+			// Only while the DevTools listener is on: the setting off means no process at all.
+			cdp->poll();
 		} break;
 	}
 }
@@ -1644,6 +1661,7 @@ void HtmlUIEditor::_reload_preview() {
 	}
 	if (path.is_empty()) {
 		view->call("load_html_string", String(), String());
+		cdp->document_reloaded();
 		return;
 	}
 	// Mark every element with its index in the source tree, so the preview and the DOM tree can find each other.
@@ -1675,6 +1693,7 @@ void HtmlUIEditor::_reload_preview() {
 	tools->document_reloaded();
 	designer->document_reloaded();
 	_refresh_changes();
+	cdp->document_reloaded();
 }
 
 void HtmlUIEditor::_update_stage_size() {
@@ -1878,6 +1897,7 @@ void HtmlUIEditor::_dom_tree_gui_input(const Ref<InputEvent> &p_event) {
 
 void HtmlUIEditor::_pick_toggled(bool p_on) {
 	pick_active = p_on;
+	cdp->pick_toggled(p_on);
 	set_process_input(p_on);
 	if (view) {
 		view->set_default_cursor_shape(p_on ? Control::CURSOR_CROSS : Control::CURSOR_ARROW);
@@ -1956,6 +1976,7 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 			_reveal_rule();
 		}
 	}
+	cdp->selection_changed();
 }
 
 void HtmlUIEditor::_set_selection(const Vector<int> &p_nodes, int p_primary, bool p_reveal) {
