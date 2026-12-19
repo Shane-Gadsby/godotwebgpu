@@ -964,6 +964,53 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a fixed-size grid item is laid out alone"
 	run_random("fixed-size grid items", slot_grid_html("width:48px;height:48px", 24), 777, 120, false);
 }
 
+TEST_CASE("[HtmlUI][Perf][Incremental] the item that fills a fixed-size row is laid out alone, as a slider's track") {
+	const char *CSS = ".in { display: flex; width: 300px; height: 24px; align-items: center } .tr { display: flex; flex: 1 1 auto; min-width: 0; height: 8px; margin: 0 1px; border: 1px solid #333 }"
+					  " .p { flex: 1 1 0%; min-width: 0; height: 100% } .th { flex: none; width: 16px; height: 16px; margin: -5px -2px 0 -1px }";
+	struct Case {
+		const char *what;
+		const char *in; // the container's style
+		const char *track; // its item's
+		const char *after; // what follows the item in the container
+		bool alone;
+	} cases[] = {
+		{ "fills", "", "", "", true },
+		{ "in a fixed-size grid item", "grid-area: 1 / 1", "", "", true },
+		{ "a container as wide as its content", "width:max-content", "", "", false },
+		{ "a container as high as its content", "height:auto", "", "", false },
+		{ "a minimum that reads the content", "", "min-width:auto", "", false },
+		{ "a maximum", "", "max-width:max-content", "", false },
+		{ "as high as its content", "", "height:auto", "", false },
+		{ "does not grow", "", "flex-grow:0", "", false },
+		{ "grows by a part", "", "flex-grow:0.5", "", false },
+		{ "does not shrink", "", "flex-shrink:0", "", false },
+		{ "a second item", "", "", "<i>second</i>", false },
+		{ "a column", "flex-direction:column", "", "", false },
+	};
+	for (const Case &c : cases) {
+		const bool grid = String(c.in).contains("grid-area");
+		const String html = vformat("<div id=\"top\" style=\"%s\"><p id=\"above\">above</p><div class=\"in\" id=\"in\" style=\"%s\"><div class=\"tr\" id=\"tr\" style=\"%s\"><div class=\"p\" id=\"a\">a</div><div class=\"th\"></div><div class=\"p\" id=\"b\">b</div></div>%s</div></div>", grid ? "display:grid" : "", c.in, c.track, c.after);
+		IncPage page(html, CSS);
+		CHECK(page.diff_from_scratch().is_empty());
+		const BoxId track = page.tree.node_to_box.find(page.id("tr"))->value;
+		const char *styles[] = { "flex-grow:0.2", "flex-grow:0.9", "flex-grow:0", "flex-grow:0.5;width:700px;flex-basis:auto" };
+		for (int i = 0; i < 8; i++) {
+			Fixture::Edit e = { i % 2 ? "a" : "b", "s", styles[(i * 3 + i / 4) % 4] };
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, edit %d: %s", c.what, i, diff));
+			const bool alone = page.tree.last_layout_regional && page.tree.last_regions.size() == 1 && page.tree.last_regions[0] == track;
+			CHECK_MESSAGE(alone == c.alone, vformat("%s, edit %d", c.what, i));
+		}
+		for (const char *text : { "1234567890 1234567890 1234567890 1234567890 1234567890", "x" }) {
+			Fixture::Edit e = { "a", "t", text };
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, text: %s", c.what, diff));
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region, and the layout stays right") {
 	// No fixed size: the item's size is the content's, so a change inside it moves the grid (never confined).
 	IncPage page(slot_grid_html("", 24), SLOT_CSS);

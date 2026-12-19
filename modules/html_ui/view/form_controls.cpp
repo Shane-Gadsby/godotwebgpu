@@ -540,8 +540,10 @@ void FormControls::set_value(HtmlView &p_view, NodeId p_node, const String &p_va
 				break; // the value it has: no thumb to move, nothing to repaint or validate
 			}
 			write_attr_quiet(p_view, dom, p_node, names().value, nv);
-			_sync_range(p_view, p_node);
-			_touch(p_view, p_node);
+			parts_wanted = true; // The next update places the thumb. No value of a range is invalid.
+			dom.mark_dirty(p_node, DIRTY_PAINT);
+			p_view.queue_update();
+			p_view.a11y.mark_dirty();
 		} break;
 		case KIND_SELECT: {
 			LocalVector<NodeId> options;
@@ -2722,12 +2724,12 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		if (ellipsize) {
 			st.scroll_x = 0.0f; // a field that lost the focus shows its start again
 		}
-		float caret_x = 0.0f;
-		if (editable && !st.lines.is_empty() && st.lines[0].rid.is_valid()) {
-			caret_x = (float)ts->shaped_text_get_carets(st.lines[0].rid, CLAMP(caret_disp, 0, st.shown.length())).l_caret.position.x;
-		}
 		const float max_scroll = MAX(0.0f, st.text_width + 1.0f - cw);
 		if (editable && focused && (st.want_scroll || geometry_changed)) {
+			float caret_x = 0.0f;
+			if (!st.lines.is_empty() && st.lines[0].rid.is_valid()) {
+				caret_x = (float)ts->shaped_text_get_carets(st.lines[0].rid, CLAMP(caret_disp, 0, st.shown.length())).l_caret.position.x;
+			}
 			if (caret_x < st.scroll_x) {
 				st.scroll_x = caret_x;
 			}

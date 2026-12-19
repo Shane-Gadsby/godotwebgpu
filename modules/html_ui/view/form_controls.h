@@ -240,6 +240,7 @@ private:
 	NodeId list_anchor = INVALID_NODE; // A list box: where a shift selection starts.
 	String type_buffer; // Type-ahead in a select.
 	uint64_t type_ms = 0;
+	bool parts_wanted = false; // a range got a value, which counts as no change of the Dom: the next sync_parts() places its thumb
 	uint64_t parts_version = UINT64_MAX; // Dom::get_version() at the last sync_parts().
 	// What sync_parts() scanned the last time the tree changed (insertions, removals, new nodes) and reuses while only attributes, text
 	// and state do.

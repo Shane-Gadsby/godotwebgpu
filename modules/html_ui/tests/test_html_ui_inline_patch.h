@@ -345,6 +345,27 @@ TEST_CASE("[HtmlUI][InlineSetters] the slider's thumb spacers are written only w
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][InlineSetters] the numbers of a slider's spacers are written as String::num() writes them") {
+	HtmlView *view = make_page(SETTINGS_CSS, "<input type='range' min='0' max='3000' step='any' value='1' id='s'>");
+	Dom &dom = view->get_dom();
+	Ref<HtmlElement> r = view->get_element_by_id("s");
+	const NodeId track = dom.get(r->get_node()).first_child;
+	REQUIRE(track != INVALID_NODE);
+	for (const char *value : { "0", "3000", "1500", "1", "1000", "2999.9999", "0.001", "0.0001", "2", "750", "33", "2700" }) {
+		r->set_value(value);
+		view->update_now();
+		const double t = CLAMP(String(value).to_float() / 3000.0, 0.0, 1.0);
+		const String *grow = dom.get_attribute(dom.get(track).first_child, "style");
+		const String *rest = dom.get_attribute(dom.get(track).last_child, "style");
+		REQUIRE(grow);
+		REQUIRE(rest);
+		CHECK_MESSAGE(grow->trim_prefix("flex-grow:").to_float() == doctest::Approx(t).epsilon(0.000001), *grow);
+		CHECK_MESSAGE(grow->trim_prefix("flex-grow:").trim_suffix(".0") == String::num(t, 6).trim_suffix(".0"), vformat("%s: %s", value, *grow));
+		CHECK_MESSAGE(rest->trim_prefix("flex-grow:").trim_suffix(".0") == String::num(1.0 - t, 6).trim_suffix(".0"), vformat("%s: %s", value, *rest));
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][InlineSetters] the HUD page after many frames is the page loaded whole") {
 	HudState state;
 	HtmlView *view = make_page(HUD_CSS, state.html());
