@@ -36,6 +36,9 @@
 
 namespace HtmlUI {
 
+// The element-or-text node a command names (nodeId, backendNodeId or objectId) in the page's document; false with the error filled in.
+bool cdp_node_param(CdpSession &p_session, const Dictionary &p_params, NodeId &r_node, CdpResponse &r_response);
+
 void cdp_register_browser(CdpMethodTable &r_methods); // Browser, Target, Page, Runtime, Inspector, Log and the domains the frontend only switches on (cdp_browser.cpp).
 void cdp_register_dom(CdpMethodTable &r_methods); // DOM (cdp_dom.cpp).
 void cdp_register_overlay(CdpMethodTable &r_methods); // Overlay (cdp_overlay.cpp).

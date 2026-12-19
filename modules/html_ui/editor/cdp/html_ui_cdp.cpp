@@ -228,23 +228,143 @@ void HtmlUICdp::pick_toggled(bool p_on) {
 
 // ---- The document ----
 
-void HtmlUICdp::document_reloaded() {
-	// Every node id the clients hold is of the old document.
-	epoch++;
-	map_valid = false;
-	dom_by_source.clear();
-	if (!server.is_listening()) {
+void HtmlUICdp::_take_snapshot(Vector<NodeSnapshot> &r_snapshot) {
+	r_snapshot.clear();
+	HtmlView *view = get_view();
+	if (!view) {
 		return;
 	}
-	server.for_each_session([&](CdpSession *p_session) {
-		p_session->reset_document_state();
-		p_session->set_document_epoch(epoch);
-	});
-	server.broadcast_event("DOM.documentUpdated", Dictionary());
+	const Dom &dom = view->get_dom();
+	r_snapshot.resize(dom.size());
+	for (NodeId i = 0; i < dom.size(); i++) {
+		NodeSnapshot &n = r_snapshot.write[i];
+		if (!dom.is_alive(i)) {
+			continue;
+		}
+		const HtmlUI::Node &node = dom.get(i);
+		n.alive = true;
+		n.type = node.type;
+		n.internal = node.internal;
+		n.tag = node.tag;
+		n.parent = node.parent;
+		n.next = node.next_sibling;
+		n.listed = !node.internal && (node.type != NODE_TEXT || !node.text.strip_edges().is_empty());
+		if (node.type == NODE_TEXT || node.type == NODE_COMMENT) {
+			n.text_hash = node.text.hash();
+		} else if (node.type == NODE_ELEMENT) {
+			for (const Attribute &a : node.attributes) {
+				if (String(a.name) == SOURCE_MARK) {
+					continue;
+				}
+				n.attributes.push_back(String(a.name));
+				n.attributes.push_back(a.value);
+			}
+		}
+	}
+}
+
+static bool _same_strings(const Vector<String> &p_a, const Vector<String> &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.size(); i++) {
+		if (p_a[i] != p_b[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool HtmlUICdp::_same_tree(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new) {
+	if (p_old.size() != p_new.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_old.size(); i++) {
+		const NodeSnapshot &a = p_old[i], &b = p_new[i];
+		if (a.alive != b.alive || a.listed != b.listed || a.type != b.type || a.internal != b.internal || a.tag != b.tag || a.parent != b.parent || a.next != b.next) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// The tree is the same: what changed on its nodes is told the way a browser tells it.
+void HtmlUICdp::_send_changes(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new) {
+	HtmlView *view = get_view();
+	for (int i = 0; i < p_new.size(); i++) {
+		const NodeSnapshot &a = p_old[i], &b = p_new[i];
+		if (!b.alive || !b.listed) {
+			continue;
+		}
+		if (b.type == NODE_ELEMENT) {
+			if (_same_strings(a.attributes, b.attributes)) {
+				continue;
+			}
+			for (int j = 0; j + 1 < a.attributes.size(); j += 2) {
+				bool kept = false;
+				for (int k = 0; k + 1 < b.attributes.size(); k += 2) {
+					kept = kept || a.attributes[j] == b.attributes[k];
+				}
+				if (!kept) {
+					Dictionary params;
+					params["nodeId"] = cdp_node_id(i);
+					params["name"] = a.attributes[j];
+					server.broadcast_event("DOM.attributeRemoved", params);
+				}
+			}
+			for (int k = 0; k + 1 < b.attributes.size(); k += 2) {
+				bool same = false;
+				for (int j = 0; j + 1 < a.attributes.size(); j += 2) {
+					same = same || (a.attributes[j] == b.attributes[k] && a.attributes[j + 1] == b.attributes[k + 1]);
+				}
+				if (!same) {
+					Dictionary params;
+					params["nodeId"] = cdp_node_id(i);
+					params["name"] = b.attributes[k];
+					params["value"] = b.attributes[k + 1];
+					server.broadcast_event("DOM.attributeModified", params);
+				}
+			}
+		} else if (a.text_hash != b.text_hash && view) {
+			Dictionary params;
+			params["nodeId"] = cdp_node_id(i);
+			params["characterData"] = view->get_dom().get(i).text;
+			server.broadcast_event("DOM.characterDataModified", params);
+		}
+	}
+}
+
+void HtmlUICdp::document_reloaded() {
+	map_valid = false;
+	dom_by_source.clear();
+	if (!server.is_listening() || server.get_session_count() == 0) {
+		// Every node id a client may come to hold is of the document it fetches then.
+		epoch++;
+		snapshot_valid = false;
+		return;
+	}
+	Vector<NodeSnapshot> now;
+	_take_snapshot(now);
+	if (snapshot_valid && _same_tree(snapshot, now)) {
+		// The same tree: the ids still name the same nodes, so the clients keep their place and are told what changed on them.
+		_send_changes(snapshot, now);
+		snapshot = now;
+	} else {
+		// Every node id the clients hold is of the old document.
+		epoch++;
+		snapshot = now;
+		snapshot_valid = true;
+		server.for_each_session([&](CdpSession *p_session) {
+			p_session->reset_document_state();
+			p_session->set_document_epoch(epoch);
+		});
+		server.broadcast_event("DOM.documentUpdated", Dictionary());
+	}
 	// The screen selects again after a reload; the clients are told once it has.
 	if (editor->selected_node >= 0) {
 		selection_pending = true;
 	}
+	server.get_css().sync(server, *this, edit_origin);
 }
 
 // ---- The listener ----
@@ -284,6 +404,11 @@ void HtmlUICdp::poll() {
 		return;
 	}
 	server.poll();
+	if (!snapshot_valid && server.get_session_count() > 0) {
+		// A client has fetched the document the page has now.
+		_take_snapshot(snapshot);
+		snapshot_valid = true;
+	}
 	if (selection_pending && server.get_session_count() > 0) {
 		_send_selection();
 	} else if (server.get_session_count() == 0) {
@@ -299,5 +424,11 @@ Dictionary HtmlUICdp::get_state() const {
 	d["connections"] = server.get_connection_count();
 	d["target_id"] = server.get_target_id();
 	d["remote_pick"] = remote_pick;
+	d["epoch"] = epoch;
+	PackedStringArray unknown;
+	for (const String &m : server.get_unknown_methods()) {
+		unknown.push_back(m);
+	}
+	d["unknown_methods"] = unknown;
 	return d;
 }

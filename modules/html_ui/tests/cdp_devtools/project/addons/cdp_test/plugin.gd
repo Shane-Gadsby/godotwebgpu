@@ -8,11 +8,17 @@ extends EditorPlugin
 #   {"cmd": "key", "key": "escape"}         a key press
 #   {"cmd": "source_replace", "from": "..", "to": ".."}  the Source view's text changes, as typing does
 #   {"cmd": "file_text", "from": "..", "to": ".."}       the page's text is set as undo and the designer do (set_file_text)
+#   {"cmd": "set_file", "path": "res://style.css", "text": ".."}  any file's text is set as undo does (set_file_text)
+#   {"cmd": "style_edit", "op": "set_value", "selector": "h1", "property": "color", "value": "red"}  an edit in the editor's own Styles pane
+#   {"cmd": "screenshot", "path": "/tmp/x.png"}  the editor window as a PNG
+#   {"cmd": "undo"} / {"cmd": "redo"}      the editor's undo and redo of the UI screen's history
 #   {"cmd": "setting", "enable": true, "port": 9333}     the editor settings
 #   {"cmd": "quit"}
 
 var dir := OS.get_environment("CDP_TEST_DIR")
 var port := int(OS.get_environment("CDP_TEST_PORT"))
+# The page the screen opens: CDP_TEST_PAGE (a file of the project), page.html by default.
+var page := OS.get_environment("CDP_TEST_PAGE") if not OS.get_environment("CDP_TEST_PAGE").is_empty() else "page.html"
 var seq_done := -1
 
 
@@ -89,7 +95,7 @@ func _run() -> void:
 	await get_tree().create_timer(4.0).timeout
 	get_window().size = Vector2i(1600, 1000)
 	EditorInterface.set_main_screen_editor("UI")
-	EditorInterface.edit_resource(load("res://page.html"))
+	EditorInterface.edit_resource(load("res://" + page))
 	await get_tree().create_timer(2.0).timeout
 	var settings := EditorInterface.get_editor_settings()
 	# What the listener is before anyone turned it on: the setting's default and whether anything listens.
@@ -148,10 +154,30 @@ func _do(cmd: Dictionary) -> Dictionary:
 			await _frames(3)
 			return {"state": screen.get_preview_state()}
 		"file_text":
-			var text := FileAccess.get_file_as_string("res://page.html")
-			screen.set_file_text("res://page.html", text.replace(cmd["from"], cmd["to"]))
+			var text := FileAccess.get_file_as_string("res://" + page)
+			screen.set_file_text("res://" + page, text.replace(cmd["from"], cmd["to"]))
 			await get_tree().create_timer(0.5).timeout
 			return {"state": screen.get_preview_state()}
+		"set_file":
+			screen.set_file_text(cmd["path"], cmd["text"])
+			await get_tree().create_timer(0.5).timeout
+			return {"state": screen.get_preview_state()}
+		"style_edit":
+			var done: bool = screen.test_style_edit(cmd["op"], cmd["selector"], cmd["property"], cmd.get("value", ""))
+			await get_tree().create_timer(0.5).timeout
+			return {"done": done, "state": screen.get_preview_state(), "rows": screen.test_describe_styles()}
+		"styles":
+			return {"rows": screen.test_describe_styles()}
+		"screenshot":
+			await _frames(2)
+			EditorInterface.get_base_control().get_viewport().get_texture().get_image().save_png(cmd["path"])
+			return {"saved": cmd["path"]}
+		"undo", "redo":
+			var ur := EditorInterface.get_editor_undo_redo()
+			var history := ur.get_history_undo_redo(ur.get_object_history_id(screen))
+			var did: bool = history.undo() if cmd["cmd"] == "undo" else history.redo()
+			await get_tree().create_timer(0.5).timeout
+			return {"done": did, "state": screen.get_preview_state(), "rows": screen.test_describe_styles()}
 		"setting":
 			var settings := EditorInterface.get_editor_settings()
 			if cmd.has("port"):

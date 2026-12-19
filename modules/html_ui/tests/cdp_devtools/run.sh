@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Chrome DevTools on the UI main screen (modules/html_ui/editor/cdp, TASKS board task 406 stage 1): a raw CDP client in Node drives the
-# editor's listener while a windowed editor runs under Xvfb. Every implemented method, unknown methods, bad JSON, oversized and
-# hostile input (frames, upgrade keys, Host, Origin), selection both ways and an edit of the source reaching the client.
-# Prints "[CDP-TEST] PASS|FAIL <name>" per check and exits with the number that failed. Runs on a scratch copy of project/.
+# Chrome DevTools on the UI main screen (modules/html_ui/editor/cdp, board task 406): raw CDP clients in Node drive the editor's listener while
+# windowed editors run under Xvfb. Two independent parts run at the same time, each with its own editor, scratch copy of project/ and port:
+#   cdp_test.mjs  stage 1: every implemented DOM/Overlay/Browser method, unknown methods, bad JSON, hostile frames, Host and Origin, selection
+#                 both ways, a change in the source reaching the client.
+#   css_test.mjs  stage 2: the CSS domain: sheets and their events, matched, inline and computed styles with real source ranges, every kind of
+#                 edit with the file text compared exactly, undo and redo, hostile input, and edits made in the editor reaching the client.
+# Prints "[CDP-TEST] PASS|FAIL <name>" per check and exits with the number that failed.
 #
-#   run.sh [editor binary]     EDITOR_BIN overrides the editor; CDP_TEST_PORT picks the port; KEEP=1 keeps the scratch copy.
+#   run.sh [editor binary]     EDITOR_BIN overrides the editor; PARTS="css_test" runs one part; KEEP=1 keeps the scratch copies;
+#                              CDP_TEST_PORT picks the port of the first part.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/../../../../webgpu_tests/lib/silent.sh"
@@ -12,17 +16,40 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
+PARTS="${PARTS:-cdp_test css_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
-cp -r "$HERE/project" "$WORK/project"
-mkdir -p "$WORK/cdp" "$WORK/home"
-# The user's editor settings are never touched: the editor's config, data and cache live in the scratch folder.
-export XDG_CONFIG_HOME="$WORK/home/config" XDG_DATA_HOME="$WORK/home/data" XDG_CACHE_HOME="$WORK/home/cache"
-export CDP_TEST_DIR="$WORK/cdp" CDP_TEST_PORT="${CDP_TEST_PORT:-$((20000 + RANDOM % 20000))}"
-"$EDITOR" --headless --path "$WORK/project" --import >/dev/null 2>&1 || true
-export HERE WORK EDITOR
-timeout "${TIMEOUT:-600}" xvfb-run -a -s "-screen 0 1600x1000x24" bash "$HERE/inner.sh"
-CODE=$?
-grep -E "SCRIPT ERROR|Parse Error|ERROR:.*(cdp|devtools)" "$WORK/editor.log" | head -5
+# The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
+mkdir -p "$WORK/master"
+cp -r "$HERE/project" "$WORK/master/project"
+XDG_CONFIG_HOME="$WORK/master/config" XDG_DATA_HOME="$WORK/master/data" XDG_CACHE_HOME="$WORK/master/cache" \
+	"$EDITOR" --headless --path "$WORK/master/project" --import >/dev/null 2>&1 || true
+BASE_PORT="${CDP_TEST_PORT:-$((20000 + RANDOM % 20000))}"
+PIDS=()
+N=0
+for PART in $PARTS; do
+	P="$WORK/$PART"
+	mkdir -p "$P/cdp" "$P/home"
+	cp -r "$WORK/master/project" "$P/project"
+	(
+		export XDG_CONFIG_HOME="$P/home/config" XDG_DATA_HOME="$P/home/data" XDG_CACHE_HOME="$P/home/cache"
+		export CDP_TEST_DIR="$P/cdp" CDP_TEST_PORT=$((BASE_PORT + N)) CDP_TEST_PROJECT="$P/project"
+		[[ "$PART" != cdp_test ]] && export CDP_TEST_PAGE=styled.html
+		export HERE EDITOR PART WORK="$P"
+		timeout "${TIMEOUT:-600}" xvfb-run -a -s "-screen 0 1600x1000x24" bash "$HERE/inner.sh" > "$P/test.log" 2>&1
+		echo $? > "$P/exit"
+	) &
+	PIDS+=($!)
+	N=$((N + 1))
+done
+wait "${PIDS[@]}"
+CODE=0
+for PART in $PARTS; do
+	cat "$WORK/$PART/test.log"
+	C="$(cat "$WORK/$PART/exit" 2>/dev/null || echo 98)"
+	[[ "$C" -ne 0 ]] && echo "[CDP-TEST] part $PART exit code $C"
+	CODE=$((CODE + C))
+	grep -E "SCRIPT ERROR|Parse Error|ERROR:.*(cdp|devtools)" "$WORK/$PART/editor.log" | head -5
+done
 [[ -n "${KEEP:-}" ]] && echo "kept: $WORK"
-exit $CODE
+exit $((CODE > 255 ? 255 : CODE))

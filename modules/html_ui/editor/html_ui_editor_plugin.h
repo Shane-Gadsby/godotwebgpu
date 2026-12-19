@@ -480,6 +480,10 @@ public:
 	HtmlUIOverlay *get_overlay() const { return overlay; }
 	const HtmlUI::HtmlSourceTree &get_source_tree() const { return tree; }
 	void test_select_node(int p_node) { _select_node(p_node); }
+	// An edit made in the Styles pane as a user makes it (op: set_value, set_name, toggle, remove, add; value is the new value, the new
+	// name for set_name, and the value of an added declaration named by `property`), and the pane's rows as `selector | name: value | flags`.
+	bool test_style_edit(const String &p_op, const String &p_selector, const String &p_property, const String &p_value);
+	PackedStringArray test_describe_styles() const;
 	void test_click_node(int p_node);
 	// The tests: pages a style sheet can be shown on (instead of the project index's), what the live preview did, and the screen's
 	// state as one Dictionary (bound, so the windowed test of tests/html_ui_live_preview reads it from a script).

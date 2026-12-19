@@ -65,6 +65,30 @@ class HtmlUICdp : public HtmlUI::CdpPage {
 
 	void _send_selection();
 
+	// What the clients know of the document, to tell a reload that changed attributes and text from one that changed the tree: ids stay
+	// good across the first, so a client's selection and open nodes survive an edit.
+	struct NodeSnapshot {
+		bool alive = false;
+		bool listed = false; // The node is in the tree the clients are sent.
+		uint8_t type = 0;
+		bool internal = false;
+		StringName tag;
+		HtmlUI::NodeId parent = HtmlUI::INVALID_NODE;
+		HtmlUI::NodeId next = HtmlUI::INVALID_NODE;
+		uint32_t text_hash = 0;
+		Vector<String> attributes; // name, value, name, value ... without the editor's mark.
+	};
+	Vector<NodeSnapshot> snapshot;
+	bool snapshot_valid = false;
+	uint32_t edit_origin = 0; // The connection whose edit is being written: it is not told its own change again.
+	void _take_snapshot(Vector<NodeSnapshot> &r_snapshot);
+	bool _same_tree(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new);
+	void _send_changes(const Vector<NodeSnapshot> &p_old, const Vector<NodeSnapshot> &p_new);
+
+	// The CSS half (html_ui_cdp_css.cpp).
+	int _own_source_node(HtmlUI::NodeId p_node); // The source element an element of the page is, by its own mark; -1 for one the parser made.
+	String _file_text(const String &p_file);
+
 public:
 	// CdpPage.
 	virtual HtmlView *get_view() override;
@@ -78,6 +102,13 @@ public:
 	virtual void hide_highlight() override;
 	virtual void set_inspect_mode(bool p_on) override;
 	virtual void session_closed(int p_sessions_left) override;
+	virtual void get_sheets(Vector<HtmlUI::CdpSheet> &r_sheets) override;
+	virtual Array get_style_sections(HtmlUI::NodeId p_node) override;
+	virtual bool get_inline_style(HtmlUI::NodeId p_node, String &r_value, bool &r_has) override;
+	virtual bool make_inline_style_edit(HtmlUI::NodeId p_node, const String &p_value, HtmlUI::CdpFileEdit &r_edit, String &r_error) override;
+	virtual String apply_file_edits(const Vector<HtmlUI::CdpFileEdit> &p_edits, const String &p_action, uint32_t p_origin) override;
+	virtual bool get_new_rule_sheet(String &r_key) override;
+	virtual void force_pseudo_state(HtmlUI::NodeId p_node, bool p_hover, bool p_active, bool p_focus) override;
 
 	// Starts, restarts or stops the listener to match the editor settings.
 	void settings_changed();

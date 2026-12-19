@@ -3,231 +3,20 @@
 // Origin. The editor's half is project/addons/cdp_test/plugin.gd, driven through files in CDP_TEST_DIR (cmd.json -> out.json).
 // Prints "[CDP-TEST] PASS|FAIL <name> <detail>" per check; the exit code is the number that failed.
 //   node cdp_test.mjs <CDP_TEST_DIR>
+import { DIR, ctx, stats, check, sleep, editor, rawHttp, get, frame, frameHeaderOnly, Ws, handshakeRequest, wsConnect, open, alive, find, attr, documentTree, nodeIdOf } from './cdp_client.mjs';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const DIR = process.argv[2];
-let failures = 0;
-let passes = 0;
-function check(name, ok, detail = '') {
-	console.log(`[CDP-TEST] ${ok ? 'PASS' : 'FAIL'} ${name} ${ok ? '' : detail}`);
-	if (ok) passes++; else failures++;
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// ---- The editor's side ----
-let seq = 0;
-async function editor(cmd) {
-	const n = ++seq;
-	const out = path.join(DIR, 'out.json');
-	try { fs.unlinkSync(out); } catch (e) { /* none */ }
-	const tmp = path.join(DIR, 'cmd.tmp');
-	fs.writeFileSync(tmp, JSON.stringify({ ...cmd, seq: n }));
-	fs.renameSync(tmp, path.join(DIR, 'cmd.json'));
-	for (let i = 0; i < 400; i++) {
-		await sleep(50);
-		try {
-			const r = JSON.parse(fs.readFileSync(out, 'utf8'));
-			if (r.seq === n) return r;
-		} catch (e) { /* not there yet */ }
-	}
-	throw new Error('the editor did not answer ' + JSON.stringify(cmd));
-}
-
-// ---- HTTP ----
-let PORT = 0;
-let TARGET = '';
-// Sends raw bytes, collects everything until the server closes (or `wait` ms pass), parses one response.
-function rawHttp(bytes, { wait = 3000, port = PORT, keepOpen = false } = {}) {
-	return new Promise((resolve) => {
-		const s = net.connect(port, '127.0.0.1');
-		const chunks = [];
-		let closed = false;
-		const done = () => {
-			const buf = Buffer.concat(chunks);
-			const text = buf.toString('latin1');
-			const end = text.indexOf('\r\n\r\n');
-			const head = end >= 0 ? text.slice(0, end) : text;
-			const lines = head.split('\r\n');
-			const headers = {};
-			for (const l of lines.slice(1)) { const i = l.indexOf(':'); if (i > 0) headers[l.slice(0, i).toLowerCase()] = l.slice(i + 1).trim(); }
-			const m = /^HTTP\/1\.1 (\d+)/.exec(lines[0] || '');
-			resolve({ status: m ? +m[1] : 0, headers, body: end >= 0 ? text.slice(end + 4) : '', closed, raw: buf, socket: s });
-		};
-		s.on('data', (d) => chunks.push(d));
-		s.on('close', () => { closed = true; clearTimeout(t); done(); });
-		s.on('error', () => { /* a reset is a close */ });
-		const t = setTimeout(() => { if (!keepOpen) s.destroy(); else done(); }, wait);
-		s.on('connect', () => { s.write(bytes); });
-	});
-}
-function get(pathname, headers = {}, opts = {}) {
-	const h = { Host: `127.0.0.1:${PORT}`, ...headers };
-	let req = `GET ${pathname} HTTP/1.1\r\n`;
-	for (const [k, v] of Object.entries(h)) if (v !== null) req += `${k}: ${v}\r\n`;
-	req += '\r\n';
-	return rawHttp(req, opts);
-}
-
-// ---- WebSocket ----
-function frame(opcode, payload, { fin = true, mask = true, rsv = 0, lenForm = 'auto' } = {}) {
-	const p = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
-	const head = [(fin ? 0x80 : 0) | (rsv << 4) | opcode];
-	const mbit = mask ? 0x80 : 0;
-	if (lenForm === 'auto') lenForm = p.length < 126 ? 'short' : p.length < 65536 ? '16' : '64';
-	if (lenForm === 'short') head.push(mbit | p.length);
-	else if (lenForm === '16') head.push(mbit | 126, p.length >> 8, p.length & 255);
-	else { head.push(mbit | 127); const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(p.length)); head.push(...b); }
-	const key = crypto.randomBytes(4);
-	const out = [Buffer.from(head)];
-	if (mask) { out.push(key); out.push(Buffer.from(p.map((v, i) => v ^ key[i & 3]))); } else out.push(p);
-	return Buffer.concat(out);
-}
-// A header claiming `length` bytes, with no payload behind it.
-function frameHeaderOnly(opcode, length64) {
-	const b = Buffer.alloc(14);
-	b[0] = 0x80 | opcode; b[1] = 0x80 | 127; b.writeBigUInt64BE(BigInt(length64), 2);
-	b.writeUInt32BE(0x01020304, 10);
-	return b;
-}
-
-class Ws {
-	constructor(socket, leftover) {
-		this.socket = socket; this.buf = leftover || Buffer.alloc(0); this.frames = []; this.events = []; this.pending = new Map();
-		this.nextId = 1; this.closeCode = null; this.closed = false; this.waiters = [];
-		socket.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); this._parse(); });
-		socket.on('close', () => { this.closed = true; this._wake(); });
-		socket.on('error', () => {});
-		this._parse();
-	}
-	_wake() { const w = this.waiters; this.waiters = []; for (const f of w) f(); }
-	_parse() {
-		for (;;) {
-			if (this.buf.length < 2) break;
-			let len = this.buf[1] & 0x7f, off = 2;
-			if (len === 126) { if (this.buf.length < 4) break; len = this.buf.readUInt16BE(2); off = 4; }
-			else if (len === 127) { if (this.buf.length < 10) break; len = Number(this.buf.readBigUInt64BE(2)); off = 10; }
-			if (this.buf.length < off + len) break;
-			const opcode = this.buf[0] & 0x0f;
-			const payload = this.buf.subarray(off, off + len);
-			this.buf = this.buf.subarray(off + len);
-			if (opcode === 8) { this.closeCode = payload.length >= 2 ? payload.readUInt16BE(0) : 1005; }
-			else if (opcode === 10) this.frames.push({ opcode, payload: Buffer.from(payload) });
-			else if (opcode === 1) {
-				const m = JSON.parse(payload.toString('utf8'));
-				if (m.id !== undefined && this.pending.has(m.id)) { this.pending.get(m.id)(m); this.pending.delete(m.id); }
-				else if (m.method) this.events.push(m);
-				else this.frames.push({ opcode, message: m });
-			}
-		}
-		this._wake();
-	}
-	send(buf) { this.socket.write(buf); }
-	sendJson(obj) { this.send(frame(1, JSON.stringify(obj))); }
-	rpc(method, params, timeout = 4000) {
-		const id = this.nextId++;
-		return new Promise((resolve, reject) => {
-			const t = setTimeout(() => reject(new Error('no reply to ' + method)), timeout);
-			this.pending.set(id, (m) => { clearTimeout(t); resolve(m); });
-			this.sendJson({ id, method, params });
-		});
-	}
-	async until(cond, timeout = 4000) {
-		const end = Date.now() + timeout;
-		while (!cond()) {
-			if (Date.now() > end) return false;
-			await new Promise((r) => { this.waiters.push(r); setTimeout(r, 100); });
-		}
-		return true;
-	}
-	async waitEvent(method, timeout = 4000, from = 0) {
-		let found = null;
-		const ok = await this.until(() => { found = this.events.slice(from).find((e) => e.method === method); return !!found; }, timeout);
-		return ok ? found : null;
-	}
-	async waitClose(timeout = 4000) { await this.until(() => this.closed || this.closeCode !== null, timeout); return this.closeCode; }
-	end() { this.socket.destroy(); }
-}
-
-function handshakeRequest({ id = TARGET, key = crypto.randomBytes(16).toString('base64'), headers = {}, version = '13' } = {}) {
-	const h = { Host: `127.0.0.1:${PORT}`, Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': version, ...headers };
-	let req = `GET /devtools/page/${id} HTTP/1.1\r\n`;
-	for (const [k, v] of Object.entries(h)) if (v !== null) req += `${k}: ${v}\r\n`;
-	return req + '\r\n';
-}
-// Upgrades; returns {ws, status}. `after` bytes are sent in the same write as the request.
-async function wsConnect(opts = {}, after = Buffer.alloc(0)) {
-	const key = opts.key ?? crypto.randomBytes(16).toString('base64');
-	const req = handshakeRequest({ ...opts, key });
-	return new Promise((resolve) => {
-		const s = net.connect(PORT, '127.0.0.1');
-		s.setNoDelay(true);
-		let buf = Buffer.alloc(0);
-		let settled = false;
-		const finish = (r) => { if (!settled) { settled = true; resolve(r); } };
-		s.on('error', () => {});
-		s.on('close', () => finish({ status: 0, ws: null, closed: true, raw: buf }));
-		const onData = (d) => {
-			buf = Buffer.concat([buf, d]);
-			const end = buf.indexOf('\r\n\r\n');
-			if (end < 0) return;
-			s.off('data', onData);
-			const head = buf.subarray(0, end).toString('latin1');
-			const status = +/^HTTP\/1\.1 (\d+)/.exec(head)[1];
-			const rest = buf.subarray(end + 4);
-			if (status === 101) {
-				const accept = /sec-websocket-accept: (.*)/i.exec(head)?.[1]?.trim();
-				const want = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-				finish({ status, ws: new Ws(s, rest), acceptOk: accept === want, head });
-			} else {
-				finish({ status, ws: null, head, raw: buf, socket: s });
-			}
-		};
-		s.on('data', onData);
-		s.on('connect', () => s.write(Buffer.concat([Buffer.from(req), after])));
-		setTimeout(() => finish({ status: -1, ws: null }), 6000);
-	});
-}
-async function open() {
-	const r = await wsConnect();
-	if (!r.ws) throw new Error('upgrade failed ' + r.status);
-	return r.ws;
-}
-async function alive(name) {
-	const v = await get('/json/version');
-	const ws = await open();
-	const r = await ws.rpc('Browser.getVersion', {});
-	ws.end();
-	check(`still serving after: ${name}`, v.status === 200 && !!r.result?.product, `${v.status} ${JSON.stringify(r)}`);
-}
-
-// ---- Walks ----
-function find(node, pred) {
-	if (pred(node)) return node;
-	for (const c of node.children || []) { const f = find(c, pred); if (f) return f; }
-	return null;
-}
-const attr = (node, name) => { const a = node.attributes || []; for (let i = 0; i < a.length; i += 2) if (a[i] === name) return a[i + 1]; return undefined; };
-async function documentTree(ws) {
-	const r = await ws.rpc('DOM.getDocument', { depth: -1 });
-	return r.result.root;
-}
-async function nodeIdOf(ws, id) {
-	const root = await documentTree(ws);
-	const n = find(root, (x) => attr(x, 'id') === id);
-	return n ? n.nodeId : 0;
-}
-
 async function main() {
 	// ---- Off by default, then on ----
 	const ready = JSON.parse(fs.readFileSync(path.join(DIR, 'ready.json'), 'utf8'));
-	PORT = ready.port;
+	ctx.port = ready.port;
 	check('default: the setting is off', ready.before.default_enable === false, JSON.stringify(ready.before));
 	check('default: nothing listens before the setting is on', ready.before.listening === false);
 	check('default port is 9333', ready.before.default_port === 9333, String(ready.before.default_port));
-	check('on: the editor reports it listens on the port', ready.state.devtools.listening === true && ready.state.devtools.port === PORT);
+	check('on: the editor reports it listens on the port', ready.state.devtools.listening === true && ready.state.devtools.port === ctx.port);
 
 	// ---- Discovery ----
 	let r = await get('/json/version');
@@ -236,16 +25,16 @@ async function main() {
 	r = await get('/json/list');
 	const list = JSON.parse(r.body);
 	check('/json/list has the one page target', r.status === 200 && list.length === 1 && list[0].type === 'page', r.body);
-	TARGET = list[0].id;
-	check('target id is 32 hex characters (128 random bits)', /^[0-9a-f]{32}$/.test(TARGET), TARGET);
+	ctx.target = list[0].id;
+	check('target id is 32 hex characters (128 random bits)', /^[0-9a-f]{32}$/.test(ctx.target), ctx.target);
 	check('target url and title are the page', list[0].url.endsWith('/page.html') && list[0].title === 'page.html', JSON.stringify(list[0]));
-	check('target websocket url', list[0].webSocketDebuggerUrl === `ws://127.0.0.1:${PORT}/devtools/page/${TARGET}`, list[0].webSocketDebuggerUrl);
+	check('target websocket url', list[0].webSocketDebuggerUrl === `ws://127.0.0.1:${ctx.port}/devtools/page/${ctx.target}`, list[0].webSocketDebuggerUrl);
 	r = await get('/json');
-	check('/json is /json/list', JSON.parse(r.body)[0].id === TARGET);
-	check('target id equals the editor\'s', ready.state.devtools.target_id === TARGET);
+	check('/json is /json/list', JSON.parse(r.body)[0].id === ctx.target);
+	check('target id equals the editor\'s', ready.state.devtools.target_id === ctx.target);
 	r = await get('/nothing');
 	check('unknown path is 404', r.status === 404);
-	r = await rawHttp(`POST /json/version HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\n\r\n`);
+	r = await rawHttp(`POST /json/version HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\n\r\n`);
 	check('POST is 405', r.status === 405, String(r.status));
 	for (const p of ['/json/version', '/json/list', '/nothing']) {
 		const x = await get(p, { Origin: 'devtools://devtools' });
@@ -253,29 +42,29 @@ async function main() {
 	}
 	r = await get('/json/version', {}, {});
 	check('content is nosniff and not cached', r.headers['x-content-type-options'] === 'nosniff' && r.headers['cache-control'] === 'no-cache');
-	r = await rawHttp(`GET /json/version HTTP/1.0\r\nHost: 127.0.0.1:${PORT}\r\n\r\n`);
+	r = await rawHttp(`GET /json/version HTTP/1.0\r\nHost: 127.0.0.1:${ctx.port}\r\n\r\n`);
 	check('HTTP/1.0 is refused', r.status === 400, String(r.status));
 
 	// ---- Host and Origin ----
-	const badHosts = ['evil.com', `evil.com:${PORT}`, '127.0.0.1', 'localhost', `127.0.0.1.evil.com:${PORT}`, `localhost.evil.com:${PORT}`, `127.0.0.1:${PORT + 1}`, `[::1]:${PORT}`, `0.0.0.0:${PORT}`, `127.0.0.1:${PORT}x`, `127.0.0.1:0${PORT}0`, '', `@127.0.0.1:${PORT}`, `evil.com#127.0.0.1:${PORT}`, `127.0.0.1:${PORT}.evil.com`];
+	const badHosts = ['evil.com', `evil.com:${ctx.port}`, '127.0.0.1', 'localhost', `127.0.0.1.evil.com:${ctx.port}`, `localhost.evil.com:${ctx.port}`, `127.0.0.1:${ctx.port + 1}`, `[::1]:${ctx.port}`, `0.0.0.0:${ctx.port}`, `127.0.0.1:${ctx.port}x`, `127.0.0.1:0${ctx.port}0`, '', `@127.0.0.1:${ctx.port}`, `evil.com#127.0.0.1:${ctx.port}`, `127.0.0.1:${ctx.port}.evil.com`];
 	for (const h of badHosts) {
 		const x = await get('/json/list', { Host: h });
-		check(`Host "${h}" is refused`, x.status === 403 && !x.body.includes(TARGET), `${x.status} ${x.body.slice(0, 60)}`);
+		check(`Host "${h}" is refused`, x.status === 403 && !x.body.includes(ctx.target), `${x.status} ${x.body.slice(0, 60)}`);
 	}
-	{ const x = await get('/json/list', { Host: null }); check('Host missing is refused', (x.status === 403 || x.status === 400) && !x.body.includes(TARGET), String(x.status)); }
-	for (const h of [`127.0.0.1:${PORT}`, `localhost:${PORT}`, `LOCALHOST:${PORT}`]) {
+	{ const x = await get('/json/list', { Host: null }); check('Host missing is refused', (x.status === 403 || x.status === 400) && !x.body.includes(ctx.target), String(x.status)); }
+	for (const h of [`127.0.0.1:${ctx.port}`, `localhost:${ctx.port}`, `LOCALHOST:${ctx.port}`]) {
 		const x = await get('/json/list', { Host: h });
 		check(`Host "${h}" is served`, x.status === 200);
 	}
-	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nHost: evil.com\r\n\r\n`);
+	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\nHost: evil.com\r\n\r\n`);
 	check('two Host headers are refused', r.status === 400, String(r.status));
-	for (const o of ['http://evil.com', 'https://127.0.0.1', `http://127.0.0.1:${PORT + 1}`, 'null', 'file://', 'devtools://evil', `http://127.0.0.1.evil.com:${PORT}`, 'chrome-extension://abc']) {
+	for (const o of ['http://evil.com', 'https://127.0.0.1', `http://127.0.0.1:${ctx.port + 1}`, 'null', 'file://', 'devtools://evil', `http://127.0.0.1.evil.com:${ctx.port}`, 'chrome-extension://abc']) {
 		const x = await get('/json/list', { Origin: o });
-		check(`Origin "${o}" is refused (HTTP)`, x.status === 403 && !x.body.includes(TARGET), `${x.status}`);
+		check(`Origin "${o}" is refused (HTTP)`, x.status === 403 && !x.body.includes(ctx.target), `${x.status}`);
 		const w = await wsConnect({ headers: { Origin: o } });
 		check(`Origin "${o}" is refused (WebSocket upgrade)`, w.status === 403 && !w.ws, `${w.status}`);
 	}
-	for (const o of ['devtools://devtools', `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]) {
+	for (const o of ['devtools://devtools', `http://127.0.0.1:${ctx.port}`, `http://localhost:${ctx.port}`]) {
 		const w = await wsConnect({ headers: { Origin: o } });
 		check(`Origin "${o}" may upgrade`, w.status === 101 && w.ws, `${w.status}`);
 		w.ws?.end();
@@ -290,7 +79,7 @@ async function main() {
 		check('a refused Host cannot upgrade', w.status === 403 && !w.ws, `${w.status}`);
 		const w2 = await wsConnect({ id: '0'.repeat(32) });
 		check('a wrong target id is 404', w2.status === 404, `${w2.status}`);
-		const w3 = await wsConnect({ id: TARGET.slice(0, 31) });
+		const w3 = await wsConnect({ id: ctx.target.slice(0, 31) });
 		check('a short target id is 404', w3.status === 404, `${w3.status}`);
 		const w4 = await wsConnect({ headers: { Upgrade: null } });
 		check('no Upgrade header is 400', w4.status === 400, `${w4.status}`);
@@ -327,27 +116,27 @@ async function main() {
 	}
 
 	// ---- Size and time limits ----
-	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nX-Pad: ${'a'.repeat(20000)}\r\n\r\n`);
+	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\nX-Pad: ${'a'.repeat(20000)}\r\n\r\n`);
 	check('a 20 KB request is 431', r.status === 431, String(r.status));
-	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\n` + 'X-A: b\r\n'.repeat(100) + '\r\n');
+	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\n` + 'X-A: b\r\n'.repeat(100) + '\r\n');
 	check('100 headers are 400', r.status === 400, String(r.status));
-	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nX-A: b\x01c\r\n\r\n`);
+	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\nX-A: b\x01c\r\n\r\n`);
 	check('a control character in a header is 400', r.status === 400, String(r.status));
-	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nContent-Length: 5\r\n\r\nhello`);
+	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\nContent-Length: 5\r\n\r\nhello`);
 	check('a request with a body is 400', r.status === 400, String(r.status));
-	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\n Folded: x\r\n\r\n`);
+	r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\n Folded: x\r\n\r\n`);
 	check('a folded header is 400', r.status === 400, String(r.status));
-	r = await rawHttp(Buffer.from('GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:' + PORT + '\r\nX: \xff\xfe\r\n\r\n', 'latin1'));
+	r = await rawHttp(Buffer.from('GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:' + ctx.port + '\r\nX: \xff\xfe\r\n\r\n', 'latin1'));
 	check('non-ASCII bytes in a header are 400', r.status === 400, String(r.status));
 	{
 		const t0 = Date.now();
-		r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\n`, { wait: 9000 });
+		r = await rawHttp(`GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:${ctx.port}\r\n`, { wait: 9000 });
 		check('a request that is never finished is answered 408 and closed within 8 s', r.status === 408 && r.closed && Date.now() - t0 < 8000, `${r.status} closed=${r.closed} ${Date.now() - t0} ms`);
 	}
 	{
 		// A client that opens connections and says nothing: the cap is 8; those over it are closed at once.
 		const socks = [];
-		for (let i = 0; i < 20; i++) { const s = net.connect(PORT, '127.0.0.1'); s.on('error', () => {}); socks.push(s); }
+		for (let i = 0; i < 20; i++) { const s = net.connect(ctx.port, '127.0.0.1'); s.on('error', () => {}); socks.push(s); }
 		await sleep(600);
 		const dropped = socks.filter((s) => s.destroyed || s.readyState !== 'open').length;
 		check('20 idle connections: those over the cap of 8 are closed', dropped >= 10, `${dropped} closed`);
@@ -366,9 +155,9 @@ async function main() {
 	await ok('Browser.getVersion', {}, (x) => x.protocolVersion === '1.3' && x.product.startsWith('Godot/'));
 	await ok('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
 	await ok('Target.setDiscoverTargets', { discover: true });
-	await ok('Target.getTargets', {}, (x) => x.targetInfos.length === 1 && x.targetInfos[0].targetId === TARGET);
+	await ok('Target.getTargets', {}, (x) => x.targetInfos.length === 1 && x.targetInfos[0].targetId === ctx.target);
 	await ok('Target.getTargetInfo', {}, (x) => x.targetInfo.type === 'page');
-	await ok('Target.activateTarget', { targetId: TARGET });
+	await ok('Target.activateTarget', { targetId: ctx.target });
 	await ok('Page.enable', {});
 	await ok('Page.getResourceTree', {}, (x) => x.frameTree.frame.url.endsWith('/page.html') && x.frameTree.resources.length === 0);
 	await ok('Page.getFrameTree', {}, (x) => !!x.frameTree.frame.id);
@@ -395,7 +184,7 @@ async function main() {
 	await ok('Overlay.enable', {});
 	await ok('Overlay.setShowGridOverlays', { gridNodeHighlightConfigs: [] });
 	await ok('DOM.markUndoableState', {});
-	for (const [method, params] of [['CSS.getMatchedStylesForNode', { nodeId: 1 }], ['Foo.bar', {}], ['DOM.setAttributeValue', {}], ['', {}], ['Browser.' + 'x'.repeat(5000), {}]]) {
+	for (const [method, params] of [['CSS.startRuleUsageTracking', {}], ['Foo.bar', {}], ['DOM.setAttributeValue', {}], ['', {}], ['Browser.' + 'x'.repeat(5000), {}]]) {
 		const m = await ws.rpc(method, params);
 		check(`unknown method "${method.slice(0, 30)}" is a -32601 error`, m.error?.code === -32601 && typeof m.error.message === 'string' && m.error.message.length < 400, JSON.stringify(m).slice(0, 200));
 	}
@@ -544,21 +333,32 @@ async function main() {
 
 	// ---- A change in the source reaches the client ----
 	await ws.rpc('DOM.enable', {});
+	let tree0 = await documentTree(ws);
+	const footerText = find(tree0, (n) => attr(n, 'id') === 'footer').children[0];
+	const titleText = find(tree0, (n) => attr(n, 'id') === 'title').children[0];
 	before = ws.events.length;
 	await editor({ cmd: 'source_replace', from: '2 items', to: '3 items' });
-	ev = await ws.waitEvent('DOM.documentUpdated', 4000, before);
-	check('typing in the Source view: DOM.documentUpdated', !!ev);
+	ev = await ws.waitEvent('DOM.characterDataModified', 4000, before);
+	check('typing in the Source view changes a text: DOM.characterDataModified for that text node', ev?.params?.nodeId === footerText.nodeId && ev.params.characterData === '3 items', JSON.stringify(ev));
+	check('...and no new document (the tree is the same, the client keeps its place)', !ws.events.slice(before).some((e) => e.method === 'DOM.documentUpdated'));
 	let tree = await documentTree(ws);
 	let f2 = find(tree, (n) => attr(n, 'id') === 'footer');
-	check('...and the new document has the new text', f2?.children?.[0]?.nodeValue === '3 items', JSON.stringify(f2).slice(0, 200));
+	check('...the node ids are the ones it had', f2.nodeId === find(tree0, (n) => attr(n, 'id') === 'footer').nodeId && f2.children[0].nodeId === footerText.nodeId);
+	check('...and the document has the new text', f2?.children?.[0]?.nodeValue === '3 items', JSON.stringify(f2).slice(0, 200));
 	m = await ws.rpc('DOM.getOuterHTML', { nodeId: f2.nodeId });
 	check('...and getOuterHTML follows the source', m.result?.outerHTML === '<p id="footer">3 items</p>', JSON.stringify(m));
 	before = ws.events.length;
 	await editor({ cmd: 'file_text', from: 'Inventory', to: 'Stock' });
-	ev = await ws.waitEvent('DOM.documentUpdated', 4000, before);
-	check('the page set as undo and the designer set it: DOM.documentUpdated', !!ev);
+	ev = await ws.waitEvent('DOM.characterDataModified', 4000, before);
+	check('the page set as undo and the designer set it, a text only: DOM.characterDataModified', ev?.params?.nodeId === titleText.nodeId && ev.params.characterData === 'Stock', JSON.stringify(ev));
 	tree = await documentTree(ws);
 	check('...with the new heading', find(tree, (n) => attr(n, 'id') === 'title')?.children?.[0]?.nodeValue === 'Stock');
+	before = ws.events.length;
+	await editor({ cmd: 'file_text', from: '<p id="footer">', to: '<span id="added">x</span><p id="footer">' });
+	ev = await ws.waitEvent('DOM.documentUpdated', 4000, before);
+	check('an element added to the page: a new document (DOM.documentUpdated)', !!ev, JSON.stringify(ws.events.slice(before).map((e) => e.method)));
+	tree = await documentTree(ws);
+	check('...which has the element', !!find(tree, (n) => attr(n, 'id') === 'added'));
 	// The screen selects an element again after a reload: the client is told.
 	before = ws.events.length;
 	await editor({ cmd: 'click', selector: '#shield' });
@@ -767,23 +567,23 @@ async function main() {
 		check('setting off: the open session is closed', w.closed || code !== null);
 		st = (await editor({ cmd: 'state' })).state;
 		check('setting off: the editor says nothing listens', st.devtools.listening === false);
-		const refused = await new Promise((resolve) => { const s = net.connect(PORT, '127.0.0.1'); s.on('error', (e) => resolve(e.code)); s.on('connect', () => { s.destroy(); resolve('connected'); }); });
+		const refused = await new Promise((resolve) => { const s = net.connect(ctx.port, '127.0.0.1'); s.on('error', (e) => resolve(e.code)); s.on('connect', () => { s.destroy(); resolve('connected'); }); });
 		check('setting off: the port refuses connections (no socket)', refused === 'ECONNREFUSED', refused);
-		const oldTarget = TARGET;
-		PORT = PORT + 1;
-		await editor({ cmd: 'setting', enable: true, port: PORT });
+		const oldTarget = ctx.target;
+		ctx.port = ctx.port + 1;
+		await editor({ cmd: 'setting', enable: true, port: ctx.port });
 		r = await get('/json/list');
 		const l2 = JSON.parse(r.body);
-		TARGET = l2[0].id;
-		check('on again at another port: served there, with a new random target id', r.status === 200 && TARGET !== oldTarget && /^[0-9a-f]{32}$/.test(TARGET), r.body.slice(0, 100));
+		ctx.target = l2[0].id;
+		check('on again at another port: served there, with a new random target id', r.status === 200 && ctx.target !== oldTarget && /^[0-9a-f]{32}$/.test(ctx.target), r.body.slice(0, 100));
 		const old = await wsConnect({ id: oldTarget });
 		check('the old target id is no longer a target', old.status === 404, `${old.status}`);
 		await alive('restart on another port');
 	}
 
-	console.log(`[CDP-TEST] SUMMARY ${passes} passed, ${failures} failed`);
+	console.log(`[CDP-TEST] SUMMARY ${stats.passes} passed, ${stats.failures} failed`);
 	await editor({ cmd: 'quit' }).catch(() => {});
-	process.exit(failures);
+	process.exit(stats.failures);
 }
 
 main().catch(async (e) => {

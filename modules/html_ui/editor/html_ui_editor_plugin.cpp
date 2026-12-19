@@ -701,6 +701,8 @@ void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
+	ClassDB::bind_method(D_METHOD("test_style_edit", "op", "selector", "property", "value"), &HtmlUIEditor::test_style_edit);
+	ClassDB::bind_method(D_METHOD("test_describe_styles"), &HtmlUIEditor::test_describe_styles);
 	ClassDB::bind_method(D_METHOD("get_designer_state"), &HtmlUIEditor::get_designer_state);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
 }
@@ -2151,6 +2153,25 @@ void HtmlUIEditor::_style_op(const Dictionary &p_edit) {
 	const String saved = vformat(TTR("Saved to %s:%d"), r.file.get_file(), last_style_from);
 	styles_pane->set_status(saved);
 	_show_status(saved);
+}
+
+bool HtmlUIEditor::test_style_edit(const String &p_op, const String &p_selector, const String &p_property, const String &p_value) {
+	if (p_op == "set_value") {
+		return styles_pane->test_set_value(p_selector, p_property, p_value);
+	} else if (p_op == "set_name") {
+		return styles_pane->test_set_name(p_selector, p_property, p_value);
+	} else if (p_op == "toggle") {
+		return styles_pane->test_toggle(p_selector, p_property);
+	} else if (p_op == "remove") {
+		return styles_pane->test_remove(p_selector, p_property);
+	} else if (p_op == "add") {
+		return styles_pane->test_add(p_selector, p_property, p_value);
+	}
+	return false;
+}
+
+PackedStringArray HtmlUIEditor::test_describe_styles() const {
+	return styles_pane->describe_rows();
 }
 
 void HtmlUIEditor::_source_requested(const String &p_file, int p_line) {

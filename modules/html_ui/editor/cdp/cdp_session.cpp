@@ -191,6 +191,7 @@ bool CdpSession::handle_message(const String &p_text) {
 	CdpMethodTable::ConstIterator handler = methods->find(method);
 	if (!handler) {
 		error["code"] = CDP_ERROR_METHOD_NOT_FOUND;
+		server->note_unknown_method(method);
 		error["message"] = vformat("'%s' wasn't found", method.left(200));
 		reply["error"] = error;
 		_send(reply);

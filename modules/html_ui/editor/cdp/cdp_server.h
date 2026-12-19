@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "cdp_css.h"
 #include "cdp_protocol.h"
 
 #include "core/io/stream_peer_tcp.h"
@@ -93,6 +94,8 @@ private:
 	String target_id;
 	CdpPage *page = nullptr;
 	CdpMethodTable methods;
+	CdpCssState css;
+	Vector<String> unknown_methods; // What clients asked for that no domain answers (the first few distinct ones), for the tests and for what to build next.
 	LocalVector<Connection *> connections;
 	uint32_t next_connection_id = 1;
 	int sessions = 0;
@@ -123,6 +126,9 @@ public:
 	const String &get_target_id() const { return target_id; }
 	int get_session_count() const { return sessions; }
 	int get_connection_count() const { return (int)connections.size(); }
+	CdpCssState &get_css() { return css; }
+	void note_unknown_method(const String &p_method);
+	const Vector<String> &get_unknown_methods() const { return unknown_methods; }
 
 	// Accepts, reads, answers and writes; once a frame by the owner while listening.
 	void poll();

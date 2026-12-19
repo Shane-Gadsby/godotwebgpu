@@ -153,7 +153,7 @@ static Dictionary _make_node(CdpSession &p_session, const Dom &p_dom, NodeId p_n
 }
 
 // The node a command names: nodeId, backendNodeId (the same numbers here) or the objectId DOM.resolveNode made.
-static bool _node_param(CdpSession &p_session, const Dictionary &p_params, NodeId &r_node, CdpResponse &r_response) {
+bool cdp_node_param(CdpSession &p_session, const Dictionary &p_params, NodeId &r_node, CdpResponse &r_response) {
 	int64_t id = 0;
 	bool named = cdp_get_int(p_params, "nodeId", id) && id > 0;
 	if (!named) {
@@ -244,7 +244,7 @@ static void _dom_get_document(CdpSession &p_session, const Dictionary &p_params,
 
 static void _dom_request_child_nodes(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	NodeId node;
-	if (!_node_param(p_session, p_params, node, r_response)) {
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
 	int64_t depth = 1;
@@ -255,7 +255,7 @@ static void _dom_request_child_nodes(CdpSession &p_session, const Dictionary &p_
 
 static void _dom_describe_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	NodeId node;
-	if (!_node_param(p_session, p_params, node, r_response)) {
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
 	int64_t depth = 0;
@@ -266,7 +266,7 @@ static void _dom_describe_node(CdpSession &p_session, const Dictionary &p_params
 
 static void _dom_resolve_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	NodeId node;
-	if (!_node_param(p_session, p_params, node, r_response)) {
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
 	const Node &n = _dom_of(p_session)->get(node);
@@ -301,7 +301,7 @@ static void _dom_push_nodes_by_backend_ids(CdpSession &p_session, const Dictiona
 
 static void _dom_set_inspected_node(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	NodeId node;
-	if (!_node_param(p_session, p_params, node, r_response)) {
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
 	// The element the Elements panel selected is the one the main screen shows.
@@ -322,7 +322,7 @@ static Array _quad(const Rect2 &p_rect) {
 
 static void _dom_get_box_model(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	NodeId node;
-	if (!_node_param(p_session, p_params, node, r_response)) {
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
 	Dictionary box;
@@ -362,7 +362,7 @@ static void _dom_get_node_for_location(CdpSession &p_session, const Dictionary &
 
 static void _dom_get_outer_html(CdpSession &p_session, const Dictionary &p_params, CdpResponse &r_response) {
 	NodeId node;
-	if (!_node_param(p_session, p_params, node, r_response)) {
+	if (!cdp_node_param(p_session, p_params, node, r_response)) {
 		return;
 	}
 	r_response.result["outerHTML"] = _outer_html(p_session, *_dom_of(p_session), node);

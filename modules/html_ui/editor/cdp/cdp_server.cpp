@@ -164,7 +164,16 @@ Error CdpServer::start(int p_port, CdpPage *p_page) {
 	return OK;
 }
 
+void CdpServer::note_unknown_method(const String &p_method) {
+	if (unknown_methods.size() < 128 && !unknown_methods.has(p_method.left(120))) {
+		unknown_methods.push_back(p_method.left(120));
+		print_verbose(vformat("UI screen: DevTools asked for %s, which is not implemented.", p_method.left(120)));
+	}
+}
+
 void CdpServer::stop() {
+	css.reset();
+	unknown_methods.clear();
 	for (Connection *c : connections) {
 		_drop(c);
 		memdelete(c);
