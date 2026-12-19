@@ -2811,6 +2811,25 @@ A chunk alone in its bucket can have the same trouble inside: a panel whose line
 
 `is_plain_words()`: such words with single spaces between them (`Wave 12`, `Find 3/12 herbs`) break after each space and nowhere else, so `shape()` writes the opportunities itself. Word spacing, `text-align: justify` and ruby need the TextServer's marks on the spaces, and ask for them, also when the paragraph was another element's that did not. A test compares both rules with ICU on random strings in nine languages.
 
+### A counter's digits are swapped, not shaped (task 203)
+
+`FlowCtx::patch_text()` first asks `paragraph_cache_with_digits()`: when the new text differs from the old in ASCII digits only,
+`TextServer::shaped_text_duplicate_with_digits()` copies the shaped text and replaces the glyph indices. A font qualifies when its ten digits
+have one advance and shaping does nothing to them (`DIGITS_PLAIN`), or only kerns pairs (`DIGITS_KERNED`: every pair beside a changed digit is
+checked and remembered; Arimo kerns "11"). Anything else returns an empty RID and is shaped as before. Left-to-right horizontal text only.
+
+### A bar's width is written in place (task 203)
+
+A script's `width` alone marks `Node::layout_width_only`; `patch_width()` (`layout_engine.cpp`) then sets the box's width and settles the overflow
+above it, with nothing rebuilt or laid out. It declines unless nothing can tell: the box is a block or stands alone as a positioned box, its parent's
+width ignores its content (`width_ignores_content()`), and what is in it ignores the width (`content_ignores_width()`). The table in
+`test_html_ui_inline_values.h` lists the pages that may and may not take this path.
+
+### A click hit-tests once (task 203)
+
+`HtmlView::_hit_box()` keeps its answer until a frame, an update, a scroll or a change of content: queueing an update does not move the page, and `:active` is
+not content. The links, flags and `hit_ink` of `Box` are in its first 64 bytes, as that is what a walk over siblings reads.
+
 ## Chrome DevTools on the UI main screen (task 406, stages 1 to 4, and the tasks 431 to 435)
 
 Chrome's own DevTools can attach to the page open on the **UI** main screen and show its Elements tree, with the selection, the

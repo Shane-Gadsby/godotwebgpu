@@ -397,6 +397,9 @@ not the numbers.
 2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass.
 3. Animate `transform` and `opacity`, never `width`, `top` or `margin`. A bar is `scaleX()`, a slide is `translate`. Where a class toggles a
    transform, give the resting state one too (`scale: 1`): going from `none` to a value lays out.
+   The exception is a bar's fill that a script sets with `set_style("width", ...)` alone: it lays nothing out when the fill is a block (not a flex
+   or grid item, not floated) in a parent whose own width does not come from its content, and holds nothing, or one left-aligned line with
+   `white-space: nowrap`. With a transition on `width` it is laid out as before.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, not by an inline `style` on every row: equal elements share one computed style. 1,000 cells held 0.05 MB of styles, or
    11.8 MB and three times the first layout with a `style` attribute on each.
