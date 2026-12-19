@@ -143,9 +143,11 @@ void GamePage::close(uint32_t p_connection) {
 void GamePage::session_closed(uint32_t p_connection, int p_sessions_left) {
 	_drop_emulation(p_connection);
 	clear_overlays(p_connection);
+	screencaster.session_closed(p_connection, get_view());
 	if (p_sessions_left > 0) {
 		return;
 	}
+	screencaster.clients_gone();
 	cdp_animation_reset(*this);
 	cdp_performance_reset(*this);
 	picking = false;
@@ -247,6 +249,7 @@ void GamePage::poll() {
 	cdp_console_deliver(server, *this);
 	cdp_animation_deliver(server, *this);
 	cdp_performance_deliver(server, *this);
+	screencaster.deliver(server, *this);
 	_update_overlays(false);
 }
 

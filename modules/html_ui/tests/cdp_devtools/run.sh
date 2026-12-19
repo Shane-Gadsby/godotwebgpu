@@ -18,6 +18,10 @@
 #                 the @keyframes rules in the CSS domain and their edits, the animated styles of an element.
 #   game_test.mjs  a running game (Run Project): its pages in the list, the page as the game's script changes it, style edits in the game and
 #                 in the files, page edits, undo, picking, a paused game, a scene loaded again, the game stopped and run again. SHOTS=<dir>.
+#   screencast_test.mjs  the picture pane (board task 472): Page.startScreencast and its frames (decoded and read pixel by pixel), the
+#                 acknowledgement rule, a page that does not change, Page.captureScreenshot, the pointer and keys the pane sends back, on the
+#                 UI screen's preview and on a game's views under a scale, in a CanvasLayer and in a SubViewport, and a hidden or paused one.
+#   screencast_headless_test.mjs  the same commands in an editor run with --headless, which draws nothing: refused with a reason, no hang.
 # Prints "[CDP-TEST] PASS|FAIL <name>" per check and exits with the number that failed.
 #
 #   run.sh [editor binary]     EDITOR_BIN overrides the editor; PARTS="css_test" runs one part; KEEP=1 keeps the scratch copies;
@@ -29,7 +33,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test game_test screencast_test screencast_headless_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
@@ -58,6 +62,8 @@ for PART in $PARTS; do
 		[[ "$PART" == events_test ]] && export CDP_TEST_PAGE=events.html
 		[[ "$PART" == animation_test ]] && export CDP_TEST_PAGE=animations.html
 		[[ "$PART" == performance_test ]] && export CDP_TEST_PAGE=animations.html
+		[[ "$PART" == screencast_test ]] && export CDP_TEST_PAGE=pic.html
+		[[ "$PART" == screencast_headless_test ]] && export CDP_TEST_PAGE=pic.html
 		export HERE EDITOR PART WORK="$P"
 		timeout "${TIMEOUT:-600}" xvfb-run -a -s "-screen 0 1600x1000x24" bash "$HERE/inner.sh" > "$P/test.log" 2>&1
 		echo $? > "$P/exit"

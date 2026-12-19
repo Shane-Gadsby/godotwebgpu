@@ -234,6 +234,12 @@ static void _get_metrics(CdpSession &p_session, const Dictionary &, CdpResponse 
 	metrics.push_back(_metric("Elements", (double)elements));
 	metrics.push_back(_metric("LayoutBoxes", (double)s.boxes));
 	metrics.push_back(_metric("DisplayOps", (double)s.display_ops));
+	// What the picture pane has cost this page since it was made: the readbacks started and the frames and characters sent.
+	if (const CdpScreencaster *screencaster = p_session.get_page()->get_screencaster()) {
+		metrics.push_back(_metric("ScreencastSamples", (double)screencaster->get_samples()));
+		metrics.push_back(_metric("ScreencastFrames", (double)screencaster->get_frames_sent()));
+		metrics.push_back(_metric("ScreencastBytes", (double)screencaster->get_bytes_sent()));
+	}
 	r_response.result["metrics"] = metrics;
 }
 

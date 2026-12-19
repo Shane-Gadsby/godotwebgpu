@@ -303,6 +303,12 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   `get_update_stats()` reports), whether the layout was partial and what was painted; the Performance monitor shows the counters
   (layouts, style recalculations, nodes, time spent). "Show paint flashing" in the Rendering tab flashes the regions each update paints
   again. Nothing is measured until a panel asks, so an open DevTools that is not recording costs the page nothing.
+  The toolbar's screencast button shows the page as a live picture of the view's own area (also inside a `CanvasLayer`, a `SubViewport`
+  or under a scale), and clicks, hover, the wheel and keys in it reach the page; the element picker works on it. It is read back
+  asynchronously and encoded on a worker thread, one frame at a time until the frontend acknowledges it, and nothing is sent or read
+  while the page is unchanged or no picture pane is open. A screenshot (`Page.captureScreenshot`) and the pane are refused with a
+  message when the process draws nothing (headless, dummy renderer), the view is hidden or its window minimised, or a game is stopped at a
+  breakpoint.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and

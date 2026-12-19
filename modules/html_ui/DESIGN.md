@@ -3061,12 +3061,65 @@ before it has it, and with none left the preview has what it had. Overlays are s
 sees the path differ); an edit of the same page keeps it.
 
 The frontend. Chrome's frontend attached to a remote target (`inspector.html?ws=`, which is how this listener is opened) has no
-responsive device toolbar: its toolbar button toggles a screencast pane (`Page.startScreencast`, not built: a picture of the page is a
-separate piece of work, and the pane stays blank and the frontend gets "wasn't found" for it) and `Ctrl+Shift+M` does nothing. What it
-does work with is the Layout pane (the check boxes, the settings, the badges) and the Rendering tab: `prefers-color-scheme` and
+responsive device toolbar: its toolbar button toggles a screencast pane (the picture pane, below) and `Ctrl+Shift+M` does nothing. What
+it does work with is the Layout pane (the check boxes, the settings, the badges) and the Rendering tab: `prefers-color-scheme` and
 `prefers-reduced-motion` (both checked in a real frontend; the other features and the vision deficiencies are the same commands, checked
 by the raw client). Device sizes are
 reachable from any CDP client that sends `Emulation.setDeviceMetricsOverride`.
+
+The picture pane (task 472). Chrome's frontend shows the page as a picture, and a click in it goes to the page: `Page.startScreencast`,
+`stopScreencast`, `screencastFrameAck`, the events `Page.screencastFrame` and `Page.screencastVisibilityChanged`, `Page.captureScreenshot`,
+and `Input.dispatchMouseEvent`, `Input.emulateTouchFromMouseEvent`, `Input.dispatchKeyEvent` and `Input.insertText`. It is the same for the
+editor's UI-screen preview and for a running game's `HtmlView` (`CdpViewPage` holds one `CdpScreencaster`; `cdp_screencast.cpp` and
+`cdp_input.cpp`). Element picking in the picture is `DOM.getNodeForLocation`, which already existed.
+
+The picture. It is the `HtmlView`'s own area of what its viewport drew, so it is the view and nothing around it, whether the view sits in a
+`CanvasLayer`, in a `SubViewport` or under a scale: the area is `viewport->get_final_transform() * view->get_global_transform_with_canvas()`
+applied to the view's rectangle, in the viewport texture's pixels. A view partly outside its viewport is padded with dark grey, so the pane's
+coordinates stay the view's (up to 24 Mpx; past that only the part that is there is sent). The metadata maps a point in the picture onto the
+page: `deviceWidth` and `deviceHeight` are the view's size in its own units (what `DOM.getNodeForLocation` takes), `pageScaleFactor` is 1 and
+`offsetTop`, `scrollOffsetX` and `scrollOffsetY` are 0, so the frontend's `x / pageScale + scroll` is the view's own coordinate. The picture's
+pixel size may differ from `deviceWidth` (a view under a scale of 2 is twice the size, the editor's preview is shown smaller than its size,
+and `maxWidth` and `maxHeight` shrink it); the frontend uses image width over `deviceWidth` as the zoom, so that is safe.
+
+Frames. The picture is read back with `Viewport::get_texture()->get_image_async()`, never a synchronous read, so the game does not wait for
+the GPU. The reading is queued, and a queued read runs in `RenderingServer::draw()`; the editor's low processor mode draws nothing when
+nothing changed, so `Main::force_redraw()` is called with it (without it no frame ever came). The cutting, conversion to RGB8, hash, resize,
+JPEG or PNG encoding and base64 run on a `WorkerThreadPool` task, and the main thread only starts the read and sends the result. Only one
+frame is unacknowledged per client: `Page.screencastFrame` is sent with `CdpSession::send_event_always()` (a frame needs no domain to be
+enabled), `sessionId` counts up, and `Page.screencastFrameAck` with that id lets the next one through (any other id, or an ack when none is
+in flight, is ignored and answered as success, which is what Chrome does). A client that does not acknowledge holds back nobody else: the
+picture is made once for all and each client has its own state. Nothing is sent when the page has not changed: the two-seed 64-bit hash of the
+cut RGB8 pixels is compared with the last one sent to that client. The page is looked at only when something says it may have changed (the
+view's update serial, its transform or size, an animation, a pending ack), at most every 33 ms, plus a heartbeat every 250 ms and a second of
+looking after a change; an idle page therefore costs a few reads a second at most, and `everyNthFrame` is counted against
+`Engine::get_frames_drawn()`. Format `jpeg` (default) or `png`, `quality` 0 to 100, `maxWidth`, `maxHeight` 0 to 8192, `everyNthFrame` at least
+1; anything else is -32602. A frame over 8 MiB of base64 (a quarter of the debugger's message limit; the relay splits output into 1M-character
+pieces and `CdpServer::MAX_OUTPUT_BYTES` is 32 MiB) is halved until it fits. A readback that has not arrived in 5 s is dropped and tried
+again. `Performance.getMetrics` has `ScreencastSamples`, `ScreencastFrames` and `ScreencastBytes`, which is how the tests see that nothing
+runs while no client has asked (and that nothing is read back after `stopScreencast`, a disconnect, a page change or the page being freed).
+
+Refusals. `Page.startScreencast` and `Page.captureScreenshot` answer -32000 with the reason, and never wait: no view, a headless display
+server, or the dummy renderer (these draw no picture) refuse both; a screenshot also refuses a view that is not visible, a minimised window,
+and a page that has drawn no frame for 500 ms (a game stopped at a breakpoint: its debugger loop does not poll the page, which is how that is
+told). A view that is hidden after a screencast began sends `Page.screencastVisibilityChanged` and no frames until it is shown. A screenshot
+is synchronous (`get_image()`), in png, jpeg or webp, with `clip` (`x`, `y`, `width`, `height`, `scale`, in the view's units, at most
+100,000 square).
+
+Input. A mouse or touch event of the pane is built as an `InputEventMouseMotion` or `InputEventMouseButton` with the view's local position
+and handed to `view->gui_input()`; it does not move the game's pointer, does not go through the `Input` singleton, and does not touch the
+focus of the window. A wheel is a `WHEEL_UP/DOWN/LEFT/RIGHT` press and release (the factor is the delta over 100), the pointer leaving (or the
+client stopping or going) sends `NOTIFICATION_MOUSE_EXIT` and lets go of a held button, and keys carry the virtual key codes of the
+frontend (`windowsVirtualKeyCode`) with the modifier mask (Alt 1, Ctrl 2, Meta 4, Shift 8), `char` and `insertText` giving text.
+In the editor's UI-screen preview the editor draws its own highlight over the hovered element and keeps the clicked one selected, so the
+picture shows them: a hovered box is its colour blended with that tint, and a click in the pane selects the element as a click in the
+preview does.
+
+Tests. `screencast_test.mjs` (page `pic.html` in the editor, then a running game with views of other sizes, a scale of 2, a `CanvasLayer`, a
+`SubViewport`) and `screencast_headless_test.mjs` (an editor run with `--headless`) are parts of `run.sh`; `image_decode.mjs` decodes
+the PNG and JPEG frames to check sizes and colours. Each check was seen to fail with the code broken: acknowledgements, the unchanged-hash
+skip, the picture area, the stop, the headless and visibility and breakpoint refusals, `everyNthFrame`, the metadata, the padding, the
+pointer leaving, the clip, the click position and the key map.
 
 Test: `overlay_test.mjs` is the fourth part of `run.sh` (page `layout.html`). It reads what the editor really has (`get_layout_state()`:
 the elements the overlay drew, its settings, colours and labels; `get_preview_state().emulation`: the view's and the toolbar's size,

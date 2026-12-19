@@ -129,6 +129,13 @@ void CdpSession::send_event(const String &p_method, const Dictionary &p_params) 
 	_send(message);
 }
 
+void CdpSession::send_event_always(const String &p_method, const Dictionary &p_params) {
+	Dictionary message;
+	message["method"] = p_method;
+	message["params"] = p_params;
+	_send(message);
+}
+
 bool CdpSession::handle_message(const String &p_text) {
 	Dictionary reply;
 	Dictionary error;

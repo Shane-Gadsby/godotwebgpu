@@ -43,9 +43,9 @@ namespace HtmlUI {
 // changes nothing, never accepted and ignored: a device pixel ratio is the one partial case (it is read by `resolution` media queries,
 // image-set() and SVG, and the preview is not drawn bigger), and so is `mobile`, which has no meaning here and is accepted as false only.
 //
-// Not built: Page.startScreencast (a picture of the page). A frontend attached to a remote target has no responsive device toolbar: its
-// toolbar button only toggles that picture's pane, which stays blank, and Ctrl+Shift+M does nothing. The Layout pane and the Rendering tab
-// work without it; device sizes come from any client that sends setDeviceMetricsOverride.
+// A frontend attached to a remote target has no responsive device toolbar: its toolbar button toggles the picture pane (Page.startScreencast,
+// cdp_screencast.cpp), and Ctrl+Shift+M does nothing. The Layout pane and the Rendering tab work without it; device sizes come from any
+// client that sends setDeviceMetricsOverride.
 
 // The preview's own size range (its toolbar's boxes).
 static const int MIN_SIZE = 64;
