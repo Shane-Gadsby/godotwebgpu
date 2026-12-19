@@ -141,22 +141,25 @@ EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
 	if (!ys && !ya && !yh && !xs && !xa) {
 		return e;
 	}
-	float tv = 0.0f, th = 0.0f;
-	scrollbars->thickness(p_box.node, s, tv, th);
-	if (tv <= 0.0f && th <= 0.0f) {
+	// Whether there is a bar or a gutter at all comes first: how thick it is takes a project setting and the page's ::-webkit-scrollbar rules.
+	const uint8_t *state = (ya || xa) ? auto_bars.getptr(p_box.node) : nullptr;
+	const bool stable = (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	const bool vertical = ys || ((ya || yh) && stable) || (ya && state && (*state & 1));
+	const bool horizontal = xs || (xa && state && (*state & 2));
+	if (!vertical && !horizontal) {
 		return e;
 	}
-	const uint8_t *state = auto_bars.getptr(p_box.node);
-	const bool stable = (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	float tv = 0.0f, th = 0.0f;
+	scrollbars->thickness(p_box.node, s, tv, th);
 	const bool both = stable && (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES) != 0;
 	const bool rtl = s.direction == DIRECTION_RTL;
-	if (tv > 0.0f && (ys || ((ya || yh) && stable) || (ya && state && (*state & 1)))) {
+	if (tv > 0.0f && vertical) {
 		(rtl ? e.left : e.right) = tv;
 		if (both) {
 			(rtl ? e.right : e.left) = tv;
 		}
 	}
-	if (th > 0.0f && (xs || (xa && state && (*state & 2)))) {
+	if (th > 0.0f && horizontal) {
 		e.bottom = th;
 	}
 	return relabel_edges(e, FRAME_H, p_box.view_frame); // in the frame the box is being laid out in
