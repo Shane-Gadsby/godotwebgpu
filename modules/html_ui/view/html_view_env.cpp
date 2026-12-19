@@ -83,7 +83,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	const SystemEnvironment::WindowEnv &sys = SystemEnvironment::get_window(win);
 	EnvVarsCache &cache = env_vars_cache;
 	if (cache.valid && cache.system_serial == SystemEnvironment::get_serial() && cache.overrides_serial == env_overrides_serial && cache.on_screen == on_screen && cache.size == get_size() && cache.scale == scale && cache.embedded == embedded && cache.keyboard == keyboard) {
-		r_env.env_vars = cache.vars;
+		r_env.env_vars_serial = cache.serial; // _update() fills in the map when it keeps this environment: most frames only compare it
 		return;
 	}
 	Vector2 insets[2]; // (left, top) and (right, bottom), in CSS px
@@ -131,6 +131,8 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	cache.embedded = embedded;
 	cache.keyboard = keyboard;
 	cache.vars = v;
+	cache.serial++;
+	r_env.env_vars_serial = cache.serial;
 }
 
 // Device pixels per CSS px: what SVG is rasterised at. The larger of the display's scale and what the canvas transform (content

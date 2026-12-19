@@ -746,8 +746,9 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	// 1. Environment: media and container queries read it.
-	const MediaEnvironment env = _make_environment();
+	MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
+		env.env_vars = env_vars_cache.vars;
 		const bool first = !env_valid;
 		const bool size_changed = env.viewport_size != last_env.viewport_size;
 		const float old_dpr = last_env.device_pixel_ratio;

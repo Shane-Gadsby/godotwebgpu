@@ -62,7 +62,11 @@ struct MediaEnvironment {
 	// What env() reads, as CSS text keyed by lower-case name (`safe-area-inset-top` -> `12px`). The view fills the standard
 	// ones from the DisplayServer; a name that is not here makes env() use its fallback.
 	HashMap<StringName, String> env_vars;
+	uint64_t env_vars_serial = 0; // Not 0: the same number is the same env_vars (of one view), and they need no comparing.
 	bool same_env_vars(const MediaEnvironment &p_other) const {
+		if (env_vars_serial != 0 && env_vars_serial == p_other.env_vars_serial) {
+			return true;
+		}
 		if (env_vars.size() != p_other.env_vars.size()) {
 			return false;
 		}

@@ -89,6 +89,29 @@ StringName part_tag(const char *p_name) {
 	return StringName(String("-godot-pe-") + p_name);
 }
 
+// Whether a tag is part_tag(p_name), with no string made.
+static bool is_part_tag(const StringName &p_tag, const char *p_name) {
+	static const char PREFIX[] = "-godot-pe-";
+	const String tag = p_tag;
+	const int prefix = (int)sizeof(PREFIX) - 1;
+	const int name = (int)strlen(p_name);
+	if (tag.length() != prefix + name) {
+		return false;
+	}
+	const char32_t *c = tag.ptr();
+	for (int i = 0; i < prefix; i++) {
+		if (c[i] != (char32_t)PREFIX[i]) {
+			return false;
+		}
+	}
+	for (int i = 0; i < name; i++) {
+		if (c[prefix + i] != (char32_t)p_name[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool is_list_box(const Dom &p_dom, NodeId p_select) {
 	if (p_dom.get(p_select).tag != tag_select()) {
 		return false; // a text field's `size` is its width in characters
@@ -158,6 +181,31 @@ NodeId FormControls::_find_part(const Dom &p_dom, NodeId p_host, const char *p_n
 void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec *p_specs, int p_count, LocalVector<NodeId> &r_ids) {
 	Dom &dom = p_view.dom;
 	r_ids.clear();
+	// The parts are nearly always there, in order: walked without keeping a list of them.
+	{
+		auto next_part = [&](NodeId p_from) {
+			while (p_from != INVALID_NODE && (!dom.get(p_from).internal || dom.get(p_from).type != NODE_ELEMENT || dom.get(p_from).tag == SNAME("-godot-pe-validation-bubble"))) {
+				p_from = dom.get(p_from).next_sibling;
+			}
+			return p_from;
+		};
+		bool all = true;
+		NodeId n = next_part(dom.get(p_host).first_child);
+		while (n != INVALID_NODE && all) {
+			const int i = (int)r_ids.size();
+			all = i < p_count && is_part_tag(dom.get(n).tag, p_specs[i].name) && dom.get(n).parent == (p_specs[i].parent < 0 ? p_host : r_ids[p_specs[i].parent]);
+			r_ids.push_back(n);
+			NodeId next = dom.get(n).tag == SNAME("-godot-pe-picker") ? INVALID_NODE : next_part(dom.get(n).first_child);
+			for (NodeId up = n; next == INVALID_NODE && up != p_host; up = dom.get(up).parent) {
+				next = next_part(dom.get(up).next_sibling);
+			}
+			n = next;
+		}
+		if (all && (int)r_ids.size() == p_count) {
+			return;
+		}
+		r_ids.clear();
+	}
 	// What is there, depth first.
 	LocalVector<NodeId> have;
 	LocalVector<NodeId> have_parent;
@@ -187,7 +235,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	bool same = (int)have.size() == p_count;
 	for (int i = 0; same && i < p_count; i++) {
 		const NodeId want_parent = p_specs[i].parent < 0 ? p_host : have[p_specs[i].parent];
-		same = dom.get(have[i]).tag == part_tag(p_specs[i].name) && have_parent[i] == want_parent;
+		same = is_part_tag(dom.get(have[i]).tag, p_specs[i].name) && have_parent[i] == want_parent;
 	}
 	if (same) {
 		r_ids = have;
