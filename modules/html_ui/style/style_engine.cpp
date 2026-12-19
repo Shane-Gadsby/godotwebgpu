@@ -1006,7 +1006,7 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 			switch (p_simple.pseudo) {
 				case PSEUDO_INERT:
 					// Read from the element's ancestors, whatever the compound it is in: the subtree below restyles.
-					inv_attr[StringName("inert")] |= INV_DESCENDANTS;
+					inv_attr[SNAME("inert")] |= INV_DESCENDANTS;
 					inv_state_descendants |= STATE_INERT;
 					break;
 				case PSEUDO_ACTIVE_VT:
@@ -1159,7 +1159,7 @@ static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const
 			r_compound.state_bits |= invalidation_state_bits(p_simple.pseudo);
 			switch (p_simple.pseudo) {
 				case PSEUDO_INERT:
-					r_compound.attrs.insert(StringName("inert"));
+					r_compound.attrs.insert(SNAME("inert"));
 					r_compound.state_bits |= STATE_INERT;
 					r_compound.wide = true; // Inherited down the tree.
 					break;
@@ -2044,13 +2044,13 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		}
 		case CSS_RULE_VIEW_TRANSITION:
 			for (const CssDeclaration &d : r.declarations) {
-				if (d.name == StringName("navigation")) {
+				if (d.name == SNAME("navigation")) {
 					for (const CssToken &t : d.value) {
 						if (t.type == CSS_TOKEN_IDENT) {
 							view_transition_navigation = css_ascii_eq(t.value, "auto"); // the last rule says
 						}
 					}
-				} else if (d.name == StringName("types")) {
+				} else if (d.name == SNAME("types")) {
 					// `types: none | <custom-ident>+` (space separated; the last rule says): the initial types of a cross-document transition.
 					view_transition_types.clear();
 					for (const CssToken &t : d.value) {
@@ -2080,20 +2080,20 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			bool has_syntax = false, has_inherits = false, has_initial = false, inherits = true;
 			CssTokenList initial;
 			for (const CssDeclaration &d : r.declarations) {
-				if (d.name == StringName("syntax")) {
+				if (d.name == SNAME("syntax")) {
 					has_syntax = d.value.size() == 1 && d.value[0].type == CSS_TOKEN_STRING;
 					if (!has_syntax) {
 						return;
 					}
 					syntax = d.value[0].value;
-				} else if (d.name == StringName("inherits")) {
+				} else if (d.name == SNAME("inherits")) {
 					if (d.value.size() == 1 && d.value[0].type == CSS_TOKEN_IDENT && (css_ascii_eq(d.value[0].value, "true") || css_ascii_eq(d.value[0].value, "false"))) {
 						inherits = css_ascii_eq(d.value[0].value, "true");
 						has_inherits = true;
 					} else {
 						return;
 					}
-				} else if (d.name == StringName("initial-value")) {
+				} else if (d.name == SNAME("initial-value")) {
 					has_initial = true;
 					initial = d.value;
 				}
@@ -2509,7 +2509,7 @@ void StyleEngine::Impl::ensure_index() {
 }
 
 const DeclSet *StyleEngine::Impl::get_inline_set(const Dom &p_dom, NodeId p_node) {
-	const String *style = p_dom.get_attribute(p_node, StringName("style"));
+	const String *style = p_dom.get_attribute(p_node, SNAME("style"));
 	if (!style || style->is_empty()) {
 		if (!inline_cache.is_empty()) {
 			inline_cache.erase(p_node);
@@ -2664,7 +2664,7 @@ static bool author_styled_control(const Dom &p_dom, NodeId p_node, const Cascade
 		BUTTON,
 		BAR } kind = NONE;
 	if (n.tag == input) {
-		const String *t = p_dom.get_attribute(p_node, StringName("type"));
+		const String *t = p_dom.get_attribute(p_node, SNAME("type"));
 		const String type = t ? t->strip_edges().to_lower() : String();
 		if (type == "button" || type == "submit" || type == "reset" || type == "color") {
 			kind = BUTTON;
@@ -3738,7 +3738,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			int kw = 3;
 			uint64_t share_key = 0;
 			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
-			if (parent_style && p_dom.get(parent_node).tag == StringName("select") && !p_dom.get(parent_node).internal) {
+			if (parent_style && p_dom.get(parent_node).tag == SNAME("select") && !p_dom.get(parent_node).internal) {
 				static const StringName option_tag("option"), optgroup_tag("optgroup");
 				const StringName &ct = p_dom.get(child).tag;
 				if (!p_dom.get(child).internal && (ct == option_tag || ct == optgroup_tag)) {
@@ -3749,7 +3749,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 						I.picker_parent_class = r_result.styles.entry(parent_slot).klass;
 						I.picker_parent_used = false;
 						for (NodeId pk = p_dom.get(parent_node).first_child; pk != INVALID_NODE; pk = p_dom.get(pk).next_sibling) {
-							if (p_dom.get(pk).internal && p_dom.get(pk).tag == StringName("-godot-pe-picker")) {
+							if (p_dom.get(pk).internal && p_dom.get(pk).tag == SNAME("-godot-pe-picker")) {
 								CascadeResult picker_cascade;
 								I.collect_matches(p_dom, pk, PSEUDO_ELEMENT_NONE, &I.filter, picker_cascade, parent_style);
 								I.compute_style(p_dom, pk, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, picker_cascade, I.picker_parent_style, I.picker_parent_kw);
@@ -4225,7 +4225,7 @@ bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 		name = name.to_lower();
 	}
 	Impl &I = *impl;
-	const String *cur = p_dom.get_attribute(p_node, StringName("style"));
+	const String *cur = p_dom.get_attribute(p_node, SNAME("style"));
 	Vector<CssDeclaration> decls;
 	// The cache holds what parsing the attribute gives while it still says the same text: the declarations a script wrote last frame
 	// are neither parsed nor expanded again.
@@ -4316,7 +4316,7 @@ bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 	decls = kept;
 	if (decls.is_empty()) {
 		if (cur) {
-			p_dom.remove_attribute(p_node, StringName("style"));
+			p_dom.remove_attribute(p_node, SNAME("style"));
 		}
 		I.inline_cache.erase(p_node);
 	} else {
@@ -4346,7 +4346,7 @@ bool StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 		} else {
 			I.inline_cache.erase(p_node); // made by the next update, from the attribute
 		}
-		p_dom.set_attribute(p_node, StringName("style"), text);
+		p_dom.set_attribute(p_node, SNAME("style"), text);
 	}
 	p_dom.mark_dirty(p_node, DIRTY_STYLE);
 	return true;
@@ -4356,7 +4356,7 @@ String StyleEngine::get_inline_property(const Dom &p_dom, NodeId p_node, const S
 	if (!p_dom.is_alive(p_node)) {
 		return String();
 	}
-	const String *cur = p_dom.get_attribute(p_node, StringName("style"));
+	const String *cur = p_dom.get_attribute(p_node, SNAME("style"));
 	if (!cur) {
 		return String();
 	}

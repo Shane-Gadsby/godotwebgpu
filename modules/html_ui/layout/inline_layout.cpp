@@ -778,10 +778,10 @@ struct InlineBuilder {
 				bool text_control = false;
 				if (rb.node != INVALID_NODE && ctx.dom.is_alive(rb.node) && rb.pseudo == PSEUDO_ELEMENT_NONE) {
 					const StringName &tag = ctx.dom.get(rb.node).tag;
-					if (tag == StringName("select") || tag == StringName("button")) {
+					if (tag == SNAME("select") || tag == SNAME("button")) {
 						text_control = true;
-					} else if (tag == StringName("input")) {
-						const String *type = ctx.dom.get_attribute(rb.node, StringName("type"));
+					} else if (tag == SNAME("input")) {
+						const String *type = ctx.dom.get_attribute(rb.node, SNAME("type"));
 						const String t = type ? type->strip_edges().to_lower() : String();
 						text_control = !(t == "image" || t == "hidden"); // (a box and a mark are centred by their border box too: Chrome, with a margin on one side only)
 					}
@@ -789,7 +789,7 @@ struct InlineBuilder {
 				r_item.asc = text_control ? rb.margin.top + rb.border_rect.size.y / 2.0f : r_item.h / 2.0f;
 			} else if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
-			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == StringName("button")) {
+			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == SNAME("button")) {
 				// An empty <button> has no line to take a baseline from: Blink uses the bottom of its content box.
 				r_item.asc = rb.margin.top + rb.border_rect.size.y - rb.border.bottom - rb.padding.bottom;
 			} else if (Math::is_nan(base_rel)) {
@@ -1627,9 +1627,112 @@ bool score_line_breaks(const Ifc &p_ifc, int p_from, int p_to, int p_lines, floa
 	return true;
 }
 
+// min-content: the widest chunk between break opportunities (an atomic inline counts at the width the paragraph was built with).
+float ifc_min_width(const Ifc &p_ifc) {
+	const int n = p_ifc.text.length();
+	float widest = 0.0f;
+	int s = 0;
+	for (int o = 1; o <= n; o++) {
+		const bool hard = (p_ifc.flags[o - 1] & F_NL) != 0;
+		const bool anywhere = (p_ifc.flags[o - 1] & F_ANYWHERE) && p_ifc.gend[o];
+		if (o == n || hard || anywhere || allowed_break(p_ifc, o)) {
+			widest = MAX(widest, line_width(p_ifc, s, o, false));
+			s = o;
+		}
+	}
+	return widest;
+}
+
+// Whether the text is one run with no more to it than its glyphs: what sits around it in the formatting context is the edges of the
+// inline boxes it is in. Then its line depends on the text through its widths alone. Returns the index of its item, or -1.
+int simple_text_item(const Ifc &p_ifc) {
+	const int n = p_ifc.text.length();
+	if (n == 0 || p_ifc.plan || p_ifc.has_bidi || p_ifc.rtl || p_ifc.vertical || p_ifc.frame != 0 || !p_ifc.used_fonts.is_empty() || !p_ifc.virt.is_empty() || !p_ifc.clone_start.is_empty()) {
+		return -1;
+	}
+	int at = -1;
+	for (int i = 0; i < (int)p_ifc.items.size(); i++) {
+		const Item &it = p_ifc.items[i];
+		if (it.kind == ITEM_TEXT && at < 0 && !it.style && !it.combine && it.start == 0 && it.end == n) {
+			at = i;
+		} else if (it.kind != ITEM_OPEN && it.kind != ITEM_CLOSE) {
+			return -1;
+		}
+	}
+	if (at < 0 || is_css_space(p_ifc.text[0]) || is_css_space(p_ifc.text[n - 1])) {
+		return -1; // (spaces at the ends are trimmed, hang or make fragments of their own)
+	}
+	for (int i = 0; i < n; i++) {
+		if ((p_ifc.flags[i] & F_NL) || p_ifc.text[i] == 0x00AD) {
+			return -1;
+		}
+	}
+	return at;
+}
+
+// The shaped text of a line that is the whole paragraph: the paragraph itself, held once more, in place of a copy. The painter sets
+// letter and word spacing on what it draws, so a text with either gets a copy (nobody may change a shared paragraph).
+RID whole_line_text(TextServer *p_ts, const Ifc &p_ifc, const ComputedStyle &p_style) {
+	if (!p_ifc.has_bidi && p_style.letter_spacing == 0.0f && p_style.word_spacing == 0.0f && paragraph_cache_hold(p_ifc.para)) {
+		return p_ifc.para;
+	}
+	return p_ts->shaped_text_substr(p_ifc.para, 0, p_ifc.text.length());
+}
+
+float text_advance(const Ifc &p_ifc) {
+	float w = 0.0f;
+	for (int i = 0; i < p_ifc.text.length(); i++) {
+		w += p_ifc.adv[i];
+	}
+	return w;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
+
+bool FlowCtx::patch_text(BoxId p_text) {
+	const Box &tb = b(p_text);
+	if (tb.type != BOX_TEXT || tb.text_fragments.size() != 1 || tb.text_fragments[0].line_max < 0.0f || tb.pseudo != PSEUDO_ELEMENT_NONE || !tb.style) {
+		return false;
+	}
+	BoxId root = tb.parent;
+	while (root != INVALID_BOX && b(root).type == BOX_INLINE) {
+		root = b(root).parent;
+	}
+	if (root == INVALID_BOX || b(root).lines.size() != 1 || !b(root).paragraph.is_valid() || !b(root).style) {
+		return false;
+	}
+	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	if (ts.is_null()) {
+		return false;
+	}
+	const String old_text = tb.text;
+	Ifc ifc;
+	ifc.root = root;
+	InlineBuilder builder(*this, ifc, BUILD_MIN);
+	builder.build(b(root).content_rect().size.x);
+	const TextFragment &old = b(p_text).text_fragments[0];
+	const int item = simple_text_item(ifc);
+	const float eps = 1.0f / 4096.0f;
+	if (item < 0 || ifc.items[item].box != p_text || !ifc.para.is_valid() || dom.get(b(p_text).node).display_paragraph ||
+			Math::abs(line_width(ifc, 0, ifc.text.length()) - old.line_max) > eps || Math::abs(ifc_min_width(ifc) - old.line_min) > eps || ceil_lu(text_advance(ifc)) != old.rect.size.x) {
+		paragraph_cache_release(ifc.para);
+		b(p_text).text = old_text;
+		return false;
+	}
+	TextFragment &f = b(p_text).text_fragments.write[0];
+	if (f.shaped.is_valid()) {
+		paragraph_cache_release(f.shaped);
+	}
+	f.shaped = whole_line_text(ts.ptr(), ifc, *b(p_text).style);
+	f.text_end = ifc.text.length();
+	paragraph_cache_release(b(root).paragraph);
+	b(root).paragraph = ifc.para;
+	tree.damage.mark_subtree(root);
+	tree.text_patches++;
+	return true;
+}
 
 void FlowCtx::free_ifc_results(BoxId p_root) {
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
@@ -1641,7 +1744,7 @@ void FlowCtx::free_ifc_results(BoxId p_root) {
 		Box &bx = b(id);
 		for (int i = 0; i < bx.text_fragments.size(); i++) {
 			if (bx.text_fragments[i].shaped.is_valid() && ts.is_valid()) {
-				ts->free_rid(bx.text_fragments[i].shaped);
+				paragraph_cache_release(bx.text_fragments[i].shaped);
 			}
 		}
 		bx.text_fragments.clear();
@@ -1696,20 +1799,8 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
 
 	// ---- min-content: the widest chunk between break opportunities.
-	{
-		float widest = 0.0f;
-		int s = 0;
-		for (int o = 1; o <= n; o++) {
-			bool hard = (ifc.flags[o - 1] & F_NL) != 0;
-			bool anywhere = (ifc.flags[o - 1] & F_ANYWHERE) && ifc.gend[o];
-			if (o == n || hard || anywhere || allowed_break(ifc, o)) {
-				widest = MAX(widest, line_width(ifc, s, o, false));
-				s = o;
-			}
-		}
-		// Atomics' own widths are already min contributions in this build; edges of empty spans at the very end.
-		r_min = widest;
-	}
+	// (Atomics' own widths are already min contributions in this build; edges of empty spans at the very end.)
+	r_min = ifc_min_width(ifc);
 	if (has_atomic) {
 		Ifc ifc_max;
 		ifc_max.root = p_root;
@@ -3677,7 +3768,12 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					};
 					auto emit = [&](int p_lo, int p_hi, float p_x, float p_w, bool p_ellipsis) {
 						TextFragment f;
-						f.shaped = ts->shaped_text_substr(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
+						const ComputedStyle &fs = it.style ? *it.style : st(p.box);
+						if (p_lo == 0 && p_hi == ifc.text.length() && p.extra <= 0.0f && b(p_root).ruby == 0 && shaped_end(p_lo, p_hi) == p_hi) {
+							f.shaped = whole_line_text(ts.ptr(), ifc, fs);
+						} else {
+							f.shaped = ts->shaped_text_substr(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
+						}
 						if (p.extra > 0.0f && f.shaped.is_valid() && p_lo == p.lo && p_hi == p.hi) {
 							float natural = p.w - p.extra;
 							ts->shaped_text_fit_to_width(f.shaped, natural + p.extra, TextServer::JUSTIFICATION_WORD_BOUND);
@@ -3972,6 +4068,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		lines_out.resize(clamp_lines); // The box is as tall as the lines it shows; the rest are laid out (Chrome reports their boxes) but not painted.
 	}
 	root.lines = lines_out;
+	if (lines_out.size() == 1 && root.ruby == 0 && !floats_active && clamp_lines == 0) {
+		// One simple line: keep what it measured, so that another text as wide can take its place (patch_text()).
+		const int item = simple_text_item(ifc);
+		if (item >= 0) {
+			Box &tb = b(ifc.items[item].box);
+			if (tb.text_fragments.size() == 1 && tb.hidden_text.is_empty() && tb.ruby == 0) {
+				TextFragment &f = tb.text_fragments.write[0];
+				if (!f.ellipsis && !f.combined && f.flow == 0 && f.text_start == 0 && f.text_end == n && f.rect.size.x == ceil_lu(text_advance(ifc))) {
+					f.line_min = ifc_min_width(ifc);
+					f.line_max = line_width(ifc, 0, n);
+				}
+			}
+		}
+	}
 	for (const KeyValue<BoxId, Rect2> &kv : text_union) {
 		b(kv.key).border_rect = kv.value;
 	}

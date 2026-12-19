@@ -98,26 +98,26 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 		}
 	}
 	HashMap<StringName, String> &v = r_env.env_vars;
-	v[StringName("safe-area-inset-left")] = px_text(insets[0].x);
-	v[StringName("safe-area-inset-top")] = px_text(insets[0].y);
-	v[StringName("safe-area-inset-right")] = px_text(insets[1].x);
-	v[StringName("safe-area-inset-bottom")] = px_text(insets[1].y);
+	v[SNAME("safe-area-inset-left")] = px_text(insets[0].x);
+	v[SNAME("safe-area-inset-top")] = px_text(insets[0].y);
+	v[SNAME("safe-area-inset-right")] = px_text(insets[1].x);
+	v[SNAME("safe-area-inset-bottom")] = px_text(insets[1].y);
 	{
 		const Vector3i title = ds ? sys.title_margins : Vector3i();
 		if (title.z > 0) { // (left margin, right margin, height) of the window's title bar area
 			const float w = get_size().x;
-			v[StringName("titlebar-area-x")] = px_text(title.x / scale);
-			v[StringName("titlebar-area-y")] = "0px";
-			v[StringName("titlebar-area-width")] = px_text(MAX(0.0f, w - (title.x + title.y) / scale));
-			v[StringName("titlebar-area-height")] = px_text(title.z / scale);
+			v[SNAME("titlebar-area-x")] = px_text(title.x / scale);
+			v[SNAME("titlebar-area-y")] = "0px";
+			v[SNAME("titlebar-area-width")] = px_text(MAX(0.0f, w - (title.x + title.y) / scale));
+			v[SNAME("titlebar-area-height")] = px_text(title.z / scale);
 		}
 		const float kb = keyboard > 0 ? keyboard / scale : 0.0f;
-		v[StringName("keyboard-inset-height")] = px_text(kb);
-		v[StringName("keyboard-inset-bottom")] = px_text(kb);
-		v[StringName("keyboard-inset-top")] = px_text(MAX(0.0f, get_size().y - kb));
-		v[StringName("keyboard-inset-left")] = "0px";
-		v[StringName("keyboard-inset-right")] = "0px";
-		v[StringName("keyboard-inset-width")] = px_text(get_size().x);
+		v[SNAME("keyboard-inset-height")] = px_text(kb);
+		v[SNAME("keyboard-inset-bottom")] = px_text(kb);
+		v[SNAME("keyboard-inset-top")] = px_text(MAX(0.0f, get_size().y - kb));
+		v[SNAME("keyboard-inset-left")] = "0px";
+		v[SNAME("keyboard-inset-right")] = "0px";
+		v[SNAME("keyboard-inset-width")] = px_text(get_size().x);
 	}
 	for (const KeyValue<StringName, String> &kv : env_overrides) {
 		v[kv.key] = kv.value;

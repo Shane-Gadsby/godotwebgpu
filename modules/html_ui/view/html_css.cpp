@@ -120,7 +120,7 @@ Variant HtmlCss::get_value(const String &p_property) const {
 	ERR_FAIL_COND_V_MSG(!String(name).begins_with("--") && !css_is_supported_property(name), Variant(), vformat("HtmlCss: '%s' is not a CSS property this view supports.", p_property));
 	const String text = element->get_computed_style(name);
 	Vector2 size;
-	if (name == StringName("width") || name == StringName("height")) {
+	if (name == SNAME("width") || name == SNAME("height")) {
 		size = element->get_bounding_rect().size;
 	}
 	return html_css_typed_value(name, text, size);
@@ -282,7 +282,7 @@ void HtmlView::list_css_properties(List<PropertyInfo> *p_list) const {
 		stack.remove_at(stack.size() - 1);
 		const HtmlUI::Node &node = dom.get(n);
 		if (node.type == NODE_ELEMENT) {
-			const String *id = dom.get_attribute(n, StringName("id"));
+			const String *id = dom.get_attribute(n, SNAME("id"));
 			if (id && !id->is_empty()) {
 				if (!group) {
 					p_list->push_back(PropertyInfo(Variant::NIL, "CSS", PROPERTY_HINT_NONE, "css/", PROPERTY_USAGE_GROUP));

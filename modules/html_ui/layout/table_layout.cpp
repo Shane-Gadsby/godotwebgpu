@@ -127,7 +127,7 @@ bool is_cell_element(const Dom &p_dom, const Box &p_box) {
 		return false;
 	}
 	const StringName &t = p_dom.get(p_box.node).tag;
-	return t == StringName("td") || t == StringName("th");
+	return t == SNAME("td") || t == SNAME("th");
 }
 
 float border_px(float p_w) {

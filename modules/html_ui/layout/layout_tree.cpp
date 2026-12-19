@@ -148,7 +148,7 @@ void LayoutTree::clear() {
 			Box &bx = boxes[i];
 			for (int f = 0; f < bx.text_fragments.size(); f++) {
 				if (bx.text_fragments[f].shaped.is_valid()) {
-					ts->free_rid(bx.text_fragments[f].shaped);
+					paragraph_cache_release(bx.text_fragments[f].shaped);
 				}
 			}
 			paragraph_cache_release(bx.paragraph);
@@ -544,7 +544,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			continue;
 		}
 		NodeId parent = p_dom.get(bx.node).parent;
-		if (parent == INVALID_NODE || p_dom.get(parent).tag == StringName("option")) {
+		if (parent == INVALID_NODE || p_dom.get(parent).tag == SNAME("option")) {
 			continue; // Blink reports no client rects for the text of an option.
 		}
 		Array &arr = text_rects[parent];
@@ -613,7 +613,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			continue;
 		}
 		const StringName &tag = p_dom.get(n).tag;
-		if (tag != StringName("option") && tag != StringName("optgroup")) {
+		if (tag != SNAME("option") && tag != SNAME("optgroup")) {
 			continue;
 		}
 		Dictionary e;

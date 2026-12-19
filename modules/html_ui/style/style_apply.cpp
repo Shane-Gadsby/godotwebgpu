@@ -986,7 +986,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 	auto trans = [&](auto setter) {
 		if (to.transitions.is_empty()) {
 			to.transitions.resize(1);
-			to.transitions.write[0].property = StringName("all");
+			to.transitions.write[0].property = SNAME("all");
 		}
 		TransitionDef def;
 		for (int i = 0; i < to.transitions.size(); i++) {
@@ -1495,7 +1495,7 @@ void ensure_layers(ComputedStyle &s) {
 void ensure_transitions(ComputedStyle &s) {
 	if (s.transitions.is_empty()) {
 		s.transitions.resize(1);
-		s.transitions.write[0].property = StringName("all");
+		s.transitions.write[0].property = SNAME("all");
 	}
 }
 void ensure_animations(ComputedStyle &s) {
@@ -3658,7 +3658,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				}
 				s.transitions.clear();
 				ensure_transitions(s);
-				s.transitions.write[0].property = StringName("none");
+				s.transitions.write[0].property = SNAME("none");
 				return true;
 			}
 			if (!parse_list(r, names, [&](TokenReader &part, StringName &n) {
@@ -4225,7 +4225,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				if (!r.at_end()) {
 					return false;
 				}
-				names.push_back(StringName("all"));
+				names.push_back(SNAME("all"));
 				s.timeline_scope = names;
 				return true;
 			}
@@ -4591,7 +4591,7 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	}
 	// `transition-property: none` and `animation-name: none` entries do not exist computed.
 	for (int i = s.transitions.size() - 1; i >= 0; i--) {
-		if (s.transitions[i].property == StringName("none")) {
+		if (s.transitions[i].property == SNAME("none")) {
 			s.transitions.remove_at(i);
 		}
 	}

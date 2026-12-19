@@ -258,6 +258,7 @@ Dictionary HtmlView::get_update_stats() const {
 	d["blocks_laid_out_total"] = (int64_t)layout_tree.blocks_laid_out;
 	d["owner_rebuilds"] = (int64_t)layout_tree.owner_rebuilds;
 	d["child_rebuilds"] = (int64_t)layout_tree.child_rebuilds;
+	d["text_patches"] = (int64_t)layout_tree.text_patches;
 	d["update_serial"] = (int64_t)tooling.update_serial;
 	{
 		const StyleEngine::StyleCounts counts = style_engine.count_styles(dom, style_result);
@@ -786,7 +787,7 @@ Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
 		section["entries"] = entries;
 		// Where the ancestor is in its file and what its style attribute says: the pane edits that attribute from this section.
 		section["source"] = get_source_location(a);
-		const String *style_attr = dom.get_attribute(a, StringName("style"));
+		const String *style_attr = dom.get_attribute(a, SNAME("style"));
 		section["inline_value"] = style_attr ? *style_attr : String();
 		inherited.push_back(section);
 	}

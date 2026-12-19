@@ -145,7 +145,7 @@ String HtmlElement::_class_string() const {
 	if (!view) {
 		return String();
 	}
-	const String *v = view->dom.get_attribute(node, StringName("class"));
+	const String *v = view->dom.get_attribute(node, SNAME("class"));
 	return v ? *v : String();
 }
 
@@ -153,9 +153,9 @@ void HtmlElement::_set_classes(const Vector<String> &p_classes) {
 	HtmlView *view = _view();
 	ERR_FAIL_NULL(view);
 	if (p_classes.is_empty()) {
-		view->dom.remove_attribute(node, StringName("class"));
+		view->dom.remove_attribute(node, SNAME("class"));
 	} else {
-		view->dom.set_attribute(node, StringName("class"), String(" ").join(p_classes));
+		view->dom.set_attribute(node, SNAME("class"), String(" ").join(p_classes));
 	}
 }
 
@@ -680,13 +680,13 @@ void HtmlElement::update_canvas() {
 }
 
 // <video>, <lottie> and an <img> of a Lottie file share play(), pause(), the time and the duration.
-#define IS_LOTTIE_ELEMENT(m_view, m_node) (m_view->dom.get(m_node).tag == StringName("lottie") || m_view->media.is_lottie(m_node))
+#define IS_LOTTIE_ELEMENT(m_view, m_node) (m_view->dom.get(m_node).tag == SNAME("lottie") || m_view->media.is_lottie(m_node))
 #define TIMED_ELEMENT(m_ret) \
 	ELEMENT_VIEW(m_ret); \
-	ERR_FAIL_COND_V_MSG(view->dom.get(node).tag != StringName("video") && !IS_LOTTIE_ELEMENT(view, node), m_ret, "This HtmlElement is not a <video> or <lottie>.");
+	ERR_FAIL_COND_V_MSG(view->dom.get(node).tag != SNAME("video") && !IS_LOTTIE_ELEMENT(view, node), m_ret, "This HtmlElement is not a <video> or <lottie>.");
 #define TIMED_ELEMENT_VOID() \
 	ELEMENT_VIEW_VOID(); \
-	ERR_FAIL_COND_MSG(view->dom.get(node).tag != StringName("video") && !IS_LOTTIE_ELEMENT(view, node), "This HtmlElement is not a <video> or <lottie>.");
+	ERR_FAIL_COND_MSG(view->dom.get(node).tag != SNAME("video") && !IS_LOTTIE_ELEMENT(view, node), "This HtmlElement is not a <video> or <lottie>.");
 // What only a Lottie animation has; the page is brought up to date first, so a <lottie> just added has loaded its file.
 #define LOTTIE_ELEMENT(m_ret) \
 	ELEMENT_VIEW(m_ret); \
@@ -825,7 +825,7 @@ String HtmlElement::can_play_type(const String &p_type) const {
 
 double HtmlElement::get_playback_rate() const {
 	TIMED_ELEMENT(1.0);
-	if (view->dom.get(node).tag == StringName("video")) {
+	if (view->dom.get(node).tag == SNAME("video")) {
 		return view->media.video_get_rate(node);
 	}
 	LottiePlayer *lottie = view->media.get_lottie(node);
@@ -834,7 +834,7 @@ double HtmlElement::get_playback_rate() const {
 
 void HtmlElement::set_playback_rate(double p_rate) {
 	TIMED_ELEMENT_VOID();
-	if (view->dom.get(node).tag == StringName("video")) {
+	if (view->dom.get(node).tag == SNAME("video")) {
 		view->media.video_set_rate(node, p_rate);
 		return;
 	}
@@ -1152,9 +1152,9 @@ void HtmlElement::set_popover(const String &p_type) {
 	ELEMENT_VIEW_VOID();
 	const String t = p_type.strip_edges().to_lower();
 	if (t.is_empty() || t == "none") {
-		view->get_dom().remove_attribute(node, StringName("popover"));
+		view->get_dom().remove_attribute(node, SNAME("popover"));
 	} else {
-		view->get_dom().set_attribute(node, StringName("popover"), t);
+		view->get_dom().set_attribute(node, SNAME("popover"), t);
 	}
 	view->queue_update();
 }

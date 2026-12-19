@@ -1519,7 +1519,7 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 	if (p_ts) {
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
 			if (bx.text_fragments[f].shaped.is_valid()) {
-				p_ts->free_rid(bx.text_fragments[f].shaped);
+				paragraph_cache_release(bx.text_fragments[f].shaped);
 			}
 		}
 		paragraph_cache_release(bx.paragraph);
@@ -1558,6 +1558,31 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 	if (r_tree.dead_boxes > 512 && r_tree.dead_boxes * 2 > r_tree.boxes.size()) {
 		return false; // Compact with a full layout.
+	}
+	// 0. Texts whose line measures the same with the new text: the glyphs are swapped in place, and nothing around them can tell.
+	// That holds whatever else the page has, so it comes before what rules a partial layout out.
+	LocalVector<NodeId> patched;
+	if (!viewport_changed && !r_tree.has_flows) {
+		attach(r_tree, p_dom, p_styles);
+		FlowCtx ctx(*this);
+		bool others = false;
+		for (const NodeId id : p_dom.get_dirty_nodes()) {
+			const Node &n = p_dom.get(id);
+			if (id == 0 || n.type == NODE_FREE || !(n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
+				continue;
+			}
+			HashMap<NodeId, BoxId>::ConstIterator it = n.type == NODE_TEXT ? r_tree.node_to_box.find(id) : HashMap<NodeId, BoxId>::ConstIterator();
+			if (it && n.parent != INVALID_NODE && !(p_dom.get(n.parent).dirty & DIRTY_LAYOUT_SELF) && ctx.patch_text(it->value)) {
+				patched.push_back(id);
+			} else {
+				others = true;
+			}
+		}
+		if (!others && !patched.is_empty()) {
+			r_tree.last_layout_regional = true; // what the last layout left of the page stands, all of it
+			r_tree.last_regions.clear();
+			return true;
+		}
 	}
 	if (r_tree.counters_author || r_tree.counters_exotic) {
 		return false; // A counter's value depends on the whole document before it.
@@ -1599,7 +1624,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	LocalVector<NodeId> changed;
 	for (const NodeId id : p_dom.get_dirty_nodes()) {
 		const Node &n = p_dom.get(id);
-		if (id != 0 && n.type != NODE_FREE && (n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
+		if (id != 0 && n.type != NODE_FREE && (n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) && !patched.has(id)) {
 			changed.push_back(id);
 		}
 	}

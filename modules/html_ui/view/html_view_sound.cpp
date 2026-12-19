@@ -330,10 +330,10 @@ void HtmlView::_sound_value_event(const String &p_type, NodeId p_node) {
 	}
 	const StringName tag = dom.get(p_node).tag;
 	bool counts = false;
-	if (tag == StringName("select")) {
+	if (tag == SNAME("select")) {
 		counts = p_type == "change";
-	} else if (tag == StringName("input")) {
-		const String *type_attr = dom.get_attribute(p_node, StringName("type"));
+	} else if (tag == SNAME("input")) {
+		const String *type_attr = dom.get_attribute(p_node, SNAME("type"));
 		const String type = type_attr ? type_attr->to_lower() : String("text");
 		if (type == "range") {
 			counts = p_type == "input";

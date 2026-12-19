@@ -997,7 +997,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			ra.ended = true;
 			StyleEvent ev;
 			ev.node = p_node;
-			ev.type = StringName("animationend");
+			ev.type = SNAME("animationend");
 			ev.name = ra.name;
 			ev.elapsed_time = total;
 			events.push_back(ev);
@@ -1011,7 +1011,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 				ra.finish_sent = true;
 				StyleEvent ev;
 				ev.node = p_node;
-				ev.type = StringName("finish");
+				ev.type = SNAME("finish");
 				ev.uid = ra.uid;
 				anim_events.push_back(ev);
 			} else if (!finished) {
@@ -1050,14 +1050,14 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			{
 				StyleEvent fe;
 				fe.node = p_node;
-				fe.type = StringName("finish");
+				fe.type = SNAME("finish");
 				fe.uid = rt.uid;
 				fe.elapsed_time = rt.delay + rt.duration; // where the handle's current time stays
 				anim_events.push_back(fe);
 			}
 			StyleEvent ev;
 			ev.node = p_node;
-			ev.type = StringName("transitionend");
+			ev.type = SNAME("transitionend");
 			ev.name = custom ? rt.custom : StringName(css_property_table[rt.prop].name);
 			ev.elapsed_time = rt.duration;
 			events.push_back(ev);
@@ -1104,7 +1104,7 @@ void StyleEngine::Impl::anim_build_keyframe(const Dom &p_dom, NodeId p_node, con
 	ks.style = ns;
 	apply_plain_declarations(p_decls, base, ks.style, p_parent, &p_dom, p_node);
 	for (const CssDeclaration &d : p_decls) {
-		if (d.name == StringName("animation-timing-function") && !d.value.is_empty()) {
+		if (d.name == SNAME("animation-timing-function") && !d.value.is_empty()) {
 			StyleContext ctx = make_context(ks.style, p_parent, &p_dom, p_node);
 			TokenReader r(d.value);
 			if (css_parse_easing(r, ctx, ks.easing)) {
@@ -1163,7 +1163,7 @@ void StyleEngine::Impl::anim_build_keyframe(const Dom &p_dom, NodeId p_node, con
 void StyleEngine::Impl::anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node) {
 	StyleEvent ev;
 	ev.node = p_node;
-	ev.type = StringName("cancel");
+	ev.type = SNAME("cancel");
 	ev.uid = r_ea.transitions[p_index].uid;
 	anim_events.push_back(ev);
 	r_ea.transitions.remove_at(p_index);
@@ -1182,7 +1182,7 @@ void StyleEngine::Impl::cancel_css_animations(NodeId p_node, ElementAnim &r_ea, 
 		if (!ra.cancelled) {
 			StyleEvent ev;
 			ev.node = p_node;
-			ev.type = StringName("cancel");
+			ev.type = SNAME("cancel");
 			ev.uid = ra.uid;
 			anim_events.push_back(ev);
 		}
@@ -1455,7 +1455,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 	for (const StringName &name : names) {
 		const TransitionDef *def = nullptr;
 		for (const TransitionDef &d : ns.transitions) {
-			if (d.property == StringName("all") || d.property == name) {
+			if (d.property == SNAME("all") || d.property == name) {
 				def = &d;
 			}
 		}

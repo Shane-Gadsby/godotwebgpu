@@ -91,10 +91,10 @@ bool is_list_box(const Dom &p_dom, NodeId p_select) {
 	if (p_dom.get(p_select).tag != tag_select()) {
 		return false; // a text field's `size` is its width in characters
 	}
-	if (p_dom.has_attribute(p_select, StringName("multiple"))) {
+	if (p_dom.has_attribute(p_select, SNAME("multiple"))) {
 		return true;
 	}
-	const String *s = p_dom.get_attribute(p_select, StringName("size"));
+	const String *s = p_dom.get_attribute(p_select, SNAME("size"));
 	return s && s->strip_edges().is_valid_int() && s->strip_edges().to_int() > 1;
 }
 
@@ -164,7 +164,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	auto push_children = [&](NodeId p_parent) {
 		LocalVector<NodeId> kids;
 		for (NodeId c = dom.get(p_parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag != StringName("-godot-pe-validation-bubble")) {
+			if (dom.get(c).internal && dom.get(c).type == NODE_ELEMENT && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
 				kids.push_back(c);
 			}
 		}
@@ -178,7 +178,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 		stack.resize(stack.size() - 1);
 		have.push_back(n);
 		have_parent.push_back(dom.get(n).parent);
-		if (dom.get(n).tag != StringName("-godot-pe-picker")) {
+		if (dom.get(n).tag != SNAME("-godot-pe-picker")) {
 			push_children(n); // What is inside a picker is the picker's own business (a calendar made when it opens).
 		}
 	}
@@ -194,7 +194,7 @@ void FormControls::_ensure_parts(HtmlView &p_view, NodeId p_host, const PartSpec
 	// Remove every part of the host and make them again.
 	LocalVector<NodeId> doomed;
 	for (NodeId c = dom.get(p_host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-		if (dom.get(c).internal && dom.get(c).tag != StringName("-godot-pe-validation-bubble")) {
+		if (dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble")) {
 			doomed.push_back(c);
 		}
 	}
@@ -302,9 +302,9 @@ void FormControls::_sync_host(HtmlView &p_view, NodeId p_host) {
 	const StringName tag = dom.get(p_host).tag;
 	if (tag == tag_select()) {
 		_sync_select(p_view, p_host);
-	} else if (tag == StringName("input")) {
+	} else if (tag == SNAME("input")) {
 		_sync_input(p_view, p_host);
-	} else if (tag == StringName("progress")) {
+	} else if (tag == SNAME("progress")) {
 		_sync_progress(p_view, p_host);
 	} else {
 		_sync_meter(p_view, p_host);
@@ -430,7 +430,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 		case KIND_CHECKBOX:
 		case KIND_RADIO: {
 			LocalVector<NodeId> ids;
-			if (kind_of(dom, p_node) == KIND_CHECKBOX && dom.has_attribute(p_node, StringName("switch"))) {
+			if (kind_of(dom, p_node) == KIND_CHECKBOX && dom.has_attribute(p_node, SNAME("switch"))) {
 				// A switch: its track, and the thumb that slides along it.
 				static const PartSpec switch_specs[] = { { "switch-track", -1 }, { "switch-thumb", 0 } };
 				_ensure_parts(p_view, p_node, switch_specs, 2, ids);
@@ -474,11 +474,11 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 				if (type == "search") {
 					// The cancel button shows only over text (`[data-godot-filled]`).
 					const bool filled = !attr_text(dom, p_node, "value").is_empty();
-					if (dom.has_attribute(ids[0], StringName("data-godot-filled")) != filled) {
+					if (dom.has_attribute(ids[0], SNAME("data-godot-filled")) != filled) {
 						if (filled) {
-							dom.set_attribute(ids[0], StringName("data-godot-filled"), String());
+							dom.set_attribute(ids[0], SNAME("data-godot-filled"), String());
 						} else {
-							dom.remove_attribute(ids[0], StringName("data-godot-filled"));
+							dom.remove_attribute(ids[0], SNAME("data-godot-filled"));
 						}
 					}
 				}
@@ -489,7 +489,7 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			}
 			bool has_parts = false;
 			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
-				has_parts = dom.get(c).internal && dom.get(c).tag != StringName("-godot-pe-validation-bubble");
+				has_parts = dom.get(c).internal && dom.get(c).tag != SNAME("-godot-pe-validation-bubble");
 			}
 			if (has_parts) {
 				LocalVector<NodeId> none;
@@ -505,7 +505,7 @@ void FormControls::_sync_progress(HtmlView &p_view, NodeId p_node) {
 	LocalVector<NodeId> ids;
 	_ensure_parts(p_view, p_node, specs, 2, ids);
 	const double max = MAX(0.0001, attr_number(dom, p_node, "max", 1.0));
-	const bool determinate = dom.has_attribute(p_node, StringName("value")) && attr_text(dom, p_node, "value").strip_edges().is_valid_float();
+	const bool determinate = dom.has_attribute(p_node, SNAME("value")) && attr_text(dom, p_node, "value").strip_edges().is_valid_float();
 	if (determinate) {
 		const double v = CLAMP(attr_number(dom, p_node, "value", 0.0) / max, 0.0, 1.0);
 		_set_part_style(p_view, ids[1], "inline-size:" + percent_text(v));
@@ -557,7 +557,7 @@ void FormControls::_sync_select(HtmlView &p_view, NodeId p_node) {
 	LocalVector<NodeId> options;
 	collect_options(dom, p_node, options);
 	const bool list = is_list_box(dom, p_node);
-	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+	const bool multiple = dom.has_attribute(p_node, SNAME("multiple"));
 	const NodeId selected = selected_option(dom, p_node);
 	for (NodeId o : options) {
 		const bool on = dom.has_attribute(o, attr_selected()) || (!multiple && o == selected);
@@ -576,7 +576,7 @@ void FormControls::_sync_select(HtmlView &p_view, NodeId p_node) {
 				if (dom.get(c).type != NODE_ELEMENT || dom.get(c).tag == tag_option()) {
 					continue;
 				}
-				if (dom.get(c).tag == StringName("selectedcontent")) {
+				if (dom.get(c).tag == SNAME("selectedcontent")) {
 					const String want = dom.serialize_children(selected);
 					if (dom.serialize_children(c) != want) {
 						Vector<NodeId> fresh;
@@ -671,10 +671,10 @@ void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node, bool p_by
 		for (NodeId o : options) {
 			bool has = false;
 			for (NodeId c = dom.get(o).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-				has = has || (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-checkmark"));
+				has = has || (dom.get(c).internal && dom.get(c).tag == SNAME("-godot-pe-checkmark"));
 			}
 			if (!has) {
-				dom.create_internal(o, StringName("-godot-pe-checkmark"));
+				dom.create_internal(o, SNAME("-godot-pe-checkmark"));
 			}
 		}
 	}
@@ -942,7 +942,7 @@ bool FormControls::_list_key(HtmlView &p_view, NodeId p_node, const Ref<InputEve
 	if (options.is_empty()) {
 		return false;
 	}
-	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+	const bool multiple = dom.has_attribute(p_node, SNAME("multiple"));
 	int cur = -1;
 	for (uint32_t i = 0; i < options.size(); i++) {
 		if (options[i] == list_cursor) {
@@ -1067,7 +1067,7 @@ bool FormControls::_list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, 
 	if (option == INVALID_NODE || !_option_usable(dom, option)) {
 		return true;
 	}
-	const bool multiple = dom.has_attribute(p_select, StringName("multiple"));
+	const bool multiple = dom.has_attribute(p_select, SNAME("multiple"));
 	LocalVector<NodeId> options;
 	collect_options(dom, p_select, options);
 	if (multiple && p_event->is_shift_pressed()) {
@@ -1170,12 +1170,12 @@ bool FormControls::popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 
 // The <datalist> a field's `list` attribute names, or INVALID_NODE.
 NodeId FormControls::_datalist_of(const Dom &p_dom, NodeId p_field) const {
-	const String *id = p_dom.get_attribute(p_field, StringName("list"));
+	const String *id = p_dom.get_attribute(p_field, SNAME("list"));
 	if (!id || id->strip_edges().is_empty()) {
 		return INVALID_NODE;
 	}
 	const NodeId list = p_dom.get_element_by_id(StringName(id->strip_edges()));
-	return list != INVALID_NODE && p_dom.get(list).tag == StringName("datalist") ? list : INVALID_NODE;
+	return list != INVALID_NODE && p_dom.get(list).tag == SNAME("datalist") ? list : INVALID_NODE;
 }
 
 namespace {
@@ -1199,12 +1199,12 @@ void FormControls::_dl_candidates(const Dom &p_dom, NodeId p_field, bool p_filte
 		if (p_dom.get(o).type != NODE_ELEMENT || p_dom.get(o).tag != tag_option() || p_dom.get(o).internal || p_dom.has_attribute(o, attr_disabled())) {
 			continue;
 		}
-		const String *vattr = p_dom.get_attribute(o, StringName("value"));
+		const String *vattr = p_dom.get_attribute(o, SNAME("value"));
 		const String value = vattr ? *vattr : p_dom.get_text_content(o).strip_edges();
 		if (value.is_empty()) {
 			continue;
 		}
-		const String *lattr = p_dom.get_attribute(o, StringName("label"));
+		const String *lattr = p_dom.get_attribute(o, SNAME("label"));
 		const String label = lattr ? *lattr : (vattr ? p_dom.get_text_content(o).strip_edges() : String());
 		if (p_filter && !typed.is_empty() && !value.to_lower().contains(typed) && !label.to_lower().contains(typed)) {
 			continue;
@@ -1215,10 +1215,10 @@ void FormControls::_dl_candidates(const Dom &p_dom, NodeId p_field, bool p_filte
 
 NodeId FormControls::_dl_row_of(const Dom &p_dom, NodeId p_node) const {
 	for (NodeId n = p_node; n != INVALID_NODE && p_dom.is_alive(n); n = p_dom.get(n).parent) {
-		if (p_dom.get(n).internal && p_dom.get(n).tag == StringName("-godot-pe-dl-option")) {
+		if (p_dom.get(n).internal && p_dom.get(n).tag == SNAME("-godot-pe-dl-option")) {
 			return n;
 		}
-		if (p_dom.get(n).internal && p_dom.get(n).tag == StringName("-godot-pe-picker")) {
+		if (p_dom.get(n).internal && p_dom.get(n).tag == SNAME("-godot-pe-picker")) {
 			break;
 		}
 	}
@@ -1229,7 +1229,7 @@ NodeId FormControls::_dl_row_of(const Dom &p_dom, NodeId p_node) const {
 void FormControls::_dl_show(HtmlView &p_view, NodeId p_field, bool p_all) {
 	Dom &dom = p_view.dom;
 	const NodeId picker = _find_part(dom, p_field, "picker");
-	if (picker == INVALID_NODE || is_disabled_node(dom, p_field) || dom.has_attribute(p_field, StringName("readonly"))) {
+	if (picker == INVALID_NODE || is_disabled_node(dom, p_field) || dom.has_attribute(p_field, SNAME("readonly"))) {
 		return;
 	}
 	LocalVector<NodeId> options;
@@ -1252,18 +1252,18 @@ void FormControls::_dl_show(HtmlView &p_view, NodeId p_field, bool p_all) {
 	}
 	dl_highlight = INVALID_NODE;
 	for (NodeId o : options) {
-		const String *vattr = dom.get_attribute(o, StringName("value"));
+		const String *vattr = dom.get_attribute(o, SNAME("value"));
 		const String value = vattr ? *vattr : dom.get_text_content(o).strip_edges();
-		const String *lattr = dom.get_attribute(o, StringName("label"));
+		const String *lattr = dom.get_attribute(o, SNAME("label"));
 		const String label = lattr ? *lattr : (vattr ? dom.get_text_content(o).strip_edges() : String());
-		const NodeId row = dom.create_internal(picker, StringName("-godot-pe-dl-option"));
-		dom.set_attribute(row, StringName("data-godot-value"), value);
-		const NodeId text = dom.create_internal(row, StringName("-godot-pe-dl-value"));
+		const NodeId row = dom.create_internal(picker, SNAME("-godot-pe-dl-option"));
+		dom.set_attribute(row, SNAME("data-godot-value"), value);
+		const NodeId text = dom.create_internal(row, SNAME("-godot-pe-dl-value"));
 		const NodeId tn = dom.create_text(value);
 		dom.get_mut(tn).internal = true;
 		dom.append_child(text, tn);
 		if (!label.is_empty() && label != value) {
-			const NodeId lab = dom.create_internal(row, StringName("-godot-pe-dl-label"));
+			const NodeId lab = dom.create_internal(row, SNAME("-godot-pe-dl-label"));
 			const NodeId ln = dom.create_text(label);
 			dom.get_mut(ln).internal = true;
 			dom.append_child(lab, ln);
@@ -1326,7 +1326,7 @@ void FormControls::_dl_set_highlight(HtmlView &p_view, NodeId p_row) {
 
 void FormControls::_dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row) {
 	Dom &dom = p_view.dom;
-	const String *value = p_row != INVALID_NODE && dom.is_alive(p_row) ? dom.get_attribute(p_row, StringName("data-godot-value")) : nullptr;
+	const String *value = p_row != INVALID_NODE && dom.is_alive(p_row) ? dom.get_attribute(p_row, SNAME("data-godot-value")) : nullptr;
 	if (!value) {
 		return;
 	}
@@ -1459,7 +1459,7 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 			const Box &ob = p_view.layout_tree.boxes[it->value];
 			row = frame_vertical(ob.frame) ? ob.border_rect.size.x : ob.border_rect.size.y; // across the lines
 		}
-		const String *size = dom.get_attribute(select, StringName("size"));
+		const String *size = dom.get_attribute(select, SNAME("size"));
 		const int rows = size && size->strip_edges().is_valid_int() && size->strip_edges().to_int() > 1 ? size->strip_edges().to_int() : 4;
 		const String want = row > 0.0f ? vformat("block-size:%spx", String::num(row * rows, 3)) : String();
 		const String *cur = dom.get_attribute(list, attr_style());
@@ -1491,7 +1491,7 @@ bool FormControls::place_resizers(HtmlView &p_view) {
 		if (!dom.is_alive(bx.node) || dom.get(bx.node).internal || dom.get(bx.node).type != NODE_ELEMENT) {
 			continue;
 		}
-		const bool area = dom.get(bx.node).tag == StringName("textarea");
+		const bool area = dom.get(bx.node).tag == SNAME("textarea");
 		if (!area) {
 			// Not a replaced element (an image, a field), and one that clips: `resize` is for scrollable boxes.
 			const bool clips = bx.style->overflow_x != OVERFLOW_VISIBLE && bx.style->overflow_x != OVERFLOW_CLIP;
@@ -1544,17 +1544,17 @@ bool FormControls::place_resizers(HtmlView &p_view) {
 		// The corner of the padding box, inside the border. A native textarea's border is 2px of nothing around a 1px edge (the
 		// native look, view/form_controls.cpp): Blink's is the 1px.
 		const ComputedStyle *hs = p_view.style_result.get(dom, host);
-		const bool edge_only = dom.get(host).tag == StringName("textarea") && hs && hs->appearance == 0 && hb.border.right == 2.0f && hb.border.bottom == 2.0f;
+		const bool edge_only = dom.get(host).tag == SNAME("textarea") && hs && hs->appearance == 0 && hb.border.right == 2.0f && hb.border.bottom == 2.0f;
 		const bool rtl = hs && hs->direction == DIRECTION_RTL; // the corner is at the end of the line: the left, with the strokes mirrored
 		const float bx = edge_only ? 1.0f : (rtl ? hb.border.left : hb.border.right);
 		const float by = edge_only ? 1.0f : hb.border.bottom;
 		const float corner_x = rtl ? r.position.x + bx : r.position.x + r.size.x - bx - 15.0f;
 		const String style = vformat("left:%spx;top:%spx", String::num(corner_x, 2), String::num(r.position.y + r.size.y - by - 15.0f, 2));
-		if (dom.has_attribute(part, StringName("data-godot-rtl")) != rtl) {
+		if (dom.has_attribute(part, SNAME("data-godot-rtl")) != rtl) {
 			if (rtl) {
-				dom.set_attribute(part, StringName("data-godot-rtl"), String());
+				dom.set_attribute(part, SNAME("data-godot-rtl"), String());
 			} else {
-				dom.remove_attribute(part, StringName("data-godot-rtl"));
+				dom.remove_attribute(part, SNAME("data-godot-rtl"));
 			}
 			changed = true;
 		}
@@ -1599,10 +1599,10 @@ void FormControls::_resize_to(HtmlView &p_view, const Vector2 &p_pos) {
 	const float extra_x = st->box_sizing == BOX_SIZING_BORDER_BOX ? 0.0f : bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
 	const float extra_y = st->box_sizing == BOX_SIZING_BORDER_BOX ? 0.0f : bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
 	if (st->resize == 1 || st->resize == 2) {
-		p_view.style_engine.set_inline_property(dom, resize_node, StringName("width"), String::num(MAX(0.0f, border_size.x - extra_x), 2) + "px");
+		p_view.style_engine.set_inline_property(dom, resize_node, SNAME("width"), String::num(MAX(0.0f, border_size.x - extra_x), 2) + "px");
 	}
 	if (st->resize == 1 || st->resize == 3) {
-		p_view.style_engine.set_inline_property(dom, resize_node, StringName("height"), String::num(MAX(0.0f, border_size.y - extra_y), 2) + "px");
+		p_view.style_engine.set_inline_property(dom, resize_node, SNAME("height"), String::num(MAX(0.0f, border_size.y - extra_y), 2) + "px");
 	}
 	p_view.queue_update();
 }
@@ -1695,13 +1695,13 @@ bool FormControls::place_popup(HtmlView &p_view) {
 				if (!dom.get(c).internal || dom.get(c).type != NODE_ELEMENT) {
 					continue;
 				}
-				if (dom.get(c).tag == StringName("-godot-pe-time-column")) {
+				if (dom.get(c).tag == SNAME("-godot-pe-time-column")) {
 					HashMap<NodeId, BoxId>::ConstIterator cit = p_view.layout_tree.node_to_box.find(c);
 					if (!cit) {
 						continue;
 					}
 					for (NodeId cell = dom.get(c).first_child; cell != INVALID_NODE; cell = dom.get(cell).next_sibling) {
-						if (!dom.has_attribute(cell, StringName("data-godot-current"))) {
+						if (!dom.has_attribute(cell, SNAME("data-godot-current"))) {
 							continue;
 						}
 						HashMap<NodeId, BoxId>::ConstIterator kit = p_view.layout_tree.node_to_box.find(cell);

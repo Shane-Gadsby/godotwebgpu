@@ -60,7 +60,7 @@ String svg_num(float p_v) {
 // The points="x,y x,y ..." list of a polyline or polygon, as the commands of a path (Chrome measures nothing for fewer than one point;
 // an odd trailing number is dropped).
 String svg_points_path(const Dom &p_dom, NodeId p_node, bool p_close) {
-	const String *v = p_dom.get_attribute(p_node, StringName("points"));
+	const String *v = p_dom.get_attribute(p_node, SNAME("points"));
 	if (!v) {
 		return String();
 	}
@@ -85,7 +85,7 @@ String svg_element_path_data(const Dom &p_dom, NodeId p_node) {
 	}
 	const String tag = String(p_dom.get(p_node).tag);
 	if (tag == "path") {
-		const String *d = p_dom.get_attribute(p_node, StringName("d"));
+		const String *d = p_dom.get_attribute(p_node, SNAME("d"));
 		return d ? *d : String();
 	}
 	if (tag == "circle" || tag == "ellipse") {

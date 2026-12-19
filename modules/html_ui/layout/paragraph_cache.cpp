@@ -352,6 +352,19 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 	c.held_peak = MAX(c.held_peak, c.held);
 }
 
+bool paragraph_cache_is_shared(RID p_paragraph) {
+	return cache().by_paragraph.has(p_paragraph.get_id());
+}
+
+bool paragraph_cache_hold(RID p_paragraph) {
+	Entry *e = cache().by_paragraph.getptr(p_paragraph.get_id());
+	if (!e || e->holders <= 0) {
+		return false;
+	}
+	e->holders++;
+	return true;
+}
+
 void paragraph_cache_release(RID p_paragraph) {
 	if (!p_paragraph.is_valid()) {
 		return;

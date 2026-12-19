@@ -1013,7 +1013,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	if (rest == "for") {
 		kind = K_FOR;
 	} else if (rest == "key") {
-		if (!dom.has_attribute(p_node, StringName("bind:for"))) {
+		if (!dom.has_attribute(p_node, SNAME("bind:for"))) {
 			warn("bind:key needs bind:for on the same element.");
 		}
 		return;
@@ -1091,7 +1091,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			fs->tmpl = p_node;
 			fs->proto.parent = proto_parent;
 			fs->proto.item_name = StringName(names[0]);
-			fs->proto.index_names.push_back(StringName("index"));
+			fs->proto.index_names.push_back(SNAME("index"));
 			if (names.size() == 2 && names[1] != "index") {
 				fs->proto.index_names.push_back(StringName(names[1]));
 			}
@@ -1147,7 +1147,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			}
 		}
 		// bind:key
-		if (const String *key_text = dom.get_attribute(p_node, StringName("bind:key"))) {
+		if (const String *key_text = dom.get_attribute(p_node, SNAME("bind:key"))) {
 			String key_error;
 			fs.has_key = true;
 			if (!_compile(fs.key, *key_text, &fs.proto, key_error)) {
@@ -1182,7 +1182,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	}
 	by_node[p_node].push_back(b->id);
 	if (kind == K_SHOW) {
-		b->original_display = p_view.get_style_engine().get_inline_property(dom, p_node, StringName("display"));
+		b->original_display = p_view.get_style_engine().get_inline_property(dom, p_node, SNAME("display"));
 		b->display_saved = true;
 	}
 	if (r_created) {
@@ -1330,28 +1330,28 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	if (parent == INVALID_NODE) {
 		return INVALID_NODE;
 	}
-	const String for_text = *dom.get_attribute(p_node, StringName("bind:for"));
+	const String for_text = *dom.get_attribute(p_node, SNAME("bind:for"));
 	SourceSpan for_span, key_span;
 	for (const Attribute &a : dom.get(p_node).attributes) {
-		if (a.name == StringName("bind:for")) {
+		if (a.name == SNAME("bind:for")) {
 			for_span = a.value_span;
-		} else if (a.name == StringName("bind:key")) {
+		} else if (a.name == SNAME("bind:key")) {
 			key_span = a.value_span;
 		}
 	}
-	const String *key = dom.get_attribute(p_node, StringName("bind:key"));
+	const String *key = dom.get_attribute(p_node, SNAME("bind:key"));
 	const String key_text = key ? *key : String();
 	const bool has_key = key != nullptr;
 	const NodeId tmpl = dom.create_element(tag_template());
-	dom.set_attribute(tmpl, StringName("bind:for"), for_text);
+	dom.set_attribute(tmpl, SNAME("bind:for"), for_text);
 	if (has_key) {
-		dom.set_attribute(tmpl, StringName("bind:key"), key_text);
+		dom.set_attribute(tmpl, SNAME("bind:key"), key_text);
 	}
 	for (Attribute &a : dom.get_mut(tmpl).attributes) {
-		a.value_span = a.name == StringName("bind:for") ? for_span : key_span; // messages find their line through it
+		a.value_span = a.name == SNAME("bind:for") ? for_span : key_span; // messages find their line through it
 	}
-	dom.remove_attribute(p_node, StringName("bind:for"));
-	dom.remove_attribute(p_node, StringName("bind:key"));
+	dom.remove_attribute(p_node, SNAME("bind:for"));
+	dom.remove_attribute(p_node, SNAME("bind:key"));
 	dom.insert_before(parent, tmpl, p_node);
 	dom.remove_child(p_node);
 	dom.append_child(tmpl, p_node);
@@ -1369,7 +1369,7 @@ void ViewBindings::_normalize_template_content(HtmlView &p_view, NodeId p_templa
 		}
 		if (dom.get(n).tag == tag_template()) {
 			n = dom.next_skipping_children(n, p_template);
-		} else if (dom.has_attribute(n, StringName("bind:for"))) {
+		} else if (dom.has_attribute(n, SNAME("bind:for"))) {
 			const NodeId wrapper = _wrap_for_element(p_view, n);
 			n = wrapper == INVALID_NODE ? dom.next_skipping_children(n, p_template) : dom.next_skipping_children(wrapper, p_template);
 		} else {
@@ -1451,7 +1451,7 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		if (!dom.is_alive(n)) {
 			continue;
 		}
-		if (dom.get(n).tag != tag_template() && dom.has_attribute(n, StringName("bind:for"))) {
+		if (dom.get(n).tag != tag_template() && dom.has_attribute(n, SNAME("bind:for"))) {
 			const NodeId wrapped = _wrap_for_element(p_view, n);
 			if (wrapped == INVALID_NODE) {
 				WARN_PRINT_ONCE("HtmlView: bind:for on an element that has no parent is ignored.");
@@ -1470,12 +1470,12 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 		}
 		// Structure before the rest, so a for binding exists before anything that would read its row variables.
 		for (const Attribute &a : attrs) {
-			if (a.name == StringName("bind:for")) {
+			if (a.name == SNAME("bind:for")) {
 				_register_attribute(p_view, n, a.name, a.value, p_scope, p_root, p_has_context, r_created);
 			}
 		}
 		for (const Attribute &a : attrs) {
-			if (a.name != StringName("bind:for")) {
+			if (a.name != SNAME("bind:for")) {
 				_register_attribute(p_view, n, a.name, a.value, p_scope, p_root, p_has_context, r_created);
 			}
 		}
@@ -1490,12 +1490,12 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			continue;
 		}
 		const NodeId parent = dom.get(n).parent;
-		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || interpolation_excluded_tag(dom.get(parent).tag) || dom.has_attribute(parent, StringName("bind:text"))) {
+		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || interpolation_excluded_tag(dom.get(parent).tag) || dom.has_attribute(parent, SNAME("bind:text"))) {
 			continue;
 		}
 		bool in_html = false;
 		for (NodeId a = parent; a != INVALID_NODE && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
-			if (dom.has_attribute(a, StringName("bind:html"))) {
+			if (dom.has_attribute(a, SNAME("bind:html"))) {
 				in_html = true;
 				break;
 			}
@@ -1533,7 +1533,7 @@ void ViewBindings::attribute_changed(HtmlView &p_view, NodeId p_node, const Stri
 				scope = rs->value;
 			}
 		}
-		if (!scope && dom.get(p_node).tag != tag_template() && p_name == StringName("bind:for")) {
+		if (!scope && dom.get(p_node).tag != tag_template() && p_name == SNAME("bind:for")) {
 			const NodeId wrapped = _wrap_for_element(p_view, p_node);
 			if (wrapped != INVALID_NODE) {
 				_scan_node(p_view, wrapped, nullptr, INVALID_NODE, false, nullptr);
@@ -1567,7 +1567,7 @@ Variant ViewBindings::_get_model(HtmlView &p_view, NodeId p_root) {
 			sample_loaded = true;
 			sample_model = Variant();
 			Dom &dom = p_view.get_dom();
-			const NodeId n = dom.get_element_by_id(StringName("html-sample-model"));
+			const NodeId n = dom.get_element_by_id(SNAME("html-sample-model"));
 			if (n != INVALID_NODE && dom.get(n).type == NODE_ELEMENT) {
 				sample_model = JSON::parse_string(dom.get_text_content(n));
 			}
@@ -1910,7 +1910,7 @@ static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, 
 	if (p_dom.has_class(p_node, StringName(p_class)) == p_on) {
 		return false;
 	}
-	const String *cur = p_dom.get_attribute(p_node, StringName("class"));
+	const String *cur = p_dom.get_attribute(p_node, SNAME("class"));
 	Vector<String> classes = cur ? cur->split_spaces() : Vector<String>();
 	if (p_on) {
 		classes.push_back(p_class);
@@ -1924,9 +1924,9 @@ static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, 
 		classes = kept;
 	}
 	if (classes.is_empty()) {
-		p_dom.remove_attribute(p_node, StringName("class"));
+		p_dom.remove_attribute(p_node, SNAME("class"));
 	} else {
-		p_dom.set_attribute(p_node, StringName("class"), String(" ").join(classes));
+		p_dom.set_attribute(p_node, SNAME("class"), String(" ").join(classes));
 	}
 	return true;
 }
@@ -2091,7 +2091,7 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			p_binding.last = on;
 			p_binding.has_last = true;
 			stats.dom_writes++;
-			p_view.get_style_engine().set_inline_property(dom, node, StringName("display"), on ? p_binding.original_display : String("none"));
+			p_view.get_style_engine().set_inline_property(dom, node, SNAME("display"), on ? p_binding.original_display : String("none"));
 			p_view.queue_update();
 		} break;
 		case K_VALUE:
@@ -2263,7 +2263,7 @@ void ViewBindings::_apply_value(HtmlView &p_view, Binding &p_binding, const Vari
 	const NodeId node = p_binding.node;
 	static const StringName input_tag("input");
 	const bool is_input = dom.get(node).tag == input_tag;
-	const String type = is_input ? dom.get_attribute(node, StringName("type")) ? dom.get_attribute(node, StringName("type"))->strip_edges().to_lower() : String("text") : String();
+	const String type = is_input ? dom.get_attribute(node, SNAME("type")) ? dom.get_attribute(node, SNAME("type"))->strip_edges().to_lower() : String("text") : String();
 	const bool is_radio = is_input && type == "radio";
 	const bool is_check = is_input && type == "checkbox";
 	if (p_binding.kind == K_CHECKED || is_check) {
@@ -3175,7 +3175,7 @@ bool ViewBindings::_write_back(HtmlView &p_view, Binding &p_binding) {
 	const bool is_input = dom.get(node).tag == input_tag;
 	String type;
 	if (is_input) {
-		const String *t = dom.get_attribute(node, StringName("type"));
+		const String *t = dom.get_attribute(node, SNAME("type"));
 		type = t ? t->strip_edges().to_lower() : String("text");
 	}
 	const bool is_radio = is_input && type == "radio";

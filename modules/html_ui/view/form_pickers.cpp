@@ -364,7 +364,7 @@ String date_placeholder(int p_kind) {
 		}
 	}
 	if (TranslationServer::get_singleton()) {
-		text = String(TranslationServer::get_singleton()->translate(StringName(text), StringName("HtmlUI date field")));
+		text = String(TranslationServer::get_singleton()->translate(StringName(text), SNAME("HtmlUI date field")));
 	}
 	return text;
 }
@@ -396,7 +396,7 @@ const char *ampm_word(int p_pm) {
 }
 
 String input_type_of(const Dom &p_dom, NodeId p_node) {
-	const String *t = p_dom.get_attribute(p_node, StringName("type"));
+	const String *t = p_dom.get_attribute(p_node, SNAME("type"));
 	return t ? t->strip_edges().to_lower() : String("text");
 }
 
@@ -699,11 +699,11 @@ void decompose(const String &p_type, const Vector<FieldSpec> &p_fields, const St
 }
 
 bool with_seconds(const Dom &p_dom, NodeId p_node) {
-	const String *step = p_dom.get_attribute(p_node, StringName("step"));
+	const String *step = p_dom.get_attribute(p_node, SNAME("step"));
 	if (step && step->strip_edges().is_valid_float() && step->strip_edges().to_float() < 60.0f) {
 		return true;
 	}
-	const String *v = p_dom.get_attribute(p_node, StringName("value"));
+	const String *v = p_dom.get_attribute(p_node, SNAME("value"));
 	return v && ((v->find(":") >= 0 && v->substr(v->find(":") + 1).find(":") >= 0));
 }
 
@@ -814,16 +814,16 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 		}
 		// What the field must have room for, whatever it shows: layout measures these in the field's font (box_tree.cpp, datetime_edit_slack).
 		const String widest = widest_candidates(fields[i].kind);
-		const String *have = dom.get_attribute(field, StringName("data-godot-widest"));
+		const String *have = dom.get_attribute(field, SNAME("data-godot-widest"));
 		if (!have || *have != widest) {
-			dom.set_attribute(field, StringName("data-godot-widest"), widest);
+			dom.set_attribute(field, SNAME("data-godot-widest"), widest);
 		}
 		const bool empty = st.dt_fields[i] < 0;
-		if (dom.has_attribute(field, StringName("data-godot-empty")) != empty) {
+		if (dom.has_attribute(field, SNAME("data-godot-empty")) != empty) {
 			if (empty) {
-				dom.set_attribute(field, StringName("data-godot-empty"), String());
+				dom.set_attribute(field, SNAME("data-godot-empty"), String());
 			} else {
-				dom.remove_attribute(field, StringName("data-godot-empty"));
+				dom.remove_attribute(field, SNAME("data-godot-empty"));
 			}
 		}
 	}
@@ -898,7 +898,7 @@ void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 		}
 	};
 	const Vector<String> files = get_files(p_node);
-	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+	const bool multiple = dom.has_attribute(p_node, SNAME("multiple"));
 	set_text(ids[0], us_english() ? (multiple ? "Choose Files" : "Choose File") : (multiple ? "Choose files" : "Choose file")); // Chrome 159's words
 	String label = "No file chosen";
 	if (files.size() == 1) {
@@ -931,9 +931,9 @@ void FormControls::_set_datetime_value(HtmlView &p_view, NodeId p_node, const St
 		return;
 	}
 	if (p_value.is_empty()) {
-		dom.remove_attribute(p_node, StringName("value"));
+		dom.remove_attribute(p_node, SNAME("value"));
 	} else {
-		dom.set_attribute(p_node, StringName("value"), p_value);
+		dom.set_attribute(p_node, SNAME("value"), p_value);
 	}
 	_touch(p_view, p_node);
 	p_view._fire("input", p_node, true, false);
@@ -1107,7 +1107,7 @@ bool FormControls::_datetime_key(HtmlView &p_view, NodeId p_node, const Ref<Inpu
 
 void FormControls::_open_picker(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
-	if ((dom.get(p_node).state & STATE_DISABLED) || dom.has_attribute(p_node, StringName("disabled")) || dom.has_attribute(p_node, StringName("readonly"))) {
+	if ((dom.get(p_node).state & STATE_DISABLED) || dom.has_attribute(p_node, SNAME("disabled")) || dom.has_attribute(p_node, SNAME("readonly"))) {
 		return;
 	}
 	if (popup_node != INVALID_NODE) {
@@ -1186,7 +1186,7 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 			dom.append_child(n, t);
 		}
 		if (!action.is_empty()) {
-			dom.set_attribute(n, StringName("data-godot-action"), action);
+			dom.set_attribute(n, SNAME("data-godot-action"), action);
 		}
 		return n;
 	};
@@ -1195,22 +1195,22 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		Color hue;
 		hue.set_hsv(st.col_h, 1.0f, 1.0f);
 		const NodeId area = make(picker, "color-area", String(), "area");
-		dom.set_attribute(area, StringName("style"), "background-color:" + hex_of(hue));
+		dom.set_attribute(area, SNAME("style"), "background-color:" + hex_of(hue));
 		const NodeId handle = make(area, "color-area-handle");
-		dom.set_attribute(handle, StringName("style"), vformat("left:%s%%;top:%s%%", String::num(st.col_s * 100.0f, 2), String::num((1.0f - st.col_v) * 100.0f, 2)));
+		dom.set_attribute(handle, SNAME("style"), vformat("left:%s%%;top:%s%%", String::num(st.col_s * 100.0f, 2), String::num((1.0f - st.col_v) * 100.0f, 2)));
 		const NodeId hue_bar = make(picker, "color-hue", String(), "hue");
 		const NodeId hue_handle = make(hue_bar, "color-hue-handle");
-		dom.set_attribute(hue_handle, StringName("style"), vformat("left:%s%%", String::num(st.col_h * 100.0f, 2)));
+		dom.set_attribute(hue_handle, SNAME("style"), vformat("left:%s%%", String::num(st.col_h * 100.0f, 2)));
 		Color cur;
 		cur.set_hsv(st.col_h, st.col_s, st.col_v);
 		const NodeId row = make(picker, "color-row");
 		const NodeId preview = make(row, "color-preview");
-		dom.set_attribute(preview, StringName("style"), "background-color:" + hex_of(cur));
+		dom.set_attribute(preview, SNAME("style"), "background-color:" + hex_of(cur));
 		make(row, "color-hex", hex_of(cur));
 		const NodeId palette = make(picker, "color-palette");
 		for (const char *c : PALETTE) {
 			const NodeId sw = make(palette, "color-palette-swatch", String(), String("color:") + c);
-			dom.set_attribute(sw, StringName("style"), String("background-color:") + c);
+			dom.set_attribute(sw, SNAME("style"), String("background-color:") + c);
 		}
 		return;
 	}
@@ -1276,13 +1276,13 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 			const String iso = four(y) + "-" + two(m) + "-" + two(d);
 			const NodeId cell = make(grid, "calendar-day", itos(d), "day:" + iso);
 			if (m != st.pk_month) {
-				dom.set_attribute(cell, StringName("data-godot-outside"), String());
+				dom.set_attribute(cell, SNAME("data-godot-outside"), String());
 			}
 			if (start + i == today) {
-				dom.set_attribute(cell, StringName("data-godot-today"), String());
+				dom.set_attribute(cell, SNAME("data-godot-today"), String());
 			}
 			if (type != "datetime-local" && ((!min_v.is_empty() && iso < min_v) || (!max_v.is_empty() && iso > max_v))) {
-				dom.set_attribute(cell, StringName("disabled"), String());
+				dom.set_attribute(cell, SNAME("disabled"), String());
 				dom.set_state(cell, STATE_DISABLED, true);
 			}
 			dom.set_state(cell, STATE_SELECTED, start + i >= sel_from && start + i <= sel_to);
@@ -1299,7 +1299,7 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 			const NodeId cell = make(hc, "time-cell", two(v), "hour:" + itos(v));
 			dom.set_state(cell, STATE_SELECTED, field_value(F_HOUR) == v);
 			if (v == h) {
-				dom.set_attribute(cell, StringName("data-godot-current"), String());
+				dom.set_attribute(cell, SNAME("data-godot-current"), String());
 				if (st.pk_column == 0) {
 					dom.set_state(cell, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
 				}
@@ -1310,7 +1310,7 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 			const NodeId cell = make(mc, "time-cell", two(v), "minute:" + itos(v));
 			dom.set_state(cell, STATE_SELECTED, field_value(F_MINUTE) == v);
 			if (v == mi) {
-				dom.set_attribute(cell, StringName("data-godot-current"), String());
+				dom.set_attribute(cell, SNAME("data-godot-current"), String());
 				if (st.pk_column == 1) {
 					dom.set_state(cell, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
 				}
@@ -1321,14 +1321,14 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 			const NodeId cell = make(ac, "time-cell", ampm_word(v), "ampm:" + itos(v));
 			dom.set_state(cell, STATE_SELECTED, field_value(F_AMPM) == v);
 			if (v == ap) {
-				dom.set_attribute(cell, StringName("data-godot-current"), String());
+				dom.set_attribute(cell, SNAME("data-godot-current"), String());
 				if (st.pk_column == 2) {
 					dom.set_state(cell, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
 				}
 			}
 		}
 	}
-	if (!dom.has_attribute(p_node, StringName("required")) || type == "month") {
+	if (!dom.has_attribute(p_node, SNAME("required")) || type == "month") {
 		const NodeId footer = make(picker, "calendar-footer");
 		make(footer, "calendar-clear", "Clear", "clear");
 		make(footer, "calendar-today", type == "time" ? "Now" : "Today", "today");
@@ -1346,7 +1346,7 @@ bool FormControls::_picker_move(HtmlView &p_view, NodeId p_node, int p_dx, int p
 		Color c;
 		c.set_hsv(st.col_h, st.col_s, st.col_v);
 		if (dom_text(dom, p_node, "value") != hex_of(c)) {
-			dom.set_attribute(p_node, StringName("value"), hex_of(c));
+			dom.set_attribute(p_node, SNAME("value"), hex_of(c));
 			_touch(p_view, p_node);
 			p_view._fire("input", p_node, true, false);
 		}
@@ -1530,7 +1530,7 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 		if (!dom.get(n).internal) {
 			continue;
 		}
-		if (action.is_empty() && dom.has_attribute(n, StringName("data-godot-action"))) {
+		if (action.is_empty() && dom.has_attribute(n, SNAME("data-godot-action"))) {
 			action = dom_text(dom, n, "data-godot-action");
 			part = n;
 		}
@@ -1547,7 +1547,7 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 				st.col_h = c.get_h();
 				st.col_s = c.get_s();
 				st.col_v = c.get_v();
-				dom.set_attribute(p_node, StringName("value"), hex_of(c));
+				dom.set_attribute(p_node, SNAME("value"), hex_of(c));
 				_touch(p_view, p_node);
 				p_view._fire("input", p_node, true, false);
 				p_view._fire("change", p_node, true, false);
@@ -1617,7 +1617,7 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 		layout_of(type, with_seconds(dom, p_node), fields, seps);
 		if (action.begins_with("day:")) {
 			const String iso = action.substr(4);
-			if (dom.has_attribute(part, StringName("disabled"))) {
+			if (dom.has_attribute(part, SNAME("disabled"))) {
 				return true;
 			}
 			String v = iso;
@@ -1762,7 +1762,7 @@ void FormControls::_color_pointer(HtmlView &p_view, NodeId p_node, bool p_hue, c
 	Color c;
 	c.set_hsv(st.col_h, st.col_s, st.col_v);
 	if (dom_text(dom, p_node, "value") != hex_of(c)) {
-		dom.set_attribute(p_node, StringName("value"), hex_of(c));
+		dom.set_attribute(p_node, SNAME("value"), hex_of(c));
 		_touch(p_view, p_node);
 		p_view._fire("input", p_node, true, false);
 	}
@@ -1800,10 +1800,10 @@ bool FormControls::drop_files(HtmlView &p_view, NodeId p_node, const Vector<Stri
 		if (kind_of(dom, n) != KIND_FILE) {
 			continue;
 		}
-		if (dom.has_attribute(n, StringName("disabled")) || (dom.get(n).state & STATE_DISABLED)) {
+		if (dom.has_attribute(n, SNAME("disabled")) || (dom.get(n).state & STATE_DISABLED)) {
 			return false;
 		}
-		if (!dom.has_attribute(n, StringName("multiple")) && p_paths.size() != 1) {
+		if (!dom.has_attribute(n, SNAME("multiple")) && p_paths.size() != 1) {
 			return false;
 		}
 		set_files(p_view, n, p_paths, true);
@@ -1927,10 +1927,10 @@ public:
 
 void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
-	if ((dom.get(p_node).state & STATE_DISABLED) || dom.has_attribute(p_node, StringName("disabled"))) {
+	if ((dom.get(p_node).state & STATE_DISABLED) || dom.has_attribute(p_node, SNAME("disabled"))) {
 		return;
 	}
-	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+	const bool multiple = dom.has_attribute(p_node, SNAME("multiple"));
 	const String accept = dom_text(dom, p_node, "accept");
 	// A page that has its own chooser takes the request, and answers with HtmlElement.set_files().
 	if (p_view.has_connections(SNAME("file_dialog_requested"))) {
