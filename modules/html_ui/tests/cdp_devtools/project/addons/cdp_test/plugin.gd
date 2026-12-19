@@ -24,6 +24,7 @@ extends EditorPlugin
 #   {"cmd": "console_fire", "selector": "#buy", "kind": "script_error", "type": "click"}  adds a listener that fails ("script_error": a
 #                                           script error, "freed": its object was freed) to the element and clicks it; "again" only clicks
 #   {"cmd": "add_listener", "selector": "#buy", "type": "click", "capture": false}  adds a listener of the plugin's own to the element
+#   {"cmd": "debug_draw"}                 the preview's debug drawing mode (HtmlView.DebugDraw) and its update statistics
 #   {"cmd": "quit"}
 
 var dir := OS.get_environment("CDP_TEST_DIR")
@@ -226,6 +227,9 @@ func _do(cmd: Dictionary) -> Dictionary:
 			await _click_at(Vector2(cmd["x"], cmd["y"]))
 			await get_tree().create_timer(0.3).timeout
 			return {"state": screen.get_preview_state()}
+		"debug_draw":
+			var dd_view: Node = _find("HtmlView")
+			return {"draw": dd_view.get_debug_draw(), "stats": dd_view.get_update_stats()}
 		"layout_state":
 			screen.test_refresh_layout()
 			return {"layout": screen.get_layout_state()}

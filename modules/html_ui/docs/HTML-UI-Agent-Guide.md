@@ -296,6 +296,10 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
   animation's bar writes `animation-duration` / `animation-delay` (or `transition-*`) into the style sheet that declares them, and the
   Styles pane lists the element's `@keyframes` rules, whose keyframe keys and declarations can be edited there (a list of animations,
   `animation: a 1s, b 2s`, is edited in the Styles pane, not by the bar).
+  Its Performance panel records the preview: for each update the time of the style, layout, display list and paint stages (what
+  `get_update_stats()` reports), whether the layout was partial and what was painted; the Performance monitor shows the counters
+  (layouts, style recalculations, nodes, time spent). "Show paint flashing" in the Rendering tab flashes the regions each update paints
+  again. Nothing is measured until a panel asks, so an open DevTools that is not recording costs the page nothing.
 - From script: `el.add_event_listener("click", callable)`. Bubbling, capture, `prevent_default()` and `stop_propagation()` are the DOM's.
 
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and

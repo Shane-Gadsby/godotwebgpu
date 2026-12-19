@@ -61,6 +61,13 @@ void cdp_animation_deliver(CdpServer &p_server, CdpPage &p_page);
 void cdp_animation_deliver_session(CdpSession &p_session, uint64_t p_now);
 // Puts back what a client changed of the animations' clock (the last client left, or disabled the domain).
 void cdp_animation_reset(CdpPage &p_page);
+void cdp_register_performance(CdpMethodTable &r_methods); // Performance, Tracing, the Profiler's recording commands and Overlay.setShowPaintRects (cdp_performance.cpp).
+// Reads what the view's updates cost for the clients that enabled Performance or record a trace, and sends a finished trace; costs a loop
+// over the sessions otherwise.
+void cdp_performance_deliver(CdpServer &p_server, CdpPage &p_page);
+void cdp_performance_deliver_session(CdpSession &p_session);
+// Puts back what a client changed of the preview's debug drawing (the last client left).
+void cdp_performance_reset(CdpPage &p_page);
 void cdp_register_events(CdpMethodTable &r_methods); // DOMDebugger.getEventListeners, Debugger's scripts, and what the console lists under an element (cdp_events.cpp).
 // The properties the console lists for an element (its listeners, bindings and click), and for the objects they hold (cdp_events.cpp).
 void cdp_events_node_properties(CdpSession &p_session, NodeId p_node, Array &r_properties);

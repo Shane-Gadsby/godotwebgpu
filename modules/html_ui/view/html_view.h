@@ -998,6 +998,7 @@ public:
 	Vector<HtmlUI::ListenerInfo> get_listener_infos(HtmlUI::NodeId p_node);
 	Vector<HtmlUI::BindingInfo> get_binding_infos(HtmlUI::NodeId p_node);
 	HtmlUI::PointerReport explain_pointer(HtmlUI::NodeId p_node, const Vector2 *p_point = nullptr);
+	HtmlUI::UpdateSample get_update_sample() const;
 	// The animations of the document now (get_animations() of the engine), without handles; keyframes only when asked.
 	Vector<HtmlUI::AnimationSnapshot> get_animation_snapshots(bool p_keyframes);
 	// play, pause, seek or change the rate of one animation as its handle would; the error text, empty when it worked.

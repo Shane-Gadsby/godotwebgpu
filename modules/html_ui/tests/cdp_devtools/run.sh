@@ -27,7 +27,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 EDITOR="${1:-${EDITOR_BIN:-$ROOT/bin/godot.linuxbsd.editor.x86_64}}"
 command -v xvfb-run >/dev/null || { echo "SKIP -- xvfb-run not installed"; exit 2; }
 command -v node >/dev/null || { echo "SKIP -- node not installed"; exit 2; }
-PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test}"
+PARTS="${PARTS:-cdp_test css_test dom_test overlay_test console_test a11y_test events_test animation_test performance_test}"
 WORK="$(mktemp -d)"
 trap '[[ -z "${KEEP:-}" ]] && rm -rf "$WORK"' EXIT
 # The user's editor settings are never touched: each editor's config, data and cache live in its scratch folder.
@@ -55,6 +55,7 @@ for PART in $PARTS; do
 		[[ "$PART" == a11y_test ]] && export CDP_TEST_PAGE=a11y.html
 		[[ "$PART" == events_test ]] && export CDP_TEST_PAGE=events.html
 		[[ "$PART" == animation_test ]] && export CDP_TEST_PAGE=animations.html
+		[[ "$PART" == performance_test ]] && export CDP_TEST_PAGE=animations.html
 		export HERE EDITOR PART WORK="$P"
 		timeout "${TIMEOUT:-600}" xvfb-run -a -s "-screen 0 1600x1000x24" bash "$HERE/inner.sh" > "$P/test.log" 2>&1
 		echo $? > "$P/exit"

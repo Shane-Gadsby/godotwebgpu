@@ -34,6 +34,7 @@
 #include "cdp_animation.h"
 #include "cdp_console.h"
 #include "cdp_events.h"
+#include "cdp_performance.h"
 #include "cdp_protocol.h"
 
 #include "core/templates/hash_set.h"
@@ -63,6 +64,7 @@ private:
 	CdpAccessibilityState accessibility_state;
 	CdpEventsState events_state;
 	CdpAnimationState animation_state;
+	CdpPerformanceState performance_state;
 
 	void _send(const Dictionary &p_message);
 
@@ -90,6 +92,8 @@ public:
 	CdpEventsState &get_events_state() { return events_state; }
 	// The animations the client was told of (cdp_animation.cpp).
 	CdpAnimationState &get_animation_state() { return animation_state; }
+	// What the client's Performance and Tracing domains keep (cdp_performance.cpp).
+	CdpPerformanceState &get_performance_state() { return performance_state; }
 
 	// What the client knows of the document: cleared when it asks for the document again, and when the document is replaced.
 	HashSet<int64_t> &get_children_sent() { return children_sent; }

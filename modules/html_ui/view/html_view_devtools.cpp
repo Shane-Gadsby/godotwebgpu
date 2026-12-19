@@ -370,3 +370,23 @@ String HtmlView::control_animation(NodeId p_node, uint32_t p_uid, AnimationComma
 	queue_update();
 	return error;
 }
+
+UpdateSample HtmlView::get_update_sample() const {
+	UpdateSample s;
+	s.serial = update_serial;
+	s.sheets = update_timings.sheets;
+	s.style = update_timings.style;
+	s.layout = update_timings.layout;
+	s.display_list = update_timings.display_list;
+	s.paint = update_timings.paint;
+	s.restyled = tooling.restyled_last;
+	s.laid_out = tooling.laid_out_last;
+	s.full_layout = tooling.full_layout_last;
+	s.painted = tooling.painted_last;
+	s.animating = animating;
+	s.full_paint = painter.get_stats().full;
+	s.boxes = (uint32_t)MAX((int)(layout_tree.boxes.size() > 0 ? layout_tree.boxes.size() - 1 : 0) - (int)layout_tree.dead_boxes, 0);
+	s.display_ops = (uint32_t)display_list.get_op_count();
+	s.layouts_total = layout_tree.full_layouts + layout_tree.incremental_layouts;
+	return s;
+}

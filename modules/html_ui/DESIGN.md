@@ -3268,3 +3268,46 @@ panel (the Styles pane's `+` adds a style rule, not a keyframe; the editor's Key
 
 Tests: `tests/test_html_ui_devtools_animation.h` (`[HtmlUI][DevTools][Animation]`: the snapshots, the delivery and its poll interval, the rate,
 pause and seek, the timing edit and what it refuses) and `animation_test.mjs`, the eighth part of the CDP `run.sh` (page `animations.html`).
+
+### Performance (task 433)
+
+What Chrome's own DevTools needs from a target that is not a browser, found by trying the Performance panel (Chrome 159): `Tracing.start`
+with `transferMode: ReportEvents`, `Tracing.end`, then `Tracing.dataCollected` chunks (`value`: trace events) and `Tracing.tracingComplete`;
+`Profiler.start`/`stop` for the CPU profile it starts with a recording (any answer with a root node will do); `Tracing.getCategories`,
+`Tracing.recordClockSyncMarker`; and `Performance.enable`/`getMetrics` for the Performance monitor. The panel needs the trace to have a
+`TracingStartedInBrowser` event naming the frame and its url, the process and thread names (`CrRendererMain`), and then complete (`ph: X`)
+`RunTask` events with `UpdateLayoutTree`, `Layout`, `PrePaint` and `Paint` inside. With those the Main track, the Summary by category,
+the Bottom-up and the Event log work; there is no GPU or network track, and the screenshots track is empty.
+
+`editor/cdp/cdp_performance.cpp` builds all of it from `HtmlView::get_update_sample()` (`view/html_view_devtools.cpp`): the microseconds of
+the last update's stages (the same `update_timings` that `get_update_stats()` reads, measured by `_update()` for every update whether
+anyone looks or not) and what the update did (elements restyled, whether layout ran and was full or partial, whether it painted, whether
+animations were running, the number of boxes and display ops). **Nothing is added to the view's frame**: the editor's poll
+(`HtmlUICdp::poll()`) reads the sample once for each editor frame, for each client that enabled Performance or is recording, and
+`cdp_performance_deliver()` loops over the sessions and returns when none did.
+
+Limits of that, stated so a reader of the trace is not misled:
+- One update is read for each editor frame (the view's update serial says how many were missed: they are counted, `UpdateCount`, but have no
+  event). At 60 Hz with updates every frame that is all of them.
+- The view stores no clock for an update, so an event's start is the time of the poll minus the update's measured total, kept after the
+  end of the previous event. Durations are the engine's own; starts are accurate to about a frame.
+- The cause of an update is not tracked for each mutation. What a trace shows is what the engine knows after the fact: `UpdateLayoutTree`'s
+  `elementCount` is the elements restyled, `Layout`'s `beginData` has `partialLayout` (an incremental layout, the page around a confined
+  region kept) and `totalObjects`, and `dirtyObjects` is the box count for a full layout and 1 for a partial one (the real number is not
+  kept). Stacks and the initiator of an event are empty: there is no script.
+- The Profiler's profile is empty (a root node, no samples): the preview runs no script. `Tracing.requestMemoryDump` is refused.
+- The trace is kept in memory in the session up to 200,000 events, then `dataLossOccurred` is true.
+
+`Performance.getMetrics` has the browser's names (`Timestamp`, `Documents`, `Frames`, `JSEventListeners` (the `on:*` attributes),
+`Nodes`, `LayoutCount`, `RecalcStyleCount`, `LayoutDuration`, `RecalcStyleDuration`, `ScriptDuration` (always 0), `TaskDuration`), counted
+from when the client enabled the domain, and the preview's own: `DisplayListDuration`, `PaintDuration`, `PaintCount`, `UpdateCount`,
+`RestyledElements`, `Elements`, `LayoutBoxes`, `DisplayOps`. A page with a running animation counts a style recalculation for every update.
+
+`Overlay.setShowPaintRects` turns `HtmlView::set_debug_draw(DEBUG_DRAW_PAINT_FLASH)` on or off (the same mode the editor's debug draw has: the
+regions an update recorded again flash red and fade). It does nothing when another debug draw is on, and the last client leaving turns it off
+(`cdp_performance_reset()`). The other compositor overlays (frame rate, layout shift regions, scroll bottlenecks) stay accepted and empty.
+
+Not done: the running game (phase 2 of task 406); an event for each phase inside the paint (display list replay, canvas items); the GPU.
+
+Tests: `tests/test_html_ui_devtools_performance.h` (`[HtmlUI][DevTools][Performance]`: the sample, the sums, a trace and its sending, one event
+for each update, the profile, the paint flashing) and `performance_test.mjs`, the ninth part of the CDP `run.sh` (page `animations.html`).

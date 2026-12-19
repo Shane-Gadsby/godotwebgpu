@@ -105,6 +105,22 @@ struct AnimationSnapshot {
 	Vector<StringName> properties; // likewise: the longhands the animation changes
 };
 
+// What the last update that did work cost and did (for the Performance domain, which reads it once for each update): the microseconds of
+// each stage, and which stages ran. Cheap to read: no dictionary, no scan.
+struct UpdateSample {
+	uint64_t serial = 0; // moves when an update did work
+	uint64_t sheets = 0, style = 0, layout = 0, display_list = 0, paint = 0;
+	uint64_t restyled = 0; // elements the style stage computed again
+	bool laid_out = false;
+	bool full_layout = false;
+	bool painted = false;
+	bool animating = false; // animations or transitions were running: their styles are computed on every update
+	bool full_paint = false; // the whole view was recorded again
+	uint32_t boxes = 0;
+	uint32_t display_ops = 0;
+	uint32_t layouts_total = 0; // every layout since the view was made (full, incremental)
+};
+
 // Parses the value of an on:* attribute (`method`, `receiver.method(1, "a", item.id)`); the same function the view runs the handler with.
 void html_ui_parse_on_value(const String &p_text, String &r_method, String &r_receiver, Vector<Variant> &r_args, Vector<String> &r_expressions);
 
