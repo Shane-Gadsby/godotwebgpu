@@ -36,6 +36,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
 
+# shellcheck source=misc/scripts/ccache_env.sh
+source misc/scripts/ccache_env.sh
+
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 EMSDK_DIR="${EMSDK_DIR:-$HOME/emsdk}"
 
@@ -212,6 +215,7 @@ build_templates() {
 	fi
 	# shellcheck source=/dev/null
 	source "$EMSDK_DIR/emsdk_env.sh" > /dev/null
+	source misc/scripts/ccache_env.sh # emsdk_env.sh just put its own em++ ahead of ccache's.
 
 	# wgsl_convert_cli MUST be built (and current) before this: SCons's
 	# `webgpu=yes` build runs drivers/webgpu/wgsl_precompile.py, which shells

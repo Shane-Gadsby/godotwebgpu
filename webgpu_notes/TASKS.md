@@ -13461,3 +13461,24 @@ git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it wa
 real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
 (the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
 `webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.
+
+### 4.143 One ccache for every build (December 2026)
+
+Builds were split over two caches that shared nothing. SCons hands native compilers only `PATH`, so the `CCACHE_DIR`
+that `build-linux.sh` exported reached web builds (`.ccache`) and never native ones (`~/.cache/ccache`), and with
+`CCACHE_DIR` set ccache also skips `~/.config/ccache/ccache.conf`, so web builds had no `base_dir`. `--no-ccache` did
+nothing for native builds, for the same reason.
+
+- **The config file decides, nothing sets `CCACHE_DIR`.** On this PC: `/mnt/109313D2109313D2/temp/ccache` (the same
+  folder as `/tmp/ccache`; systemd-tmpfiles drops entries unused for 30 days), 30 GB, compression level 9 (19% smaller
+  than level 1 on 700 sampled entries), `base_dir` on `godot-editors`, `hash_dir = false` so debug builds hit across worktrees.
+- **`misc/scripts/ccache_env.sh`** puts the masquerade first on `PATH`. `build-linux.sh`, `build.sh`, `local_ci.sh` and
+  `wgsl_cli/build.sh` source it; source it for a scons run by hand, and again after `emsdk_env.sh`.
+- **Web C files are cached** (about 520 a variant never were): the helper sets `EM_COMPILER_WRAPPER`, which emcc puts in
+  front of its clang, for `.c` files only, since `em++` is already cached as a whole.
+- **The DLSS include path is relative** (`platform/linuxbsd/detect.py`). It is on every editor compile, and as an absolute
+  path it made every object stale in a tree at another path.
+
+Checked with the same 60 files in two fresh worktrees: the second one hit 60 of 60 for the editor, dev editor and web
+release template, and the WGSL tool went from 53 s to 1 s. Not cached: `build.sh`'s macOS cross-builds (osxcross calls its
+pinned clang through a folder of its own ahead on `PATH`).

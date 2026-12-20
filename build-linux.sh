@@ -71,7 +71,7 @@
 #     but free, and it is what makes a dev_build=yes editor (1.1 GB of DWARF)
 #     link in seconds rather than a minute.
 #   - ccache is ON by default (symlink masquerade so it also covers em++; see
-#     setup_ccache), making the second compile of any translation unit a hit
+#     misc/scripts/ccache_env.sh), making the second compile of any translation unit a hit
 #     after a branch switch, a reverted experiment, or a re-run because one
 #     template failed to link. --no-ccache opts out.
 #     SCons records the resolved compiler path as an implicit dependency of
@@ -94,7 +94,7 @@
 # Env overrides:
 #   EMSDK_DIR=path       Emscripten SDK location (default: ~/emsdk)
 #   EMSDK_VERSION=x.y.z  Emscripten version to install/activate (default: 6.0.12)
-#   CCACHE_MAXSIZE=size  ccache budget for the 11 variants (default: 50G)
+#   CCACHE_MAXSIZE=size  ccache budget (default: ccache's own config, or 30G without one)
 #   LINKER=name          Native linker (default: auto -> mold, lld, or system)
 #   USE_CCACHE=no        Same as --no-ccache (default: yes)
 #   GDB_RIDER_DIR=path   Rider plugin repo (default: ../godot-gdb-rider)
@@ -801,51 +801,21 @@ done
 # and a ccache symlink there resolves it to /usr/bin, breaking the web build.
 # C++ (~2,400 objects/variant) and linking both go through em++, which is safe
 # to shadow -- ccache passes a link command (no -c) straight through.
-CCACHE_ACTIVE=0
-CCACHE_MASQ_DIR=""
-setup_ccache() {
-	local ccache_bin
-	ccache_bin="$(command -v ccache)" || return 1
-	CCACHE_MASQ_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/godotwebgpu-ccache-bin"
-	mkdir -p "$CCACHE_MASQ_DIR" || return 1
-	local name
-	for name in cc c++ gcc g++ clang clang++ em++; do
-		ln -sf "$ccache_bin" "$CCACHE_MASQ_DIR/$name" || return 1
-	done
-	# Exported rather than written into the user's ccache.conf: 11 variants of a
-	# ~3,000-object build is roughly 2.5 GiB of objects per generation, and the
-	# 5 GiB default evicts most of one run before the next one starts.
-	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-50G}"
-	# Kept inside the checkout so the objects live on the project drive, not in
-	# ~/.cache on the system disk.
-	export CCACHE_DIR="${CCACHE_DIR:-$MAIN_ROOT/.ccache}"
-	CCACHE_ACTIVE=1
-	return 0
-}
-
-# Has to be re-applied after sourcing emsdk_env.sh, which puts the Emscripten
-# toolchain dir at the front of PATH and would otherwise win for em++.
+# misc/scripts/ccache_env.sh does that, for this script and every other one; C files
+# are cached through Emscripten's own compiler wrapper setting. The cache's folder,
+# size and options are ccache's own config (`ccache -p`), shared by all worktrees.
 use_ccache_path() {
-	[[ "$CCACHE_ACTIVE" -eq 1 ]] || return 0
-	export PATH="$CCACHE_MASQ_DIR:$PATH"
+	# shellcheck source=misc/scripts/ccache_env.sh
+	source "$REPO_ROOT/misc/scripts/ccache_env.sh"
 }
 
-if ! command -v ccache > /dev/null 2>&1; then
-	if [[ "$USE_CCACHE" == "yes" ]]; then
-		warn "ccache is not installed (apt install ccache, or run without --skip-install) -- building without it."
-	fi
-elif setup_ccache; then
-	# The masquerade goes on PATH whether or not the cache is in use, so the
-	# compiler path SCons signs every object with does not depend on this flag.
-	use_ccache_path
-	if [[ "$USE_CCACHE" == "yes" ]]; then
-		ok "ccache: $(ccache --version | head -1) (max ${CCACHE_MAXSIZE}, via $CCACHE_MASQ_DIR)"
-	else
-		export CCACHE_DISABLE=1
-		ok "ccache: bypassed for this run (--no-ccache); compiler path unchanged, so no recompile. Use 'ccache -C' to clear the cache."
-	fi
+use_ccache_path
+if [[ "$GODOT_CCACHE_ACTIVE" -eq 0 ]]; then
+	[[ "$USE_CCACHE" == "yes" ]] && warn "ccache is not installed (apt install ccache, or run without --skip-install) -- building without it."
+elif [[ "$USE_CCACHE" == "yes" ]]; then
+	ok "ccache: $(ccache --version | head -1) in $(ccache -k cache_dir) (max $(ccache -k max_size))"
 else
-	warn "Could not set up the ccache symlink directory -- building without it."
+	ok "ccache: bypassed for this run (--no-ccache); compiler path unchanged, so no recompile. Use 'ccache -C' to clear the cache."
 fi
 
 # Linker for the three native builds. Nothing here changes what is produced;
@@ -853,6 +823,7 @@ fi
 # (measured: ~6s -> ~2s with debug_symbols=no; the gap is a minute or more for a
 # dev_build editor). Web builds are unaffected (wasm-ld).
 NATIVE_LINKER_ARGS=()
+NATIVE_CCACHE_ARGS=("$GODOT_CCACHE_SCONS_ARG")
 if [[ "$LINKER" == "auto" ]]; then
 	if command -v mold > /dev/null 2>&1; then
 		LINKER="mold"
@@ -902,7 +873,7 @@ if [[ "$USE_DLSS" != "no" && -f bin/build_deps/dlss/version ]]; then
 	DLSS_ARG="dlss=yes"
 fi
 scons platform=linuxbsd target=editor accesskit="$ACCESSKIT_ENABLED" webgpu=yes gdscript_braces="$GDSCRIPT_BRACES" "$DLSS_ARG" \
-	"${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
+	"${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 # The binary this invocation produces, by Godot's own naming
 # (godot.<platform>.<target>.<arch>). Copying `bin/godot.linuxbsd.editor*`
@@ -1151,11 +1122,11 @@ fi
 if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	step "Building Linux export template (debug)..."
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" \
-		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
+		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	step "Building Linux export template (release)..."
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" \
-		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" -j"$JOBS"
+		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
@@ -1287,7 +1258,7 @@ print_timings
 
 # How much of this run came out of the cache -- the number to look at before
 # wondering why a re-run still took an hour.
-if [[ "$CCACHE_ACTIVE" -eq 1 ]]; then
+if [[ "$GODOT_CCACHE_ACTIVE" -eq 1 ]]; then
 	ccache_stats="$(ccache --show-stats 2> /dev/null | grep -iE 'hit|miss|size' | head -4 | sed 's/^/  /')"
 	if [[ -n "$ccache_stats" ]]; then
 		echo -e "\n${BOLD}==> ccache${NC}"

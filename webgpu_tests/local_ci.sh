@@ -332,6 +332,8 @@ build_step() {
 }
 
 if [[ "$DO_REBUILD" == true ]]; then
+    # shellcheck source=misc/scripts/ccache_env.sh
+    source "$REPO_ROOT/misc/scripts/ccache_env.sh"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "  Stage 0: Engine Rebuild (editor + web templates)"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -373,6 +375,8 @@ if [[ "$DO_REBUILD" == true ]]; then
             exit 1
         fi
     fi
+
+    source "$REPO_ROOT/misc/scripts/ccache_env.sh" # Again: emsdk_env.sh put its own em++ first.
 
     # The dlink (GDExtension-support) templates. The nothreads one is a compile
     # check; the threaded one is loaded by WebRTC's threads_dlink variant, the only
