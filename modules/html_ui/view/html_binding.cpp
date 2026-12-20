@@ -2792,7 +2792,7 @@ bool ViewBindings::after_layout(HtmlView &p_view) {
 			continue;
 		}
 		if (slide.animation) {
-			p_view.get_style_engine().animation_command(dom, kv.key, slide.animation, ANIM_CANCEL);
+			(void)p_view.get_style_engine().animation_command(dom, kv.key, slide.animation, ANIM_CANCEL);
 			slide.animation = 0;
 			changed = true;
 		}

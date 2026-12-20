@@ -107,7 +107,7 @@ TEST_CASE("[SceneTree][PlayerSettings] Only what the player changed is saved, an
 		settings.set_value("gameplay/invert_y", true);
 		settings.set_value("gameplay/shake", 0.25);
 		settings.finish(); // Without waiting for the delayed save.
-		log.take();
+		(void)log.take();
 	}
 	{
 		PlayerSettings settings;

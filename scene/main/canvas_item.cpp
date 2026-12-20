@@ -880,9 +880,9 @@ Ref<CanvasItemMotion> CanvasItem::translate_to(const Variant &p_target, const Di
 		}
 		const Transform2D xform = get_global_transform_with_canvas();
 		const Viewport *viewport = get_viewport();
-		const Window *window = get_window();
-		bodies.push_back(memnew(CanvasItemPicture(window ? const_cast<Window *>(window) : const_cast<Viewport *>(viewport), copy,
-				window && window != viewport ? window->get_popup_base_transform().affine_inverse() * viewport->get_popup_base_transform() * xform : xform)));
+		const Window *over = get_window();
+		bodies.push_back(memnew(CanvasItemPicture(over ? const_cast<Window *>(over) : const_cast<Viewport *>(viewport), copy,
+				over && over != viewport ? over->get_popup_base_transform().affine_inverse() * viewport->get_popup_base_transform() * xform : xform)));
 	}
 	if (copies == 0) {
 		bodies.push_back(memnew(CanvasItemBody(this)));

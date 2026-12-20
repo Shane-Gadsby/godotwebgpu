@@ -100,9 +100,9 @@ bool FloatingTextLayer::_place(Word &p_word) const {
 	} else {
 		at = viewport->get_canvas_transform().xform(p_word.at);
 	}
-	const Window *window = viewport->get_window();
-	if (window && window != viewport) {
-		at = window->get_popup_base_transform().affine_inverse().xform(viewport->get_popup_base_transform().xform(at));
+	const Window *over = viewport->get_window();
+	if (over && over != viewport) {
+		at = over->get_popup_base_transform().affine_inverse().xform(viewport->get_popup_base_transform().xform(at));
 	}
 	p_word.last = at;
 	return true;

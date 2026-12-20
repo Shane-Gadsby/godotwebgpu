@@ -360,13 +360,13 @@ TEST_CASE("[SceneTree][CameraShake] Knocks add up to a limit, die away, and foll
 	CHECK(most_one <= 10);
 	CHECK(most_many > 10);
 	CHECK(most_many <= 20);
-	one.step(1);
+	(void)one.step(1);
 	CHECK_FALSE(one.is_active());
 	CHECK(one.get_value() == Vector3());
 
 	CameraKnocks::set_player_scale(0, true);
 	many.add(10, 1);
-	many.step(0.05);
+	(void)many.step(0.05);
 	CHECK(many.get_value() == Vector3());
 	CameraKnocks::set_player_scale(1, false);
 }

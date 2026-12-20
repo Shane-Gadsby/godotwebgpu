@@ -249,7 +249,6 @@ TEST_CASE("[SceneTree][ParticleBurst] burst: above everything, in its place, and
 }
 
 TEST_CASE("[SceneTree][Spotlight] Step by step, with a hole that follows and takes clicks, once for each player") {
-	const String path = TestUtils::get_temp_path("spotlight_settings.cfg");
 	PlayerSettings *settings = PlayerSettings::get_singleton();
 	PlayerSettings own;
 	if (!settings) {
@@ -306,7 +305,6 @@ TEST_CASE("[SceneTree][Spotlight] Step by step, with a hole that follows and tak
 	CHECK_FALSE(Spotlight::was_seen("test"));
 
 	// Its target goes away: it goes on instead of pointing at nothing.
-	Array one = { dict({ { "target", target }, { "until", Callable() } }) };
 	spotlight = Spotlight::start({ dict({ { "target", target } }), dict({ { "text", "Bye" } }) });
 	memdelete(target);
 	Spotlight::process_all(0.016);

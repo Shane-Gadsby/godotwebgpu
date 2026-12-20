@@ -306,7 +306,7 @@ void Camera2D::_notification(int p_what) {
 
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			if (knocks.is_active()) {
-				knocks.step(get_process_delta_time());
+				(void)knocks.step(get_process_delta_time());
 			}
 			_update_scroll();
 		} break;
@@ -317,7 +317,7 @@ void Camera2D::_notification(int p_what) {
 				_interpolation_data.xform_curr = get_camera_transform();
 			} else {
 				if (knocks.is_active()) {
-					knocks.step(get_physics_process_delta_time());
+					(void)knocks.step(get_physics_process_delta_time());
 				}
 				_update_scroll();
 			}
