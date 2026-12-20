@@ -449,6 +449,21 @@ TEST_CASE("[HtmlUI][CssArt] an AtlasTexture resource draws its region") {
 		CHECK(op.texture == loaded->get_atlas()->get_rid());
 	}
 	CHECK(ops[0].shape.rect.size == Size2(48, 40));
+	CHECK_FALSE(ops[0].clip_uv);
+	memdelete(view);
+
+	// With filter_clip, a piece that reaches the region's edge never samples beside it. One from the middle has nothing to keep out.
+	atlas->set_filter_clip(true);
+	const String clipped = temp_file("icon_clip.tres");
+	REQUIRE(ResourceSaver::save(atlas, clipped) == OK);
+	view = make_view("<img style='width:24px;height:20px' src='" + clipped + "'><div style='width:8px;height:8px;background:url(" + clipped + ") -8px -6px no-repeat'></div>");
+	const Vector<PaintOp> clip_ops = image_ops(view->get_display_list());
+	REQUIRE(clip_ops.size() == 2);
+	for (const PaintOp &op : clip_ops) {
+		const bool whole = op.src_rect.size == Size2(24, 20);
+		CHECK(op.src_rect == (whole ? Rect2(16, 8, 24, 20) : Rect2(24, 14, 8, 8)));
+		CHECK(op.clip_uv == whole);
+	}
 	memdelete(view);
 }
 

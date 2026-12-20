@@ -219,6 +219,7 @@ struct ResolvedImage {
 	Vector2 offset; // where `region` sits inside the `size` rectangle (an AtlasTexture's margin)
 	Vector2 css_size; // the CSS px the image covers when that is not `size` (image-set() picked a denser file, an SVG raster); zero: `size`
 	Ref<Texture2D> texture; // the texture the image was loaded as
+	bool clip_region = false; // an AtlasTexture's filter_clip: what is beside the region in the atlas never shows at its edges
 	bool is_valid() const { return rid.is_valid() && size.x > 0.0f && size.y > 0.0f; }
 };
 ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture);

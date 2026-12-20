@@ -522,6 +522,7 @@ ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture) {
 		if (first) {
 			r.region = reg;
 			r.offset = atlas->get_margin().position;
+			r.clip_region = atlas->has_filter_clip();
 			first = false;
 		} else {
 			r.region.position += reg.position;
@@ -1233,6 +1234,8 @@ class Builder {
 		op.src_rect = Rect2(p_img.region.position + (vis.position - painted.position), vis.size);
 		op.color = Color(1, 1, 1, 1);
 		op.nearest = p_nearest;
+		// Only a piece that reaches the region's edge can show what is beside it in the atlas.
+		op.clip_uv = p_img.clip_region && !painted.grow(-0.5f).encloses(vis);
 		emit(op);
 	}
 

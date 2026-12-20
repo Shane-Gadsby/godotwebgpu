@@ -854,6 +854,8 @@ vec4 draw_mask_image(ivec2 b, float aa, int k) {
 	if (tp.x < 0.0 || tp.y < 0.0 || tp.x > reg.z || tp.y > reg.w) {
 		return vec4(0.0);
 	}
+	// Half a texel inside the region, so that what is packed beside it in an atlas never counts.
+	tp = clamp(tp, min(vec2(0.5), reg.zw * 0.5), max(reg.zw - vec2(0.5), reg.zw * 0.5));
 	vec4 c = mask_texel(k, (reg.xy + tp) / mask_texture_size(k));
 	c.a *= clip;
 	return c;
@@ -1929,10 +1931,10 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 	if (!p_op.texture.is_valid()) {
 		return;
 	}
-	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, p_op.color);
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, p_op.color, false, p_op.clip_uv);
 	if (record_digest) {
 		cur_digest = hbytes(hmix(cur_digest, p_op.texture.get_id()), &p_op.shape.rect, sizeof(Rect2));
-		cur_digest = hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &p_op.color, sizeof(Color));
+		cur_digest = hmix(hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &p_op.color, sizeof(Color)), p_op.clip_uv ? 1 : 0);
 	}
 }
 
@@ -3039,7 +3041,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.texture.get_id());
-			h = hmix(h, p_op.nearest ? 1 : 0);
+			h = hmix(h, (p_op.nearest ? 1 : 0) | (p_op.clip_uv ? 2 : 0));
 			break;
 		case PAINT_STYLEBOX:
 			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));

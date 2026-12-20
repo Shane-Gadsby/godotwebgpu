@@ -353,6 +353,7 @@ Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scro
 - Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
+- An image can be any texture resource: `<img src="res://icon.tres">`, `url(res://icon.tres)`. An AtlasTexture draws its region; for a packed sheet turn on its `filter_clip`, or neighbouring sprites can show at its edges.
 - Sound and rumble: `-godot-sound-hover` (and `-press`, `-focus`, `-open`, `-close`, `-change`) names a cue of an `HtmlSoundTheme`; `-godot-haptic: light`.
 - Theme: `var(--theme-Button-font_color)` reads the Godot theme; `Theme.stylesheet` goes the other way.
 - Translation is on by default: static page text is a message. `translate="no"` opts out, `data-tr="KEY"` names the key, `bind:text` is not translated.
