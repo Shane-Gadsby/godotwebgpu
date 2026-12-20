@@ -31,6 +31,7 @@
 #include "../paint/display_list_builder.h"
 #include "../paint/image_decode.h"
 #include "../paint/svg_raster.h"
+#include "../style/css_values.h"
 #include "image_source.h"
 #include "layout_internal.h"
 #include "media_provider.h"
@@ -179,69 +180,13 @@ bool is_collapsible_whitespace_only(const String &p_text) {
 } // namespace
 
 ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Display p_display) {
+	// CSS 2 section 9.2.1.1: anonymous boxes inherit, and get initial values for the rest. Were anything else of the parent here, it would be
+	// drawn twice: on the parent and on this box in it.
 	ComputedStyle *a = memnew(ComputedStyle);
 	if (p_parent) {
-		*a = *p_parent;
+		css_style_inherit_from(*p_parent, *a);
 	}
-	// Reset everything that is not inherited (CSS 2 section 9.2.1.1: anonymous boxes inherit, and get initial values for
-	// the rest).
-	ComputedStyle initial;
 	a->display = p_display;
-	a->position = POSITION_STATIC;
-	a->box_sizing = initial.box_sizing;
-	for (int i = 0; i < 4; i++) {
-		a->inset[i] = initial.inset[i];
-		a->margin[i] = initial.margin[i];
-		a->padding[i] = initial.padding[i];
-		a->border_width[i] = 0;
-		a->border_style[i] = BORDER_NONE;
-		a->border_radius[i] = initial.border_radius[i];
-	}
-	a->width = initial.width;
-	a->height = initial.height;
-	a->min_width = initial.min_width;
-	a->min_height = initial.min_height;
-	a->max_width = initial.max_width;
-	a->max_height = initial.max_height;
-	a->aspect_ratio = 0.0f;
-	a->outline_width = 0.0f;
-	a->outline_style = BORDER_NONE;
-	a->overflow_x = OVERFLOW_VISIBLE;
-	a->overflow_y = OVERFLOW_VISIBLE;
-	a->z_index = 0;
-	a->z_index_auto = true;
-	a->opacity = 1.0f;
-	a->float_side = 0;
-	a->clear = 0;
-	a->text_decoration_line = 0;
-	a->text_overflow = TEXT_OVERFLOW_CLIP;
-	a->container_type = CONTAINER_NORMAL;
-	a->content_visibility = CONTENT_VISIBILITY_VISIBLE;
-	a->contain = 0;
-	a->container_names.clear();
-	a->vertical_align = VerticalAlign();
-	a->background_color = Color(0, 0, 0, 0);
-	a->background_layers.clear();
-	a->box_shadow.clear();
-	a->transform.clear();
-	a->translate_property = TranslateProperty();
-	a->rotate_property = RotateProperty();
-	a->scale_property = ScaleProperty();
-	a->perspective = 0.0f;
-	a->transform_style_preserve_3d = false;
-	a->backface_hidden = false;
-	a->transitions.clear();
-	a->animations.clear();
-	a->content_none = true;
-	a->content_text = String();
-	a->flex_direction = initial.flex_direction;
-	a->flex_wrap = initial.flex_wrap;
-	a->flex_grow = 0.0f;
-	a->flex_shrink = 1.0f;
-	a->flex_basis = initial.flex_basis;
-	a->order = 0;
-	a->align_self = initial.align_self;
-	a->justify_self = initial.justify_self;
 	tree.anonymous_styles.push_back(a);
 	return a;
 }

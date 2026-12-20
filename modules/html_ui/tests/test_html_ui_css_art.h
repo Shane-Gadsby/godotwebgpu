@@ -467,6 +467,26 @@ TEST_CASE("[HtmlUI][CssArt] an AtlasTexture resource draws its region") {
 	memdelete(view);
 }
 
+// The box around bare text in a flex or grid box is anonymous: it inherits, and has nothing else of its parent.
+TEST_CASE("[HtmlUI][CssArt] bare text in a flex or grid box has the effects of the box once") {
+	for (const String display : { "flex", "grid", "inline-flex" }) {
+		const String box = "<div style='font:20px sans-serif;display:" + display + ";";
+		HtmlView *view = make_view(box + "filter:drop-shadow(1px 0 #000)'>!</div>" + box + "mask-image:linear-gradient(#000,transparent)'>!</div>" + box + "opacity:0.5;backdrop-filter:blur(2px)'>!</div>");
+		int filters = 0, masks = 0, backdrops = 0, texts = 0;
+		for (const PaintOp &op : view->get_display_list().ops) {
+			filters += op.type == PAINT_PUSH_LAYER && op.filter_index >= 0;
+			masks += op.type == PAINT_PUSH_LAYER && op.mask_index >= 0;
+			backdrops += op.type == PAINT_BACKDROP_FILTER;
+			texts += op.type == PAINT_TEXT;
+		}
+		CHECK_MESSAGE(filters == 1, display);
+		CHECK_MESSAGE(masks == 1, display);
+		CHECK_MESSAGE(backdrops == 1, display);
+		CHECK_MESSAGE(texts == 3, display);
+		memdelete(view);
+	}
+}
+
 TEST_CASE("[HtmlUI][CssArt] a sprite sheet steps through its frames pixel for pixel") {
 	const String png = make_png("sheet.png", 256, 64);
 	TestHtmlUIStyle::Page p("<div id=a></div>",
