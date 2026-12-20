@@ -463,13 +463,13 @@ void SpotlightOverlay::_notification(int p_what) {
 				}
 			}
 			const Vector2 middle = hole.get_center();
-			const real_t far = screen.size.length() + middle.distance_to(screen.get_center()) + hole.size.length();
+			const real_t reach = screen.size.length() + middle.distance_to(screen.get_center()) + hole.size.length();
 			PackedVector2Array points;
 			PackedInt32Array indices;
 			for (const Vector2 &point : outline) {
 				points.push_back(point);
 				const Vector2 out = (point - middle).normalized();
-				points.push_back(point + (out == Vector2() ? Vector2(1, 0) : out) * far);
+				points.push_back(point + (out == Vector2() ? Vector2(1, 0) : out) * reach);
 			}
 			const int count = points.size();
 			for (int i = 0; i < count; i += 2) {

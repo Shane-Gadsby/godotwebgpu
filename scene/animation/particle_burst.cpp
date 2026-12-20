@@ -57,18 +57,18 @@ Ref<Texture2D> ParticleBurst::_get_texture(const StringName &p_look) {
 	for (int y = 0; y < SIZE; y++) {
 		for (int x = 0; x < SIZE; x++) {
 			const Vector2 at = (Vector2(x, y) + Vector2(0.5, 0.5)) / (SIZE * 0.5) - Vector2(1, 1);
-			const real_t far = at.length();
+			const real_t distance = at.length();
 			Color color(1, 1, 1, 0);
 			if (look == "sparkle") {
 				// Four points: the closer to an axis, the farther it reaches.
 				const real_t star = Math::sqrt(Math::abs(at.x)) + Math::sqrt(Math::abs(at.y));
 				color.a = CLAMP((1 - star) * 6, (real_t)0, (real_t)1);
 			} else if (look == "puff") {
-				const real_t soft = MAX((real_t)0, 1 - far);
+				const real_t soft = MAX((real_t)0, 1 - distance);
 				color.a = soft * soft * (3 - 2 * soft) * 0.8;
 			} else if (look == "coins") {
-				const real_t shade = far > 0.78 ? 0.72 : (far > 0.66 ? 1.0 : 0.88);
-				color = Color(shade, shade, shade, CLAMP((1 - far) * SIZE * 0.5, (real_t)0, (real_t)1));
+				const real_t shade = distance > 0.78 ? 0.72 : (distance > 0.66 ? 1.0 : 0.88);
+				color = Color(shade, shade, shade, CLAMP((1 - distance) * SIZE * 0.5, (real_t)0, (real_t)1));
 				if (Math::abs(at.x) < 0.1 && Math::abs(at.y) < 0.4) {
 					color = Color(0.7, 0.7, 0.7, 1);
 				}

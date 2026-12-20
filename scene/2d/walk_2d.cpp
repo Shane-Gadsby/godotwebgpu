@@ -104,12 +104,12 @@ Vector<Vector2> Walk2D::find_grid_route(const Ref<AStarGrid2D> &p_grid, const Ve
 	r_reaches = inside && Vector2i(cells[cells.size() - 1]) == wanted;
 	int at = 0;
 	while (at < cells.size() - 1) {
-		int far = cells.size() - 1;
-		while (far > at + 1 && !_is_clear(grid, cells[at], cells[far])) {
-			far--;
+		int furthest = cells.size() - 1;
+		while (furthest > at + 1 && !_is_clear(grid, cells[at], cells[furthest])) {
+			furthest--;
 		}
-		out.push_back(grid.get_point_position(cells[far]));
-		at = far;
+		out.push_back(grid.get_point_position(cells[furthest]));
+		at = furthest;
 	}
 	if (r_reaches) {
 		// The exact spot, not the middle of its cell.
@@ -287,10 +287,10 @@ void Walk2D::_advance(double p_delta) {
 		// Stop short of the target, not of a corner on the way to it.
 		const bool last = next == route.size() - 1;
 		const Vector2 way = route[next] - at;
-		const real_t far = way.length();
-		const real_t go = last ? MAX((real_t)0, far - stop_distance) : far;
+		const real_t distance = way.length();
+		const real_t go = last ? MAX((real_t)0, distance - stop_distance) : distance;
 		if (go <= left) {
-			at = last && stop_distance > 0 ? at + (far > 0 ? way / far * go : Vector2()) : route[next];
+			at = last && stop_distance > 0 ? at + (distance > 0 ? way / distance * go : Vector2()) : route[next];
 			left -= go;
 			next++;
 		} else {
