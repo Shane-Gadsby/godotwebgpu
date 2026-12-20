@@ -55,6 +55,22 @@
 				Removes focus from the element if it is the focused element. Does nothing if another element has focus.
 			</description>
 		</method>
+		<method name="burst">
+			<return type="Node2D" />
+			<param index="0" name="look" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Throws particles out of the element, above everything else on the screen. They take no clicks and are freed at the end.
+				[codeblock]
+				burst("sparkle")
+				burst("coins", { "count": 40 })
+				burst(preload("res://steam.tscn"))
+				[/codeblock]
+				[param look] is [code]"sparkle"[/code], [code]"confetti"[/code], [code]"puff"[/code] or [code]"coins"[/code], or a [PackedScene] with [CPUParticles2D] or [GPUParticles2D] nodes, each of which plays once.
+				For the built-in looks, [param options] can have [code]count[/code] (by default more for a larger area), [code]colors[/code] (a [PackedColorArray]), [code]texture[/code], [code]duration[/code] (seconds or [code]"800ms"[/code]), [code]strength[/code] and [code]size[/code] (factors), [code]direction[/code] and [code]spread[/code] (degrees).
+				Returns the node, which stays where it started, or [code]null[/code] if the user has asked their system for less motion.
+			</description>
+		</method>
 		<method name="can_play_type" qualifiers="const">
 			<return type="String" />
 			<param index="0" name="type" type="String" />
@@ -564,6 +580,7 @@
 				Plays a short effect on this element: [code]"bounce"[/code], [code]"pop"[/code], [code]"shake"[/code], [code]"pulse"[/code], [code]"flash"[/code], or one added with [method CanvasItemMotion.register_effect].
 				[param options] can have [code]duration[/code] and [code]delay[/code] in seconds, [code]strength[/code] (default [code]1.0[/code]), [code]direction[/code] (a [Vector2] for bounce and shake) and [code]repeat[/code] (how many times, [code]0[/code] until cancelled).
 				The effect is added to the element's own transform and filter, so it is never left displaced, also when it plays again before it ended.
+				Playing the same effect again starts it over, and the first one ends with [signal CanvasItemMotion.finished] [code]false[/code]. Different effects add up.
 				If the player asked the system for less motion, only [code]"flash"[/code] plays.
 			</description>
 		</method>

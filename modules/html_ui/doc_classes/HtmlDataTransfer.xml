@@ -58,11 +58,20 @@
 		<member name="effect_allowed" type="String" setter="set_effect_allowed" getter="get_effect_allowed" default="&quot;uninitialized&quot;">
 			Which operations the source allows: [code]none[/code], [code]copy[/code], [code]copyLink[/code], [code]copyMove[/code], [code]link[/code], [code]linkMove[/code], [code]move[/code], [code]all[/code] or [code]uninitialized[/code] (everything). Set it in [code]dragstart[/code].
 		</member>
+		<member name="glide" type="float" setter="set_glide" getter="get_glide" default="-1.0">
+			How long the image glides at the end of this drag, in seconds. Below 0, [member HtmlView.drag_glide] decides.
+		</member>
+		<member name="pull" type="float" setter="set_pull" getter="get_pull" default="-1.0">
+			How far the image leans to a slot that would take it, in this drag. Below 0, [member HtmlView.drag_pull] decides. Set it in [code]dragstart[/code].
+		</member>
 		<member name="source" type="HtmlElement" setter="" getter="get_source">
 			The element being dragged, or [code]null[/code].
 		</member>
 		<member name="types" type="PackedStringArray" setter="" getter="get_types" default="PackedStringArray()">
 			The types stored, in the order they were set.
+		</member>
+		<member name="weight" type="float" setter="set_weight" getter="get_weight" default="-1.0">
+			How much the image trails the pointer in this drag. Below 0, [member HtmlView.drag_weight] decides. Set it in [code]dragstart[/code].
 		</member>
 	</members>
 </class>

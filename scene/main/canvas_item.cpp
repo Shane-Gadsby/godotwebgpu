@@ -36,6 +36,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/2d/node_2d.h"
 #include "scene/audio/audio_one_shot_settings.h"
 #include "scene/resources/audio/audio_stream.h"
 #ifndef _2D_DISABLED
@@ -43,6 +44,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "scene/2d/canvas_group.h"
 #endif // _2D_DISABLED
 #include "scene/animation/canvas_item_motion.h"
+#include "scene/animation/particle_burst.h"
 #include "scene/gui/container.h"
 #include "scene/gui/control.h"
 #include "scene/main/canvas_layer.h"
@@ -830,6 +832,7 @@ public:
 			item->clear_visual_effect(uint64_t(this));
 		}
 	}
+	virtual uint64_t get_key() const override { return id; }
 	CanvasItemEffectBody(CanvasItem *p_item) { id = p_item->get_instance_id(); }
 	~CanvasItemEffectBody() { restore(); }
 };
@@ -885,6 +888,11 @@ Ref<CanvasItemMotion> CanvasItem::translate_to(const Variant &p_target, const Di
 		bodies.push_back(memnew(CanvasItemBody(this)));
 	}
 	return CanvasItemMotion::move(this, bodies, p_target, p_options, CanvasItemMotion::reduced_motion());
+}
+
+Node2D *CanvasItem::burst(const Variant &p_look, const Dictionary &p_options) {
+	ERR_MAIN_THREAD_GUARD_V(nullptr);
+	return ParticleBurst::spawn_from(this, is_inside_tree() ? get_window() : nullptr, p_look, p_options, CanvasItemMotion::reduced_motion());
 }
 
 Ref<CanvasItemMotion> CanvasItem::play_effect(const StringName &p_effect, const Dictionary &p_options) {
@@ -1895,6 +1903,7 @@ void CanvasItem::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("translate_to", "target", "options"), &CanvasItem::translate_to, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("play_effect", "effect", "options"), &CanvasItem::play_effect, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("burst", "look", "options"), &CanvasItem::burst, DEFVAL(Dictionary()));
 
 	ClassDB::bind_method(D_METHOD("set_modulate", "modulate"), &CanvasItem::set_modulate);
 	ClassDB::bind_method(D_METHOD("get_modulate"), &CanvasItem::get_modulate);

@@ -49,6 +49,7 @@ class Material;
 class MultiplayerAPI;
 class Node;
 class PackedScene;
+class SceneTransition;
 class Tween;
 class Viewport;
 class Window;
@@ -373,6 +374,7 @@ public:
 	_FORCE_INLINE_ double get_physics_process_time() const { return physics_process_time; }
 	_FORCE_INLINE_ double get_process_time() const { return process_time; }
 
+	Ref<SceneTransition> transition_to_scene(const Variant &p_scene, const Dictionary &p_options = Dictionary());
 	void hit_stop(double p_duration = 0.08, double p_time_scale = 0.05);
 	void process_hit_stops_for_test(double p_real_delta) { _process_hit_stops(p_real_delta); }
 	bool is_hit_stopped() const { return !hit_stops.is_empty(); }

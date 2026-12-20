@@ -263,6 +263,8 @@ public:
 	Vector2 get_layout_origin() const;
 
 	Rect2 get_layout_rect() const;
+	// What the node and its children draw, in its local coordinates; no size when they draw nothing. Not for scripts.
+	Rect2 get_layout_extent() const { return _get_layout_extent(); }
 	virtual Rect2 get_anchorable_rect() const override;
 
 	Point2 get_aligned_position(LayoutAlign p_horizontal, LayoutAlign p_vertical, const Vector2 &p_margin = Vector2()) const;

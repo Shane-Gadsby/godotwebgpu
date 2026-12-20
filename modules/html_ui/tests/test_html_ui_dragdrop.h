@@ -1304,4 +1304,94 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] touch: a drag leaving the page reaches 
 	memdelete(target);
 }
 
+// The picture's hand in the view (which lies at the canvas's origin): its top left and what it is held by.
+static Control *ghost_of(HtmlView *p_view) {
+	for (int i = p_view->get_viewport()->get_child_count(true) - 1; i >= 0; i--) {
+		Control *c = Object::cast_to<Control>(p_view->get_viewport()->get_child(i, true));
+		if (c && c != p_view && c->is_set_as_top_level()) {
+			return c;
+		}
+	}
+	return nullptr;
+}
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] the picture glides back, trails and is pulled, when asked to") {
+	HtmlView *view = make_view(ROWS);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->set_reduced_motion(HtmlView::MOTION_NO_PREFERENCE);
+	view->update_now();
+	const auto drag_to = [&](const Vector2 &p_to) {
+		view->gui_input(button(Vector2(50, 50), true));
+		view->gui_input(motion(Vector2(60, 60)));
+		view->gui_input(motion(p_to));
+	};
+
+	SUBCASE("Off: it is gone at once") {
+		drag_to(Vector2(50, 250));
+		CHECK(ghost_of(view));
+		view->gui_input(button(Vector2(50, 250), false));
+		CHECK_FALSE(ghost_of(view));
+	}
+	SUBCASE("Refused: back to where it came from") {
+		view->set_drag_glide(0.2);
+		drag_to(Vector2(50, 250));
+		view->gui_input(button(Vector2(50, 250), false));
+		Control *ghost = ghost_of(view);
+		REQUIRE(ghost);
+		const real_t start = ghost->get_position().y;
+		CHECK(start > 150);
+		CHECK(view->get_element_by_id("a")->matches(":-godot-dragging"));
+		view->process_frame_for_test(0.1);
+		ghost = ghost_of(view);
+		REQUIRE(ghost);
+		CHECK(ghost->get_position().y < start * 0.3);
+		view->process_frame_for_test(0.11);
+		CHECK_FALSE(ghost_of(view));
+		CHECK_FALSE(view->get_element_by_id("a")->matches(":-godot-dragging"));
+	}
+	SUBCASE("Less motion: gone at once") {
+		view->set_drag_glide(0.2);
+		view->set_reduced_motion(HtmlView::MOTION_REDUCE);
+		drag_to(Vector2(50, 250));
+		view->gui_input(button(Vector2(50, 250), false));
+		CHECK_FALSE(ghost_of(view));
+	}
+	SUBCASE("Weight: it trails the pointer, leans, and arrives") {
+		view->set_drag_weight(1);
+		drag_to(Vector2(60, 60));
+		view->process_frame_for_test(1);
+		const Vector2 rest = ghost_of(view)->get_position();
+		view->gui_input(motion(Vector2(260, 60)));
+		view->process_frame_for_test(0.03);
+		CHECK(ghost_of(view)->get_position().x > rest.x + 10);
+		CHECK(ghost_of(view)->get_position().x < rest.x + 150);
+		CHECK(ghost_of(view)->get_rotation() > 0.01);
+		for (int i = 0; i < 100; i++) {
+			view->process_frame_for_test(0.02);
+		}
+		CHECK(ghost_of(view)->get_position().is_equal_approx(rest + Vector2(200, 0)));
+		CHECK(Math::abs(ghost_of(view)->get_rotation()) < 0.001);
+		view->gui_input(button(Vector2(260, 60), false));
+	}
+	SUBCASE("Pull: over a slot that takes it, it leans to its middle, and lands there") {
+		view->set_drag_pull(0.5);
+		view->set_drag_glide(0.2);
+		DndLog log;
+		log.accept.insert("c");
+		watch(view, log, ids("c"));
+		drag_to(Vector2(50, 230)); // Held 60 below its top, it would be at 170; in c it would be at 200.
+		for (int i = 0; i < 50; i++) {
+			view->process_frame_for_test(0.02);
+		}
+		CHECK(ghost_of(view)->get_position().y == doctest::Approx(185).epsilon(0.001));
+		view->gui_input(button(Vector2(50, 230), false));
+		view->process_frame_for_test(0.199);
+		REQUIRE(ghost_of(view));
+		CHECK(ghost_of(view)->get_position().is_equal_approx(Vector2(0, 200)));
+		view->process_frame_for_test(0.01);
+		CHECK_FALSE(ghost_of(view));
+	}
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIDragDrop

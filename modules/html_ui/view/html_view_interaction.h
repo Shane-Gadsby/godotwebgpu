@@ -122,6 +122,30 @@ private:
 	Vector2 ghost_origin; // the snapshot's top left in page space (the display list is in page space)
 	int ghost_ops = 0;
 
+	// How the picture moves, when the view or the drag asks for more than sitting under the pointer.
+	Vector2 ghost_at; // where the hand holds it now, in the canvas: behind canvas_pos with weight, towards the slot with pull
+	float ghost_tilt = 0.0f;
+	bool has_land_at = false; // the middle of the slot that took it, read before the drop handler changes the page
+	Vector2 land_at;
+	struct Glide {
+		GhostCopy *picture = nullptr;
+		DomRef source; // refused: it goes back to where this is now
+		bool back = false;
+		Vector2 from; // the picture's middle, in the canvas
+		Vector2 to;
+		float tilt = 0.0f;
+		double elapsed = 0.0;
+		double duration = 0.0;
+	};
+	LocalVector<Glide> glides;
+	float _feel(const HtmlView &p_view, float p_of_drag, float p_of_view) const;
+	Vector2 _slot_middle(HtmlView &p_view, NodeId p_node) const;
+	void _note_landing(HtmlView &p_view);
+	void _swing_ghost(HtmlView &p_view, double p_delta);
+	void _start_glide(HtmlView &p_view);
+	void _step_glides(HtmlView &p_view, double p_delta);
+	void _end_glide(HtmlView &p_view, uint32_t p_index);
+
 	// A drag that HtmlView3D carries from one panel to another panel or to a Control (task 252).
 	int external_result = -1; // how the drag ended, when the Viewport cannot say: 1 accepted somewhere, 0 refused, -1 the Viewport decides
 	bool routed = false; // a foreign session a router drives: where the pointer is does not end it, the router does
@@ -157,6 +181,7 @@ private:
 
 public:
 	static NodeId draggable_for(HtmlView &p_view, NodeId p_node); // the draggable element at or above p_node, or none
+	int get_glide_count() const { return glides.size(); }
 	bool is_active() const { return phase == PHASE_ACTIVE; }
 	bool is_pending() const { return phase == PHASE_PENDING; }
 	bool is_native() const { return native; }

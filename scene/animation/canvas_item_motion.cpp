@@ -101,6 +101,38 @@ bool CanvasItemMotion::get_window_position(const Variant &p_target, CanvasItem *
 	return adapter.locate && adapter.locate(object, r_position, &window);
 }
 
+bool CanvasItemMotion::get_window_rect(Object *p_object, Rect2 &r_rect) {
+	CanvasItem *item = Object::cast_to<CanvasItem>(p_object);
+	if (item && item->is_inside_tree()) {
+		Rect2 own(-8, -8, 16, 16);
+		if (const Control *control = Object::cast_to<Control>(item)) {
+			own = Rect2(Vector2(), control->get_size());
+		} else if (item->has_method(SNAME("get_rect"))) { // Sprite2D, TouchScreenButton
+			own = item->call(SNAME("get_rect"));
+		} else if (const Node2D *node = Object::cast_to<Node2D>(item)) {
+			const Rect2 content = node->get_layout_extent(); // what it and its children draw
+			own = content.has_area() ? content : own;
+		}
+		Transform2D xform = item->get_global_transform_with_canvas();
+		const Viewport *viewport = item->get_viewport();
+		const Window *window = item->get_window();
+		if (window && window != viewport) {
+			xform = window->get_popup_base_transform().affine_inverse() * viewport->get_popup_base_transform() * xform;
+		}
+		r_rect = xform.xform(own);
+		return true;
+	}
+	if (adapter.locate_rect && adapter.locate_rect(p_object, r_rect)) {
+		return true;
+	}
+	Vector2 middle;
+	if (item || !p_object || !get_window_position(p_object, nullptr, middle)) {
+		return false;
+	}
+	r_rect = Rect2(middle - Vector2(8, 8), Vector2(16, 16));
+	return true;
+}
+
 bool CanvasItemMotion::reduced_motion() {
 	const DisplayServer *ds = DisplayServer::get_singleton();
 	return ds && ds->accessibility_should_reduce_animation() > 0;
@@ -377,6 +409,14 @@ Ref<CanvasItemMotion> CanvasItemMotion::play(CanvasItem *p_owner, Body *p_body, 
 		m.direction = Vector2(p_options["direction"]).normalized();
 	}
 	m.repeat = MAX(0, (int)p_options.get("repeat", 1));
+	// Ten coins that land one after another pop the counter ten times, not ten times as far.
+	const uint64_t key = p_body->get_key();
+	const LocalVector<Ref<CanvasItemMotion>> before(active);
+	for (const Ref<CanvasItemMotion> &other : before) {
+		if (other->running && other->is_effect && other->effect == p_effect && other->items[0].body && other->items[0].body->is_alive() && other->items[0].body->get_key() == key) {
+			other->cancel();
+		}
+	}
 	m.running = true;
 	// Only things that do not move stay with reduced motion: a soft flash is fine.
 	m.instant = p_reduced && p_effect != SNAME("flash");
@@ -686,7 +726,7 @@ void CanvasItemMotion::_bind_methods() {
 
 static constexpr int PICTURE_LAYER = 1000;
 
-static CanvasLayer *_get_picture_layer(Viewport *p_window) {
+CanvasLayer *CanvasItemPicture::get_layer(Viewport *p_window) {
 	static const StringName meta = "_canvas_item_pictures";
 	if (p_window->has_meta(meta)) {
 		if (CanvasLayer *layer = ObjectDB::get_instance<CanvasLayer>(ObjectID(uint64_t(p_window->get_meta(meta))))) {
@@ -703,7 +743,7 @@ static CanvasLayer *_get_picture_layer(Viewport *p_window) {
 }
 
 CanvasItemPicture::CanvasItemPicture(Viewport *p_window, CanvasItem *p_item, const Transform2D &p_to_window, const Vector2 &p_size) {
-	CanvasLayer *layer = _get_picture_layer(p_window);
+	CanvasLayer *layer = get_layer(p_window);
 	layer_id = layer->get_instance_id();
 	Node2D *holder = memnew(Node2D);
 	holder_id = holder->get_instance_id();

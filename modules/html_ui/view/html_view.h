@@ -241,6 +241,9 @@ private:
 	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
 	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
+	float drag_glide = 0.0f; // seconds
+	float drag_weight = 0.0f;
+	float drag_pull = 0.0f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
@@ -1064,6 +1067,12 @@ public:
 	bool put_down();
 	void set_drag_ghost_opacity(float p_opacity) { drag_ghost_opacity = CLAMP(p_opacity, 0.0f, 1.0f); }
 	float get_drag_ghost_opacity() const { return drag_ghost_opacity; }
+	void set_drag_glide(float p_seconds) { drag_glide = MAX(p_seconds, 0.0f); }
+	float get_drag_glide() const { return drag_glide; }
+	void set_drag_weight(float p_weight) { drag_weight = CLAMP(p_weight, 0.0f, 1.0f); }
+	float get_drag_weight() const { return drag_weight; }
+	void set_drag_pull(float p_pull) { drag_pull = CLAMP(p_pull, 0.0f, 1.0f); }
+	float get_drag_pull() const { return drag_pull; }
 	// Scopes, screens, actions, prompts and gamepad comfort (view/html_view_scopes.cpp; DESIGN.md "Screens and input").
 	void set_inert(bool p_inert);
 	bool is_inert() const { return view_inert; }

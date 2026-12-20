@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FloatingText" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Words that pop up at a place, rise and fade.
+	</brief_description>
+	<description>
+		For damage, money earned, "Missed!" and the like. One call, no scene and no nodes of your own:
+		[codeblock]
+		FloatingText.pop("+$5", $Register)
+		FloatingText.set_style("damage", { "color": Color.RED, "font_size": 32, "motion": "fall" })
+		FloatingText.pop(str(damage), enemy, { "style": "damage" })
+		[/codeblock]
+		The words stay over their place in the world while the camera moves. Those at the same place at the same time are put one above another. All of them are drawn by one node above the game's UI, so many at a time are cheap.
+	</description>
+	<tutorials>
+		<link title="Floating text">$DOCS_URL/tutorials/animation/floating_text.html</link>
+	</tutorials>
+	<methods>
+		<method name="clear" qualifiers="static">
+			<return type="void" />
+			<description>
+				Removes everything that is showing, such as when a level ends.
+			</description>
+		</method>
+		<method name="pop" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="text" type="String" />
+			<param index="1" name="at" type="Variant" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Shows [param text] at a place: a [Vector2] in the world, a [Vector3], a [CanvasItem], a [Node3D] or an [HtmlElement].
+				[param options] can have:
+				- [code]style[/code]: the name of a style from [method set_style]. The other options change it for this one.
+				- [code]color[/code], [code]font[/code], [code]font_size[/code] (24), [code]outline_color[/code] and [code]outline_size[/code] (6).
+				- [code]motion[/code]: [code]"rise"[/code] (the default), [code]"pop"[/code], [code]"fall"[/code] or [code]"still"[/code].
+				- [code]duration[/code]: in seconds, or a string such as [code]"900ms"[/code]. The default is 0.9 seconds.
+				- [code]distance[/code]: how far it moves, in pixels (48).
+				- [code]offset[/code]: a [Vector2] on the screen from the place, in pixels.
+				Nothing moves if the user has asked their system for less motion.
+			</description>
+		</method>
+		<method name="set_style" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="options" type="Dictionary" />
+			<description>
+				Keeps a set of options for [method pop] under a name.
+			</description>
+		</method>
+	</methods>
+</class>

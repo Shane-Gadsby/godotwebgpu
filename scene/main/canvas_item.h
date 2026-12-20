@@ -36,6 +36,7 @@
 #include "servers/text/text_server.h"
 
 class AudioOneShotSettings;
+class Node2D;
 class AudioStream;
 class AudioStreamPlayer2D;
 class CanvasItemMotion;
@@ -351,6 +352,7 @@ public:
 	void clear_visual_effect(uint64_t p_source);
 	Ref<CanvasItemMotion> translate_to(const Variant &p_target, const Dictionary &p_options = Dictionary());
 	Ref<CanvasItemMotion> play_effect(const StringName &p_effect, const Dictionary &p_options = Dictionary());
+	Node2D *burst(const Variant &p_look, const Dictionary &p_options = Dictionary());
 
 	void set_modulate(const Color &p_modulate);
 	Color get_modulate() const;

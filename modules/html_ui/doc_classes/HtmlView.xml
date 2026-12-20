@@ -843,6 +843,15 @@
 		<member name="drag_ghost_opacity" type="float" setter="set_drag_ghost_opacity" getter="get_drag_ghost_opacity" default="0.7" experimental="">
 			How opaque the drag image is. The image is a snapshot of the dragged element, captured with [code]:-godot-drag-image[/code] set so a stylesheet can restyle it.
 		</member>
+		<member name="drag_glide" type="float" setter="set_drag_glide" getter="get_drag_glide" default="0.0">
+			How long the drag image takes, in seconds, to glide back when a drop is refused or canceled, or into the slot that took it. At [code]0.0[/code] it is gone at once. [member HtmlDataTransfer.glide] sets it for one drag. While it glides back, the element keeps [code]:-godot-dragging[/code].
+		</member>
+		<member name="drag_pull" type="float" setter="set_drag_pull" getter="get_drag_pull" default="0.0">
+			How far the drag image leans from the pointer to the middle of a slot that would take it, from [code]0.0[/code] to [code]1.0[/code]. [member HtmlDataTransfer.pull] sets it for one drag.
+		</member>
+		<member name="drag_weight" type="float" setter="set_drag_weight" getter="get_drag_weight" default="0.0">
+			How much the drag image trails the pointer and leans with its speed, from [code]0.0[/code] to [code]1.0[/code]. [member HtmlDataTransfer.weight] sets it for one drag. Like [member drag_glide] and [member drag_pull], it does nothing for users who prefer less motion.
+		</member>
 		<member name="focus_mode" type="int" setter="set_focus_mode" getter="get_focus_mode" overrides="Control" enum="Control.FocusMode" default="2" />
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view.

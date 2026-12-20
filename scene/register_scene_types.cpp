@@ -45,6 +45,8 @@
 #include "scene/animation/animation_player.h"
 #include "scene/animation/animation_tree.h"
 #include "scene/animation/canvas_item_motion.h"
+#include "scene/animation/floating_text.h"
+#include "scene/animation/particle_burst.h"
 #include "scene/animation/tween.h"
 #include "scene/audio/audio_one_shot_settings.h"
 #include "scene/audio/audio_stream_player.h"
@@ -91,6 +93,7 @@
 #include "scene/gui/slider.h"
 #include "scene/gui/spin_box.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/spotlight.h"
 #include "scene/gui/subviewport_container.h"
 #include "scene/gui/tab_bar.h"
 #include "scene/gui/tab_container.h"
@@ -109,6 +112,7 @@
 #include "scene/main/multiplayer_api.h"
 #include "scene/main/player_settings.h"
 #include "scene/main/resource_preloader.h"
+#include "scene/main/scene_transition.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/section_streamer.h"
 #include "scene/main/shader_globals_override.h"
@@ -609,6 +613,9 @@ void register_scene_types() {
 	GDREGISTER_CLASS(Tween);
 	GDREGISTER_ABSTRACT_CLASS(CanvasItemMotion);
 	GDREGISTER_ABSTRACT_CLASS(Walk2D);
+	GDREGISTER_ABSTRACT_CLASS(FloatingText);
+	GDREGISTER_ABSTRACT_CLASS(SceneTransition);
+	GDREGISTER_ABSTRACT_CLASS(Spotlight);
 	GDREGISTER_ABSTRACT_CLASS(Tweener);
 	GDREGISTER_CLASS(PropertyTweener);
 	GDREGISTER_CLASS(IntervalTweener);
@@ -1383,6 +1390,10 @@ void unregister_scene_types() {
 	ColorPicker::clear_global_named_color_sources();
 	CanvasItemMotion::finalize();
 	Walk2D::finalize();
+	FloatingText::finalize();
+	ParticleBurst::finalize();
+	SceneTransition::finalize();
+	Spotlight::finalize();
 
 	SceneDebugger::deinitialize();
 	Node2D::clear_texture_outlines();

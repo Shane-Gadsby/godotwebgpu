@@ -2795,6 +2795,15 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drag_ghost_opacity", "opacity"), &HtmlView::set_drag_ghost_opacity);
 	ClassDB::bind_method(D_METHOD("get_drag_ghost_opacity"), &HtmlView::get_drag_ghost_opacity);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
+	ClassDB::bind_method(D_METHOD("set_drag_glide", "seconds"), &HtmlView::set_drag_glide);
+	ClassDB::bind_method(D_METHOD("get_drag_glide"), &HtmlView::get_drag_glide);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_glide", PROPERTY_HINT_RANGE, "0,1,0.01,or_greater,suffix:s"), "set_drag_glide", "get_drag_glide");
+	ClassDB::bind_method(D_METHOD("set_drag_weight", "weight"), &HtmlView::set_drag_weight);
+	ClassDB::bind_method(D_METHOD("get_drag_weight"), &HtmlView::get_drag_weight);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_weight", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_weight", "get_drag_weight");
+	ClassDB::bind_method(D_METHOD("set_drag_pull", "pull"), &HtmlView::set_drag_pull);
+	ClassDB::bind_method(D_METHOD("get_drag_pull"), &HtmlView::get_drag_pull);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_pull", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_pull", "get_drag_pull");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
 	ClassDB::bind_method(D_METHOD("set_scrollbar_style", "style"), &HtmlView::set_scrollbar_style);

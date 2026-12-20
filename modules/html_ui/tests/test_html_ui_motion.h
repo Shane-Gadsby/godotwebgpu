@@ -142,13 +142,16 @@ TEST_CASE("[SceneTree][HtmlUI][Motion] play_effect adds to an element's own tran
 	view->process_frame_for_test(0.0);
 	view->process_frame_for_test(0.31);
 	CHECK(middle(view, "box").distance_to(still + Vector2(0, -10)) < 0.2);
-	view->get_element_by_id("box")->play_effect("bounce", linear());
+	Ref<CanvasItemMotion> again = view->get_element_by_id("box")->play_effect("bounce", linear()); // It starts over.
+	SIGNAL_CHECK("finished", { { false } });
+	SIGNAL_UNWATCH(*motion, "finished");
+	SIGNAL_WATCH(*again, "finished");
 	view->process_frame_for_test(0.0);
 	view->process_frame_for_test(5);
 	CHECK(middle(view, "box").is_equal_approx(still));
 	CanvasItemMotion::process_all(5);
 	SIGNAL_CHECK("finished", { { true } });
-	SIGNAL_UNWATCH(*motion, "finished");
+	SIGNAL_UNWATCH(*again, "finished");
 	memdelete(view);
 	CanvasItemMotion::process_all(0);
 }

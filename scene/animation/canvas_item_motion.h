@@ -65,6 +65,7 @@ public:
 		virtual void set_shown(bool p_shown) {} // a copy waiting for its turn
 		virtual void restore() = 0; // cancelled: as it was before
 		virtual void apply_pose(const Pose &p_pose) {}
+		virtual uint64_t get_key() const { return 0; } // The same for the same thing: an effect played on it again starts over.
 		// True when the body plays the whole effect by itself (a page element, through the page's own animations).
 		virtual bool play_poses(const LocalVector<Pose> &p_poses, double p_duration, double p_delay, int p_repeat) { return false; }
 		virtual ~Body() {}
@@ -87,6 +88,8 @@ public:
 	struct Adapter {
 		// The middle of p_object in the window's pixels; false when it is not there. r_window is the window it is in.
 		bool (*locate)(Object *p_object, Vector2 &r_position, Window **r_window) = nullptr;
+		// The same for where all of it is.
+		bool (*locate_rect)(Object *p_object, Rect2 &r_rect) = nullptr;
 		// Called after a frame's motions moved something.
 		void (*flush)() = nullptr;
 	};
@@ -156,6 +159,8 @@ public:
 
 	// Where an object or a position is, in the pixels of the window that shows p_owner.
 	static bool get_window_position(const Variant &p_target, CanvasItem *p_owner, Vector2 &r_position);
+	// What a node or an element covers, in the window. A point in the world (a Node3D, an empty Node2D) is a small square.
+	static bool get_window_rect(Object *p_object, Rect2 &r_rect);
 	static bool reduced_motion();
 
 	// p_bodies: one, or one for each copy. They belong to the motion from here on.
@@ -182,6 +187,8 @@ public:
 };
 
 // A picture of something, above everything else in the window: what moves with `clone`.
+class CanvasLayer;
+
 class CanvasItemPicture : public CanvasItemMotion::Body {
 	ObjectID layer_id;
 	ObjectID holder_id;
@@ -190,6 +197,8 @@ class CanvasItemPicture : public CanvasItemMotion::Body {
 	Vector2 start;
 
 public:
+	static CanvasLayer *get_layer(Viewport *p_window); // where pictures fly: above the game and its UI
+
 	virtual bool is_alive() const override;
 	virtual bool can_process() const override;
 	virtual bool get_start(Vector2 &r_position) const override;

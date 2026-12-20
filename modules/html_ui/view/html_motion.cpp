@@ -31,6 +31,7 @@
 #include "html_motion.h"
 
 #include "core/object/class_db.h"
+#include "scene/animation/particle_burst.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "servers/rendering/rendering_server.h"
@@ -87,6 +88,17 @@ bool ElementMotions::_locate(Object *p_object, Vector2 &r_position, Window **r_w
 	return true;
 }
 
+bool ElementMotions::_locate_rect(Object *p_object, Rect2 &r_rect) {
+	const HtmlElement *element = Object::cast_to<HtmlElement>(p_object);
+	HtmlView *view = element && element->is_valid() ? element->get_view() : nullptr;
+	if (!view || !view->is_inside_tree()) {
+		return false;
+	}
+	const Rect2 rect = get_visual_rect(view, element->get_node());
+	r_rect = get_view_to_window(view).xform(rect);
+	return rect != Rect2();
+}
+
 void ElementMotions::touch(HtmlView *p_view) {
 	const ObjectID id = p_view->get_instance_id();
 	if (!touched.has(id)) {
@@ -111,6 +123,7 @@ bool ElementMotions::prefers_reduced_motion(const HtmlView *p_view) {
 void ElementMotions::initialize() {
 	CanvasItemMotion::Adapter adapter;
 	adapter.locate = &ElementMotions::_locate;
+	adapter.locate_rect = &ElementMotions::_locate_rect;
 	adapter.flush = &ElementMotions::_flush;
 	CanvasItemMotion::set_adapter(adapter);
 }
@@ -243,6 +256,7 @@ public:
 		animation = element->animate(keyframes, options);
 		return true;
 	}
+	virtual uint64_t get_key() const override { return uint64_t(element->get_view()->get_instance_id()) ^ (uint64_t(element->get_node()) << 40); }
 	ElementEffectBody(const Ref<HtmlElement> &p_element) { element = p_element; }
 };
 
@@ -473,6 +487,11 @@ Ref<CanvasItemMotion> HtmlElement::translate_to(const Variant &p_target, const D
 Ref<CanvasItemMotion> HtmlElement::play_effect(const StringName &p_effect, const Dictionary &p_options) {
 	MOTION_VIEW(Ref<CanvasItemMotion>(), "play_effect()");
 	return CanvasItemMotion::play(view, memnew(ElementEffectBody(Ref<HtmlElement>(this))), p_effect, p_options, ElementMotions::prefers_reduced_motion(view));
+}
+
+Node2D *HtmlElement::burst(const Variant &p_look, const Dictionary &p_options) {
+	MOTION_VIEW(nullptr, "burst()");
+	return ParticleBurst::spawn_from(this, view->get_window(), p_look, p_options, ElementMotions::prefers_reduced_motion(view));
 }
 
 void HtmlElement::follow(Object *p_target, const Dictionary &p_options) {

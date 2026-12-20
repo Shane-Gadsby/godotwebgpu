@@ -65,6 +65,7 @@ private:
 	static LocalVector<ObjectID> touched; // views
 
 	static bool _locate(Object *p_object, Vector2 &r_position, Window **r_window);
+	static bool _locate_rect(Object *p_object, Rect2 &r_rect);
 	static void _flush();
 	static void _step_followers();
 

@@ -300,7 +300,10 @@ TEST_CASE("[SceneTree][CanvasItemMotion] Effects change what is drawn and no pro
 		CanvasItemMotion::process_all(0.31);
 		CHECK(node->get_transform() == mine);
 		CHECK(node->get_drawn_transform_for_test().get_origin().is_equal_approx(Vector2(10, 10)));
-		node->play_effect("bounce", options());
+		for (int i = 0; i < 12; i++) {
+			node->play_effect("bounce", options()); // Starts over: not twelve times as high.
+		}
+		CHECK_FALSE(first->is_running());
 		CanvasItemMotion::process_all(0.31);
 		CHECK(node->get_drawn_transform_for_test().get_origin().is_equal_approx(Vector2(10, 10)));
 		node->set_position(Vector2(50, 20)); // It may move meanwhile.

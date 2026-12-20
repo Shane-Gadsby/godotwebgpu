@@ -44,12 +44,15 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/profiling/profiling.h"
 #include "scene/2d/walk_2d.h"
 #include "scene/animation/canvas_item_motion.h"
+#include "scene/animation/floating_text.h"
 #include "scene/animation/tween.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/debugger/scene_debugger.h"
 #include "scene/gui/control.h"
+#include "scene/gui/spotlight.h"
 #include "scene/main/multiplayer_api.h"
 #include "scene/main/node.h"
+#include "scene/main/scene_transition.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "scene/resources/environment.h"
@@ -703,6 +706,11 @@ void SceneTree::_process_hit_stops(double p_real_delta) {
 	Engine::get_singleton()->set_hit_stop_time_scale(slowest);
 }
 
+Ref<SceneTransition> SceneTree::transition_to_scene(const Variant &p_scene, const Dictionary &p_options) {
+	ERR_FAIL_COND_V_MSG(!Thread::is_main_thread(), Ref<SceneTransition>(), "Changing scene can only be done from the main thread.");
+	return SceneTransition::start(this, p_scene, p_options);
+}
+
 void SceneTree::hit_stop(double p_duration, double p_time_scale) {
 	_THREAD_SAFE_METHOD_
 	ERR_FAIL_COND_MSG(!(p_duration > 0), "A hit-stop needs a duration above 0.");
@@ -759,7 +767,10 @@ bool SceneTree::process(double p_time) {
 	process_timers(p_time, false); //go through timers
 	process_tweens(p_time, false);
 	Walk2D::process_all(p_time);
+	FloatingText::process_all(p_time);
 	CanvasItemMotion::process_all(p_time); // After everything that may move a target or the camera.
+	Spotlight::process_all(Engine::get_singleton()->get_process_step());
+	SceneTransition::process_all(Engine::get_singleton()->get_process_step()); // In real time: a paused or slowed game changes scenes all the same.
 
 	flush_transform_notifications(); // Additional transforms after timers update.
 
@@ -1977,6 +1988,7 @@ void SceneTree::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_edited_scene_root", "scene"), &SceneTree::set_edited_scene_root);
 	ClassDB::bind_method(D_METHOD("get_edited_scene_root"), &SceneTree::get_edited_scene_root);
 
+	ClassDB::bind_method(D_METHOD("transition_to_scene", "scene", "options"), &SceneTree::transition_to_scene, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("hit_stop", "duration", "time_scale"), &SceneTree::hit_stop, DEFVAL(0.08), DEFVAL(0.05));
 	ClassDB::bind_method(D_METHOD("is_hit_stopped"), &SceneTree::is_hit_stopped);
 	ClassDB::bind_method(D_METHOD("set_pause", "enable"), &SceneTree::set_pause);

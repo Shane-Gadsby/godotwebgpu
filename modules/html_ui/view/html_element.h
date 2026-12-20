@@ -36,6 +36,7 @@
 #include "core/variant/typed_array.h"
 
 class HtmlView;
+class Node2D;
 class HtmlEvent;
 class CanvasItemMotion;
 class HtmlAnimation;
@@ -118,6 +119,7 @@ public:
 	// Moving to a place, effects and staying on something in the world (view/html_motion.cpp).
 	Ref<CanvasItemMotion> translate_to(const Variant &p_target, const Dictionary &p_options = Dictionary());
 	Ref<CanvasItemMotion> play_effect(const StringName &p_effect, const Dictionary &p_options = Dictionary());
+	Node2D *burst(const Variant &p_look, const Dictionary &p_options = Dictionary());
 	void follow(Object *p_target, const Dictionary &p_options = Dictionary());
 	void stop_following();
 	bool is_following() const;

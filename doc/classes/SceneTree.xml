@@ -268,6 +268,29 @@
 				[b]Note:[/b] [method set_multiplayer] should be called [i]before[/i] the child nodes are ready at the given [param root_path]. If multiplayer nodes like [MultiplayerSpawner] or [MultiplayerSynchronizer] are added to the tree before the custom multiplayer API is set, they will not work.
 			</description>
 		</method>
+		<method name="transition_to_scene">
+			<return type="SceneTransition" />
+			<param index="0" name="scene" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Changes to another scene behind a transition. [param scene] is a path or a [PackedScene].
+				[codeblock]
+				get_tree().transition_to_scene("res://shop.tscn", { "effect": "circle", "center": $Door })
+				[/codeblock]
+				A path loads in the background while the screen is being covered. The first frames of the new scene are drawn behind the cover. Until it is uncovered, nothing takes input. It runs in real time, also while the tree is paused.
+				[param options] can have:
+				- [code]effect[/code]: [code]"fade"[/code] (the default), [code]"wipe"[/code] or [code]"circle"[/code].
+				- [code]duration[/code]: in seconds (0.3), or a string such as [code]"300ms"[/code]. [code]uncover_duration[/code] is the same unless given.
+				- [code]easing[/code]: as for [method CanvasItem.translate_to].
+				- [code]color[/code]: of the cover. Black by default.
+				- [code]direction[/code]: where a wipe goes, as a [Vector2].
+				- [code]center[/code]: where a circle closes, as a position in the window or a node.
+				- [code]shader[/code]: a [Shader] or [ShaderMaterial] of your own, with a uniform [code]progress[/code] from 0 (nothing covered) to 1.
+				- [code]show_progress[/code]: [code]true[/code] shows a bar when loading takes longer than a moment.
+				- [code]unpause[/code]: [code]true[/code] unpauses the tree behind the cover.
+				If the scene cannot be loaded, the old one is uncovered again. If the user has asked their system for less motion, every effect is a fade.
+			</description>
+		</method>
 		<method name="unload_current_scene">
 			<return type="void" />
 			<description>

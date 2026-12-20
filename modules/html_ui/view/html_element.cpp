@@ -40,6 +40,7 @@
 
 #include "core/io/image.h"
 #include "core/object/class_db.h"
+#include "scene/2d/node_2d.h"
 #include "scene/animation/canvas_item_motion.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/viewport.h"
@@ -1176,6 +1177,7 @@ void HtmlElement::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "css", PROPERTY_HINT_RESOURCE_TYPE, "HtmlCss", PROPERTY_USAGE_NONE), "set_css", "get_css");
 	ClassDB::bind_method(D_METHOD("translate_to", "target", "options"), &HtmlElement::translate_to, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("play_effect", "effect", "options"), &HtmlElement::play_effect, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("burst", "look", "options"), &HtmlElement::burst, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("follow", "target", "options"), &HtmlElement::follow, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("stop_following"), &HtmlElement::stop_following);
 	ClassDB::bind_method(D_METHOD("is_following"), &HtmlElement::is_following);

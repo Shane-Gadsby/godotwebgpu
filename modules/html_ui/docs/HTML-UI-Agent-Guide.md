@@ -495,6 +495,9 @@ To drop onto something in the 2D world, put a `DropZone2D` node there with a `sh
 `func(data): return data is HtmlDataTransfer and data.has_data("item")` and connect `dropped(data, position)`. Its `highlight` node shows
 by itself while something that fits is dragged. It follows the camera, works by gamepad and blocks no clicks: no Control needed.
 
+How the picture feels, all off by default: `view.drag_glide = 0.15` (glides back when refused, into the slot when taken), `view.drag_weight = 0.5`
+(trails the pointer and leans), `view.drag_pull = 0.5` (leans to a slot that would take it). For one drag: `event.data_transfer.glide`, `weight`, `pull`.
+
 **Settings menu.** Do not write volumes, full screen or saving yourself: the `PlayerSettings` singleton applies, saves and loads them. Bind
 to the setting's name with `_` for `/`; nothing needs `notify_changed()`:
 
@@ -511,12 +514,16 @@ Ready-made: `audio/<bus>` (0 to 1, the bus name in snake_case), `video/window_mo
 ```gdscript
 coin.translate_to(counter, {"clone": true, "arc": 60}) # to an element of any view, a Control, a Node2D, a Node3D or a position
 counter.play_effect("bounce") # also pop, shake, pulse, flash
+counter.burst("sparkle") # also confetti, puff, coins, or a PackedScene of particles
 tag.follow(player, {"offset": Vector2(0, -40)}) # position: absolute; left: 0; top: 0 in the CSS
 ```
 
-The first two are on every `Node2D` and `Control` too, and return a handle: `await coin.translate_to(...).finished`. Times are in **seconds** here
+All but `follow()` are on every `Node2D` and `Control` too. The first two return a handle: `await coin.translate_to(...).finished`. Times are in **seconds** here
 (or `"500ms"`), unlike `animate()`. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
 and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
+
+**Game feel outside the page.** Also one call each: `FloatingText.pop("+$5", element_or_node)`, `get_tree().transition_to_scene(path, {"effect": "circle"})`
+and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_signal}], {"id": "first_day"})` (first-time help with the rest dark).
 
 **HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
