@@ -1588,6 +1588,7 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	if (containing_block && was_containing_block != style.makes_containing_block()) {
 		diff |= STYLE_DIFF_CONTAINING;
 	}
+	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
 	if (diff) {
 		// (No note_style(): it looks at fields none of these longhands is.)
 		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
@@ -1600,6 +1601,15 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 		}
 	}
 	return true;
+}
+
+// While a transform animates, the scroll range around its element stays what it was: working it out again reads every box beside the
+// element and beside its ancestors, every frame, for every element that moves. It follows when the animation comes to rest.
+void StyleEngine::Impl::anim_settle_moved(Dom &p_dom, NodeId p_node, ElementAnim &ea, bool p_running) {
+	if (ea.moved && !p_running) {
+		ea.moved = false;
+		p_dom.mark_transform_moved(p_node);
+	}
 }
 
 bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &ea, LocalVector<NodeId> *r_deferred_anim_erase) {
@@ -1626,7 +1636,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 			}
 		}
 		script_cleanup(p_node, ea);
-		return running || script_running(ea);
+		running = running || script_running(ea);
+		anim_settle_moved(p_dom, p_node, ea, running);
+		return running;
 	}
 	anim_stats.ticks_whole_style++;
 	const Display old_display = r_result.styles[slot].display;
@@ -1662,6 +1674,7 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	}
 	anim_stats.style_diffs++;
 	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
+	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
 	if (diff) {
 		r_result.note_style(displayed);
 		anim_stats.style_copies++;
@@ -1683,7 +1696,9 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		}
 	}
 	script_cleanup(p_node, ea);
-	return running || script_running(ea);
+	running = running || script_running(ea);
+	anim_settle_moved(p_dom, p_node, ea, running);
+	return running;
 }
 
 void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {

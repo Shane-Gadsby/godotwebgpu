@@ -13497,3 +13497,25 @@ right, as was native.
 
 `webgpu_tests/compressed_upload/run.sh` (native Vulkan and Chrome, about 40 s) checks the bytes, the memory and the arrays,
 and fails on the build before. Found on the way and not fixed: reading a compressed texture back fails on the web (task 502).
+
+### 4.145 Reading back compressed and mipmapped textures (December 2026) *(board task 502)*
+
+- **Compressed textures could not be read back on the web.** `command_copy_texture_to_buffer()` took its row size from
+  `wgpu_format_pixel_size()`, which is 0 for a compressed format, so Chrome refused the copy ("bytesPerRow (0)").
+- **The synchronous `texture_get_data()` on the web returned the first mipmap only**, and of a 3D texture the first slice;
+  every other backend returns them all. It now copies every mipmap and slice, in blocks where the format has them.
+- **`texture_get_data_async()` lost the thinnest mipmaps on every backend** when a texture is not square: a 70x9 texture's
+  fifth mipmap is 4x1, and the height came out as 9 >> 4 = 0. The fault is upstream's.
+
+`webgpu_tests/async_readback` (`mipmaps_*`) reads BC1, BC3, BC7, ETC2, ASTC, RGBA8 and 3D textures both ways; formats the
+adapter lacks are named and skipped.
+
+### 4.146 Small items before the 1.7 release (December 2026) *(board tasks 464, 418, 495)*
+
+- **Milliseconds in the animation timeline** (464): a third unit beside Seconds and FPS for the ruler, length, step, playhead box, key and
+  marker times and the tooltips. Animations still store seconds. `fps_mode` in a scene's saved editor state stays a bool and `msec_mode` is new
+  beside it, so official Godot opens the same state in Seconds. Test: `tests/animation_timeline/run.sh`.
+- **Auto exposure on Mobile** (418): upstream's Mobile tonemapper has none, yet the scene was metered every frame, the post process left its
+  subpass and the editor redrew without end. `RendererSceneRenderRD::_needs_auto_exposure()` now decides: where the buffers cannot be storage,
+  only the Scene Luminance debug view asks for it.
+- **The scroll range follows a transform** (495): `modules/html_ui/DESIGN.md`, "The scroll range after a transform".

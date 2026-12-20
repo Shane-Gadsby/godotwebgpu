@@ -106,6 +106,7 @@ struct IncPage {
 	bool relaid_out = false;
 	int incremental_count = 0;
 	int update_count = 0;
+	int moved_scrolls = 0; // boxes whose scroll range followed a transform
 	double t_style = 0; // microseconds of the last update()
 	double t_layout = 0;
 	double t_inline = 0; // microseconds the frame spent in set_inline_property (set by the benchmark frames)
@@ -157,7 +158,13 @@ struct IncPage {
 			incremental_count += layout_was_incremental ? 1 : 0;
 			tree.boxes[0].scroll_offset = doc_scroll;
 			layout.apply_sticky_offsets(dom, result, tree);
+		} else if (!dom.get_moved_nodes().is_empty()) {
+			LocalVector<BoxId> scrolls;
+			(void)layout.refresh_moved_overflow(dom, result, viewport, tree, scrolls);
+			layout.apply_sticky_offsets(dom, result, tree);
+			moved_scrolls += scrolls.size();
 		}
+		dom.clear_moved_nodes();
 		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
 		t_style = double(t1 - t0);
 		t_layout = double(t2 - t1);
@@ -1105,6 +1112,51 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a transform that comes or goes lays nothi
 	CHECK(page.tree.transform_patches == patches);
 	// Together with another change of the same element.
 	apply_edit(page, Fixture::Edit{ "s21", "s", "width:30px;height:48px;transform:scale(2)" });
+	CHECK(page.diff_from_scratch().is_empty());
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] the scroll range follows a change from one transform to another, with no layout") {
+	// A box at the bottom of the page, one in a scroller, one inside two boxes that do not move, and a sticky box beside them.
+	IncPage page("<div style='position:sticky;top:0;height:20px'>top</div><div id='port' style='overflow:auto;width:200px;height:100px'><div id='in' style='width:50px;height:50px;transform:translateX(0)'>in</div></div>"
+				 "<div><div id='wrap'><div id='low' style='width:80px;height:900px;transform:translateY(0)'>low</div></div></div>",
+			"");
+	const uint32_t layouts = page.tree.incremental_layouts + page.tree.full_layouts;
+	struct Case {
+		const char *id, *style;
+	};
+	const Case cases[] = {
+		{ "low", "width:80px;height:900px;transform:translateY(400px)" },
+		{ "low", "width:80px;height:900px;transform:translateY(40px) scale(1.5)" },
+		{ "in", "width:50px;height:50px;transform:translateX(500px)" },
+		{ "in", "width:50px;height:50px;transform:translateX(10px)" },
+		{ "in", "width:50px;height:50px;transform:translateX(10px);transform-origin:0 200px;rotate:45deg" },
+		{ "low", "width:80px;height:900px;transform:translateY(0)" },
+	};
+	for (const Case &c : cases) {
+		const Vector2 document_size = page.tree.document_scroll_size;
+		const int scrolls = page.moved_scrolls;
+		apply_edit(page, Fixture::Edit{ c.id, "s", c.style });
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("#%s with '%s': %s", c.id, c.style, diff));
+		CHECK(page.moved_scrolls > scrolls);
+		CHECK((page.tree.document_scroll_size != document_size) == (String(c.id) == "low"));
+	}
+	CHECK(page.tree.incremental_layouts + page.tree.full_layouts == layouts);
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] the scroll range follows an animated transform when the animation ends") {
+	IncPage page("<div id='low' style='width:80px;height:900px;transform:translateY(0)'>low</div>", "#low { transition: transform 1s linear; }");
+	const float before = page.tree.document_scroll_size.y;
+	page.engine.animate(page.dom, page.result, 0.0);
+	apply_edit(page, Fixture::Edit{ "low", "s", "width:80px;height:900px;transform:translateY(400px)" });
+	for (double t : { 0.25, 0.5, 0.75 }) {
+		page.engine.animate(page.dom, page.result, t);
+		page.update();
+		CHECK(page.tree.document_scroll_size.y == before);
+	}
+	page.engine.animate(page.dom, page.result, 1.5);
+	page.update();
+	CHECK(page.tree.document_scroll_size.y > before + 350.0f);
 	CHECK(page.diff_from_scratch().is_empty());
 }
 

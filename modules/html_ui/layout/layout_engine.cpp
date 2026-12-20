@@ -1307,6 +1307,7 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 
 void FlowCtx::settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
 	const uint8_t root_frame = p_root_frame;
+	tree.overflow_frame = p_root_frame;
 	const EdgeSizes &doc_bars = tree.boxes[0].scrollbar; // in the page's frame by now
 	const Vector2 physical_icb(MAX(0.0f, p_viewport_physical.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport_physical.y - doc_bars.top - doc_bars.bottom));
 	const Rect2 &ink = p_ink;
@@ -2666,6 +2667,40 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	return true;
 }
 
+bool LayoutEngine::refresh_moved_overflow(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree, LocalVector<BoxId> &r_scrolls) {
+	if (p_dom.get_moved_nodes().is_empty() || r_tree.boxes.size() < 2) {
+		return false;
+	}
+	attach(r_tree, p_dom, p_styles);
+	undo_sticky_offsets(r_tree, false); // the overflow is the layout's, not what scrolling made of it
+	FlowCtx ctx(*this);
+	const Vector2 document_size = r_tree.document_scroll_size;
+	for (const NodeId id : p_dom.get_moved_nodes()) {
+		HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(id);
+		if (!it) {
+			continue;
+		}
+		// From the element itself: its perspective moves what is in it. Its own transform counts in its parent's.
+		bool changed = true;
+		for (BoxId a = it->value; changed && a != INVALID_BOX; a = ctx.b(a).parent) {
+			const Box &box = ctx.b(a);
+			const Rect2 ink = box.overflow_ink, hit = box.hit_ink;
+			const Vector2 size = box.scroll_size, start = box.scroll_min;
+			(void)overflow_of_box(ctx, a, nullptr);
+			const Box &now = ctx.b(a);
+			if ((now.scroll_size != size || now.scroll_min != start) && !r_scrolls.has(a)) {
+				r_scrolls.push_back(a);
+			}
+			changed = a == it->value || !(ink == now.overflow_ink && hit == now.hit_ink);
+		}
+	}
+	ctx.settle_document_overflow(r_tree.boxes[0].overflow_ink, r_tree.overflow_frame, p_viewport);
+	if (r_tree.document_scroll_size != document_size && !r_scrolls.has(0)) {
+		r_scrolls.push_back(0);
+	}
+	return settle_scrollbars(r_tree);
+}
+
 void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	r_tree.sync_styles(p_dom, p_styles);
 	attach(r_tree, p_dom, p_styles);
@@ -2673,6 +2708,10 @@ void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const V
 	// which narrows it): lay out again, from scratch, until the bars are the ones the content asks for.
 	for (int pass = 0; pass < 3; pass++) {
 		layout_pass(p_dom, p_styles, p_viewport, r_tree);
+		if (r_tree.last_layout_regional) {
+			LocalVector<BoxId> scrolls; // (the view goes over every scroll container after a layout)
+			(void)refresh_moved_overflow(p_dom, p_styles, p_viewport, r_tree, scrolls); // moved by a transform outside the regions
+		}
 		if (!settle_scrollbars(r_tree)) {
 			break;
 		}

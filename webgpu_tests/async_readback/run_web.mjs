@@ -174,8 +174,10 @@ try {
 			for (const w of rdWarnings) {
 				console.log(`RD sync readback warning [${w.type}]: ${w.text}`);
 			}
+			// The compressed, mipmapped and 3D textures (task 502) are read synchronously too; which of them exist depends on the adapter.
+			const mipSizes = ['256x256', '200x120', '128x16', '96x96', '64x64', '64x32', '70x9', '20x10'].map((size) => `texture ${size}`);
 			const rdWant = debug ? ['buffer of 100 bytes', 'buffer of 52 bytes', 'texture 17x3', 'texture 41x5'] : [];
-			const rdGot = rdWarnings.map((w) => (/returned [a-z ]+ for (texture \d+x\d+|buffer of \d+ bytes)/.exec(w.text) || [])[1] || w.text).sort();
+			const rdGot = rdWarnings.map((w) => (/returned [a-z ]+ for (texture \d+x\d+|buffer of \d+ bytes)/.exec(w.text) || [])[1] || w.text).filter((t) => !mipSizes.includes(t)).sort();
 			const rdOk = debug !== null && JSON.stringify(rdGot) === JSON.stringify(rdWant) && rdWarnings.every((w) => w.type === 'warning');
 			console.log(`RD sync readback warnings: ${rdWarnings.length} (${debug === null ? 'build kind unknown' : debug ? 'debug, expected one for each of 41x5, 17x3, 100 and 52 bytes' : 'release, expected none'}) -> ${rdOk ? 'ok' : 'FAIL'}`);
 			if (!rdOk) {

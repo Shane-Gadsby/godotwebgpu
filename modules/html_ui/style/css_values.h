@@ -543,6 +543,7 @@ enum StyleDiff : uint8_t {
 	STYLE_DIFF_LAYOUT = 1,
 	STYLE_DIFF_PAINT = 2,
 	STYLE_DIFF_CONTAINING = 8, // Only whether the element is the containing block of absolute and fixed descendants: layout, if it has any.
+	STYLE_DIFF_MOVED = 16, // The transform, or what it is worked out with: no layout, but the scroll range around the element may change. Comes with STYLE_DIFF_PAINT.
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
 };
 uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b);

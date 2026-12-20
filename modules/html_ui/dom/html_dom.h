@@ -292,6 +292,7 @@ private:
 	// not the size of the page). A node may stay in the list after its bits were cleared (the style stage clears its own): compact_dirty_nodes()
 	// drops those. Entries are unique and in no particular order.
 	LocalVector<NodeId> dirty_nodes;
+	LocalVector<NodeId> moved_nodes; // see mark_transform_moved()
 	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags, bool p_paint_self = false) {
 		Node &n = nodes[p_node];
 		n.dirty |= p_flags;
@@ -393,6 +394,16 @@ public:
 		mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 		nodes[p_node].layout_containing_only = only;
 	}
+
+	// The element's transform (or its perspective) is another one now. That lays nothing out, but what the element reaches counts in the
+	// scroll range of what it is in: LayoutEngine::refresh_moved_overflow() settles it from this list.
+	void mark_transform_moved(NodeId p_node) {
+		if (moved_nodes.is_empty() || moved_nodes[moved_nodes.size() - 1] != p_node) {
+			moved_nodes.push_back(p_node);
+		}
+	}
+	const LocalVector<NodeId> &get_moved_nodes() const { return moved_nodes; }
+	void clear_moved_nodes() { moved_nodes.clear(); }
 
 	void top_layer_add(NodeId p_element);
 	void top_layer_remove(NodeId p_element);

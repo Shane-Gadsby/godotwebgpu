@@ -71,6 +71,12 @@
 
 constexpr double FPS_DECIMAL = 1.0;
 constexpr double SECOND_DECIMAL = 0.0001;
+constexpr double MSEC_DECIMAL = 0.1;
+
+static String _key_time_text(double p_time, bool p_use_msec, const String &p_locale) {
+	const String text = p_use_msec ? rtos(Math::snapped(p_time * 1000.0, MSEC_DECIMAL)) : rtos(Math::snapped(p_time, SECOND_DECIMAL));
+	return (p_use_msec ? TTR("Time (ms):") : TTR("Time (s):")) + " " + TranslationServer::get_singleton()->format_number(text, p_locale);
+}
 
 void AnimationTrackKeyEdit::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_update_obj"), &AnimationTrackKeyEdit::_update_obj);
@@ -1363,7 +1369,7 @@ void AnimationTimelineEdit::_anim_length_changed(double p_new_len) {
 		return;
 	}
 
-	p_new_len = MAX(SECOND_DECIMAL, p_new_len);
+	p_new_len = MAX(SECOND_DECIMAL, use_msec ? p_new_len / 1000.0 : p_new_len);
 	if (use_fps && animation->get_step() > 0) {
 		p_new_len *= animation->get_step();
 	}
@@ -1692,7 +1698,7 @@ void AnimationTimelineEdit::_notification(int p_what) {
 
 						int text_margin = sub ? text_secondary_margin : text_primary_margin;
 
-						draw_string(font, Point2(get_name_limit() + i + text_margin, (h - font->get_height(font_size)) / 2 + font->get_ascent(font_size)).floor(), String::num((scd - (scd % step)) / double(SC_ADJ), decimals), HORIZONTAL_ALIGNMENT_LEFT, zoomw - i, font_size, sub ? font_secondary_color : font_primary_color);
+						draw_string(font, Point2(get_name_limit() + i + text_margin, (h - font->get_height(font_size)) / 2 + font->get_ascent(font_size)).floor(), (use_msec ? String::num((scd - (scd % step)) * (1000.0 / SC_ADJ), MAX(0, decimals - 3)) : String::num((scd - (scd % step)) / double(SC_ADJ), decimals)), HORIZONTAL_ALIGNMENT_LEFT, zoomw - i, font_size, sub ? font_secondary_color : font_primary_color);
 					}
 				}
 			}
@@ -1854,6 +1860,11 @@ void AnimationTimelineEdit::update_values() {
 			track_edit->editor->_update_key_edit();
 			track_edit->editor->marker_edit->_update_key_edit();
 		}
+	} else if (use_msec) {
+		length->set_step(MSEC_DECIMAL);
+		length->set_value(animation->get_length() * 1000.0);
+		length->set_tooltip_text(TTR("Animation length (milliseconds)"));
+		time_icon->set_tooltip_text(TTR("Animation length (milliseconds)"));
 	} else {
 		length->set_step(SECOND_DECIMAL);
 		length->set_value(animation->get_length());
@@ -2026,6 +2037,15 @@ void AnimationTimelineEdit::_zoom_callback(float p_zoom_factor, Vector2 p_origin
 void AnimationTimelineEdit::set_use_fps(bool p_use_fps) {
 	use_fps = p_use_fps;
 	queue_redraw();
+}
+
+void AnimationTimelineEdit::set_use_msec(bool p_use_msec) {
+	use_msec = p_use_msec;
+	queue_redraw();
+}
+
+bool AnimationTimelineEdit::is_using_msec() const {
+	return use_msec;
 }
 
 bool AnimationTimelineEdit::is_using_fps() const {
@@ -2969,7 +2989,7 @@ String AnimationTrackEdit::get_tooltip(const Point2 &p_pos) const {
 		}
 
 		if (key_idx != -1) {
-			String text = TTR("Time (s):") + " " + TranslationServer::get_singleton()->format_number(rtos(Math::snapped(animation->track_get_key_time(track, key_idx), SECOND_DECIMAL)), _get_locale()) + "\n";
+			String text = _key_time_text(animation->track_get_key_time(track, key_idx), timeline->is_using_msec(), _get_locale()) + "\n";
 			switch (animation->track_get_type(track)) {
 				case Animation::TYPE_POSITION_3D: {
 					Vector3 t = animation->track_get_key_value(track, key_idx);
@@ -4245,6 +4265,7 @@ bool AnimationTrackEditor::has_keying() const {
 Dictionary AnimationTrackEditor::get_state() const {
 	Dictionary state;
 	state["fps_mode"] = timeline->is_using_fps();
+	state["msec_mode"] = timeline->is_using_msec();
 	state["fps_compat"] = fps_compat->is_pressed();
 	state["zoom"] = zoom->get_value();
 	state["offset"] = timeline->get_value();
@@ -4258,7 +4279,7 @@ void AnimationTrackEditor::set_state(const Dictionary &p_state) {
 		if (fps_mode) {
 			snap_mode->select(1);
 		} else {
-			snap_mode->select(0);
+			snap_mode->select(p_state.get("msec_mode", false) ? 2 : 0);
 		}
 		_snap_mode_changed(snap_mode->get_selected());
 	}
@@ -5505,19 +5526,31 @@ void AnimationTrackEditor::_animation_changed() {
 
 void AnimationTrackEditor::_snap_mode_changed(int p_mode) {
 	bool use_fps = p_mode == 1;
+	bool use_msec = p_mode == 2;
+	timeline->set_use_msec(use_msec);
 	timeline->set_use_fps(use_fps);
 	if (key_edit) {
+		key_edit->use_msec = use_msec;
 		key_edit->set_use_fps(use_fps);
 	}
-	marker_edit->set_use_fps(use_fps);
+	if (multi_key_edit) {
+		multi_key_edit->use_msec = use_msec;
+		multi_key_edit->set_use_fps(use_fps);
+	}
+	marker_edit->set_use_fps(use_fps, use_msec);
 	// To ensure that the conversion results are consistent between serialization and load, the value is snapped with 0.0625 to be a rational number when FPS mode is used.
-	step->set_step(use_fps ? FPS_DECIMAL : SECOND_DECIMAL);
+	step->set_step(use_fps ? FPS_DECIMAL : (use_msec ? MSEC_DECIMAL : SECOND_DECIMAL));
 	if (use_fps) {
 		fps_compat->hide();
 	} else {
 		fps_compat->show();
 	}
 	_update_step_spinbox();
+	emit_signal(SNAME("time_unit_changed"));
+}
+
+bool AnimationTrackEditor::is_using_msec() const {
+	return timeline->is_using_msec();
 }
 
 void AnimationTrackEditor::_update_step_spinbox() {
@@ -5533,7 +5566,7 @@ void AnimationTrackEditor::_update_step_spinbox() {
 			step->set_value(1.0 / animation->get_step());
 		}
 	} else {
-		step->set_value(animation->get_step());
+		step->set_value(animation->get_step() * (timeline->is_using_msec() ? 1000.0 : 1.0));
 	}
 
 	step->set_block_signals(false);
@@ -5717,6 +5750,8 @@ void AnimationTrackEditor::_update_step(double p_new_step) {
 			step_value = 1.0 / MIN(1000.0, p_new_step);
 		}
 		timeline->queue_redraw();
+	} else if (timeline->is_using_msec()) {
+		step_value /= 1000.0;
 	}
 	undo_redo->add_do_method(animation.ptr(), "set_step", step_value);
 	undo_redo->add_undo_method(animation.ptr(), "set_step", animation->get_step());
@@ -6296,6 +6331,7 @@ void AnimationTrackEditor::_update_key_edit_callback() {
 		key_edit->animation_read_only = read_only;
 		key_edit->track = selection.front()->key().track;
 		key_edit->use_fps = timeline->is_using_fps();
+		key_edit->use_msec = timeline->is_using_msec();
 		key_edit->editor = this;
 
 		int key_id = selection.front()->key().key;
@@ -6343,6 +6379,7 @@ void AnimationTrackEditor::_update_key_edit_callback() {
 		multi_key_edit->base_map = base_map;
 		multi_key_edit->hint = _find_hint_for_track(first_track, base_map[first_track]);
 		multi_key_edit->use_fps = timeline->is_using_fps();
+		multi_key_edit->use_msec = timeline->is_using_msec();
 		multi_key_edit->root_path = root;
 
 		EditorNode::get_singleton()->push_item(multi_key_edit);
@@ -8005,15 +8042,16 @@ void AnimationTrackEditor::_update_snap_unit() {
 	if (timeline->is_using_fps()) {
 		snap_unit = 1.0 / step->get_value();
 	} else {
+		const double step_seconds = timeline->is_using_msec() ? step->get_value() / 1000.0 : step->get_value();
 		if (fps_compat->is_pressed()) {
-			snap_unit = CLAMP(step->get_value(), 0.0, 1.0);
+			snap_unit = CLAMP(step_seconds, 0.0, 1.0);
 			if (!Math::is_zero_approx(snap_unit)) {
 				real_t fps = Math::round(1.0 / snap_unit);
 				nearest_fps = int(fps);
 				snap_unit = 1.0 / fps;
 			}
 		} else {
-			snap_unit = step->get_value();
+			snap_unit = step_seconds;
 		}
 	}
 	_update_nearest_fps_label();
@@ -8139,6 +8177,7 @@ void AnimationTrackEditor::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("keying_changed"));
 	ADD_SIGNAL(MethodInfo("animation_len_changed", PropertyInfo(Variant::FLOAT, "len")));
 	ADD_SIGNAL(MethodInfo("animation_step_changed", PropertyInfo(Variant::FLOAT, "step")));
+	ADD_SIGNAL(MethodInfo("time_unit_changed"));
 }
 
 void AnimationTrackEditor::_pick_track_filter_text_changed(const String &p_newtext) {
@@ -8468,6 +8507,7 @@ AnimationTrackEditor::AnimationTrackEditor() {
 	snap_mode = memnew(OptionButton);
 	snap_mode->add_item(TTRC("Seconds"));
 	snap_mode->add_item(TTRC("FPS"));
+	snap_mode->add_item(TTRC("Milliseconds"));
 	snap_mode->set_accessibility_name(TTRC("Snap Mode"));
 	snap_mode->set_disabled(true);
 	time_hb->add_child(snap_mode);
@@ -8828,6 +8868,8 @@ void AnimationTrackKeyEditEditor::_time_edit_exited() {
 			fps = 1.0 / fps;
 		}
 		new_time /= fps;
+	} else if (use_msec) {
+		new_time = spinner->get_value() / 1000.0;
 	}
 
 	if (Math::is_equal_approx(new_time, key_data_cache.time)) {
@@ -8866,7 +8908,7 @@ void AnimationTrackKeyEditEditor::_time_edit_exited() {
 	undo_redo->commit_action();
 }
 
-AnimationTrackKeyEditEditor::AnimationTrackKeyEditEditor(Ref<Animation> p_animation, int p_track, real_t p_key_ofs, bool p_use_fps) {
+AnimationTrackKeyEditEditor::AnimationTrackKeyEditEditor(Ref<Animation> p_animation, int p_track, real_t p_key_ofs, bool p_use_fps, bool p_use_msec) {
 	if (p_animation.is_null()) {
 		return;
 	}
@@ -8875,6 +8917,7 @@ AnimationTrackKeyEditEditor::AnimationTrackKeyEditEditor(Ref<Animation> p_animat
 	track = p_track;
 	key_ofs = p_key_ofs;
 	use_fps = p_use_fps;
+	use_msec = p_use_msec;
 
 	set_label("Time");
 
@@ -8894,6 +8937,10 @@ AnimationTrackKeyEditEditor::AnimationTrackKeyEditEditor(Ref<Animation> p_animat
 		spinner->set_value(key_ofs * fps);
 		spinner->set_max(animation->get_length() * fps);
 		spinner->connect("updown_pressed", callable_mp(this, &AnimationTrackKeyEditEditor::_time_edit_spun), CONNECT_DEFERRED);
+	} else if (use_msec) {
+		spinner->set_step(MSEC_DECIMAL);
+		spinner->set_value(key_ofs * 1000.0);
+		spinner->set_max(animation->get_length() * 1000.0);
 	} else {
 		spinner->set_step(SECOND_DECIMAL);
 		spinner->set_value(key_ofs);
@@ -9063,6 +9110,7 @@ void AnimationMarkerEdit::_update_key_edit() {
 		key_edit->animation_read_only = read_only;
 		key_edit->marker_name = *selection.begin();
 		key_edit->use_fps = timeline->is_using_fps();
+		key_edit->use_msec = timeline->is_using_msec();
 		key_edit->marker_edit = this;
 
 		EditorNode::get_singleton()->push_item(key_edit);
@@ -9437,7 +9485,7 @@ String AnimationMarkerEdit::get_tooltip(const Point2 &p_pos) const {
 
 		if (key_idx != -1) {
 			String name = names[key_idx];
-			String text = TTR("Time (s):") + " " + TranslationServer::get_singleton()->format_number(rtos(Math::snapped(animation->get_marker_time(name), 0.0001)), _get_locale()) + "\n";
+			String text = _key_time_text(animation->get_marker_time(name), timeline->is_using_msec(), _get_locale()) + "\n";
 			text += TTR("Marker:") + " " + name + "\n";
 			return text;
 		}
@@ -9577,9 +9625,10 @@ void AnimationMarkerEdit::update_play_position() {
 	play_position->queue_redraw();
 }
 
-void AnimationMarkerEdit::set_use_fps(bool p_use_fps) {
+void AnimationMarkerEdit::set_use_fps(bool p_use_fps, bool p_use_msec) {
 	if (key_edit) {
 		key_edit->use_fps = p_use_fps;
+		key_edit->use_msec = p_use_msec;
 		key_edit->notify_property_list_changed();
 	}
 }
@@ -10016,6 +10065,8 @@ void AnimationMarkerKeyEditEditor::_time_edit_exited() {
 			fps = 1.0 / fps;
 		}
 		new_time /= fps;
+	} else if (use_msec) {
+		new_time = spinner->get_value() / 1000.0;
 	}
 
 	real_t prev_time = animation->get_marker_time(marker_name);
@@ -10050,13 +10101,14 @@ void AnimationMarkerKeyEditEditor::_time_edit_exited() {
 	undo_redo->commit_action();
 }
 
-AnimationMarkerKeyEditEditor::AnimationMarkerKeyEditEditor(Ref<Animation> p_animation, const StringName &p_name, bool p_use_fps) {
+AnimationMarkerKeyEditEditor::AnimationMarkerKeyEditEditor(Ref<Animation> p_animation, const StringName &p_name, bool p_use_fps, bool p_use_msec) {
 	if (p_animation.is_null()) {
 		return;
 	}
 
 	animation = p_animation;
 	use_fps = p_use_fps;
+	use_msec = p_use_msec;
 	marker_name = p_name;
 
 	set_label("Time");
@@ -10079,6 +10131,10 @@ AnimationMarkerKeyEditEditor::AnimationMarkerKeyEditEditor(Ref<Animation> p_anim
 		spinner->set_value(time * fps);
 		spinner->set_max(animation->get_length() * fps);
 		spinner->connect("updown_pressed", callable_mp(this, &AnimationMarkerKeyEditEditor::_time_edit_exited), CONNECT_DEFERRED);
+	} else if (use_msec) {
+		spinner->set_step(MSEC_DECIMAL);
+		spinner->set_value(time * 1000.0);
+		spinner->set_max(animation->get_length() * 1000.0);
 	} else {
 		spinner->set_step(SECOND_DECIMAL);
 		spinner->set_value(time);

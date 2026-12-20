@@ -833,7 +833,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 	float auto_exposure_scale = 1.0;
 
-	if (can_use_effects && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
+	if (can_use_effects && _needs_auto_exposure(p_render_data)) {
 		RENDER_TIMESTAMP("Auto exposure");
 
 		RD::get_singleton()->draw_command_begin_label("Auto Exposure");
@@ -1040,7 +1040,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		const bool use_debanding = rb->get_use_debanding() || _sky_debanding_is_deferred(p_render_data);
 
 		tonemap.exposure_texture = luminance->get_current_luminance_buffer(rb);
-		if (can_use_effects && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && tonemap.exposure_texture.is_valid()) {
+		if (can_use_effects && _needs_auto_exposure(p_render_data) && tonemap.exposure_texture.is_valid()) {
 			tonemap.use_auto_exposure = true;
 			tonemap.auto_exposure_scale = auto_exposure_scale;
 		} else {
@@ -1305,6 +1305,12 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	texture_storage->render_target_disable_clear_request(render_target);
 }
 
+// The Mobile tonemapper has no auto exposure, and the other effects that read the metered luminance need storage buffers too,
+// so there only the debug view that shows it has a use for it.
+bool RendererSceneRenderRD::_needs_auto_exposure(const RenderDataRD *p_render_data) {
+	return RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && (_render_buffers_can_be_storage() || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_SCENE_LUMINANCE);
+}
+
 bool RendererSceneRenderRD::_sky_debanding_is_deferred(const RenderDataRD *p_render_data) {
 	if (p_render_data->environment.is_null() || p_render_data->camera_attributes.is_null() || p_render_data->render_buffers.is_null()) {
 		return false;
@@ -1314,7 +1320,7 @@ bool RendererSceneRenderRD::_sky_debanding_is_deferred(const RenderDataRD *p_ren
 	if (target_size.x < 8 || target_size.y < 8 || !_debug_draw_can_use_effects(debug_draw)) {
 		return false;
 	}
-	return RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && sky.sky_uses_debanding(p_render_data->environment);
+	return _needs_auto_exposure(p_render_data) && sky.sky_uses_debanding(p_render_data->environment);
 }
 
 void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_framebuffer, const RenderDataRD *p_render_data) {
@@ -1367,7 +1373,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 		ERR_FAIL_MSG("Glow is not supported when using subpasses.");
 	}
 
-	if (can_use_effects && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
+	if (can_use_effects && _needs_auto_exposure(p_render_data)) {
 		ERR_FAIL_MSG("Auto Exposure is not supported when using subpasses.");
 	}
 
