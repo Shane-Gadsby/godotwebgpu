@@ -54,7 +54,7 @@ bool is_digit(char32_t c) {
 } // namespace
 
 bool LangExpression::is_keyword(const String &p_word) {
-	static const char *words[] = { "true", "false", "null", "in", "and", "or", "not", "self", "PI", "TAU", "INF", "NAN", nullptr };
+	static const char *words[] = { "true", "false", "null", "in", "and", "or", "not", "if", "else", "self", "PI", "TAU", "INF", "NAN", nullptr };
 	for (int i = 0; words[i]; i++) {
 		if (p_word == words[i]) {
 			return true;

@@ -187,6 +187,40 @@ TEST_CASE("[HtmlUI][Binding] text, attribute, class and style bindings read the 
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Binding] a conditional picks a value, and both sides and the condition are dependencies") {
+	ScriptingOn scripting;
+	const Variant model = make_object(R"(
+extends RefCounted
+var on = false
+var yes = "On"
+var no = "Off"
+var item = null
+)");
+	Object *m = model.get_validated_object();
+	HtmlView *view = make_view(R"(<p id="a" bind:text="yes if on else no"></p><p id="b" bind:text="on ? yes : no"></p><p id="c">{{ on ? 'x' : 'y' }}</p><p id="d" bind:text="item.name if item else 'empty'"></p>)", model);
+	CHECK(text_of(view, "a") == "Off");
+	CHECK(text_of(view, "b") == "Off");
+	CHECK(text_of(view, "c") == "y");
+	CHECK(text_of(view, "d") == "empty"); // `item.name` is not read while item is null.
+	m->set("no", "No");
+	view->notify_changed("no");
+	view->update_now();
+	CHECK(text_of(view, "a") == "No");
+	CHECK(text_of(view, "b") == "No");
+	m->set("on", true);
+	view->notify_changed("on");
+	view->update_now();
+	CHECK(text_of(view, "a") == "On");
+	CHECK(text_of(view, "b") == "On");
+	CHECK(text_of(view, "c") == "x");
+	m->set("yes", "Yes");
+	view->notify_changed("yes");
+	view->update_now();
+	CHECK(text_of(view, "a") == "Yes");
+	CHECK(text_of(view, "b") == "Yes");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] bind:show toggles display and restores an inline display; bind:if removes and restores the element") {
 	Dictionary model = dict({ { "on", true } });
 	HtmlView *view = make_view(

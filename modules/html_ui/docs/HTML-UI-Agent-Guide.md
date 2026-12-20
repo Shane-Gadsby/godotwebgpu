@@ -332,6 +332,7 @@ Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scro
 | `bind:value`, `bind:checked` | two-way with a form control, rows included (`bind:value="item.name"`) |
 
 - Expressions are Godot `Expression`s and may only read. Integer division is integer division: write `100.0 * a / b`.
+- Choose between two values with `a if x else b` or `x ? a : b`: `bind:text="'On' if music else 'Off'"`. Only the chosen side is evaluated, so `item.name if item else ''` is safe when `item` is null. `and` and `or` evaluate both sides.
 - The model can be an Object, Resource, Dictionary or Array. A `Resource` that calls `emit_changed()` needs no `notify_changed()`.
 - `notify_changed("items[3].count")` runs the bindings that read that path, anything under it or over it. `notify_changed("")` runs all.
 - Nothing updates if you forget to notify. `bind_poll = true` hides that bug at a cost per binding per frame; do not use it as a fix.

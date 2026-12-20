@@ -369,11 +369,63 @@ TEST_CASE("[Expression] Expressions with variables") {
 	ERR_PRINT_ON;
 }
 
+static Variant _evaluate(const String &p_text, const Vector<String> &p_names = Vector<String>(), const Array &p_inputs = Array()) {
+	Expression expression;
+	CHECK_MESSAGE(expression.parse(p_text, p_names) == OK, p_text);
+	const Variant result = expression.execute(p_inputs, nullptr, false);
+	CHECK_MESSAGE(!expression.has_execute_failed(), vformat("%s: %s", p_text, expression.get_error_text()));
+	return result;
+}
+
+TEST_CASE("[Expression] Conditional expressions") {
+	const Vector<String> names = { "x", "s" };
+	for (int x = 0; x < 2; x++) {
+		const Array inputs = { x == 1, "text" };
+		CHECK(_evaluate("'on' if x else 'off'", names, inputs) == Variant(x ? "on" : "off"));
+		CHECK(_evaluate("x ? 'on' : 'off'", names, inputs) == Variant(x ? "on" : "off"));
+		// Binds looser than every operator, `or` and `not` included.
+		CHECK(_evaluate("1 + 1 if not x or false else 2 * 4", names, inputs) == Variant(x ? 8 : 2));
+		CHECK(_evaluate("not x or false ? 1 + 1 : 2 * 4", names, inputs) == Variant(x ? 8 : 2));
+		CHECK(_evaluate("10 + (1 if x else 2)", names, inputs) == Variant(x ? 11 : 12));
+		// Inside arrays, dictionaries, indexes and arguments, where `,`, `:` and `]` end it.
+		CHECK(_evaluate("[x ? 1 : 2, 3][0]", names, inputs) == Variant(x ? 1 : 2));
+		CHECK(_evaluate("{'a': x ? 1 : 2, 'b': 3}['a' if x else 'b']", names, inputs) == Variant(x ? 1 : 3));
+		CHECK(_evaluate("max(1 if x else 5, 2)", names, inputs) == Variant(x ? 2 : 5));
+		// Only the chosen side is evaluated: the other one would fail.
+		CHECK(_evaluate("s.length() if x else 0", names, { x == 1, x == 1 ? Variant("text") : Variant() }) == Variant(x ? 4 : 0));
+		CHECK(_evaluate("x ? s.length() : 0", names, { x == 1, x == 1 ? Variant("text") : Variant() }) == Variant(x ? 4 : 0));
+	}
+
+	// Groups to the right, the two spellings mixed.
+	for (int n = 0; n < 3; n++) {
+		CHECK(_evaluate("'a' if n == 0 else 'b' if n == 1 else 'c'", { "n" }, { n }) == Variant(String::chr('a' + n)));
+		CHECK(_evaluate("n == 0 ? 'a' : n == 1 ? 'b' : 'c'", { "n" }, { n }) == Variant(String::chr('a' + n)));
+		CHECK(_evaluate("n < 2 ? 'a' if n == 0 else 'b' : 'c'", { "n" }, { n }) == Variant(String::chr('a' + n)));
+	}
+
+	// Any value is a condition, as in GDScript.
+	CHECK(_evaluate("'' ? 1 : 2") == Variant(2));
+	CHECK(_evaluate("1 if [0] else 2") == Variant(1));
+
+	// Members named like the keywords, and names that only start like them, still work.
+	CHECK(_evaluate("d.if + d.else", { "d" }, { Dictionary{ { "if", 1 }, { "else", 2 } } }) == Variant(3));
+	CHECK(_evaluate("iffy + elsewhere", { "iffy", "elsewhere" }, { 1, 2 }) == Variant(3));
+
+	Expression expression;
+	for (const char *text : { "1 if true", "1 if else 2", "1 if true else", "true ? 1", "true ? : 2", "true ? 1 :", "? 1 : 2", "if true else 2", "true ? 1 else 2", "1 if true : 2" }) {
+		CHECK_MESSAGE(expression.parse(text) == ERR_INVALID_PARAMETER, String(text));
+	}
+}
+
 TEST_CASE("[Expression] Invalid expressions") {
 	Expression expression;
 
 	CHECK_MESSAGE(
 			expression.parse("\\") == ERR_INVALID_PARAMETER,
+			"The expression shouldn't parse successfully.");
+
+	CHECK_MESSAGE(
+			expression.parse("true and") == ERR_INVALID_PARAMETER,
 			"The expression shouldn't parse successfully.");
 
 	CHECK_MESSAGE(

@@ -1425,7 +1425,7 @@ void add_expression_names(Builder &b, const Env &e, bool p_handler) {
 		}
 	}
 	add_autoload_names(b, 600);
-	for (const char *word : { "true", "false", "null", "not", "and", "or" }) {
+	for (const char *word : { "true", "false", "null", "not", "and", "or", "if", "else" }) {
 		const String k = word;
 		b.add(COMPLETION_KEYWORD, k, k, "keyword", String(), 1000 + rank++);
 	}

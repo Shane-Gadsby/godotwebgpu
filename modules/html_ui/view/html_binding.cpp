@@ -325,7 +325,7 @@ static void scan_expression(const String &p_s, LocalVector<RawChain> &r_chains, 
 			continue;
 		}
 		prev = 'a';
-		if (id == "true" || id == "false" || id == "null" || id == "in" || id == "and" || id == "or" || id == "not" || id == "PI" || id == "TAU" || id == "INF" || id == "NAN" || Variant::get_type_by_name(id) < Variant::VARIANT_MAX) {
+		if (id == "true" || id == "false" || id == "null" || id == "in" || id == "and" || id == "or" || id == "not" || id == "if" || id == "else" || id == "PI" || id == "TAU" || id == "INF" || id == "NAN" || Variant::get_type_by_name(id) < Variant::VARIANT_MAX) {
 			continue;
 		}
 		if (id == "self") {
