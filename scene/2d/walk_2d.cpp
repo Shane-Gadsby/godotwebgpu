@@ -294,7 +294,7 @@ void Walk2D::_advance(double p_delta) {
 			left -= go;
 			next++;
 		} else {
-			at += way / far * left;
+			at += way / distance * left;
 			left = 0;
 		}
 	}
