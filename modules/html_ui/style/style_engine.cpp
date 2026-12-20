@@ -3138,6 +3138,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		s.appearance = 3; // see author_styled_control(): reads back as auto, but the parts and the native rules take it as none
 	}
 	css_style_finalize(s, p_parent, is_root);
+	css_settle_decorations(s, p_pseudo == PSEUDO_ELEMENT_MARKER);
 	if (env.forced_colors) {
 		css_apply_forced_colors(s, p_parent, p_dom, p_node, is_root, env.prefers_dark);
 	}

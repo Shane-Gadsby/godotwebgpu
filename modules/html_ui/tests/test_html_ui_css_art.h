@@ -487,6 +487,23 @@ TEST_CASE("[HtmlUI][CssArt] bare text in a flex or grid box has the effects of t
 	}
 }
 
+TEST_CASE("[HtmlUI][CssArt] an underline that changes is drawn again on the elements inside") {
+	HtmlView *view = make_view("<div id=a style='text-decoration:underline #f00'><p><b id=b>x</b></p></div>");
+	const ComputedStyle *style = view->get_style_result().get(view->get_dom(), view->get_dom().get_element_by_id("b"));
+	REQUIRE(style);
+	REQUIRE(style->decorations_above.is_valid());
+	view->get_element_by_id("a")->set_style("text-decoration-color", "#00f");
+	view->update_now();
+	style = view->get_style_result().get(view->get_dom(), view->get_dom().get_element_by_id("b"));
+	REQUIRE(style->decorations_above.is_valid());
+	CHECK(style->decorations_above->items[0].color == Color(0, 0, 1));
+	view->get_element_by_id("a")->set_style("text-decoration", "none");
+	view->update_now();
+	style = view->get_style_result().get(view->get_dom(), view->get_dom().get_element_by_id("b"));
+	CHECK(style->decorations_above.is_null());
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][CssArt] a sprite sheet steps through its frames pixel for pixel") {
 	const String png = make_png("sheet.png", 256, 64);
 	TestHtmlUIStyle::Page p("<div id=a></div>",

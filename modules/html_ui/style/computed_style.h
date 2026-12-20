@@ -1098,6 +1098,23 @@ public:
 // `flow-tolerance: infinite`, as the fixed length that holds it: no lane is further than this from the best one.
 constexpr float FLOW_TOLERANCE_INFINITE = 1.0e9f;
 
+// A line an element's text-decoration draws, on its own text and on that of the elements inside it (CSS Text Decoration 3 section 2).
+struct TextDecoration {
+	uint8_t line = 0; // TextDecorationLine bits
+	Color color;
+	Length thickness;
+	Length underline_offset;
+	uint8_t underline_position = 0;
+	float font_size = 16.0f; // of the decorating box, which places the line and gives it its thickness
+	bool operator==(const TextDecoration &p_o) const {
+		return line == p_o.line && color == p_o.color && thickness == p_o.thickness && underline_offset == p_o.underline_offset && underline_position == p_o.underline_position && font_size == p_o.font_size;
+	}
+};
+class TextDecorationList : public RefCounted {
+public:
+	LocalVector<TextDecoration> items; // the outermost element's first; never changed once a style holds the list
+};
+
 struct ComputedStyle {
 	// Box.
 	Display display = DISPLAY_INLINE;
@@ -1252,6 +1269,7 @@ struct ComputedStyle {
 	uint8_t text_decoration_line = 0; // TextDecorationLine bits
 	Color text_decoration_color; // currentColor resolved
 	BorderStyle text_decoration_style = BORDER_SOLID;
+	Ref<TextDecorationList> decorations_above; // what the elements around this one draw on its text; null for none. Not a property: css_style_inherit_from() fills it.
 	Length text_decoration_thickness = Length::make(Length::AUTO);
 	TextOverflow text_overflow = TEXT_OVERFLOW_CLIP;
 	VerticalAlign vertical_align;

@@ -526,6 +526,8 @@ float *css_float_field(CssProp p_prop, ComputedStyle &p_style);
 Color *css_color_field(CssProp p_prop, ComputedStyle &p_style);
 const ComputedStyle &css_initial_style();
 void css_style_inherit_from(const ComputedStyle &p_parent, ComputedStyle &r_style); // Copies the inherited longhands.
+TextDecoration css_own_decoration(const ComputedStyle &p_style); // what the element's own text-decoration draws
+void css_settle_decorations(ComputedStyle &r_style, bool p_marker); // After display, position and float are known: which of the decorations above reach it.
 // Post-cascade fix-ups: border/outline widths (0 for none, snapped), blockification, overflow combinations.
 void css_style_finalize(ComputedStyle &r_style, const ComputedStyle *p_parent, bool p_is_root);
 // Applies the font-size keyword (0..7, from StyleContext::font_size_keyword) for the style's family: monospace is 13px at medium.

@@ -23,6 +23,8 @@ const CASES: Array[String] = [
 	"translate:10px 5px",
 	"outline:3px solid #0f0;outline-offset:4px",
 	"box-shadow:0 0 0 4px #0ff",
+	"text-decoration:underline #f00",
+	"text-decoration:line-through 5px #f00",
 	"-webkit-text-stroke:2px #f00",
 	"text-shadow:3px 3px #00f",
 	"columns:2",

@@ -351,6 +351,7 @@ Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scro
 - Focus: arrows and D-pad move spatially with no set-up. `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
 - Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.
+- `text-decoration` also draws on the text of the elements inside, but not on floats, absolutely positioned boxes or inline-blocks. `text-decoration: none` on a child does not remove it.
 - Text: `-godot-typewriter: 40cps`, `-godot-text-effect: wave`, `-godot-text-rendering: msdf` for text scaled by a transform.
 - Engine art: `-godot-stylebox: url(res://x.tres)`, `-godot-material: url(res://x.tres)`, `background-image: shader(url(res://x.gdshader))`.
 - An image can be any texture resource: `<img src="res://icon.tres">`, `url(res://icon.tres)`. An AtlasTexture draws its region; for a packed sheet turn on its `filter_clip`, or neighbouring sprites can show at its edges.

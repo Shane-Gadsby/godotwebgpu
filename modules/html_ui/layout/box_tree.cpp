@@ -187,6 +187,7 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 		css_style_inherit_from(*p_parent, *a);
 	}
 	a->display = p_display;
+	css_settle_decorations(*a, false);
 	tree.anonymous_styles.push_back(a);
 	return a;
 }

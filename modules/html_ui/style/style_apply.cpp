@@ -317,7 +317,65 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	return table.order;
 }
 
+TextDecoration css_own_decoration(const ComputedStyle &p_style) {
+	TextDecoration d;
+	d.line = p_style.text_decoration_line;
+	d.color = p_style.text_decoration_color;
+	d.thickness = p_style.text_decoration_thickness;
+	d.underline_offset = p_style.text_underline_offset;
+	d.underline_position = p_style.text_underline_position;
+	d.font_size = p_style.font_size;
+	return d;
+}
+
+void css_settle_decorations(ComputedStyle &s, bool p_marker) {
+	if (s.decorations_above.is_null()) {
+		return;
+	}
+	switch (s.display) {
+		case DISPLAY_INLINE_BLOCK:
+		case DISPLAY_INLINE_FLEX:
+		case DISPLAY_INLINE_GRID:
+		case DISPLAY_INLINE_TABLE:
+			p_marker = true;
+			break;
+		default:
+			break;
+	}
+	if (p_marker || s.float_side != 0 || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED) {
+		s.decorations_above.unref(); // list markers, atomic inlines and what is out of flow are not decorated
+		return;
+	}
+	if (s.display == DISPLAY_INLINE || s.display == DISPLAY_CONTENTS || s.display == DISPLAY_RUBY || s.display == DISPLAY_RUBY_BASE) {
+		return; // on the line of the box that decorates it
+	}
+	// A block draws the line at its own size.
+	bool same = true;
+	for (const TextDecoration &d : s.decorations_above->items) {
+		same = same && d.font_size == s.font_size;
+	}
+	if (!same) {
+		Ref<TextDecorationList> own;
+		own.instantiate();
+		own->items = s.decorations_above->items;
+		for (TextDecoration &d : own->items) {
+			d.font_size = s.font_size;
+		}
+		s.decorations_above = own;
+	}
+}
+
 void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
+	s.decorations_above = p.decorations_above;
+	if (p.text_decoration_line != 0) {
+		Ref<TextDecorationList> all;
+		all.instantiate();
+		if (p.decorations_above.is_valid()) {
+			all->items = p.decorations_above->items;
+		}
+		all->items.push_back(css_own_decoration(p));
+		s.decorations_above = all;
+	}
 	s.color = p.color;
 	s.font_family = p.font_family;
 	s.font_size = p.font_size;
@@ -4631,6 +4689,20 @@ bool eq(const Vector<T> &a, const Vector<T> &b);
 bool eq(const Ref<TextFxProgram> &a, const Ref<TextFxProgram> &b) {
 	return a.is_valid() == b.is_valid() && (a.is_null() || a->source == b->source);
 }
+bool eq(const Ref<TextDecorationList> &a, const Ref<TextDecorationList> &b) {
+	if (a == b) {
+		return true;
+	}
+	if (a.is_null() || b.is_null() || a->items.size() != b->items.size()) {
+		return false;
+	}
+	for (uint32_t i = 0; i < a->items.size(); i++) {
+		if (!(a->items[i] == b->items[i])) {
+			return false;
+		}
+	}
+	return true;
+}
 bool eq(const Shadow &a, const Shadow &b) {
 	return a.color == b.color && a.offset_x == b.offset_x && a.offset_y == b.offset_y && a.blur == b.blur && a.spread == b.spread && a.inset == b.inset && a.current_color == b.current_color;
 }
@@ -4989,6 +5061,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(typewriter_pauses)
 	PAINT(typewriter_speed)
 	PAINT(text_decoration_line)
+	PAINT(decorations_above)
 	PAINT(text_decoration_color)
 	PAINT(text_decoration_style)
 	PAINT(text_decoration_thickness)
