@@ -54,24 +54,32 @@ Vector2i Walk2D::_cell_at(const AStarGrid2D &p_grid, const Vector2 &p_position) 
 	}
 }
 
-// Every cell the straight line touches is free: it can be walked without the corners between.
+// Every cell the straight line touches, if only at a corner, is free: it can be walked without the corners between.
 bool Walk2D::_is_clear(AStarGrid2D &p_grid, const Vector2i &p_from, const Vector2i &p_to) {
-	const Vector2 way = p_to - p_from;
-	const int steps = MAX(1, (int)Math::ceil(MAX(Math::abs(way.x), Math::abs(way.y)) * 2));
-	Vector2i last = p_from;
-	for (int i = 1; i <= steps; i++) {
-		const Vector2i at = Vector2i((Vector2(p_from) + way * (real_t(i) / steps)).round());
-		if (!p_grid.is_in_boundsv(at) || p_grid.is_point_solid(at)) {
+	const Vector2i n = (p_to - p_from).abs();
+	const Vector2i step = (p_to - p_from).sign();
+	auto blocked = [&](const Vector2i &p_cell) {
+		return !p_grid.is_in_boundsv(p_cell) || p_grid.is_point_solid(p_cell);
+	};
+	Vector2i at = p_from;
+	Vector2i done;
+	while (done != n) {
+		// Which side of the cell the line leaves by: below 0 the next column, above 0 the next row, 0 exactly the corner.
+		const int64_t side = int64_t(1 + 2 * done.x) * n.y - int64_t(1 + 2 * done.y) * n.x;
+		if (side == 0 && (blocked(at + Vector2i(step.x, 0)) || blocked(at + Vector2i(0, step.y)))) {
 			return false;
 		}
-		// Not through the corner between two blocked cells, nor past one.
-		if (at.x != last.x && at.y != last.y) {
-			const Vector2i a(at.x, last.y), b(last.x, at.y);
-			if (p_grid.is_point_solid(a) || p_grid.is_point_solid(b)) {
-				return false;
-			}
+		if (side <= 0) {
+			at.x += step.x;
+			done.x++;
 		}
-		last = at;
+		if (side >= 0) {
+			at.y += step.y;
+			done.y++;
+		}
+		if (blocked(at)) {
+			return false;
+		}
 	}
 	return true;
 }

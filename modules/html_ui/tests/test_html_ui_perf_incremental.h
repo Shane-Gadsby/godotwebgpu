@@ -1172,6 +1172,21 @@ TEST_CASE("[HtmlUI][Perf][Incremental] with a popover open or an anchored box on
 	}
 }
 
+TEST_CASE("[HtmlUI][Perf][Incremental] an anchored box inside a slot follows an edit of the slot") {
+	const String tip = "<div id='pop' style='position:absolute;position-anchor:--n;position-area:bottom right;width:30px'>tip</div></div>";
+	for (const char *slot_css : { "width:48px;height:48px;position:relative", "width:48px;height:48px" }) {
+		String html = slot_grid_html(slot_css, 12);
+		html = html.replace("<span class='ct' id='n8'>9</span></div>", "<span class='ct' id='n8' style='anchor-name:--n'>9</span>" + tip);
+		REQUIRE(html.contains("id='pop'"));
+		IncPage page(html, SLOT_CSS);
+		for (const char *text : { "1234567890", "7", "a long count that wraps", "" }) {
+			apply_edit(page, Fixture::Edit{ "n8", "t", text });
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), slot_css, ", ", text, ": ", diff);
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip shown inside a fixed-size grid item is laid out with the item alone") {
 	IncPage page(tooltip_grid_html("", 24), TIP_CSS);
 	CHECK(page.diff_from_scratch().is_empty());
@@ -1684,6 +1699,23 @@ static String verify_damage_covers_changes(const LayoutTree &p_tree, const Local
 		}
 	}
 	return String();
+}
+
+TEST_CASE("[HtmlUI][Perf][Damage] an anchored box that follows a scroll is drawn again") {
+	IncPage page("<div id='sc' style='width:200px;height:100px;overflow:auto'><div style='height:60px'></div><div id='a' style='width:50px;height:20px;anchor-name:--a'></div><div style='height:400px'></div></div>"
+				 "<div id='pop' style='position:absolute;position-anchor:--a;position-area:right'>here <b>1</b></div>",
+			"");
+	const BoxId scroller = page.tree.node_to_box[page.id("sc")];
+	const BoxId pop = page.tree.node_to_box[page.id("pop")];
+	const Vector2 before_at = page.tree.boxes[pop].border_rect.position;
+	const LocalVector<BoxPaintSnap> before = snapshot_boxes(page.tree);
+	page.tree.damage.clear();
+	page.tree.boxes[scroller].scroll_offset = Vector2(0, 35);
+	page.layout.apply_sticky_offsets(page.dom, page.result, page.tree);
+	CHECK(page.tree.boxes[pop].border_rect.position != before_at);
+	CHECK_FALSE(page.tree.damage.full);
+	const String err = verify_damage_covers_changes(page.tree, before, page.tree.document_scroll_size, page.tree.boxes[0].scroll_min);
+	CHECK_MESSAGE(err.is_empty(), err);
 }
 
 TEST_CASE("[HtmlUI][Perf][Damage] layout damage covers every mutated box and stays small on local edits") {

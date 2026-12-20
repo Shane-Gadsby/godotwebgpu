@@ -33,6 +33,7 @@
 TEST_FORCE_LINK(test_walk_2d)
 
 #include "core/math/a_star_grid_2d.h"
+#include "core/math/random_pcg.h"
 #include "scene/2d/node_2d.h"
 #include "scene/2d/walk_2d.h"
 #include "scene/main/scene_tree.h"
@@ -139,6 +140,45 @@ TEST_CASE("[SceneTree][Walk2D] walk_to: round a wall on an AStarGrid2D, and no w
 		walk = node->walk_to(Vector2(153, 99), o);
 		Walk2D::process_all(100);
 		CHECK(node->get_global_position().x == doctest::Approx(90));
+	}
+	SUBCASE("No leg touches a blocked cell, not even at its corner") {
+		RandomPCG rng(7);
+		int legs = 0;
+		for (int round = 0; round < 60; round++) {
+			Ref<AStarGrid2D> grid;
+			grid.instantiate();
+			grid->set_region(Rect2i(0, 0, 12, 12));
+			grid->set_cell_size(Size2(1, 1));
+			grid->set_diagonal_mode(AStarGrid2D::DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES);
+			grid->update();
+			LocalVector<Vector2i> solid;
+			for (int i = 0; i < 30; i++) {
+				const Vector2i cell(rng.rand(12), rng.rand(12));
+				grid->set_point_solid(cell);
+				solid.push_back(cell);
+			}
+			Vector2 from(rng.rand(12), rng.rand(12));
+			const Vector2 to(rng.rand(12), rng.rand(12));
+			if (grid->is_point_solid(from) || grid->is_point_solid(to)) {
+				continue;
+			}
+			bool reaches = false;
+			const Vector<Vector2> route = Walk2D::find_grid_route(grid, from, to, false, reaches);
+			bool touched = false;
+			for (const Vector2 &end : route) {
+				legs++;
+				for (int i = 0; i <= 1000; i++) {
+					const Vector2 at = from.lerp(end, i / 1000.0);
+					for (const Vector2i &cell : solid) {
+						const Vector2 away = (at - Vector2(cell)).abs();
+						touched = touched || MAX(away.x, away.y) < 0.52;
+					}
+				}
+				from = end;
+			}
+			CHECK_MESSAGE(!touched, "round ", round);
+		}
+		CHECK(legs > 60);
 	}
 	SUBCASE("Isometric cells are found too") {
 		for (const AStarGrid2D::CellShape shape : { AStarGrid2D::CELL_SHAPE_ISOMETRIC_RIGHT, AStarGrid2D::CELL_SHAPE_ISOMETRIC_DOWN }) {
