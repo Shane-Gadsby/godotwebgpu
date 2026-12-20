@@ -181,7 +181,7 @@ TEST_CASE("[HtmlUI][Filter] filter lists interpolate function by function") {
 	CHECK(v.computed("a", "filter") == "brightness(2)");
 }
 
-TEST_CASE("[HtmlUI][Filter] a filter or backdrop-filter makes a containing block, and turning one on is a layout change") {
+TEST_CASE("[HtmlUI][Filter] a filter or backdrop-filter makes a containing block, and turning one on says so") {
 	ComputedStyle none, filter, backdrop, transform;
 	none.font_size = 20.0f; // apply_one() sets this on the styles it fills; the others must agree or the font size is the layout change
 	TestHtmlUIStyle::apply_one("filter", "blur(2px)", filter);
@@ -191,9 +191,9 @@ TEST_CASE("[HtmlUI][Filter] a filter or backdrop-filter makes a containing block
 	CHECK(filter.makes_containing_block());
 	CHECK(backdrop.makes_containing_block());
 	CHECK(transform.makes_containing_block());
-	CHECK((css_diff_styles(none, filter) & STYLE_DIFF_LAYOUT) != 0);
-	CHECK((css_diff_styles(filter, none) & STYLE_DIFF_LAYOUT) != 0);
-	CHECK((css_diff_styles(none, backdrop) & STYLE_DIFF_LAYOUT) != 0);
+	CHECK((css_diff_styles(none, filter) & (STYLE_DIFF_CONTAINING | STYLE_DIFF_LAYOUT)) == STYLE_DIFF_CONTAINING);
+	CHECK((css_diff_styles(filter, none) & (STYLE_DIFF_CONTAINING | STYLE_DIFF_LAYOUT)) == STYLE_DIFF_CONTAINING);
+	CHECK((css_diff_styles(none, backdrop) & (STYLE_DIFF_CONTAINING | STYLE_DIFF_LAYOUT)) == STYLE_DIFF_CONTAINING);
 	// A value to another value moves nothing; and neither does a blend mode.
 	ComputedStyle filter2;
 	TestHtmlUIStyle::apply_one("filter", "blur(9px) sepia(1)", filter2);
