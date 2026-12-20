@@ -33,6 +33,7 @@
 TEST_FORCE_LINK(test_game_feel)
 
 #include "core/io/resource_saver.h"
+#include "core/math/random_pcg.h"
 #include "scene/2d/cpu_particles_2d.h"
 #include "scene/2d/node_2d.h"
 #include "scene/2d/polygon_2d.h"
@@ -155,6 +156,58 @@ TEST_CASE("[SceneTree][SceneTransition] Covers, changes the scene, uncovers, and
 	Node *scene = tree->get_current_scene();
 	tree->set_current_scene(nullptr);
 	memdelete(scene);
+}
+
+TEST_CASE("[SceneTransition] The built-in effects cover what they should") {
+	const Vector2 size(300, 200);
+	// How much of a point the triangles cover, and that no two of them do.
+	auto covered = [](const SceneTransition::Cover &p_cover, const Vector2 &p_at) {
+		real_t alpha = 0;
+		int hits = 0;
+		for (int i = 0; i < p_cover.indices.size(); i += 3) {
+			const Vector2 a = p_cover.points[p_cover.indices[i]], b = p_cover.points[p_cover.indices[i + 1]], c = p_cover.points[p_cover.indices[i + 2]];
+			const real_t area = (b - a).cross(c - a);
+			const real_t v = (p_at - a).cross(c - a) / area, w = (b - a).cross(p_at - a) / area;
+			if (Math::abs(area) > 1e-6 && v >= 0 && w >= 0 && v + w <= 1) {
+				alpha = (1 - v - w) * p_cover.colors[p_cover.indices[i]].a + v * p_cover.colors[p_cover.indices[i + 1]].a + w * p_cover.colors[p_cover.indices[i + 2]].a;
+				hits++;
+			}
+		}
+		CHECK(hits <= 1);
+		return alpha;
+	};
+	RandomPCG rng(3);
+	SceneTransition::Cover cover;
+	for (const SceneTransition::Effect effect : { SceneTransition::EFFECT_FADE, SceneTransition::EFFECT_WIPE, SceneTransition::EFFECT_CIRCLE }) {
+		for (const Vector2 &direction : { Vector2(1, 0), Vector2(0, -1), Vector2(-0.6, 0.8) }) {
+			for (const bool opening : { false, true }) {
+				for (const real_t progress : { 0.0, 0.1, 0.5, 0.93, 1.0 }) {
+					const Vector2 center(80, 150);
+					SceneTransition::build_cover(effect, progress, opening, size, center, direction, Color(0, 0, 0), cover);
+					CHECK(cover.indices.is_empty() == (progress == 0));
+					for (int i = 0; i < 40; i++) {
+						const Vector2 at = Vector2(rng.randf(), rng.randf()) * size;
+						real_t inside = 0; // pixels from the edge into what is covered
+						if (effect == SceneTransition::EFFECT_WIPE) {
+							const real_t span = direction.abs().dot(size);
+							const real_t along = (at - size * 0.5).dot(direction) + span * 0.5;
+							inside = opening ? along - (1 - progress) * span : progress * span - along;
+						} else if (effect == SceneTransition::EFFECT_CIRCLE) {
+							inside = at.distance_to(center) - (1 - progress) * Vector2(220, 150).length();
+						}
+						const real_t alpha = covered(cover, at);
+						if (progress == 0 || progress == 1) {
+							CHECK(alpha == doctest::Approx(progress));
+						} else if (effect == SceneTransition::EFFECT_FADE) {
+							CHECK(alpha == doctest::Approx(progress));
+						} else if (Math::abs(inside) > 5) {
+							CHECK(alpha == doctest::Approx(inside > 0 ? 1 : 0));
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 TEST_CASE("[SceneTree][ParticleBurst] burst: above everything, in its place, and gone by itself") {

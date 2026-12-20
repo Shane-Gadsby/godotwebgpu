@@ -285,7 +285,7 @@
 				- [code]color[/code]: of the cover. Black by default.
 				- [code]direction[/code]: where a wipe goes, as a [Vector2].
 				- [code]center[/code]: where a circle closes, as a position in the window or a node.
-				- [code]shader[/code]: a [Shader] or [ShaderMaterial] of your own, with a uniform [code]progress[/code] from 0 (nothing covered) to 1.
+				- [code]shader[/code]: a [Shader] or [ShaderMaterial] of your own, with a uniform [code]progress[/code] from 0 (nothing covered) to 1. On the web, the first transition that uses it can hitch while it compiles; the built-in effects do not need to.
 				- [code]show_progress[/code]: [code]true[/code] shows a bar when loading takes longer than a moment.
 				- [code]unpause[/code]: [code]true[/code] unpauses the tree behind the cover.
 				If the scene cannot be loaded, the old one is uncovered again. If the user has asked their system for less motion, every effect is a fade.

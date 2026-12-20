@@ -50,6 +50,18 @@ public:
 		PHASE_DONE,
 	};
 
+	enum Effect {
+		EFFECT_FADE,
+		EFFECT_WIPE,
+		EFFECT_CIRCLE,
+	};
+
+	struct Cover {
+		Vector<Point2> points;
+		Vector<Color> colors;
+		Vector<int> indices;
+	};
+
 private:
 	static Ref<SceneTransition> current;
 
@@ -75,9 +87,16 @@ private:
 	ObjectID layer_id;
 	ObjectID cover_id;
 	ObjectID bar_id;
-	Ref<ShaderMaterial> material;
+	Ref<ShaderMaterial> material; // only with a shader of the game's own
+	Effect effect = EFFECT_FADE;
+	real_t covered_amount = 0;
+	Color color;
+	Vector2 center;
+	Vector2 direction;
+	Cover cover;
 
 	void _set_covered(real_t p_amount);
+	void _draw_cover();
 	bool _poll_load();
 	void _advance(double p_delta);
 	void _end(bool p_changed);
@@ -89,6 +108,8 @@ public:
 	static Ref<SceneTransition> start(SceneTree *p_tree, const Variant &p_scene, const Dictionary &p_options);
 	static void process_all(double p_real_delta);
 	static void finalize();
+	// The triangles of a built-in effect; nothing when nothing is covered.
+	static void build_cover(Effect p_effect, real_t p_progress, bool p_opening, const Vector2 &p_size, const Vector2 &p_center, const Vector2 &p_direction, const Color &p_color, Cover &r_cover);
 	static Ref<SceneTransition> get_current() { return current; }
 
 	Phase get_phase() const { return phase; }

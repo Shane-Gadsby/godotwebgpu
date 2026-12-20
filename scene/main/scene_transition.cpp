@@ -41,39 +41,85 @@
 #include "scene/resources/material.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/shader.h"
+#include "scene/scene_string_names.h"
+#include "servers/rendering/rendering_server.h"
 
 Ref<SceneTransition> SceneTransition::current;
 
 static constexpr int COVER_LAYER = 1100; // above pictures that fly (CanvasItemMotion)
 
-static const char *COVER_SHADER = R"(
-shader_type canvas_item;
-
-uniform float progress : hint_range(0.0, 1.0) = 0.0; // 0 nothing is covered, 1 everything
-uniform vec4 cover_color = vec4(0.0, 0.0, 0.0, 1.0);
-uniform int kind = 0; // 0 fade, 1 wipe, 2 circle
-uniform vec2 size = vec2(1.0);
-uniform vec2 center = vec2(0.5);
-uniform vec2 direction = vec2(1.0, 0.0);
-uniform bool opening = false;
-
-void fragment() {
-	vec2 at = UV * size;
-	float covered = progress;
-	if (kind == 1) {
-		// The edge goes on in the same direction when it uncovers.
-		float far = dot(abs(direction), size);
-		float along = dot(at - size * 0.5, direction) + far * 0.5;
-		float soft = 2.0;
-		covered = opening ? smoothstep(-soft, soft, along - (1.0 - progress) * (far + 2.0 * soft) + soft) : smoothstep(-soft, soft, progress * (far + 2.0 * soft) - soft - along);
-	} else if (kind == 2) {
-		vec2 reach = max(center, size - center);
-		float radius = (1.0 - progress) * (length(reach) + 2.0);
-		covered = progress >= 1.0 ? 1.0 : smoothstep(radius - 1.5, radius, distance(at, center));
+// The built-in effects are drawn as triangles with the canvas's own shader: one of their own would have to be compiled when the first
+// transition starts, a visible hitch in a browser (94 ms in Chrome).
+void SceneTransition::build_cover(Effect p_effect, real_t p_progress, bool p_opening, const Vector2 &p_size, const Vector2 &p_center, const Vector2 &p_direction, const Color &p_color, Cover &r_cover) {
+	r_cover.points.clear();
+	r_cover.colors.clear();
+	r_cover.indices.clear();
+	if (p_progress <= 0) {
+		return;
 	}
-	COLOR = vec4(cover_color.rgb, cover_color.a * covered);
+	const Color clear = Color(p_color, 0);
+	// A row of points, joined to the row before.
+	auto add_row = [&](const Vector<Vector2> &p_row, const Color &p_row_color) {
+		const int across = p_row.size();
+		const int first = r_cover.points.size();
+		for (const Vector2 &point : p_row) {
+			r_cover.points.push_back(point);
+			r_cover.colors.push_back(p_row_color);
+		}
+		for (int i = 0; first > 0 && i < across - 1; i++) {
+			for (const int index : { first - across + i, first - across + i + 1, first + i, first + i, first - across + i + 1, first + i + 1 }) {
+				r_cover.indices.push_back(index);
+			}
+		}
+	};
+	if (p_progress >= 1 || p_effect == EFFECT_FADE) {
+		const Color color = Color(p_color, p_color.a * MIN(p_progress, 1));
+		add_row({ Vector2(), Vector2(p_size.x, 0) }, color);
+		add_row({ Vector2(0, p_size.y), p_size }, color);
+	} else if (p_effect == EFFECT_WIPE) {
+		constexpr real_t SOFT = 2;
+		const real_t span = p_direction.abs().dot(p_size);
+		const Vector2 start = p_size * 0.5 - p_direction * span * 0.5;
+		const Vector2 side = p_direction.orthogonal() * p_size.length();
+		auto row = [&](real_t p_along, const Color &p_row_color) {
+			const Vector2 at = start + p_direction * p_along;
+			add_row({ at - side, at + side }, p_row_color);
+		};
+		// The edge goes on in the same direction when it uncovers.
+		const real_t edge = (p_opening ? 1 - p_progress : p_progress) * (span + 2 * SOFT) - SOFT;
+		if (!p_opening) {
+			row(-2 * SOFT, p_color);
+		}
+		row(edge - SOFT, p_opening ? clear : p_color);
+		row(edge + SOFT, p_opening ? p_color : clear);
+		if (p_opening) {
+			row(span + 2 * SOFT, p_color);
+		}
+	} else {
+		constexpr int SIDES = 128;
+		const real_t reach = Vector2(MAX(p_center.x, p_size.x - p_center.x), MAX(p_center.y, p_size.y - p_center.y)).length() + 2;
+		const real_t radius = (1 - p_progress) * reach;
+		auto ring = [&](real_t p_radius, const Color &p_row_color) {
+			Vector<Vector2> row;
+			for (int i = 0; i <= SIDES; i++) {
+				row.push_back(p_center + Vector2::from_angle(Math::TAU * i / SIDES) * p_radius);
+			}
+			add_row(row, p_row_color);
+		};
+		ring(MAX(radius - 1.5, 0), clear);
+		ring(radius, p_color);
+		ring(reach * 1.01 + 4, p_color); // its flat sides stay outside the window too
+	}
 }
-)";
+
+void SceneTransition::_draw_cover() {
+	Control *control = ObjectDB::get_instance<Control>(cover_id);
+	ERR_FAIL_NULL(control);
+	build_cover(effect, covered_amount, phase == PHASE_UNCOVERING, control->get_size(), center, direction, color, cover);
+	if (!cover.indices.is_empty()) {
+		RenderingServer::get_singleton()->canvas_item_add_triangle_array(control->get_canvas_item(), cover.indices, cover.points, cover.colors);
+	}
+}
 
 Ref<SceneTransition> SceneTransition::start(SceneTree *p_tree, const Variant &p_scene, const Dictionary &p_options) {
 	static const Vector<String> known = { "effect", "duration", "uncover_duration", "easing", "color", "direction", "center", "shader", "show_progress", "unpause" };
@@ -112,50 +158,51 @@ Ref<SceneTransition> SceneTransition::start(SceneTree *p_tree, const Variant &p_
 	const Ref<ShaderMaterial> own_material = shader;
 	if (own_material.is_valid()) {
 		t.material = own_material->duplicate();
-	} else {
+	} else if (own_shader.is_valid()) {
 		t.material.instantiate();
-		if (own_shader.is_valid()) {
-			t.material->set_shader(own_shader);
-		} else {
-			ERR_FAIL_COND_V_MSG(shader.get_type() != Variant::NIL, Ref<SceneTransition>(), "transition_to_scene(): \"shader\" must be a Shader or a ShaderMaterial.");
-			const String effect = p_options.get("effect", "fade");
-			static const char *kinds[] = { "fade", "wipe", "circle" };
-			int kind = -1;
-			for (int i = 0; i < 3; i++) {
-				kind = effect == kinds[i] ? i : kind;
-			}
-			ERR_FAIL_COND_V_MSG(kind < 0, Ref<SceneTransition>(), vformat("transition_to_scene(): there is no effect \"%s\". Use \"fade\", \"wipe\" or \"circle\", or a shader of your own.", effect));
-			Ref<Shader> built_in;
-			built_in.instantiate();
-			built_in->set_code(COVER_SHADER);
-			t.material->set_shader(built_in);
-			t.material->set_shader_parameter("kind", CanvasItemMotion::reduced_motion() ? 0 : kind);
+		t.material->set_shader(own_shader);
+	} else {
+		ERR_FAIL_COND_V_MSG(shader.get_type() != Variant::NIL, Ref<SceneTransition>(), "transition_to_scene(): \"shader\" must be a Shader or a ShaderMaterial.");
+		const String name = p_options.get("effect", "fade");
+		static const char *names[] = { "fade", "wipe", "circle" };
+		int kind = -1;
+		for (int i = 0; i < 3; i++) {
+			kind = name == names[i] ? i : kind;
 		}
+		ERR_FAIL_COND_V_MSG(kind < 0, Ref<SceneTransition>(), vformat("transition_to_scene(): there is no effect \"%s\". Use \"fade\", \"wipe\" or \"circle\", or a shader of your own.", name));
+		t.effect = CanvasItemMotion::reduced_motion() ? EFFECT_FADE : Effect(kind);
 	}
-	t.material->set_shader_parameter("size", size);
-	const Color color = p_options.get("color", Color(0, 0, 0));
-	t.material->set_shader_parameter("cover_color", color);
+	t.color = p_options.get("color", Color(0, 0, 0));
 	const Vector2 direction = p_options.get("direction", Vector2(1, 0));
-	t.material->set_shader_parameter("direction", direction == Vector2() ? Vector2(1, 0) : direction.normalized());
-	Vector2 center = size * 0.5;
+	t.direction = direction == Vector2() ? Vector2(1, 0) : direction.normalized();
+	t.center = size * 0.5;
 	if (p_options.has("center")) {
 		const Variant at = p_options["center"];
 		if (at.get_type() == Variant::OBJECT) {
-			CanvasItemMotion::get_window_position(at, nullptr, center);
+			CanvasItemMotion::get_window_position(at, nullptr, t.center);
 		} else {
-			center = at;
+			t.center = at;
 		}
 	}
-	t.material->set_shader_parameter("center", center);
+	if (t.material.is_valid()) {
+		t.material->set_shader_parameter("size", size);
+		t.material->set_shader_parameter("cover_color", t.color);
+		t.material->set_shader_parameter("direction", t.direction);
+		t.material->set_shader_parameter("center", t.center);
+	}
 
 	CanvasLayer *layer = memnew(CanvasLayer);
 	layer->set_layer(COVER_LAYER);
 	layer->set_name("SceneTransition");
 	layer->set_process_mode(Node::PROCESS_MODE_ALWAYS);
-	ColorRect *cover = memnew(ColorRect);
+	Control *cover = t.material.is_valid() ? memnew(ColorRect) : memnew(Control);
 	cover->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
 	cover->set_mouse_filter(Control::MOUSE_FILTER_STOP);
-	cover->set_material(t.material);
+	if (t.material.is_valid()) {
+		cover->set_material(t.material);
+	} else {
+		cover->connect(SceneStringName(draw), callable_mp(&t, &SceneTransition::_draw_cover));
+	}
 	layer->add_child(cover);
 	t.layer_id = layer->get_instance_id();
 	t.cover_id = cover->get_instance_id();
@@ -177,11 +224,18 @@ Ref<SceneTransition> SceneTransition::start(SceneTree *p_tree, const Variant &p_
 }
 
 void SceneTransition::_set_covered(real_t p_amount) {
+	covered_amount = p_amount;
+	if (material.is_null()) {
+		if (Control *control = ObjectDB::get_instance<Control>(cover_id)) {
+			control->queue_redraw();
+		}
+		return;
+	}
 	material->set_shader_parameter("progress", p_amount);
 	material->set_shader_parameter("opening", phase == PHASE_UNCOVERING);
-	if (const Control *cover = ObjectDB::get_instance<Control>(cover_id)) {
-		if (cover->is_inside_tree()) {
-			material->set_shader_parameter("size", cover->get_size()); // The window may change its size meanwhile.
+	if (const Control *control = ObjectDB::get_instance<Control>(cover_id)) {
+		if (control->is_inside_tree()) {
+			material->set_shader_parameter("size", control->get_size()); // The window may change its size meanwhile.
 		}
 	}
 }
@@ -260,8 +314,8 @@ void SceneTransition::_advance(double p_delta) {
 				bar->queue_free();
 			}
 			tree->get_root()->set_disable_input(input_was_disabled);
-			if (ColorRect *cover = ObjectDB::get_instance<ColorRect>(cover_id)) {
-				cover->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+			if (Control *control = ObjectDB::get_instance<Control>(cover_id)) {
+				control->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
 			}
 			phase = PHASE_UNCOVERING;
 			elapsed = 0;
