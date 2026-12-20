@@ -128,6 +128,12 @@
 				Returns the value of the setting identified by [param name] using export preset feature tag overrides instead of current OS features.
 			</description>
 		</method>
+		<method name="get_script_errors_fail_export" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if a GDScript file that does not parse, or that preloads something missing, fails the export (the default). If [code]false[/code], the export lists such files as warnings and goes on.
+			</description>
+		</method>
 		<method name="get_script_export_mode" qualifiers="const">
 			<return type="int" enum="EditorExportPreset.ScriptExportMode" />
 			<description>

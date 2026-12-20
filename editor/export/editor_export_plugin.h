@@ -123,6 +123,9 @@ protected:
 	void skip();
 
 	virtual void _export_file(const String &p_path, const String &p_type, const HashSet<String> &p_features);
+	// Looks at everything that is about to be exported before any of it is processed. Adds messages to the platform for what it
+	// finds, and returns `false` to fail the export.
+	virtual bool _check_files(const HashSet<String> &p_paths) { return true; }
 	virtual void _export_begin(const HashSet<String> &p_features, bool p_debug, const String &p_path, int p_flags);
 	virtual void _export_end();
 	virtual void _end_generate_apple_embedded_project(const String &p_path, bool p_will_build_archive);

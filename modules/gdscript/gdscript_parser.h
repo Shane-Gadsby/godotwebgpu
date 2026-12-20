@@ -1389,6 +1389,7 @@ private:
 	bool can_continue = false;
 	List<bool> multiline_stack;
 	HashMap<String, Ref<GDScriptParserRef>> depended_parsers;
+	HashSet<String> preloaded_paths; // Filled in by the analyzer, as written or resolved from a relative path.
 
 	ClassNode *head = nullptr;
 	Node *list = nullptr;
@@ -1745,6 +1746,7 @@ public:
 	bool annotation_exists(const String &p_annotation_name) const;
 
 	const List<ParserError> &get_errors() const { return errors; }
+	const HashSet<String> &get_preloaded_paths() const { return preloaded_paths; }
 	const List<String> get_dependencies() const {
 		// TODO: Keep track of deps.
 		return List<String>();

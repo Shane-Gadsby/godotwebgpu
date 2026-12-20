@@ -1,0 +1,6 @@
+config_version=5
+
+[application]
+
+config/name="export_script_check"
+run/main_scene="res://main.tscn"

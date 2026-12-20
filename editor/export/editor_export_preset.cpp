@@ -118,6 +118,7 @@ void EditorExportPreset::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_encryption_key"), &EditorExportPreset::get_script_encryption_key);
 	ClassDB::bind_method(D_METHOD("resolve_encryption_key"), &EditorExportPreset::resolve_script_encryption_key);
 	ClassDB::bind_method(D_METHOD("get_script_export_mode"), &EditorExportPreset::get_script_export_mode);
+	ClassDB::bind_method(D_METHOD("get_script_errors_fail_export"), &EditorExportPreset::get_script_errors_fail_export);
 
 	ClassDB::bind_method(D_METHOD("get_or_env", "name", "env_var"), &EditorExportPreset::_get_or_env);
 	ClassDB::bind_method(D_METHOD("get_version", "name", "windows_version"), &EditorExportPreset::get_version);
@@ -652,6 +653,15 @@ void EditorExportPreset::set_script_export_mode(ScriptExportMode p_mode) {
 
 EditorExportPreset::ScriptExportMode EditorExportPreset::get_script_export_mode() const {
 	return script_mode;
+}
+
+void EditorExportPreset::set_script_errors_fail_export(bool p_enabled) {
+	script_errors_fail_export = p_enabled;
+	EditorExport::singleton->save_presets();
+}
+
+bool EditorExportPreset::get_script_errors_fail_export() const {
+	return script_errors_fail_export;
 }
 
 Variant EditorExportPreset::get_or_env(const StringName &p_name, const String &p_env_var, bool *r_valid) const {

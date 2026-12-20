@@ -104,6 +104,7 @@ private:
 	Vector<uint8_t> script_key_resolved;
 	bool is_script_key_resolved = false;
 	ScriptExportMode script_mode = MODE_SCRIPT_BINARY_TOKENS_COMPRESSED;
+	bool script_errors_fail_export = true;
 
 protected:
 	bool _set(const StringName &p_name, const Variant &p_value);
@@ -217,6 +218,9 @@ public:
 
 	void set_script_export_mode(ScriptExportMode p_mode);
 	ScriptExportMode get_script_export_mode() const;
+
+	void set_script_errors_fail_export(bool p_enabled);
+	bool get_script_errors_fail_export() const;
 
 	Variant _get_or_env(const StringName &p_name, const String &p_env_var) const {
 		return get_or_env(p_name, p_env_var);

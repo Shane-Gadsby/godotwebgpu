@@ -1553,6 +1553,14 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 	// Always sort by name, to so if for some reason they are re-arranged, it still works.
 	export_plugins.sort_custom<SortByName>();
 
+	bool files_ok = true;
+	for (int i = 0; i < export_plugins.size(); i++) {
+		files_ok = export_plugins.write[i]->_check_files(paths) && files_ok;
+	}
+	if (!files_ok) {
+		return ERR_PARSE_ERROR;
+	}
+
 	HashSet<String> features = get_features(p_preset, p_debug);
 	PackedStringArray features_psa;
 	for (const String &feature : features) {
@@ -2480,6 +2488,12 @@ Error EditorExportPlatform::save_pack(const Ref<EditorExportPreset> &p_preset, b
 
 	if (err != OK) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Save PCK"), TTR("Failed to export project files."));
+		if (!p_embed) {
+			// Only a header so far: it must not be taken for an exported pack.
+			pd.f.unref();
+			f.unref();
+			DirAccess::remove_absolute(p_path);
+		}
 		return err;
 	}
 
