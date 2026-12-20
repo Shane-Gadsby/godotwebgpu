@@ -13482,3 +13482,18 @@ nothing for native builds, for the same reason.
 Checked with the same 60 files in two fresh worktrees: the second one hit 60 of 60 for the editor, dev editor and web
 release template, and the WGSL tool went from 53 s to 1 s. Not cached: `build.sh`'s macOS cross-builds (osxcross calls its
 pinned clang through a folder of its own ahead on `PATH`).
+
+### 4.144 Compressed texture uploads: the right staging size, and arrays on the web (December 2026) *(board task 167)*
+
+Upstream PR #126335 (merged there 2026-12-18), ported by hand, because the fork's upload code differs. A compressed level's
+staging area was its row of blocks times its height in pixels, so 2 to 4 times too much was reserved in
+`_texture_initialize()`, `texture_update()` and `texture_get_data_async()`. Creating a 5.3 MiB BC3 texture on an RTX 4080
+SUPER (Vulkan) took 29.3 MiB of device memory before and 9.3 MiB after; a 2.7 MiB BC1 one 8.7 and 4.7 MiB.
+
+The fork's own `_texture_initialize_layered()` had the same sum, and there it was a visible bug. WebGPU is told the number of
+block rows in a layer, while the layers were packed further apart than that, so in a web export **every layer but the first
+of a compressed `Texture2DArray` without mipmaps was black or garbage**. With mipmaps the array takes the other path and was
+right, as was native.
+
+`webgpu_tests/compressed_upload/run.sh` (native Vulkan and Chrome, about 40 s) checks the bytes, the memory and the arrays,
+and fails on the build before. Found on the way and not fixed: reading a compressed texture back fails on the web (task 502).

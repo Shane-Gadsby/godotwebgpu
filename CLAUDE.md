@@ -243,6 +243,9 @@ webgpu_tests/resource_subthreads/run.sh
 # (TextureFormatExportPlugin): exports run on lavapipe under Xvfb, no GPU, ~30 s (TASKS.md 4.132):
 webgpu_tests/texture_compression_fallback/run.sh
 
+# Compressed texture uploads: bytes and staging memory natively, arrays in real-GPU Chrome against native (~40 s, TASKS.md 4.144):
+webgpu_tests/compressed_upload/run.sh
+
 # VideoStreamPlayer.preserve_pitch end to end (the WSOLA time-stretch keeps pitch at other speeds; headless, ~30 s):
 webgpu_tests/video_preserve_pitch/run.sh bin/godot.linuxbsd.editor.x86_64
 
