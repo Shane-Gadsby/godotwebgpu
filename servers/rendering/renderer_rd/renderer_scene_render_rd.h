@@ -150,6 +150,7 @@ protected:
 	// auto exposure is used the sky pass therefore adds none, and the tonemapper adds the same noise to the exposed
 	// picture instead, as the viewport's debanding does.
 	bool _sky_debanding_is_deferred(const RenderDataRD *p_render_data);
+	bool _needs_auto_exposure(const RenderDataRD *p_render_data);
 
 private:
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
