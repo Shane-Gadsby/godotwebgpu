@@ -548,6 +548,15 @@ under `navigator.gpu` deleted, a null `requestAdapter()`, a rejecting `requestDe
 bundled Chromium) and `?godot_renderer=webgl|webgpu`. `OUT=<scratch folder> run.sh [--skip-export] [--only ids]`, about 10
 minutes with the shader bake. The unit side is `bin/godot.linuxbsd.editor.x86_64 --test --test-case="*WebExport*"`.
 
+### 18. Web mouse buttons (the editor and the nothreads release template; Chrome on Xvfb)
+
+```bash
+webgpu_tests/web_mouse_buttons/run.sh
+```
+
+Swallows chosen `mouseup` events in the page, as Vivaldi does with back, forward and its mouse gestures, and fails if the
+project still sees the button held. Ordinary clicks, chords and touches must get one release each, when they end.
+
 ## Launching a browser (`lib/launch.mjs`)
 
 Every script that starts Chrome or Firefox gets it from `webgpu_tests/lib/launch.mjs`, never from its own
