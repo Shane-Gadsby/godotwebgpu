@@ -204,6 +204,120 @@ for (const mode of ['disabled', 'forward', 'pingpong', 'backward']) {
 	}
 }
 
+/**
+ * AudioStreamPlaybackOggVorbis / AudioStreamPlaybackMP3 with loop_end set, at a pitch of 1. `looping(k)` says whether the
+ * playback loops at output frame k.
+ * @return {!Float32Array}
+ */
+function nativeLoopEndSequence(data, begin, end, fadeSize, start, count, looping) {
+	const out = new Float32Array(count);
+	const tail = Float32Array.from({ length: fadeSize }, (_, i) => data[end + i] ?? 0);
+	let pos = start;
+	let fade = fadeSize;
+	for (let k = 0; k < count && pos < data.length; k++) {
+		out[k] = data[pos++];
+		if (fade < fadeSize) {
+			const f = (fadeSize - fade) / fadeSize;
+			out[k] = out[k] * (1 - f) + tail[fade++] * f;
+		}
+		if (pos === end && looping(k + 1)) {
+			pos = begin;
+			fade = 0;
+		}
+	}
+	return out;
+}
+
+{
+	const FRAMES = 9600;
+	const BEGIN = 1200;
+	const END = 6000;
+	const FADE = 279; // 256 frames of a 44.1 kHz stream at 48 kHz.
+	const noise = new Float32Array(FRAMES).map((_, i) => Math.sin(i * 0.05) * 0.3 + Math.sin(i * i * 0.0001) * 0.3);
+	// [name, start, quanta at which looping is switched (off first), loops from the start]
+	const cases = [
+		['loops on', 0, [], true],
+		['left on the first pass', 0, [20], true],
+		['left on the third pass', 0, [100], true],
+		['started inside the loop, then left', 3000, [50], true],
+		['left, then looped again before its end', 0, [10, 30], true],
+		['started in the ending', 7000, [], true],
+		['not looping', 0, [], false],
+		['not looping, looped later', 0, [20], false],
+	];
+	for (const [name, start, switches, loops] of cases) {
+		test(`loop_end: ${name}, sample for sample`, async () => {
+			const count = 30000;
+			const { out, finished } = await render({
+				frames: count,
+				setup(d, at) {
+					d.createStream(1, noise, noise, loops ? 'forward' : 'disabled', BEGIN, END, FADE);
+					play(d, 1, 1, { offset: start / RATE });
+					switches.forEach((q, i) => at(q, () => d.getPlayback(1).setLooping((i % 2 === 1) === loops)));
+				},
+			});
+			const looping = (k) => (switches.filter((q) => q * QUANTUM <= k).length % 2 === 0) === loops;
+			const expected = nativeLoopEndSequence(noise, BEGIN, END, FADE, start, count, looping);
+			const bad = out[0].findIndex((v, i) => !near(v, expected[i], 1e-5));
+			const ends = start >= END || !looping(count);
+			const pass = bad === -1 && finished.length === (ends ? 1 : 0);
+			return { pass, detail: bad === -1 ? `${count} frames identical, finished ${finished.length}` : `frame ${bad}: got ${out[0][bad]}, native ${expected[bad]}` };
+		});
+	}
+	test('loop_end: position, pitch and pause while looping and in the ending', async () => {
+		const results = [];
+		const check = (d, label, wanted, eps = 0.0006) => {
+			const got = d.getPlayback(1)?.getPlaybackPosition() ?? -1;
+			results.push({ label, ok: near(got, wanted, eps), got, wanted });
+		};
+		const { finished } = await render({
+			frames: RATE,
+			setup(d, at) {
+				d.createStream(1, noise, noise, 'forward', BEGIN, END, FADE);
+				play(d, 1, 1);
+				// Frame 12800: one pass to 6000, then 4800, then 2000 into the third.
+				at(100, () => {
+					check(d, 'looped', (BEGIN + 2000) / RATE);
+					d.getPlayback(1).setPitchScale(0.5);
+				});
+				at(110, () => {
+					check(d, 'slower', (BEGIN + 2640) / RATE);
+					d.getPlayback(1).setLooping(false);
+				});
+				// 2560 frames on: 2160 to the loop's end, then 400 of the ending.
+				at(150, () => check(d, 'just in the ending', (END + 400) / RATE));
+				at(160, () => {
+					check(d, 'in the ending', (END + 1040) / RATE);
+					d.getPlayback(1).pause(true);
+				});
+				at(250, () => {
+					check(d, 'paused', (END + 1040 + 256) / RATE);
+					d.getPlayback(1).pause(false);
+					d.getPlayback(1).setPitchScale(1);
+				});
+			},
+		});
+		const bad = results.filter((r) => !r.ok);
+		return { pass: bad.length === 0 && finished.length === 1, detail: bad.length ? JSON.stringify(bad) : `${results.length} positions, finished ${finished.length}` };
+	});
+	test('the looping parameter of a stream without loop_end', async () => {
+		const count = 30000;
+		const { out, finished } = await render({
+			frames: count,
+			setup(d, at) {
+				d.createStream(1, noise, noise, 'forward', BEGIN, 0);
+				play(d, 1, 1);
+				at(100, () => d.getPlayback(1).setLooping(false));
+			},
+		});
+		const bad = out[0].findIndex((v, i) => {
+			const looped = i < FRAMES ? i : BEGIN + (i - FRAMES);
+			return !near(v, looped < FRAMES ? noise[looped] : 0, 1e-5);
+		});
+		return { pass: bad === -1 && finished.length === 1, detail: `first difference ${bad}, finished ${finished.length}` };
+	});
+}
+
 test('non-looping playback reports finished once and is removed', async () => {
 	const { finished, driver } = await render({
 		setup(d) {

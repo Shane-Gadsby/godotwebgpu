@@ -44,6 +44,7 @@ class AudioStreamPlaybackMP3 : public AudioStreamPlaybackResampled {
 	};
 	AudioFrame loop_fade[FADE_SIZE];
 	int loop_fade_remaining = FADE_SIZE;
+	bool loop_crossfade = false; // Whether loop_fade fades into the start of the loop (loop_end), or is added to it (beats).
 
 	bool looping_override = false;
 	bool looping = false;
@@ -102,6 +103,7 @@ class AudioStreamMP3 : public AudioStream {
 	float length = 0.0;
 	bool loop = false;
 	float loop_offset = 0.0;
+	double loop_end = 0.0;
 
 	double bpm = 0;
 	int beat_count = 0;
@@ -119,6 +121,11 @@ public:
 
 	void set_loop_offset(double p_seconds);
 	double get_loop_offset() const;
+
+	void set_loop_end(double p_seconds);
+	double get_loop_end() const;
+	// The frame of the stream where a looping playback goes back to loop_offset, or 0 when that is the end of the stream.
+	int64_t get_loop_end_frame(double p_rate) const;
 
 	void set_bpm(double p_bpm);
 	virtual double get_bpm() const override;

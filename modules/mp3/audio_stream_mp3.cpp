@@ -52,7 +52,10 @@ int AudioStreamPlaybackMP3::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 	int beat_length_frames = -1;
 	bool use_loop = looping_override ? looping : mp3_stream->loop;
 
-	bool beat_loop = use_loop && mp3_stream->get_bpm() > 0 && mp3_stream->get_beat_count() > 0;
+	// loop_end wins over the length in beats. A playback already past it plays the ending and finishes.
+	const int64_t loop_end_frame = use_loop ? mp3_stream->get_loop_end_frame(mp3_stream->sample_rate) : 0;
+
+	bool beat_loop = use_loop && loop_end_frame == 0 && mp3_stream->get_bpm() > 0 && mp3_stream->get_beat_count() > 0;
 	if (beat_loop) {
 		beat_length_frames = mp3_stream->get_beat_count() * mp3_stream->sample_rate * 60 / mp3_stream->get_bpm();
 	}
@@ -65,13 +68,26 @@ int AudioStreamPlaybackMP3::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 		if (samples_mixed) {
 			p_buffer[p_frames - todo] = AudioFrame(buf_frame[0], buf_frame[mp3d.channels - 1]);
 			if (loop_fade_remaining < FADE_SIZE) {
-				p_buffer[p_frames - todo] += loop_fade[loop_fade_remaining] * (float(FADE_SIZE - loop_fade_remaining) / float(FADE_SIZE));
+				const float fade = float(FADE_SIZE - loop_fade_remaining) / float(FADE_SIZE);
+				if (loop_crossfade) {
+					p_buffer[p_frames - todo] *= 1.0f - fade;
+				}
+				p_buffer[p_frames - todo] += loop_fade[loop_fade_remaining] * fade;
 				loop_fade_remaining++;
 			}
 			--todo;
 			++frames_mixed;
 
-			if (beat_loop && (int)frames_mixed >= beat_length_frames) {
+			if ((int64_t)frames_mixed == loop_end_frame) {
+				// What follows the loop's end fades into its start, so the join does not click.
+				for (int i = 0; i < FADE_SIZE; i++) {
+					loop_fade[i] = drmp3_read_pcm_frames_f32(&mp3d, 1, buf_frame) ? AudioFrame(buf_frame[0], buf_frame[mp3d.channels - 1]) : AudioFrame(0, 0);
+				}
+				loop_fade_remaining = 0;
+				loop_crossfade = true;
+				seek(mp3_stream->loop_offset);
+				loops++;
+			} else if (beat_loop && (int)frames_mixed >= beat_length_frames) {
 				for (int i = 0; i < FADE_SIZE; i++) {
 					samples_mixed = drmp3_read_pcm_frames_f32(&mp3d, 1, buf_frame);
 					loop_fade[i] = AudioFrame(buf_frame[0], buf_frame[mp3d.channels - 1]);
@@ -80,6 +96,7 @@ int AudioStreamPlaybackMP3::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 					}
 				}
 				loop_fade_remaining = 0;
+				loop_crossfade = false;
 				seek(mp3_stream->loop_offset);
 				loops++;
 			}
@@ -87,7 +104,7 @@ int AudioStreamPlaybackMP3::_mix_internal(AudioFrame *p_buffer, int p_frames) {
 
 		else {
 			//EOF
-			if (use_loop) {
+			if (use_loop && loop_end_frame == 0) {
 				seek(mp3_stream->loop_offset);
 				loops++;
 			} else {
@@ -110,6 +127,7 @@ float AudioStreamPlaybackMP3::get_stream_sampling_rate() {
 
 void AudioStreamPlaybackMP3::start(double p_from_pos) {
 	active = true;
+	loop_fade_remaining = FADE_SIZE;
 	seek(p_from_pos);
 	loops = 0;
 	begin_resample();
@@ -177,6 +195,9 @@ void AudioStreamPlaybackMP3::set_parameter(const StringName &p_name, const Varia
 		} else {
 			looping_override = true;
 			looping = p_value;
+		}
+		if (_is_sample && sample_playback.is_valid()) {
+			AudioServer::get_singleton()->set_sample_playback_looping(sample_playback, looping_override ? looping : mp3_stream->has_loop());
 		}
 	}
 }
@@ -273,6 +294,23 @@ double AudioStreamMP3::get_loop_offset() const {
 	return loop_offset;
 }
 
+void AudioStreamMP3::set_loop_end(double p_seconds) {
+	ERR_FAIL_COND(p_seconds < 0);
+	loop_end = p_seconds;
+	emit_changed();
+}
+
+double AudioStreamMP3::get_loop_end() const {
+	return loop_end;
+}
+
+int64_t AudioStreamMP3::get_loop_end_frame(double p_rate) const {
+	if (loop_end <= 0 || loop_end <= loop_offset || loop_end >= get_length()) {
+		return 0;
+	}
+	return Math::round(loop_end * p_rate);
+}
+
 double AudioStreamMP3::get_length() const {
 	return length;
 }
@@ -323,7 +361,10 @@ Ref<AudioSample> AudioStreamMP3::generate_sample() const {
 	sample->loop_mode = loop ? AudioSample::LoopMode::LOOP_FORWARD : AudioSample::LoopMode::LOOP_DISABLED;
 	sample->sample_rate = mix_rate;
 	sample->loop_begin = Math::round(loop_offset * mix_rate);
-	sample->loop_end = 0;
+	sample->loop_end = get_loop_end_frame(mix_rate);
+	if (sample->loop_end > 0) {
+		sample->loop_fade = Math::round(double(AudioStreamPlaybackMP3::FADE_SIZE) * mix_rate / sample_rate);
+	}
 	return sample;
 }
 
@@ -354,6 +395,9 @@ void AudioStreamMP3::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_loop_offset", "seconds"), &AudioStreamMP3::set_loop_offset);
 	ClassDB::bind_method(D_METHOD("get_loop_offset"), &AudioStreamMP3::get_loop_offset);
 
+	ClassDB::bind_method(D_METHOD("set_loop_end", "seconds"), &AudioStreamMP3::set_loop_end);
+	ClassDB::bind_method(D_METHOD("get_loop_end"), &AudioStreamMP3::get_loop_end);
+
 	ClassDB::bind_method(D_METHOD("set_bpm", "bpm"), &AudioStreamMP3::set_bpm);
 	ClassDB::bind_method(D_METHOD("get_bpm"), &AudioStreamMP3::get_bpm);
 
@@ -369,4 +413,5 @@ void AudioStreamMP3::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "bar_beats", PROPERTY_HINT_RANGE, "2,32,1,or_greater"), "set_bar_beats", "get_bar_beats");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "loop"), "set_loop", "has_loop");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "loop_offset"), "set_loop_offset", "get_loop_offset");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "loop_end", PROPERTY_HINT_RANGE, "0,600,0.001,or_greater,suffix:s"), "set_loop_end", "get_loop_end");
 }

@@ -312,6 +312,9 @@ void AudioDriverWeb::register_sample(const Ref<AudioSample> &p_sample) {
 	int frames_mixed = 0;
 	{
 		Ref<AudioStreamPlayback> stream_playback = render_stream->instantiate_playback();
+		if (p_sample->loop_fade > 0) {
+			stream_playback->set_parameter(SNAME("looping"), false); // JS loops it, and needs what follows the loop.
+		}
 		stream_playback->start();
 		frames_mixed = CLAMP(stream_playback->mix(frames.ptr(), 1.0f, frames_total), 0, frames_total);
 	}
@@ -327,9 +330,11 @@ void AudioDriverWeb::register_sample(const Ref<AudioSample> &p_sample) {
 	const int sample_rate = p_sample->sample_rate;
 	int loop_begin = p_sample->loop_begin;
 	int loop_end = p_sample->loop_end;
+	int loop_fade = p_sample->loop_fade;
 	if (sample_rate != mix_rate) {
 		loop_begin = Math::round(loop_begin * (float(mix_rate) / sample_rate));
 		loop_end = Math::round(loop_end * (float(mix_rate) / sample_rate));
+		loop_fade = Math::round(loop_fade * (float(mix_rate) / sample_rate));
 	}
 
 	const ObjectID stream_object = p_sample->stream->get_instance_id();
@@ -341,7 +346,7 @@ void AudioDriverWeb::register_sample(const Ref<AudioSample> &p_sample) {
 		p_sample->stream->connect(CoreStringName(changed), callable_mp_static(&AudioDriverWeb::_sample_stream_changed).bind(stream_object));
 	}
 	stream->changed = false;
-	godot_audio_sample_register_stream(stream->id, data.ptr(), frames_total, loop_mode_name.utf8().get_data(), loop_begin, loop_end);
+	godot_audio_sample_register_stream(stream->id, data.ptr(), frames_total, loop_mode_name.utf8().get_data(), loop_begin, loop_end, loop_fade);
 }
 
 void AudioDriverWeb::unregister_sample(const Ref<AudioSample> &p_sample) {
@@ -402,6 +407,12 @@ void AudioDriverWeb::start_sample_playback(const Ref<AudioSamplePlayback> &p_pla
 	memcpy(playback->volumes.ptr(), volume, sizeof(volume));
 
 	godot_audio_sample_start(playback->id, stream_id, bus, p_playback->offset, p_playback->pitch_scale, volume, p_paused);
+	if (p_playback->stream_playback.is_valid()) {
+		const Variant looping = p_playback->stream_playback->get_parameter(SNAME("looping"));
+		if (looping.get_type() == Variant::BOOL) {
+			godot_audio_sample_set_looping(playback->id, looping);
+		}
+	}
 }
 
 void AudioDriverWeb::stop_sample_playback(const Ref<AudioSamplePlayback> &p_playback) {
@@ -419,6 +430,14 @@ void AudioDriverWeb::set_sample_playback_pause(const Ref<AudioSamplePlayback> &p
 	const SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
 	if (playback) {
 		godot_audio_sample_set_pause(playback->id, p_paused);
+	}
+}
+
+void AudioDriverWeb::set_sample_playback_looping(const Ref<AudioSamplePlayback> &p_playback, bool p_looping) {
+	ERR_FAIL_COND_MSG(p_playback.is_null(), "Parameter p_playback is null.");
+	const SamplePlayback *playback = sample_playbacks.getptr(p_playback->get_instance_id());
+	if (playback) {
+		godot_audio_sample_set_looping(playback->id, p_looping);
 	}
 }
 

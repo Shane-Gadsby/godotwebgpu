@@ -481,6 +481,7 @@ void AudioStreamImportSettingsDialog::edit(const String &p_path, const String &p
 			beats_enabled->set_pressed(beats > 0);
 			loop->set_pressed(config_file->get_value("params", "loop", false));
 			loop_offset->set_value(config_file->get_value("params", "loop_offset", 0));
+			loop_end->set_value(config_file->get_value("params", "loop_end", 0));
 			bar_beats_edit->set_value(config_file->get_value("params", "bar_beats", 4));
 
 			Vector<String> keys = config_file->get_section_keys("params");
@@ -495,6 +496,7 @@ void AudioStreamImportSettingsDialog::edit(const String &p_path, const String &p
 			bar_beats_edit->set_value(4);
 			loop->set_pressed(false);
 			loop_offset->set_value(0);
+			loop_end->set_value(0);
 		}
 
 		_preview_zoom_reset();
@@ -514,11 +516,9 @@ void AudioStreamImportSettingsDialog::_settings_changed() {
 	updating_settings = true;
 	stream->call("set_loop", loop->is_pressed());
 	stream->call("set_loop_offset", loop_offset->get_value());
-	if (loop->is_pressed()) {
-		loop_offset->set_editable(true);
-	} else {
-		loop_offset->set_editable(false);
-	}
+	stream->call("set_loop_end", loop_end->get_value());
+	loop_offset->set_editable(loop->is_pressed());
+	loop_end->set_editable(loop->is_pressed());
 
 	if (bpm_enabled->is_pressed()) {
 		stream->call("set_bpm", bpm_edit->get_value());
@@ -560,6 +560,7 @@ void AudioStreamImportSettingsDialog::_settings_changed() {
 void AudioStreamImportSettingsDialog::_reimport() {
 	params["loop"] = loop->is_pressed();
 	params["loop_offset"] = loop_offset->get_value();
+	params["loop_end"] = loop_end->get_value();
 	params["bpm"] = bpm_enabled->is_pressed() ? double(bpm_edit->get_value()) : double(0);
 	params["beat_count"] = (bpm_enabled->is_pressed() && beats_enabled->is_pressed()) ? int(beats_edit->get_value()) : int(0);
 	params["bar_beats"] = (bpm_enabled->is_pressed()) ? int(bar_beats_edit->get_value()) : int(4);
@@ -593,6 +594,17 @@ AudioStreamImportSettingsDialog::AudioStreamImportSettingsDialog() {
 	loop_offset->set_tooltip_text(TTR("The loop start position, in seconds.\nThis is the position the stream's playback will return to when the end of the loop is reached."));
 	loop_offset->connect(SceneStringName(value_changed), callable_mp(this, &AudioStreamImportSettingsDialog::_settings_changed).unbind(1));
 	loop_hb->add_child(loop_offset);
+	loop_hb->add_child(memnew(Label(TTR("End:"))));
+	loop_end = memnew(SpinBox);
+	loop_end->set_accessibility_name(TTRC("End:"));
+	loop_end->set_max(10000);
+	loop_end->set_step(0.001);
+	loop_end->set_format("%s s");
+	loop_end->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	loop_end->set_stretch_ratio(0.33);
+	loop_end->set_tooltip_text(TTR("The loop end position, in seconds.\nWhen playback gets here, it returns to the loop start. What follows is an ending, which plays once looping is turned off during playback.\nIf 0, the loop ends at the end of the stream."));
+	loop_end->connect(SceneStringName(value_changed), callable_mp(this, &AudioStreamImportSettingsDialog::_settings_changed).unbind(1));
+	loop_hb->add_child(loop_end);
 	main_vbox->add_margin_child(TTR("Loop:"), loop_hb);
 
 	HBoxContainer *interactive_hb = memnew(HBoxContainer);

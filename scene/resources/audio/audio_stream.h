@@ -70,6 +70,8 @@ public:
 	LoopMode loop_mode = LOOP_DISABLED;
 	int loop_begin = 0;
 	int loop_end = 0;
+	// Frames over which what follows loop_end fades into loop_begin, when a stream loops that way. 0 for a plain jump.
+	int loop_fade = 0;
 };
 
 ///////////

@@ -471,6 +471,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	// (AudioServer::_mix_step_for_channel()), and fades a playback out over one block when it stops or pauses.
 	const MIX_BLOCK_FRAMES = 512;
 	const RAMP_TIME = MIX_BLOCK_FRAMES / sampleRate;
+	/** Seconds of silence after the ending in the buffer of a stream that has one (see createStreamWithEnding()). */
+	const ENDING_GAP = 0.1;
+	/** A time to stop a source at that never comes: AudioScheduledSourceNode.stop() cannot be taken back, only moved. */
+	const NEVER = 1e9;
 	const RAMP_TIME_CONSTANT = RAMP_TIME / 4; // setTargetAtTime() is within 2% of its target after 4 time constants.
 	// A volume vector holds one gain per output channel, in Godot's order (L, R, C, LFE, RL, RR, SL, SR). That is
 	// also the Web Audio order of the stereo, 5.1 and 7.1 layouts, the only ones GodotAudio.init() picks.
@@ -505,6 +509,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 *   loopEnd: number,
 	 *   bufferLoopStart: number,
 	 *   bufferLoopEnd: number,
+	 *   base: number,
+	 *   ending: number,
 	 * }}
 	 */
 	var GodotStream; // eslint-disable-line no-var, no-unassigned-vars
@@ -851,6 +857,51 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	}
 
 	/**
+	 * A stream with an ending after its loop. The buffer holds the ending first, then silence, then the stream up to the
+	 * loop's end, then the crossfade that a pass of the loop starts with:
+	 *
+	 *     | ending | gap | 0 ... begin ... end | crossfade |
+	 *                    base
+	 *
+	 * Looping goes from the crossfade's end back to begin + its length. Leaving the loop moves the loop points so that the
+	 * loop's end goes to the start of the buffer, which is the ending, exact to the sample and with one copy of the audio.
+	 * @param {number} streamId
+	 * @param {!Float32Array} left
+	 * @param {!Float32Array} right
+	 * @param {boolean} looping
+	 * @param {number} begin
+	 * @param {number} end
+	 * @param {number} loopFade
+	 */
+	function createStreamWithEnding(streamId, left, right, looping, begin, end, loopFade) {
+		const frames = left.length;
+		const fade = Math.min(loopFade, end - begin);
+		const ending = frames - end;
+		const base = ending + Math.ceil(ENDING_GAP * sampleRate);
+		const buffer = ctx.createBuffer(2, base + end + fade, sampleRate);
+		[left, right].forEach((src, ch) => {
+			const data = buffer.getChannelData(ch);
+			data.set(src.subarray(end));
+			data.set(src.subarray(0, end), base);
+			for (let i = 0; i < fade; i++) {
+				const out = (fade - i) / fade;
+				const tail = end + i < frames ? src[end + i] : 0;
+				data[base + end + i] = src[begin + i] * (1 - out) + tail * out;
+			}
+		});
+		streams.set(streamId, {
+			buffer,
+			loopMode: LoopMode.FORWARD,
+			looping,
+			loopBegin: begin,
+			loopEnd: end,
+			bufferLoopStart: base + begin + fade,
+			bufferLoopEnd: base + end + fade,
+			base,
+			ending,
+		});
+	}
+	/**
 	 * Creates the AudioBuffer of a sample. Every playback of the stream shares it.
 	 * @param {number} streamId
 	 * @param {!Float32Array} left
@@ -858,11 +909,17 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 * @param {LoopMode} loopMode
 	 * @param {number} loopBegin In frames at the context's sample rate.
 	 * @param {number} loopEnd In frames at the context's sample rate, 0 for the end of the stream.
+	 * @param {number=} loopFade In frames: what follows loopEnd fades into loopBegin over them, and a playback can leave
+	 *     the loop and play the rest (loop_end of AudioStreamOggVorbis and AudioStreamMP3). 0 for a plain loop.
 	 */
-	function createStream(streamId, left, right, loopMode, loopBegin, loopEnd) {
+	function createStream(streamId, left, right, loopMode, loopBegin, loopEnd, loopFade = 0) {
 		const frames = left.length;
 		const end = loopEnd > 0 ? Math.min(loopEnd, frames) : frames;
 		const begin = Math.min(Math.max(loopBegin, 0), end);
+		if (loopFade > 0 && end < frames && end > begin) {
+			createStreamWithEnding(streamId, left, right, loopMode !== LoopMode.DISABLED, begin, end, loopFade);
+			return;
+		}
 		const looping = loopMode !== LoopMode.DISABLED && end > begin;
 		// AudioStreamPlaybackWAV plays a ping-pong loop forward to loop_end, mirrors back down to loop_begin and so on
 		// (..., end - 1, end, end - 1, ..., begin + 1, begin, begin + 1, ...), and a backward loop from its start
@@ -903,6 +960,8 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			loopEnd: end,
 			bufferLoopStart,
 			bufferLoopEnd,
+			base: 0,
+			ending: 0,
 		});
 	}
 	/**
@@ -923,7 +982,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 * @return {number}
 	 */
 	function wrapBufferPosition(stream, position) {
-		if (!stream.looping || position < stream.bufferLoopEnd) {
+		if (position < stream.bufferLoopEnd) {
 			return position;
 		}
 		const start = stream.bufferLoopStart;
@@ -947,7 +1006,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			}
 			return last - pos;
 		}
-		return wrapBufferPosition(stream, position);
+		if (stream.base > 0) {
+			return position < end ? stream.base + position : Math.min(position - end, stream.ending);
+		}
+		return stream.looping ? wrapBufferPosition(stream, position) : position;
 	}
 	/**
 	 * Maps a position in the stream's buffer back to the stream position AudioStreamPlaybackWAV would report.
@@ -957,6 +1019,13 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	 */
 	function bufferToStreamPosition(stream, position) {
 		const end = stream.loopEnd;
+		if (stream.base > 0) {
+			if (position < stream.base) {
+				return end + Math.min(position, stream.ending);
+			}
+			const frames = position - stream.base;
+			return frames < end ? frames : stream.loopBegin + (frames - end);
+		}
 		if (stream.loopMode === LoopMode.PINGPONG && position >= end) {
 			return Math.max(2 * end - position, 0);
 		} else if (stream.loopMode === LoopMode.BACKWARD) {
@@ -1213,11 +1282,15 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		}
 		const source = ctx.createBufferSource();
 		source.buffer = stream.buffer;
-		if (stream.looping) {
-			source.loop = true;
-			source.loopStart = stream.bufferLoopStart / sampleRate;
-			source.loopEnd = stream.bufferLoopEnd / sampleRate;
+		let looping = stream.looping;
+		/** Tells the source where to loop, or, for a stream with an ending, how to get to that ending. */
+		function applyLoopPoints() {
+			const leaving = stream.base > 0 && !looping;
+			source.loop = looping || leaving;
+			source.loopStart = leaving ? 0 : stream.bufferLoopStart / sampleRate;
+			source.loopEnd = (leaving ? stream.base + stream.loopEnd : stream.bufferLoopEnd) / sampleRate;
 		}
+		applyLoopPoints();
 		const fader = ctx.createGain();
 		source.connect(fader);
 		/** @type {?BiquadFilterNode} */
@@ -1250,7 +1323,83 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		 * @return {number}
 		 */
 		function framesAt(time) {
-			return anchorFrames + (Math.max(time - anchorTime, 0) * sampleRate * rate);
+			const frames = anchorFrames + (Math.max(time - anchorTime, 0) * sampleRate * rate);
+			if (stream.base > 0) {
+				if (anchorFrames < stream.base) {
+					return Math.min(frames, stream.ending);
+				}
+				const end = stream.base + stream.loopEnd;
+				if (!looping) {
+					return frames < end ? frames : Math.min(frames - end, stream.ending);
+				}
+			}
+			return looping ? wrapBufferPosition(stream, frames) : frames;
+		}
+		/**
+		 * The ending of a stream that has one is followed by silence and then by the rest of the buffer: stop in the silence.
+		 * @param {number} time
+		 */
+		function scheduleEnd(time) {
+			if (stream.base === 0) {
+				return;
+			}
+			const frames = framesAt(time);
+			const inEnding = frames < stream.base;
+			if (rate === 0 || (looping && !inEnding)) {
+				source.stop(NEVER);
+				return;
+			}
+			const left = (inEnding ? 0 : stream.base + stream.loopEnd - frames) + stream.ending - (inEnding ? frames : 0);
+			source.stop(time + (left / (sampleRate * rate)) + (ENDING_GAP / 2 / Math.max(rate, 1)));
+		}
+		/** @type {?number} */
+		let loopingTimer = null;
+		/** @type {?boolean} */
+		let loopingWanted = null;
+		/** Applies loopingWanted, now or once the playback is out of a crossfade, which has the next pass in it already. */
+		function applyLooping() {
+			loopingTimer = null;
+			if (loopingWanted === null || retired || paused) {
+				return;
+			}
+			const now = ctx.currentTime;
+			const frames = framesAt(now);
+			if (stream.base > 0) {
+				if (frames < stream.base) {
+					loopingWanted = null; // In the ending, which plays to the end either way.
+					return;
+				}
+				// The position is an estimate: the audio thread can be a few blocks away from it.
+				const margin = Math.min(0.02 * sampleRate * rate, (stream.loopEnd - stream.loopBegin) / 4);
+				if (!looping && frames >= stream.base + stream.loopEnd - margin) {
+					loopingWanted = null; // Too late, it is about to play the ending or has begun to.
+					return;
+				}
+				const past = frames - stream.bufferLoopStart;
+				if (looping && !loopingWanted && (frames >= stream.base + stream.loopEnd - margin || (past >= 0 && past < margin))) {
+					loopingTimer = setTimeout(applyLooping, 10);
+					return;
+				}
+			}
+			anchorFrames = frames;
+			anchorTime = now;
+			looping = loopingWanted;
+			loopingWanted = null;
+			applyLoopPoints();
+			scheduleEnd(now);
+		}
+		/**
+		 * The "looping" parameter of a playback: leave the loop and play the rest, or loop after all.
+		 * @param {boolean} enable
+		 */
+		function setLooping(enable) {
+			if (retired || stream.loopMode === LoopMode.PINGPONG || stream.loopMode === LoopMode.BACKWARD) {
+				return;
+			}
+			loopingWanted = enable === looping ? null : enable;
+			if (loopingTimer === null) {
+				applyLooping();
+			}
 		}
 		/**
 		 * @param {number} newRate
@@ -1297,6 +1446,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				return;
 			}
 			retired = true;
+			if (loopingTimer !== null) {
+				clearTimeout(loopingTimer);
+				loopingTimer = null;
+			}
 			if (fade && !paused) {
 				const now = ctx.currentTime;
 				fader.gain.setTargetAtTime(0, now, RAMP_TIME_CONSTANT);
@@ -1322,9 +1475,13 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			}
 			rate = startPaused ? 0 : scale;
 			source.playbackRate.value = rate;
+			if (stream.base > 0 && frames < stream.base) {
+				source.loop = false; // Starts in the ending.
+			}
 			source.start(0, frames / sampleRate);
 			anchorTime = ctx.currentTime;
 			anchorFrames = frames;
+			scheduleEnd(anchorTime);
 		}
 		/** @param {number} newScale */
 		function setPitchScale(newScale) {
@@ -1337,6 +1494,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			}
 			setRate(scale, ctx.currentTime);
 			source.playbackRate.value = scale;
+			scheduleEnd(anchorTime);
 		}
 		/** @param {boolean} enable */
 		function pause(enable) {
@@ -1351,6 +1509,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				source.playbackRate.setValueAtTime(0, now + RAMP_TIME);
 				setRate(rate, now);
 				setRate(0, now + RAMP_TIME);
+				scheduleEnd(now);
 			} else {
 				source.playbackRate.cancelScheduledValues(now);
 				source.playbackRate.value = scale;
@@ -1358,6 +1517,10 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 				anchorFrames = framesAt(now);
 				anchorTime = now;
 				rate = scale;
+				scheduleEnd(now);
+				if (loopingTimer === null) {
+					applyLooping();
+				}
 			}
 		}
 		/**
@@ -1582,9 +1745,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 		/** @return {number} In seconds. */
 		function getPlaybackPosition() {
 			let frames = framesAt(ctx.currentTime);
-			if (stream.looping) {
-				frames = wrapBufferPosition(stream, frames);
-			} else {
+			if (!looping) {
 				frames = Math.min(frames, stream.buffer.length);
 			}
 			return bufferToStreamPosition(stream, frames) / sampleRate;
@@ -1594,6 +1755,7 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 			start,
 			retire,
 			pause,
+			setLooping,
 			setVolumes,
 			setPitchScale,
 			setHighshelf,
@@ -1942,8 +2104,8 @@ const _GodotAudioSampleDriver = {
 	$GodotAudioSampleDriver: {},
 
 	godot_audio_sample_register_stream__proxy: 'sync',
-	godot_audio_sample_register_stream__sig: 'viiiiii',
-	godot_audio_sample_register_stream: function (p_id, p_frames, p_frames_count, p_loop_mode, p_loop_begin, p_loop_end) {
+	godot_audio_sample_register_stream__sig: 'viiiiiii',
+	godot_audio_sample_register_stream: function (p_id, p_frames, p_frames_count, p_loop_mode, p_loop_begin, p_loop_end, p_loop_fade) {
 		if (!GodotAudio.sample_driver) {
 			return;
 		}
@@ -1951,7 +2113,7 @@ const _GodotAudioSampleDriver = {
 		const left = GodotRuntime.heapSub(HEAPF32, p_frames, p_frames_count);
 		const right = GodotRuntime.heapSub(HEAPF32, p_frames + p_frames_count * BYTES_PER_FLOAT32, p_frames_count);
 		const loopMode = GodotRuntime.parseString(p_loop_mode);
-		GodotAudio.sample_driver.createStream(p_id, left, right, loopMode, p_loop_begin, p_loop_end);
+		GodotAudio.sample_driver.createStream(p_id, left, right, loopMode, p_loop_begin, p_loop_end, p_loop_fade);
 	},
 
 	godot_audio_sample_unregister_stream__proxy: 'sync',
@@ -1992,6 +2154,18 @@ const _GodotAudioSampleDriver = {
 		const playback = GodotAudio.sample_driver.getPlayback(p_id);
 		if (playback) {
 			playback.pause(Boolean(p_pause));
+		}
+	},
+
+	godot_audio_sample_set_looping__proxy: 'sync',
+	godot_audio_sample_set_looping__sig: 'vii',
+	godot_audio_sample_set_looping: function (p_id, p_looping) {
+		if (!GodotAudio.sample_driver) {
+			return;
+		}
+		const playback = GodotAudio.sample_driver.getPlayback(p_id);
+		if (playback) {
+			playback.setLooping(Boolean(p_looping));
 		}
 	},
 

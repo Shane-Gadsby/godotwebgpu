@@ -44,6 +44,9 @@
 			If enabled, the audio will begin playing either from the beginning or from [member loop_offset], after playback ends by either reaching the end of the audio or reaching the end of the last beat according to the amount specified in [member beat_count].
 			[b]Note:[/b] In [AudioStreamPlayer], the [signal AudioStreamPlayer.finished] signal won't be emitted for looping audio when it reaches the end of the audio file, as the audio will keep playing indefinitely.
 		</member>
+		<member name="loop_end" type="float" setter="" getter="" default="0">
+			The time in seconds at which the loop ends and playback returns to [member loop_offset]. If [code]0.0[/code], the loop ends at the end of the audio. Only has an effect if [member loop] is [code]true[/code]. See [member AudioStreamOggVorbis.loop_end].
+		</member>
 		<member name="loop_offset" type="float" setter="" getter="" default="0">
 			Determines where audio will start to loop after playback reaches the end of the audio. This can be used to only loop a part of the audio file, which is useful for some ambient sounds or music. The value is determined in seconds relative to the beginning of the audio. A value of [code]0.0[/code] will loop the entire audio file.
 			Only has an effect if [member loop] is [code]true[/code].
