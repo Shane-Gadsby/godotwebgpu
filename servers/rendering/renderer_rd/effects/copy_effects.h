@@ -136,6 +136,10 @@ private:
 		// COPY_MODE_SIMPLY_COPY_DEPTH from a source in a real depth format, which
 		// WebGPU must declare as a depth texture (copy_depth_to_rect()).
 		COPY_MODE_SIMPLY_COPY_DEPTH_FORMAT,
+		// COPY_MODE_MIPMAP into an RGBA8 or RGBA32F level (DrawableTexture2D's formats): WebGPU binds a storage image only in the
+		// format the shader declares.
+		COPY_MODE_MIPMAP_8BIT,
+		COPY_MODE_MIPMAP_RGBA32F,
 		COPY_MODE_MAX,
 
 	};

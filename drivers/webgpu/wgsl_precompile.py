@@ -477,6 +477,8 @@ SHADER_REGISTRY = [
         ("octmap_array_panorama", "\n#define MODE_OCTMAP_ARRAY_TO_PANORAMA\n", [COMP]),
         ("simple_copy_rg16f", "\n#define MODE_SIMPLE_COPY\n#define DST_IMAGE_RG16F\n", [COMP]),
         ("simple_copy_depth_format", "\n#define MODE_SIMPLE_COPY_DEPTH\n#define SOURCE_IS_DEPTH_FORMAT\n", [COMP]),
+        ("mipmap_8bit", "\n#define MODE_MIPMAP\n#define DST_IMAGE_8BIT\n", [COMP]),
+        ("mipmap_rgba32f", "\n#define MODE_MIPMAP\n#define DST_IMAGE_RGBA32F\n", [COMP]),
     ]),
 
     ("servers/rendering/renderer_rd/shaders/effects/copy_to_fb.glsl",

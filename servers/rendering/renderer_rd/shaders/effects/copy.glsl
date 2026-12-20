@@ -77,6 +77,8 @@ layout(rgba8, set = 3, binding = 0) uniform restrict writeonly image2D dest_buff
 // below for a 2-channel destination fails GPUValidationError on WebGPU specifically. See
 // webgpu_notes/TASKS.md's Anti-aliasing investigation (2026-09-19).
 layout(rg16f, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
+#elif defined(DST_IMAGE_RGBA32F)
+layout(rgba32f, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
 #else
 layout(rgba16f, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
 #endif

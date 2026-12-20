@@ -13529,3 +13529,8 @@ adapter lacks are named and skipped.
   the tooltips' difference from Controls (604) is the price of recording little when something changes.
 - **One cell resized in a 4,000 cell grid** (413) costs 7.8 ms, a `GridContainer` 3.0: half the cells move, and a moved box is recorded again.
   Profiled, no hot spot; moving a box's drawing instead needs relative coordinates from the display list to hit testing. Left.
+- **HtmlView3D panels seen from afar were blank on the web** (237, 172): `DrawableTexture2D`'s mip chain is made by copy.glsl's
+  `MODE_MIPMAP`, which declared an `rgba16f` storage image, and a panel's texture is RGBA8. Vulkan let it pass; WebGPU refused the bind
+  group, so every level past the first stayed empty. `make_mipmap()` now picks a variant by the level's format (RGBA8, RGBA16F, RGBA32F).
+  `webgpu_tests/html_view_3d/run.sh` is the check: panels near, far, curved and lit, one behind the camera, a click through the window's
+  input, natively and in real-GPU Chrome; console errors fail it.
