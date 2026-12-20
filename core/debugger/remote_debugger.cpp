@@ -703,6 +703,10 @@ void RemoteDebugger::poll_events(bool p_is_idle) {
 				Ref<Script> script = ResourceCache::get_ref(path);
 				if (script.is_null()) {
 					if (path.is_resource_file()) {
+						if (!ResourceLoader::exists(path)) {
+							print_verbose(vformat("Script '%s' was changed in the editor but is not part of this game.", path));
+							continue;
+						}
 						script = ResourceLoader::load(path, "", ResourceFormatLoader::CACHE_MODE_REUSE, &err);
 					} else {
 						// Built-in script that isn't in ResourceCache, no need to reload.

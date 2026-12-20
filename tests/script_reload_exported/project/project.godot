@@ -1,0 +1,6 @@
+config_version=5
+
+[application]
+
+config/name="script_reload_exported"
+run/main_scene="res://main.tscn"

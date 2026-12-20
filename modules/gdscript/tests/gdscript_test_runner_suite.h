@@ -32,11 +32,13 @@
 
 #include "../gdscript_cache.h"
 #include "../gdscript_parser.h"
+#include "../gdscript_tokenizer_buffer.h"
 #include "gdscript_test_runner.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "tests/test_macros.h"
+#include "tests/test_tools.h"
 #include "tests/test_utils.h"
 
 #ifdef TOOLS_ENABLED
@@ -112,6 +114,42 @@ TEST_CASE("[Modules][GDScript] Loading keeps ResourceCache and GDScriptCache in 
 	CHECK(!TestGDScriptCacheAccessor::has_shallow(path));
 	CHECK(TestGDScriptCacheAccessor::has_full(path));
 }
+
+#ifdef DEBUG_ENABLED
+TEST_CASE("[Modules][GDScript] Reloading scripts leaves those exported without source alone") {
+	GDScriptLanguage::get_singleton()->init();
+
+	// As GDScriptCache loads a script from an exported game: tokens, and a path whose source file does not exist.
+	Ref<GDScript> exported;
+	exported.instantiate();
+	exported->set_path("res://gdscript_exported_without_source.gd", true);
+	exported->set_binary_tokens_source(GDScriptTokenizerBuffer::parse_code_string("extends RefCounted\nstatic var counter = 1\n", GDScriptTokenizerBuffer::COMPRESS_NONE));
+	ERR_PRINT_OFF;
+	REQUIRE(exported->reload() == OK);
+	ERR_PRINT_ON;
+	exported->set(SNAME("counter"), 5);
+
+	ErrorDetector detector;
+	GDScriptLanguage::get_singleton()->reload_scripts({ exported });
+	CHECK_FALSE(detector.has_error);
+	CHECK(exported->is_script_valid());
+	CHECK(int(exported->get(SNAME("counter"))) == 5);
+
+	// A script that has its source is still reloaded.
+	const String path = TestUtils::get_temp_path("gdscript_reload_with_source.gd");
+	Ref<FileAccess> file = FileAccess::open(path, FileAccess::WRITE);
+	file->store_string("extends RefCounted\nconst VALUE = 1\n");
+	file->close();
+	Ref<GDScript> with_source = ResourceLoader::load(path);
+	REQUIRE(with_source.is_valid());
+	file = FileAccess::open(path, FileAccess::WRITE);
+	file->store_string("extends RefCounted\nconst VALUE = 2\n");
+	file->close();
+	GDScriptLanguage::get_singleton()->reload_scripts({ with_source });
+	REQUIRE(with_source->get_constants().has("VALUE"));
+	CHECK(int(with_source->get_constants()["VALUE"]) == 2);
+}
+#endif // DEBUG_ENABLED
 
 TEST_CASE("[Modules][GDScript] Validate built-in API") {
 	GDScriptLanguage *lang = GDScriptLanguage::get_singleton();
