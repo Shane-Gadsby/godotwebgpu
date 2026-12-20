@@ -854,6 +854,10 @@ Transform2D Control::_get_internal_transform() const {
 
 void Control::_update_canvas_item_transform() {
 	_notify_layout_parent(); // Rotated or scaled, it covers another part of a parent that fits its children.
+	_update_drawn_transform();
+}
+
+void Control::_update_drawn_transform() {
 	Transform2D xform = _get_internal_transform();
 	xform[2] += get_position();
 
@@ -866,7 +870,7 @@ void Control::_update_canvas_item_transform() {
 		xform *= get_offset_transform();
 	}
 
-	RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), xform);
+	RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), _with_visual_effects(xform));
 }
 
 Transform2D Control::get_transform() const {

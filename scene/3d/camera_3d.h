@@ -33,6 +33,7 @@
 #include "core/templates/interpolated_property.h"
 #include "scene/3d/node_3d.h"
 #include "scene/3d/velocity_tracker_3d.h"
+#include "scene/main/camera_knocks.h"
 #include "scene/resources/camera_attributes.h"
 #include "scene/resources/compositor.h"
 #include "scene/resources/environment.h"
@@ -233,6 +234,10 @@ private:
 	double _autofocus_tolerance() const;
 	void _autofocus_process(double p_delta);
 
+	/* Knocks: shake() */
+	CameraKnocks knocks;
+	Transform3D knock_offset;
+
 	/* Handheld shake */
 
 	static constexpr int SHAKE_AXES = 7; // Rotation x, y, z; position x, y, z; breathing.
@@ -430,6 +435,9 @@ public:
 	real_t get_autofocus_distance() const;
 	bool is_autofocus_acquired() const;
 
+	void shake(real_t p_strength = 1, double p_duration = 0.4);
+	void stop_shake();
+	bool is_shaking() const;
 	void set_shake_enabled(bool p_enabled);
 	bool is_shake_enabled() const;
 	void set_shake_seed(int p_seed);

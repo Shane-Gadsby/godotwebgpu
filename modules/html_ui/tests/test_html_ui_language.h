@@ -1099,7 +1099,7 @@ TEST_CASE("[HtmlUI][Language] the token at a caret: inside wins, then the one be
 	CHECK(!LangCatalog::is_known_binding("style"));
 	CHECK(!LangCatalog::is_known_binding("text.x"));
 	CHECK(!LangCatalog::is_known_binding("wat"));
-	CHECK(LangCatalog::get_binding_kinds().size() == 11);
+	CHECK(LangCatalog::get_binding_kinds().size() == 14);
 }
 
 // ---- The index ----

@@ -207,7 +207,7 @@ void Camera3D::set_desired_process_modes(bool p_process_internal, bool p_physics
 void Camera3D::_update_process_mode() {
 	// Autofocus, handheld shake and the histogram readback's signal run per frame; with all off, a camera costs nothing
 	// more than before.
-	set_process_internal(_desired_process_internal || _shake_active() || autofocus_mode != AUTOFOCUS_MODE_MANUAL || monitoring_histogram_enabled);
+	set_process_internal(_desired_process_internal || _shake_active() || knocks.is_active() || autofocus_mode != AUTOFOCUS_MODE_MANUAL || monitoring_histogram_enabled);
 	set_physics_process_internal(_desired_physics_process_internal);
 }
 
@@ -286,6 +286,16 @@ void Camera3D::_notification(int p_what) {
 		case NOTIFICATION_INTERNAL_PROCESS: {
 			const double delta = get_process_delta_time();
 			// Shake first, so autofocus measures through the lens where it points this frame.
+			if (knocks.is_active()) {
+				// Degrees of tilt, with a little sideways movement so that near things shake more than far ones.
+				const Vector3 k = knocks.step(delta);
+				knock_offset = Transform3D(Basis::from_euler(Vector3(Math::deg_to_rad(k.x), Math::deg_to_rad(k.y), Math::deg_to_rad(k.z * 0.5))), Vector3(k.y, k.x, 0) * 0.01);
+				if (!knocks.is_active()) {
+					knock_offset = Transform3D();
+					_update_process_mode();
+				}
+				_update_camera();
+			}
 			if (_shake_active()) {
 				_shake_process(delta);
 			}
@@ -321,6 +331,9 @@ Transform3D Camera3D::_get_adjusted_camera_transform(const Transform3D &p_xform)
 	if (_shake_active()) {
 		// The shake is an offset in the camera's own frame on top of the node's transform, which stays untouched.
 		tr = tr * shake_offset;
+	}
+	if (unlikely(knocks.is_active())) {
+		tr = tr * knock_offset;
 	}
 	return tr;
 }
@@ -1191,6 +1204,9 @@ void Camera3D::_bind_methods() {
 
 	/* Handheld shake */
 
+	ClassDB::bind_method(D_METHOD("shake", "strength", "duration"), &Camera3D::shake, DEFVAL(1.0), DEFVAL(0.4));
+	ClassDB::bind_method(D_METHOD("stop_shake"), &Camera3D::stop_shake);
+	ClassDB::bind_method(D_METHOD("is_shaking"), &Camera3D::is_shaking);
 	ClassDB::bind_method(D_METHOD("set_shake_enabled", "enabled"), &Camera3D::set_shake_enabled);
 	ClassDB::bind_method(D_METHOD("is_shake_enabled"), &Camera3D::is_shake_enabled);
 	ClassDB::bind_method(D_METHOD("set_shake_seed", "seed"), &Camera3D::set_shake_seed);
@@ -1879,6 +1895,24 @@ void Camera3D::_shake_process(double p_delta) {
 	if (is_inside_tree()) {
 		RenderingServer::get_singleton()->camera_set_transform(camera, get_camera_transform());
 	}
+}
+
+void Camera3D::shake(real_t p_strength, double p_duration) {
+	ERR_THREAD_GUARD;
+	knocks.add(p_strength, p_duration);
+	_update_process_mode();
+}
+
+void Camera3D::stop_shake() {
+	ERR_THREAD_GUARD;
+	knocks.stop();
+	knock_offset = Transform3D();
+	_update_process_mode();
+	_update_camera();
+}
+
+bool Camera3D::is_shaking() const {
+	return knocks.is_active();
 }
 
 void Camera3D::set_shake_enabled(bool p_enabled) {

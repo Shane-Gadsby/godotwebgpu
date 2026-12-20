@@ -60,6 +60,14 @@ void Camera2D::_update_scroll() {
 			xform = get_camera_transform();
 		}
 
+		if (unlikely(knocks.is_active())) {
+			Vector2 away = Vector2(knocks.get_value().x, knocks.get_value().y);
+			if (viewport->is_snap_2d_transforms_to_pixel_enabled()) {
+				away = away.round(); // Whole pixels of the game's world: pixel art stays on its grid.
+			}
+			xform = xform.translated_local(-away);
+		}
+
 		viewport->set_canvas_transform(xform);
 
 		Point2 screen_offset = (anchor_mode == ANCHOR_MODE_DRAG_CENTER ? (screen_size * 0.5) : Point2());
@@ -297,6 +305,9 @@ void Camera2D::_notification(int p_what) {
 #endif
 
 		case NOTIFICATION_INTERNAL_PROCESS: {
+			if (knocks.is_active()) {
+				knocks.step(get_process_delta_time());
+			}
 			_update_scroll();
 		} break;
 
@@ -305,6 +316,9 @@ void Camera2D::_notification(int p_what) {
 				_ensure_update_interpolation_data();
 				_interpolation_data.xform_curr = get_camera_transform();
 			} else {
+				if (knocks.is_active()) {
+					knocks.step(get_physics_process_delta_time());
+				}
 				_update_scroll();
 			}
 		} break;
@@ -666,6 +680,21 @@ Vector2 Camera2D::get_camera_position() const {
 	return camera_pos;
 }
 
+void Camera2D::shake(real_t p_strength, double p_duration) {
+	ERR_THREAD_GUARD;
+	knocks.add(p_strength, p_duration);
+}
+
+void Camera2D::stop_shake() {
+	ERR_THREAD_GUARD;
+	knocks.stop();
+	_update_scroll();
+}
+
+bool Camera2D::is_shaking() const {
+	return knocks.is_active();
+}
+
 void Camera2D::force_update_scroll() {
 	_update_scroll();
 }
@@ -947,6 +976,9 @@ void Camera2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_rotation_smoothing_speed", "speed"), &Camera2D::set_rotation_smoothing_speed);
 	ClassDB::bind_method(D_METHOD("get_rotation_smoothing_speed"), &Camera2D::get_rotation_smoothing_speed);
 
+	ClassDB::bind_method(D_METHOD("shake", "strength", "duration"), &Camera2D::shake, DEFVAL(8.0), DEFVAL(0.4));
+	ClassDB::bind_method(D_METHOD("stop_shake"), &Camera2D::stop_shake);
+	ClassDB::bind_method(D_METHOD("is_shaking"), &Camera2D::is_shaking);
 	ClassDB::bind_method(D_METHOD("force_update_scroll"), &Camera2D::force_update_scroll);
 	ClassDB::bind_method(D_METHOD("reset_smoothing"), &Camera2D::reset_smoothing);
 	ClassDB::bind_method(D_METHOD("align"), &Camera2D::align);

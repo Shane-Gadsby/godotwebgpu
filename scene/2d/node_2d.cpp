@@ -34,6 +34,7 @@
 #include "core/math/geometry_2d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/2d/walk_2d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/atlas_texture.h"
@@ -187,11 +188,17 @@ void Node2D::_update_xform_values() const {
 	_set_xform_dirty(false);
 }
 
+void Node2D::_update_drawn_transform() {
+	if (!_is_using_identity_transform()) {
+		RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), _with_visual_effects(transform));
+	}
+}
+
 void Node2D::_update_transform() {
 	transform.set_rotation_scale_and_skew(rotation, scale, skew);
 	transform.columns[2] = position;
 
-	RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), transform);
+	RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), _with_visual_effects(transform));
 
 	_notify_transform();
 
@@ -428,13 +435,22 @@ void Node2D::set_global_scale(const Size2 &p_scale) {
 	}
 }
 
+Ref<Walk2D> Node2D::walk_to(const Variant &p_target, const Dictionary &p_options) {
+	ERR_MAIN_THREAD_GUARD_V(Ref<Walk2D>());
+	return Walk2D::start(this, p_target, p_options);
+}
+
+Ref<Walk2D> Node2D::get_walk() const {
+	return Walk2D::get_walk_of(this);
+}
+
 void Node2D::set_transform(const Transform2D &p_transform) {
 	ERR_THREAD_GUARD;
 	transform = p_transform;
 	_set_xform_dirty(true);
 
 	if (!_is_using_identity_transform()) {
-		RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), transform);
+		RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), _with_visual_effects(transform));
 	}
 
 	_notify_transform();
@@ -1765,6 +1781,8 @@ void Node2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_global_scale", "scale"), &Node2D::set_global_scale);
 	ClassDB::bind_method(D_METHOD("get_global_scale"), &Node2D::get_global_scale);
 
+	ClassDB::bind_method(D_METHOD("walk_to", "target", "options"), &Node2D::walk_to, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("get_walk"), &Node2D::get_walk);
 	ClassDB::bind_method(D_METHOD("set_transform", "xform"), &Node2D::set_transform);
 	ClassDB::bind_method(D_METHOD("set_global_transform", "xform"), &Node2D::set_global_transform);
 

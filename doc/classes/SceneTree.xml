@@ -162,6 +162,21 @@
 				Returns [code]true[/code] if a node added to the given group [param name] exists in the tree.
 			</description>
 		</method>
+		<method name="hit_stop">
+			<return type="void" />
+			<param index="0" name="duration" type="float" default="0.08" />
+			<param index="1" name="time_scale" type="float" default="0.05" />
+			<description>
+				Almost freezes the game for a moment, to give an impact weight. [param duration] is in real seconds, and [param time_scale] how fast the game runs meanwhile.
+				[codeblock]
+				func hit(enemy):
+					get_tree().hit_stop()
+					$Camera2D.shake(6)
+					enemy.play_effect("flash")
+				[/codeblock]
+				Sound goes on, and so do [HtmlView] pages, and the timers and tweens that ignore the time scale (see [method create_timer] and [method Tween.set_ignore_time_scale]). [member Engine.time_scale] is not changed. When two overlap, the slower one counts while it lasts, and each ends in its own time.
+			</description>
+		</method>
 		<method name="is_accessibility_enabled" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -172,6 +187,12 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if accessibility features are supported by the OS and enabled in project settings.
+			</description>
+		</method>
+		<method name="is_hit_stopped" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether a [method hit_stop] is in effect.
 			</description>
 		</method>
 		<method name="notify_group">

@@ -101,6 +101,33 @@
 				Focuses the element if it can take focus.
 			</description>
 		</method>
+		<method name="follow">
+			<return type="void" />
+			<param index="0" name="target" type="Object" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Keeps this element on something in the world: a [Node2D], a [Node3D] as the camera sees it, a [Control] or another element. For name tags, speech bubbles, health bars and timers. It is placed after everything has moved, so it is never a frame behind.
+				[codeblock]
+				var tag = view.create_element("div")
+				tag.text_content = player.name
+				view.get_root_element().append_child(tag)
+				tag.follow(player, { "offset": Vector2(0, -40) })
+				[/codeblock]
+				Give the element [code]position: absolute; left: 0; top: 0[/code] in the style sheet. Only its [code]translate[/code] changes, so the page is not laid out again.
+				[param options] can have:
+				- [code]offset[/code]: a [Vector2] in the page's pixels, or a [Vector3] in the 3D world.
+				- [code]anchor[/code]: the point of the element that sits on the target, such as [code]"center"[/code], [code]"top"[/code] or [code]"bottom-left"[/code], or a [Vector2] from 0 to 1. The default is [code]"bottom"[/code].
+				- [code]edge[/code]: what happens when the target leaves the view. [code]"hide"[/code] (the default), or [code]"stay"[/code] at the edge.
+				- [code]margin[/code]: how far from the edge it stays. The default is [code]8[/code].
+				- [code]full_size_distance[/code]: in 3D, the distance from the camera at which the element has its own size. Further away it is smaller. [code]0[/code], the default, always keeps the size.
+				- [code]hidden_by[/code]: in 3D, a collision mask. The element hides while something of it is between the camera and the target.
+				The style sheet can read the state: the attribute [code]data-follow[/code] is [code]shown[/code], [code]edge[/code] or [code]hidden[/code], and at the edge [code]--follow-angle[/code] is the direction to the target, clockwise from the right:
+				[codeblock lang=text]
+				.tag[data-follow="edge"] .arrow { rotate: var(--follow-angle); }
+				[/codeblock]
+				When the target is freed the element hides, stops following, and a [code]followend[/code] event is dispatched to it.
+			</description>
+		</method>
 		<method name="get_animations" qualifiers="const">
 			<return type="HtmlAnimation[]" />
 			<param index="0" name="subtree" type="bool" default="false" />
@@ -430,6 +457,12 @@
 				Inserts [param child] as a child of this element, before [param reference]. If [param reference] is [code]null[/code], [param child] becomes the last child. An element that already has a parent is moved. Prints an error and does nothing if [param child] is not valid or belongs to another [HtmlView], if [param reference] is not a child of this element, or if [param child] is this element or one of its ancestors.
 			</description>
 		</method>
+		<method name="is_following" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether [method follow] keeps this element on something.
+			</description>
+		</method>
 		<method name="is_fullscreen" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -521,6 +554,17 @@
 			<return type="void" />
 			<description>
 				Starts, or resumes, a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (one that has finished starts again). Does nothing when nothing is loaded (see [code]src[/code]). Fires a [code skip-lint]play[/code] event.
+			</description>
+		</method>
+		<method name="play_effect">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="effect" type="StringName" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Plays a short effect on this element: [code]"bounce"[/code], [code]"pop"[/code], [code]"shake"[/code], [code]"pulse"[/code], [code]"flash"[/code], or one added with [method CanvasItemMotion.register_effect].
+				[param options] can have [code]duration[/code] and [code]delay[/code] in seconds, [code]strength[/code] (default [code]1.0[/code]), [code]direction[/code] (a [Vector2] for bounce and shake) and [code]repeat[/code] (how many times, [code]0[/code] until cancelled).
+				The effect is added to the element's own transform and filter, so it is never left displaced, also when it plays again before it ended.
+				If the player asked the system for less motion, only [code]"flash"[/code] plays.
 			</description>
 		</method>
 		<method name="play_sound" experimental="">
@@ -858,6 +902,12 @@
 				Stops the state machine and puts back the loop, speed, mode and segment the element had. Fires [code]statemachinestop[/code].
 			</description>
 		</method>
+		<method name="stop_following">
+			<return type="void" />
+			<description>
+				Ends [method follow]. The element stays where it is.
+			</description>
+		</method>
 		<method name="toggle_class">
 			<return type="bool" />
 			<param index="0" name="class_name" type="String" />
@@ -872,6 +922,30 @@
 			<param index="1" name="source" type="HtmlElement" default="null" />
 			<description>
 				Shows the popover when it is hidden and hides it when it is showing. With [param force] [code]true[/code] it only shows, with [code]false[/code] it only hides. Returns whether it is showing afterwards.
+			</description>
+		</method>
+		<method name="translate_to">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Moves this element to [param target] over a moment: another element, in this or any other [HtmlView], a [CanvasItem], a [Node3D] as the camera sees it, or a [Vector2] in the canvas the view is in. A target that moves is followed to the end. One that goes away is where it last was.
+				[codeblock]
+				# Fly the coins to the counter, which goes up as each arrives.
+				shop.translate_to(counter, { "count": 10, "stagger": 0.05, "spread": 40, "on_land": func(_i): money += 1 })
+				[/codeblock]
+				[param options] can have:
+				- [code]duration[/code]: in seconds ([code]0.5[/code]), or as a string such as [code]"500ms"[/code]. The default is [code]0.5[/code].
+				- [code]delay[/code]: the time before it starts.
+				- [code]easing[/code]: a CSS easing ([code]"linear"[/code], [code]"ease-in"[/code], [code]"cubic-bezier(0.2, 0, 0, 1)"[/code]), a [Tween] transition such as [code]"ease-out-back"[/code] or [code]"ease-in-quad"[/code], a [Curve], or a [Callable] from [code]0.0[/code]-[code]1.0[/code] to a position on the way. The default is [code]"ease-in-out"[/code].
+				- [code]arc[/code]: how far the path bends, in pixels. Positive bends up.
+				- [code]scale[/code], [code]rotation[/code] (radians) and [code]opacity[/code]: what it has changed to when it arrives, relative to how it is now.
+				- [code]from[/code]: a position or a thing to start from instead.
+				- [code]clone[/code]: [code]true[/code] moves a picture of it, above everything else in the window, and leaves the original alone. The picture takes no input and goes away when it arrives. It goes on even if the original is freed.
+				- [code]count[/code]: several pictures (up to 256), [code]stagger[/code] seconds apart, each straying up to [code]spread[/code] pixels from the path.
+				- [code]on_land[/code]: a [Callable] called as each arrives, with its number.
+				Without [code]clone[/code] it moves by its [code]translate[/code] property, so its place in the layout stays.
+				If the player asked the system for less motion, it arrives in the next frame, without flying.
 			</description>
 		</method>
 		<method name="typewriter_advance" experimental="">

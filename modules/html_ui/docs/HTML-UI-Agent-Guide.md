@@ -30,6 +30,7 @@ transforms, popovers and handler arguments as missing; all of them work).
 | Show data that changes | `bind:*` and `{{ }}` with a model | finding elements and writing `text_content` |
 | A list | `<template bind:for bind:key>` | building rows with `create_element()` or `inner_html` |
 | Hover, press, focus looks; enter and leave | CSS states, `transition`, `@starting-style` | signals and Tweens |
+| Something flies to a place, hops, or stays on a world node | `translate_to()`, `play_effect()`, `follow()` | a script that moves it every frame |
 | A one-off scripted animation | `element.animate()`, or a Tween on `"css:opacity"` | writing `set_style()` in `_process()` |
 | Menu, tooltip, dropdown | `popover` with anchor positioning; `title` for a plain tooltip | `z-index` and hand-placed boxes |
 | Confirm box | `<dialog>` with `show_modal()` | an overlay `<div>` |
@@ -326,6 +327,8 @@ Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scro
 | `bind:attr.<name>` | attribute; false removes it (`bind:attr.disabled="gold < price"`) |
 | `bind:class.<name>`, `bind:class` | toggle one class; add a class list from a string |
 | `bind:style.<prop>[.<unit>]` | inline style: `bind:style.width.%="hp * 100.0 / max_hp"` |
+| `bind:move="200ms ease-out"`, `bind:leave="200ms"` beside `bind:for` | rows slide to their new place; a removed row stays that long with the class `leaving` (style its exit with it), out of the layout and dead to input. Entering is `@starting-style` |
+| `bind:roll="600ms ease-out"` beside `bind:text` or `{{ }}` | when one number in the text changes, it counts to the new value in its own format (`$1,300`); the first value shows at once |
 | `bind:show` | `display` only; the element and its bindings stay live |
 | `bind:if` | in or out of the page; state inside is kept, bindings are suspended. `get_element_by_id()` is null while out |
 | `bind:for="item in list"` or `"item, i in list"`, with `bind:key` | one copy per row, on the element or on a `<template>` around several. **Always give a key** |
@@ -491,6 +494,29 @@ func drop(event: HtmlEvent) -> void:
 To drop onto something in the 2D world, put a `DropZone2D` node there with a `shape`, set `accept_check` to
 `func(data): return data is HtmlDataTransfer and data.has_data("item")` and connect `dropped(data, position)`. Its `highlight` node shows
 by itself while something that fits is dragged. It follows the camera, works by gamepad and blocks no clicks: no Control needed.
+
+**Settings menu.** Do not write volumes, full screen or saving yourself: the `PlayerSettings` singleton applies, saves and loads them. Bind
+to the setting's name with `_` for `/`; nothing needs `notify_changed()`:
+
+```html
+<input type="range" min="0" max="1" step="0.01" bind:value="PlayerSettings.audio_music">
+<input type="checkbox" bind:checked="PlayerSettings.video_fullscreen">
+```
+
+Ready-made: `audio/<bus>` (0 to 1, the bus name in snake_case), `video/window_mode`, `video/fullscreen`, `video/vsync`, `video/camera_shake` (0 to 1), `language`. The game's own:
+`PlayerSettings.add("gameplay/shake", 1.0)` at start, then `PlayerSettings.get_value("gameplay/shake")`. Only what the player changed is saved.
+
+**Flying things, effects, name tags.** One call each; never write a `_process()` for them:
+
+```gdscript
+coin.translate_to(counter, {"clone": true, "arc": 60}) # to an element of any view, a Control, a Node2D, a Node3D or a position
+counter.play_effect("bounce") # also pop, shake, pulse, flash
+tag.follow(player, {"offset": Vector2(0, -40)}) # position: absolute; left: 0; top: 0 in the CSS
+```
+
+The first two are on every `Node2D` and `Control` too, and return a handle: `await coin.translate_to(...).finished`. Times are in **seconds** here
+(or `"500ms"`), unlike `animate()`. `count`, `stagger`, `spread` and `on_land` send several. `follow()` sets `data-follow="shown|edge|hidden"`
+and `--follow-angle` for the CSS, and fires `followend` when the node is freed.
 
 **HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.

@@ -40,6 +40,7 @@
 
 #include "core/io/image.h"
 #include "core/object/class_db.h"
+#include "scene/animation/canvas_item_motion.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/viewport.h"
 
@@ -1173,6 +1174,11 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_css"), &HtmlElement::get_css);
 	ClassDB::bind_method(D_METHOD("set_css", "css"), &HtmlElement::set_css);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "css", PROPERTY_HINT_RESOURCE_TYPE, "HtmlCss", PROPERTY_USAGE_NONE), "set_css", "get_css");
+	ClassDB::bind_method(D_METHOD("translate_to", "target", "options"), &HtmlElement::translate_to, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("play_effect", "effect", "options"), &HtmlElement::play_effect, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("follow", "target", "options"), &HtmlElement::follow, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("stop_following"), &HtmlElement::stop_following);
+	ClassDB::bind_method(D_METHOD("is_following"), &HtmlElement::is_following);
 	ClassDB::bind_method(D_METHOD("animate", "keyframes", "options"), &HtmlElement::animate, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("get_animations", "subtree"), &HtmlElement::get_animations, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);

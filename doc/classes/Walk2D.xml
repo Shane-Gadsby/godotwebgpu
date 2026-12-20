@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Walk2D" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A walk started with [method Node2D.walk_to].
+	</brief_description>
+	<description>
+		Wait for it, ask which way it goes, or cancel it. Flip a sprite and play its animation as it goes:
+		[codeblock]
+		var walk = walk_to(target, { "speed": 60 })
+		walk.direction_changed.connect(func(direction):
+			$Sprite.flip_h = direction.x &lt; 0
+			$Sprite.play("walk" if direction else "idle"))
+		await walk.finished
+		[/codeblock]
+	</description>
+	<tutorials>
+		<link title="Walking to a place">$DOCS_URL/tutorials/navigation/navigation_walk_to.html</link>
+	</tutorials>
+	<methods>
+		<method name="cancel">
+			<return type="void" />
+			<description>
+				Stops where it is. Emits [signal finished] with [code]false[/code].
+			</description>
+		</method>
+		<method name="get_direction" qualifiers="const">
+			<return type="Vector2" />
+			<description>
+				Returns the direction it goes now, with a length of 1, or a zero vector while it stands.
+			</description>
+		</method>
+		<method name="get_remaining_distance" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how far it still has to go along the route, in pixels.
+			</description>
+		</method>
+		<method name="get_route" qualifiers="const">
+			<return type="PackedVector2Array" />
+			<description>
+				Returns the points still ahead, in global coordinates. Empty until the first frame of the walk.
+			</description>
+		</method>
+		<method name="get_status" qualifiers="const">
+			<return type="int" enum="Walk2D.Status" />
+			<description>
+				Returns whether it is walking, or how it ended.
+			</description>
+		</method>
+		<method name="is_walking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether it has not ended yet.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="100.0">
+			The speed in pixels per second. It can change on the way.
+		</member>
+	</members>
+	<signals>
+		<signal name="direction_changed">
+			<param index="0" name="direction" type="Vector2" />
+			<description>
+				Emitted when it turns, with the new direction, and with a zero vector when it stops.
+			</description>
+		</signal>
+		<signal name="finished">
+			<param index="0" name="arrived" type="bool" />
+			<description>
+				Emitted once, at the end. [param arrived] is [code]false[/code] if there was no way there, or if it was cancelled, sent elsewhere or freed. [method get_status] tells which.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="STATUS_WALKING" value="0" enum="Status">
+			It is on its way.
+		</constant>
+		<constant name="STATUS_ARRIVED" value="1" enum="Status">
+			It has arrived.
+		</constant>
+		<constant name="STATUS_NO_ROUTE" value="2" enum="Status">
+			There is no way there.
+		</constant>
+		<constant name="STATUS_CANCELLED" value="3" enum="Status">
+			It was cancelled, sent elsewhere, or its node was freed.
+		</constant>
+	</constants>
+</class>

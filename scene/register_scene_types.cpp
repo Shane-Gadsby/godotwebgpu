@@ -44,6 +44,7 @@
 #include "scene/animation/animation_node_state_machine.h"
 #include "scene/animation/animation_player.h"
 #include "scene/animation/animation_tree.h"
+#include "scene/animation/canvas_item_motion.h"
 #include "scene/animation/tween.h"
 #include "scene/audio/audio_one_shot_settings.h"
 #include "scene/audio/audio_stream_player.h"
@@ -106,6 +107,7 @@
 #include "scene/main/instance_placeholder.h"
 #include "scene/main/missing_node.h"
 #include "scene/main/multiplayer_api.h"
+#include "scene/main/player_settings.h"
 #include "scene/main/resource_preloader.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/section_streamer.h"
@@ -192,11 +194,11 @@
 #include "scene/2d/canvas_group.h"
 #include "scene/2d/canvas_modulate.h"
 #include "scene/2d/cpu_particles_2d.h"
+#include "scene/2d/drop_zone_2d.h"
 #include "scene/2d/gpu_particles_2d.h"
 #include "scene/2d/light_2d.h"
 #include "scene/2d/light_occluder_2d.h"
 #include "scene/2d/line_2d.h"
-#include "scene/2d/drop_zone_2d.h"
 #include "scene/2d/marker_2d.h"
 #include "scene/2d/mesh_instance_2d.h"
 #include "scene/2d/multimesh_instance_2d.h"
@@ -207,6 +209,7 @@
 #include "scene/2d/skeleton_2d.h"
 #include "scene/2d/sprite_2d.h"
 #include "scene/2d/visible_on_screen_notifier_2d.h"
+#include "scene/2d/walk_2d.h"
 #include "scene/resources/2d/polygon_path_finder.h"
 #include "scene/resources/2d/skeleton/skeleton_modification_2d.h"
 #include "scene/resources/2d/skeleton/skeleton_modification_2d_ccdik.h"
@@ -604,6 +607,8 @@ void register_scene_types() {
 
 	/* REGISTER ANIMATION */
 	GDREGISTER_CLASS(Tween);
+	GDREGISTER_ABSTRACT_CLASS(CanvasItemMotion);
+	GDREGISTER_ABSTRACT_CLASS(Walk2D);
 	GDREGISTER_ABSTRACT_CLASS(Tweener);
 	GDREGISTER_CLASS(PropertyTweener);
 	GDREGISTER_CLASS(IntervalTweener);
@@ -1376,6 +1381,8 @@ void unregister_scene_types() {
 	OS::get_singleton()->benchmark_begin_measure("Scene", "Unregister Types");
 
 	ColorPicker::clear_global_named_color_sources();
+	CanvasItemMotion::finalize();
+	Walk2D::finalize();
 
 	SceneDebugger::deinitialize();
 	Node2D::clear_texture_outlines();
@@ -1453,6 +1460,9 @@ void register_scene_singletons() {
 	GDREGISTER_CLASS(ThemeDB);
 
 	Engine::get_singleton()->add_singleton(Engine::Singleton("ThemeDB", ThemeDB::get_singleton()));
+
+	GDREGISTER_CLASS(PlayerSettings);
+	Engine::get_singleton()->add_singleton(Engine::Singleton("PlayerSettings", PlayerSettings::get_singleton()));
 
 	OS::get_singleton()->benchmark_end_measure("Scene", "Register Singletons");
 }

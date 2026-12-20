@@ -31,6 +31,7 @@
 #pragma once
 
 #include "scene/2d/node_2d.h"
+#include "scene/main/camera_knocks.h"
 
 class Camera2D : public Node2D {
 	GDCLASS(Camera2D, Node2D);
@@ -87,6 +88,7 @@ protected:
 	Point2 camera_screen_center;
 	bool _is_editing_in_editor() const;
 	void _update_process_callback();
+	CameraKnocks knocks;
 	void _update_scroll();
 
 #ifdef TOOLS_ENABLED
@@ -193,6 +195,10 @@ public:
 	Node *get_custom_viewport() const;
 
 	Vector2 get_camera_position() const;
+	void shake(real_t p_strength = 8, double p_duration = 0.4);
+	void stop_shake();
+	bool is_shaking() const;
+
 	void force_update_scroll();
 	void reset_smoothing();
 	void align();

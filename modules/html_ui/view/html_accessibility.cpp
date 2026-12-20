@@ -636,6 +636,10 @@ public:
 
 	// ---- Accessible name ----
 	String text_of_node(NodeId p_text) const {
+		const String &final_text = view.get_final_text(p_text);
+		if (final_text != dom.get(p_text).text) {
+			return collapse_whitespace(final_text); // A number on its way: only where it ends is said.
+		}
 		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(p_text);
 		if (it && layout.boxes[it->value].node == p_text && !layout.boxes[it->value].text.is_empty()) {
 			return layout.boxes[it->value].text;
@@ -716,7 +720,7 @@ public:
 			const Node &cn = dom.get(ch);
 			if (cn.type == NODE_TEXT) {
 				if (c.hidden_ok || text_visible(ch)) {
-					s += collapse_whitespace(cn.text);
+					s += collapse_whitespace(view.get_final_text(ch));
 				}
 			} else if (cn.type == NODE_ELEMENT) {
 				const String part = name_of(ch, false, false, c);

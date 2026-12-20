@@ -42,6 +42,8 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "scene/2d/audio_stream_player_2d.h"
 #include "scene/2d/canvas_group.h"
 #endif // _2D_DISABLED
+#include "scene/animation/canvas_item_motion.h"
+#include "scene/gui/container.h"
 #include "scene/gui/control.h"
 #include "scene/main/canvas_layer.h"
 #include "scene/main/scene_tree.h"
@@ -56,6 +58,10 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "scene/resources/world_2d.h"
 #include "servers/display/accessibility_server.h"
 #include "servers/rendering/rendering_server.h"
+
+#ifndef PHYSICS_2D_DISABLED
+#include "scene/2d/physics/collision_object_2d.h"
+#endif
 
 #define ERR_DRAW_GUARD \
 	ERR_FAIL_COND_MSG(!drawing, "Drawing is only allowed inside this node's `_draw()`, functions connected to its `draw` signal, or when it receives NOTIFICATION_DRAW.")
@@ -638,6 +644,254 @@ void CanvasItem::move_to_front() {
 	get_parent()->move_child(this, -1);
 }
 
+Transform2D CanvasItem::_with_visual_effects(const Transform2D &p_transform) const {
+	if (likely(!visual_effects)) {
+		return p_transform;
+	}
+	Transform2D xform = p_transform;
+	Vector2 offset;
+	for (const KeyValue<uint64_t, VisualEffect> &kv : *visual_effects) {
+		const VisualEffect &e = kv.value;
+		Transform2D turn(e.rotation, e.scale, 0, e.pivot);
+		turn.translate_local(-e.pivot);
+		xform *= turn;
+		offset += e.offset;
+	}
+	xform.columns[2] += offset; // In the parent's pixels, whatever the item's own scale.
+	return xform;
+}
+
+Color CanvasItem::_get_drawn_modulate() const {
+	Color drawn = modulate;
+	if (unlikely(visual_effects)) {
+		for (const KeyValue<uint64_t, VisualEffect> &kv : *visual_effects) {
+			drawn *= kv.value.modulate;
+		}
+	}
+	return drawn;
+}
+
+void CanvasItem::set_visual_effect(uint64_t p_source, const Vector2 &p_pivot, const Vector2 &p_offset, real_t p_rotation, const Vector2 &p_scale, const Color &p_modulate) {
+	ERR_MAIN_THREAD_GUARD;
+	if (!visual_effects) {
+		visual_effects = memnew((HashMap<uint64_t, VisualEffect>));
+	}
+	(*visual_effects)[p_source] = { p_pivot, p_offset, p_rotation, p_scale, p_modulate };
+	_update_drawn_transform();
+	RenderingServer::get_singleton()->canvas_item_set_modulate(canvas_item, _get_drawn_modulate());
+}
+
+void CanvasItem::clear_visual_effect(uint64_t p_source) {
+	ERR_MAIN_THREAD_GUARD;
+	if (!visual_effects || !visual_effects->erase(p_source)) {
+		return;
+	}
+	if (visual_effects->is_empty()) {
+		memdelete(visual_effects);
+		visual_effects = nullptr;
+	}
+	_update_drawn_transform();
+	RenderingServer::get_singleton()->canvas_item_set_modulate(canvas_item, _get_drawn_modulate());
+}
+
+namespace {
+
+// The item itself moves.
+class CanvasItemBody : public CanvasItemMotion::Body {
+	ObjectID id;
+	Vector2 before;
+	bool through_offset = false; // A Control a container places: its offset transform moves, its place in the container stays.
+	bool offset_before = false;
+	bool visual_only_before = true;
+	real_t rotation = 0;
+	Vector2 scale;
+	real_t alpha = 1;
+
+	CanvasItem *_item() const { return ObjectDB::get_instance<CanvasItem>(id); }
+
+public:
+	virtual bool is_alive() const override {
+		const CanvasItem *item = _item();
+		return item && item->is_inside_tree();
+	}
+	virtual bool can_process() const override { return _item()->can_process(); }
+	virtual bool get_start(Vector2 &r_position) const override { return CanvasItemMotion::get_window_position(_item(), nullptr, r_position); }
+
+	virtual void apply(const Vector2 &p_position, real_t p_scale, real_t p_rotation, real_t p_opacity) override {
+		CanvasItem *item = _item();
+		Vector2 now;
+		if (!get_start(now)) {
+			return;
+		}
+		// Only translation and scale lie between the window and the item's parent, or a rotation: the difference goes through all of it.
+		Control *control = Object::cast_to<Control>(item);
+		Node2D *node = Object::cast_to<Node2D>(item);
+		const Transform2D parent = item->get_global_transform_with_canvas() * item->get_transform().affine_inverse();
+		const Viewport *viewport = item->get_viewport();
+		const Window *window = item->get_window();
+		Transform2D to_window = parent;
+		if (window && window != viewport) {
+			to_window = window->get_popup_base_transform().affine_inverse() * viewport->get_popup_base_transform() * parent;
+		}
+		if (node) {
+			node->set_rotation(rotation + p_rotation);
+			node->set_scale(scale * p_scale);
+			get_start(now);
+			node->set_position(node->get_position() + to_window.affine_inverse().basis_xform(p_position - now));
+		} else if (control && through_offset) {
+			control->set_offset_transform_rotation(rotation + p_rotation);
+			control->set_offset_transform_scale(scale * p_scale);
+			get_start(now);
+			control->set_offset_transform_position(control->get_offset_transform_position() + to_window.affine_inverse().basis_xform(p_position - now));
+		} else if (control) {
+			control->set_rotation(rotation + p_rotation);
+			control->set_scale(scale * p_scale);
+			get_start(now);
+			control->set_position(control->get_position() + to_window.affine_inverse().basis_xform(p_position - now));
+		}
+		Color modulate = item->get_modulate();
+		if (modulate.a != alpha * p_opacity) {
+			modulate.a = alpha * p_opacity;
+			item->set_modulate(modulate);
+		}
+	}
+
+	virtual void restore() override {
+		CanvasItem *item = _item();
+		Color modulate = item->get_modulate();
+		modulate.a = alpha;
+		item->set_modulate(modulate);
+		if (Node2D *node = Object::cast_to<Node2D>(item)) {
+			node->set_rotation(rotation);
+			node->set_scale(scale);
+			node->set_position(before);
+		} else if (Control *control = Object::cast_to<Control>(item)) {
+			if (through_offset) {
+				control->set_offset_transform_rotation(rotation);
+				control->set_offset_transform_scale(scale);
+				control->set_offset_transform_position(before);
+				control->set_offset_transform_visual_only(visual_only_before);
+				control->set_offset_transform_enabled(offset_before);
+			} else {
+				control->set_rotation(rotation);
+				control->set_scale(scale);
+				control->set_position(before);
+			}
+		}
+	}
+
+	CanvasItemBody(CanvasItem *p_item) {
+		id = p_item->get_instance_id();
+		alpha = p_item->get_modulate().a;
+		if (Node2D *node = Object::cast_to<Node2D>(p_item)) {
+			before = node->get_position();
+			rotation = node->get_rotation();
+			scale = node->get_scale();
+		} else if (Control *control = Object::cast_to<Control>(p_item)) {
+			through_offset = Object::cast_to<Container>(control->get_parent()) != nullptr;
+			if (through_offset) {
+				offset_before = control->is_offset_transform_enabled();
+				if (!offset_before) {
+					control->set_offset_transform_enabled(true);
+					control->set_offset_transform_pivot_ratio(Vector2(0.5, 0.5));
+				}
+				visual_only_before = control->is_offset_transform_visual_only();
+				control->set_offset_transform_visual_only(false); // It is where it is drawn: for clicks, and for whatever flies to it.
+				before = control->get_offset_transform_position();
+				rotation = control->get_offset_transform_rotation();
+				scale = control->get_offset_transform_scale();
+			} else {
+				before = control->get_position();
+				rotation = control->get_rotation();
+				scale = control->get_scale();
+			}
+		}
+	}
+};
+
+class CanvasItemEffectBody : public CanvasItemMotion::Body {
+	ObjectID id;
+
+public:
+	virtual bool is_alive() const override { return ObjectDB::get_instance<CanvasItem>(id) != nullptr; }
+	virtual bool can_process() const override {
+		const CanvasItem *item = ObjectDB::get_instance<CanvasItem>(id);
+		return !item->is_inside_tree() || item->can_process();
+	}
+	virtual bool get_start(Vector2 &r_position) const override { return false; }
+	virtual void apply(const Vector2 &p_position, real_t p_scale, real_t p_rotation, real_t p_opacity) override {}
+	virtual void apply_pose(const CanvasItemMotion::Pose &p_pose) override {
+		CanvasItem *item = ObjectDB::get_instance<CanvasItem>(id);
+		const Control *control = Object::cast_to<Control>(item);
+		item->set_visual_effect(uint64_t(this), control ? control->get_size() * 0.5 : Vector2(), p_pose.offset, p_pose.rotation, p_pose.scale, p_pose.modulate);
+	}
+	virtual void restore() override {
+		if (CanvasItem *item = ObjectDB::get_instance<CanvasItem>(id)) {
+			item->clear_visual_effect(uint64_t(this));
+		}
+	}
+	CanvasItemEffectBody(CanvasItem *p_item) { id = p_item->get_instance_id(); }
+	~CanvasItemEffectBody() { restore(); }
+};
+
+// What would do something besides being seen is switched off in a copy.
+void _quiet_copy(Node *p_node) {
+#ifndef PHYSICS_2D_DISABLED
+	if (CollisionObject2D *object = Object::cast_to<CollisionObject2D>(p_node)) {
+		object->set_collision_layer(0);
+		object->set_collision_mask(0);
+	}
+#endif
+	if (Control *control = Object::cast_to<Control>(p_node)) {
+		control->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+		control->set_focus_mode(Control::FOCUS_NONE);
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_quiet_copy(p_node->get_child(i));
+	}
+}
+
+} // namespace
+
+Ref<CanvasItemMotion> CanvasItem::translate_to(const Variant &p_target, const Dictionary &p_options) {
+	ERR_MAIN_THREAD_GUARD_V(Ref<CanvasItemMotion>());
+	ERR_FAIL_COND_V_MSG(!is_inside_tree(), Ref<CanvasItemMotion>(), "translate_to() needs the node inside the scene tree.");
+	LocalVector<CanvasItemMotion::Body *> bodies;
+	const int copies = CanvasItemMotion::get_copy_count(p_options);
+	for (int i = 0; i < copies; i++) {
+		CanvasItem *copy = Object::cast_to<CanvasItem>(duplicate(0)); // No script, signals or groups: a picture, not a second one of it.
+		ERR_BREAK(!copy);
+		_quiet_copy(copy);
+		// What it inherits where it is now.
+		copy->set_modulate(get_modulate_in_tree());
+		copy->set_texture_filter(TextureFilter(get_texture_filter_in_tree()));
+		copy->set_texture_repeat(TextureRepeat(get_texture_repeat_in_tree()));
+		if (Control *control = Object::cast_to<Control>(copy)) {
+			for (const Node *n = this; n; n = n->get_parent()) {
+				const Control *c = Object::cast_to<Control>(n);
+				if (c && c->get_theme().is_valid()) {
+					control->set_theme(c->get_theme());
+					break;
+				}
+			}
+		}
+		const Transform2D xform = get_global_transform_with_canvas();
+		const Viewport *viewport = get_viewport();
+		const Window *window = get_window();
+		bodies.push_back(memnew(CanvasItemPicture(window ? const_cast<Window *>(window) : const_cast<Viewport *>(viewport), copy,
+				window && window != viewport ? window->get_popup_base_transform().affine_inverse() * viewport->get_popup_base_transform() * xform : xform)));
+	}
+	if (copies == 0) {
+		bodies.push_back(memnew(CanvasItemBody(this)));
+	}
+	return CanvasItemMotion::move(this, bodies, p_target, p_options, CanvasItemMotion::reduced_motion());
+}
+
+Ref<CanvasItemMotion> CanvasItem::play_effect(const StringName &p_effect, const Dictionary &p_options) {
+	ERR_MAIN_THREAD_GUARD_V(Ref<CanvasItemMotion>());
+	return CanvasItemMotion::play(this, memnew(CanvasItemEffectBody(this)), p_effect, p_options, CanvasItemMotion::reduced_motion());
+}
+
 void CanvasItem::set_modulate(const Color &p_modulate) {
 	ERR_THREAD_GUARD;
 	if (modulate == p_modulate) {
@@ -645,7 +899,7 @@ void CanvasItem::set_modulate(const Color &p_modulate) {
 	}
 
 	modulate = p_modulate;
-	RenderingServer::get_singleton()->canvas_item_set_modulate(canvas_item, modulate);
+	RenderingServer::get_singleton()->canvas_item_set_modulate(canvas_item, _get_drawn_modulate());
 }
 
 Color CanvasItem::get_modulate() const {
@@ -1384,7 +1638,7 @@ void CanvasItem::set_canvas_item_use_identity_transform(bool p_enable) {
 			RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), Transform2D());
 		} else {
 			// Make sure item transform is up to date in server if switching identity transform off.
-			RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), get_transform());
+			RenderingServer::get_singleton()->canvas_item_set_transform(get_canvas_item(), _with_visual_effects(get_transform()));
 		}
 	}
 }
@@ -1638,6 +1892,9 @@ void CanvasItem::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_light_mask", "light_mask"), &CanvasItem::set_light_mask);
 	ClassDB::bind_method(D_METHOD("get_light_mask"), &CanvasItem::get_light_mask);
+
+	ClassDB::bind_method(D_METHOD("translate_to", "target", "options"), &CanvasItem::translate_to, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("play_effect", "effect", "options"), &CanvasItem::play_effect, DEFVAL(Dictionary()));
 
 	ClassDB::bind_method(D_METHOD("set_modulate", "modulate"), &CanvasItem::set_modulate);
 	ClassDB::bind_method(D_METHOD("get_modulate"), &CanvasItem::get_modulate);
@@ -2087,6 +2344,9 @@ CanvasItem::CanvasItem() :
 CanvasItem::~CanvasItem() {
 	ERR_FAIL_NULL(RenderingServer::get_singleton());
 	RenderingServer::get_singleton()->free_rid(canvas_item);
+	if (visual_effects) {
+		memdelete(visual_effects);
+	}
 }
 
 ///////////////////////////////////////////////////////////////////

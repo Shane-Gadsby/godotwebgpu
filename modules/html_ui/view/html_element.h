@@ -37,6 +37,7 @@
 
 class HtmlView;
 class HtmlEvent;
+class CanvasItemMotion;
 class HtmlAnimation;
 class HtmlCss;
 
@@ -70,6 +71,7 @@ public:
 	void set_css(const Ref<HtmlCss> &p_css);
 	HtmlUI::NodeId get_node() const { return node; }
 	uint32_t get_generation() const { return generation; }
+	HtmlView *get_view() const { return _view(); } // nullptr when the element or its view is gone
 
 	bool is_valid() const;
 	bool is_same(const Ref<HtmlElement> &p_other) const;
@@ -112,6 +114,13 @@ public:
 	void set_selection_range(int p_start, int p_end);
 	Vector2i get_selection_range() const;
 	String get_selected_text() const;
+
+	// Moving to a place, effects and staying on something in the world (view/html_motion.cpp).
+	Ref<CanvasItemMotion> translate_to(const Variant &p_target, const Dictionary &p_options = Dictionary());
+	Ref<CanvasItemMotion> play_effect(const StringName &p_effect, const Dictionary &p_options = Dictionary());
+	void follow(Object *p_target, const Dictionary &p_options = Dictionary());
+	void stop_following();
+	bool is_following() const;
 
 	// Web Animations (view/html_animation.cpp): element.animate(keyframes, options) and getAnimations().
 	Ref<HtmlAnimation> animate(const Variant &p_keyframes, const Variant &p_options = Variant());

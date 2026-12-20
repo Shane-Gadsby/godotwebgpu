@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="PlayerSettings" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		The player's settings, such as volumes and full screen: applied, saved and loaded by themselves.
+	</brief_description>
+	<description>
+		Keeps what the player chose in an options menu. A changed setting is applied at once, saved to [code]user://player_settings.cfg[/code] shortly after, and applied again when the game starts, before the first scene.
+		These settings are ready-made:
+		- [code]audio/&lt;bus&gt;[/code] for every audio bus, named in snake_case: [code]audio/master[/code], or [code]audio/sound_effects[/code] for a bus called "Sound Effects". The volume from [code]0.0[/code] to [code]1.0[/code], linear. The default is the bus's volume in the project's bus layout.
+		- [code]video/window_mode[/code]: [code]"windowed"[/code], [code]"maximized"[/code], [code]"fullscreen"[/code] or [code]"exclusive_fullscreen"[/code].
+		- [code]video/fullscreen[/code]: the window mode as a [bool], for a check box.
+		- [code]video/vsync[/code]: a [bool].
+		- [code]video/camera_shake[/code]: how much [method Camera2D.shake] and [method Camera3D.shake] shake, from [code]0.0[/code] to [code]1.0[/code].
+		- [code]language[/code]: a locale such as [code]"fr"[/code], or an empty string for the system's language.
+		Add the game's own with [method add].
+		[codeblock]
+		func _ready():
+			PlayerSettings.add("gameplay/screen_shake", 1.0)
+			PlayerSettings.bind_control($MusicSlider, "audio/music")
+			PlayerSettings.bind_control($FullscreenCheckBox, "video/fullscreen")
+		[/codeblock]
+		In an [HtmlView], bind to the setting's name with [code]_[/code] in place of [code]/[/code]:
+		[codeblock lang=text]
+		&lt;input type="range" min="0" max="1" step="0.01" bind:value="PlayerSettings.audio_music"&gt;
+		&lt;input type="checkbox" bind:checked="PlayerSettings.video_fullscreen"&gt;
+		[/codeblock]
+		Only what the player changed is saved. Everything else follows its default, so an update of the game that changes a default changes it for everyone who never touched that setting. When you run the game from the editor and have changed the default of a setting that you had also changed as a player, your saved value is dropped, with a message, so that the new default shows.
+		[b]Note:[/b] Browsers only allow full screen after a click or a key press, so on the Web it is not applied when the game starts.
+	</description>
+	<tutorials>
+		<link title="Player settings">$DOCS_URL/tutorials/io/player_settings.html</link>
+	</tutorials>
+	<methods>
+		<method name="add">
+			<return type="void" />
+			<param index="0" name="key" type="StringName" />
+			<param index="1" name="default_value" type="Variant" />
+			<param index="2" name="apply" type="Callable" default="Callable()" />
+			<description>
+				Adds a setting of the game's own, such as [code]"gameplay/invert_y"[/code]. If the player changed it in an earlier run, it has that value from here on. Values are converted to the type of [param default_value].
+				[param apply] is called with the value now and whenever it changes.
+				For a ready-made setting, this changes its default, and [param apply] is called in addition to what the setting does by itself.
+			</description>
+		</method>
+		<method name="bind_control">
+			<return type="void" />
+			<param index="0" name="control" type="Control" />
+			<param index="1" name="key" type="StringName" />
+			<description>
+				Makes [param control] show the setting and change it: a [Range] such as a slider, a toggle button such as a [CheckBox], an [OptionButton] or a [LineEdit].
+				A volume fills the whole range of a slider, whatever its minimum and maximum. The items of an [OptionButton] stand for their metadata, or without it for their ID if the setting is an [int], or else for their text.
+			</description>
+		</method>
+		<method name="get_default" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="key" type="StringName" />
+			<description>
+				Returns the setting's default.
+			</description>
+		</method>
+		<method name="get_keys" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of all settings.
+			</description>
+		</method>
+		<method name="get_value" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="key" type="StringName" />
+			<description>
+				Returns what the player chose, or the default.
+			</description>
+		</method>
+		<method name="has" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="key" type="StringName" />
+			<description>
+				Returns whether there is a setting of this name.
+			</description>
+		</method>
+		<method name="is_changed" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="key" type="StringName" />
+			<description>
+				Returns whether the setting differs from its default.
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<param index="0" name="key" type="StringName" />
+			<description>
+				Puts the setting back to its default.
+			</description>
+		</method>
+		<method name="reset_all">
+			<return type="void" />
+			<description>
+				Puts all settings back to their defaults.
+			</description>
+		</method>
+		<method name="save">
+			<return type="int" enum="Error" />
+			<description>
+				Saves now. There is usually no need: a change is saved half a second later, and when the game quits.
+			</description>
+		</method>
+		<method name="set_value">
+			<return type="void" />
+			<param index="0" name="key" type="StringName" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Changes a setting, applies it and saves it shortly after. A value equal to the default is not saved, so the setting follows its default again.
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="changed">
+			<param index="0" name="key" type="StringName" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Emitted when a setting changed, after it was applied, and when one is added.
+			</description>
+		</signal>
+	</signals>
+</class>

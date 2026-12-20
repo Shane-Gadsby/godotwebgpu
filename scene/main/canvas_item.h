@@ -38,6 +38,7 @@
 class AudioOneShotSettings;
 class AudioStream;
 class AudioStreamPlayer2D;
+class CanvasItemMotion;
 class CanvasLayer;
 class Font;
 class Material;
@@ -112,6 +113,16 @@ private:
 	CanvasLayer *canvas_layer = nullptr;
 
 	Color modulate = Color(1, 1, 1, 1);
+
+	// What play_effect() adds to how this item is drawn: no property changes, so nothing is left displaced.
+	struct VisualEffect {
+		Vector2 pivot;
+		Vector2 offset;
+		real_t rotation = 0;
+		Vector2 scale = Vector2(1, 1);
+		Color modulate = Color(1, 1, 1, 1);
+	};
+	HashMap<uint64_t, VisualEffect> *visual_effects = nullptr; // by who plays it; several add up
 	Color self_modulate = Color(1, 1, 1, 1);
 
 	struct Data {
@@ -327,6 +338,19 @@ public:
 
 	virtual void set_light_mask(int p_light_mask);
 	int get_light_mask() const;
+
+	// What is really drawn: the property with the effects that are playing on top.
+	Transform2D _with_visual_effects(const Transform2D &p_transform) const;
+	Color _get_drawn_modulate() const;
+	virtual void _update_drawn_transform() {}
+
+	Transform2D get_drawn_transform_for_test() const { return _with_visual_effects(get_transform()); }
+
+	// p_source tells several at once apart.
+	void set_visual_effect(uint64_t p_source, const Vector2 &p_pivot, const Vector2 &p_offset, real_t p_rotation, const Vector2 &p_scale, const Color &p_modulate);
+	void clear_visual_effect(uint64_t p_source);
+	Ref<CanvasItemMotion> translate_to(const Variant &p_target, const Dictionary &p_options = Dictionary());
+	Ref<CanvasItemMotion> play_effect(const StringName &p_effect, const Dictionary &p_options = Dictionary());
 
 	void set_modulate(const Color &p_modulate);
 	Color get_modulate() const;

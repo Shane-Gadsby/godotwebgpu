@@ -47,6 +47,7 @@
 #include "view/html_element.h"
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
+#include "view/html_motion.h"
 #include "view/html_pointer_3d.h"
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
@@ -130,6 +131,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 	HtmlUI::HtmlConsole::install_error_tap(); // what the engine prints while an event handler runs is told to the view's console
+	HtmlUI::ElementMotions::initialize();
 	GDREGISTER_CLASS(HtmlDocument);
 	GDREGISTER_CLASS(CssStyleSheet);
 	GDREGISTER_CLASS(StyleBoxCss);
@@ -258,6 +260,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	HtmlUI::ElementMotions::finalize();
 	if (resource_loader_html_ui.is_valid()) {
 		ResourceLoader::remove_resource_format_loader(resource_loader_html_ui);
 		resource_loader_html_ui.unref();

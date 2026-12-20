@@ -68,6 +68,12 @@
 				Returns [code]true[/code] if this [Camera2D] is the active camera (see [method Viewport.get_camera_2d]).
 			</description>
 		</method>
+		<method name="is_shaking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns whether a [method shake] has not died away yet.
+			</description>
+		</method>
 		<method name="make_current">
 			<return type="void" />
 			<description>
@@ -95,6 +101,22 @@
 			<param index="1" name="limit" type="int" />
 			<description>
 				Sets the camera limit for the specified [enum Side]. See also [member limit_bottom], [member limit_top], [member limit_left], and [member limit_right].
+			</description>
+		</method>
+		<method name="shake">
+			<return type="void" />
+			<param index="0" name="strength" type="float" default="8.0" />
+			<param index="1" name="duration" type="float" default="0.4" />
+			<description>
+				Gives the camera a knock that dies away over [param duration] seconds. [param strength] is how far it moves, in pixels of the game's world. With [member ProjectSettings.rendering/2d/snap/snap_2d_transforms_to_pixel] it moves by whole pixels, so pixel art stays on its grid.
+				Several knocks at once add up, to at most twice the strongest. No property of the camera changes.
+				The player can turn shaking down or off with the setting [code]video/camera_shake[/code] of [PlayerSettings]. If they have not, and asked the system for less motion, the camera does not shake.
+			</description>
+		</method>
+		<method name="stop_shake">
+			<return type="void" />
+			<description>
+				Ends every [method shake] at once.
 			</description>
 		</method>
 	</methods>

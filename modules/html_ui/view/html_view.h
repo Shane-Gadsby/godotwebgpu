@@ -73,8 +73,9 @@
 // (style -> layout -> display list -> canvas items) once per frame when something is dirty, and turns Godot input into DOM
 // events. See modules/html_ui/DESIGN.md.
 namespace HtmlUI {
+class ElementMotions;
 class Inspector;
-}
+} //namespace HtmlUI
 
 class HtmlView : public Control {
 	GDCLASS(HtmlView, Control);
@@ -176,6 +177,7 @@ private:
 	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
 	friend class HtmlUI::TextFx; // view/html_view_text_fx.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
+	friend class HtmlUI::ElementMotions; // view/html_motion.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
 	friend class HtmlAnimation; // view/html_animation.cpp
@@ -731,6 +733,7 @@ private:
 
 	void _clear_interaction_state();
 	void _update(bool p_force);
+	void _update_once(bool p_force);
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
 	// content-visibility: auto (view/html_view_content_visibility.cpp)
@@ -1231,6 +1234,8 @@ public:
 	ColorScheme get_color_scheme() const { return color_scheme; }
 	void set_reduced_motion(MotionPreference p_preference);
 	MotionPreference get_reduced_motion() const { return reduced_motion; }
+	const String &get_final_text(HtmlUI::NodeId p_text) const { return bindings.get_final_text(dom, p_text); }
+	bool is_reduced_motion_active() const { return _make_environment().prefers_reduced_motion; } // what the page sees, the system's answer included
 	void set_contrast(ContrastPreference p_preference);
 	ContrastPreference get_contrast() const { return contrast; }
 	void set_forced_colors(ForcedColors p_mode);

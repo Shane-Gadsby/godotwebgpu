@@ -373,6 +373,7 @@ private:
 	// Positioning and sizing.
 
 	void _update_canvas_item_transform();
+	virtual void _update_drawn_transform() override;
 	Transform2D _get_internal_transform() const;
 
 	void _set_anchor(Side p_side, real_t p_anchor);

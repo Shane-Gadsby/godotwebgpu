@@ -201,6 +201,7 @@ public:
 	bool is_pointer_drag() const { return phase == PHASE_ACTIVE && !foreign && kind == KIND_MOUSE; }
 	bool hand_over(HtmlView &p_view); // as the pointer leaving the view does: dragleave, then the Viewport carries it. True once native.
 	void set_external_result(int p_result) { external_result = p_result; }
+	static Rect2 capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_image, DisplayList &r_list);
 	GhostCopy *make_ghost_copy(HtmlView &p_view, Viewport *p_into) const; // null without a ghost; free it with memdelete
 	void set_ghost_visible(HtmlView &p_view, bool p_visible);
 	bool route_over(HtmlView &p_view, const Point2 &p_point, const Variant &p_data); // can_drop for a router: dragenter, dragover; true when it accepts

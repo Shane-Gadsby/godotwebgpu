@@ -724,6 +724,18 @@ void HtmlView::_layout_main(const Size2 &p_size) {
 }
 
 void HtmlView::_update(bool p_force) {
+	_update_once(p_force);
+	if (unlikely(!updating && bindings.after_layout(*this))) {
+		// Rows that changed place are seen where they were first: never drawn where they are going.
+		animating = true;
+		anim_dirty = false;
+		style_engine.animate(dom, style_result, anim_time);
+		queue_update();
+		_update_once(p_force);
+	}
+}
+
+void HtmlView::_update_once(bool p_force) {
 	if (updating) {
 		return;
 	}
@@ -1141,6 +1153,8 @@ void HtmlView::_frame(double p_delta) {
 	_tick_scroll_comfort(p_delta);
 	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
+	bindings.step_lists(*this, p_delta); // binding: rows on their way (bind:move, bind:leave)
+	bindings.step_rolls(*this, p_delta); // binding: numbers on their way (bind:roll)
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
 	text_fx.flush_events(*this);
@@ -1640,7 +1654,9 @@ void HtmlView::_notification(int p_what) {
 				queue_update();
 			}
 			if (!manual_clock) {
-				_frame(get_process_delta_time());
+				// A hit-stop freezes the game, not its UI.
+				const double hit_stop = Engine::get_singleton()->get_hit_stop_time_scale();
+				_frame(likely(hit_stop == 1.0) ? get_process_delta_time() : Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale());
 			}
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {

@@ -982,6 +982,231 @@ void ViewBindings::_console_note(HtmlView &p_view, NodeId p_node, int p_source_o
 	p_view.console_page_entry(HtmlConsole::LEVEL_WARNING, vformat("%s: %s", p_subject, p_message), file, line, p_node);
 }
 
+// ---- bind:roll ----
+
+static bool parse_roll(const String &p_text, double &r_duration, CanvasItemMotion::Easing &r_easing) {
+	r_duration = 0.5;
+	r_easing.parse("ease-out");
+	const String text = p_text.strip_edges();
+	if (text.is_empty()) {
+		return true;
+	}
+	// "600ms", "ease-in", "600ms cubic-bezier(0, 0, 1, 1)"
+	const int space = text.find_char(' ');
+	const String first = space < 0 ? text : text.substr(0, space);
+	if (CanvasItemMotion::parse_time(first, r_duration)) {
+		return space < 0 || r_easing.parse(text.substr(space + 1));
+	}
+	return r_easing.parse(text);
+}
+
+// The zero of the digits a character belongs to, or 0.
+static char32_t digit_zero(char32_t p_char) {
+	static const char32_t zeros[] = { '0', 0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0, 0x1040, 0x17e0 };
+	for (const char32_t zero : zeros) {
+		if (p_char >= zero && p_char < zero + 10) {
+			return zero;
+		}
+	}
+	return 0;
+}
+
+struct NumberInText {
+	int begin = -1, end = -1;
+	double value = 0;
+	char32_t zero = '0';
+	char32_t minus = '-';
+	char32_t group = 0, point = 0;
+	int decimals = 0;
+	int far_group = 3; // digits between the groups above the thousands: 2 in India
+	bool is_valid() const { return begin >= 0; }
+};
+
+static bool is_separator(char32_t p_char) {
+	return p_char == ',' || p_char == '.' || p_char == '\'' || p_char == ' ' || p_char == 0xa0 || p_char == 0x202f || p_char == 0x2019 || p_char == 0x66b || p_char == 0x66c;
+}
+
+// The number at or after p_from, with how it is written.
+static NumberInText find_number(const String &p_text, int p_from) {
+	NumberInText n;
+	const int length = p_text.length();
+	int i = p_from;
+	while (i < length && !digit_zero(p_text[i])) {
+		i++;
+	}
+	if (i >= length) {
+		return n;
+	}
+	n.zero = digit_zero(p_text[i]);
+	n.begin = i;
+	LocalVector<int> marks; // where separators are
+	while (i < length) {
+		if (digit_zero(p_text[i]) == n.zero) {
+			i++;
+		} else if (is_separator(p_text[i]) && i + 1 < length && digit_zero(p_text[i + 1]) == n.zero) {
+			// "3 5" is two numbers; "3 500" is one.
+			const bool space = p_text[i] == ' ' || p_text[i] == 0xa0 || p_text[i] == 0x202f;
+			int run = 0;
+			while (i + 1 + run < length && digit_zero(p_text[i + 1 + run]) == n.zero) {
+				run++;
+			}
+			if (space && run != 3) {
+				break;
+			}
+			marks.push_back(i);
+			i++;
+		} else {
+			break;
+		}
+	}
+	n.end = i;
+	if (!marks.is_empty()) {
+		const int last = marks[marks.size() - 1];
+		const char32_t c = p_text[last];
+		const int after = n.end - last - 1;
+		bool repeated = false;
+		for (uint32_t m = 0; m + 1 < marks.size(); m++) {
+			repeated = repeated || p_text[marks[m]] == c;
+		}
+		const bool can_be_point = c == '.' || c == ',' || c == 0x66b;
+		const bool leading_zero = p_text[n.begin] == n.zero && last == n.begin + 1;
+		const bool mixed = marks.size() > 1 && !repeated;
+		if (can_be_point && !repeated && (after != 3 || leading_zero || mixed || c == 0x66b)) {
+			n.point = c;
+			n.decimals = after;
+			if (marks.size() > 1) {
+				n.group = p_text[marks[0]];
+			}
+		} else {
+			n.group = c;
+		}
+		LocalVector<int> groups;
+		for (const int m : marks) {
+			if (p_text[m] == n.group) {
+				groups.push_back(m);
+			}
+		}
+		if (groups.size() > 1) {
+			n.far_group = groups[1] - groups[0] - 1;
+		}
+	}
+	String plain;
+	for (int k = n.begin; k < n.end; k++) {
+		if (digit_zero(p_text[k])) {
+			plain += char32_t('0' + (p_text[k] - n.zero));
+		} else if (n.point && p_text[k] == n.point) {
+			plain += ".";
+		}
+	}
+	n.value = plain.to_float();
+	if (n.begin > 0 && (p_text[n.begin - 1] == '-' || p_text[n.begin - 1] == 0x2212) && (n.begin == 1 || !digit_zero(p_text[n.begin - 2]))) {
+		n.begin--;
+		n.minus = p_text[n.begin];
+		n.value = -n.value;
+	}
+	return n;
+}
+
+static String write_number(double p_value, const NumberInText &p_like) {
+	const String plain = String::num(Math::abs(p_value), p_like.decimals).pad_decimals(p_like.decimals);
+	const int point = plain.find_char('.');
+	const int whole = point < 0 ? plain.length() : point;
+	String out;
+	if (p_value < 0 && plain.to_float() != 0) {
+		out += p_like.minus;
+	}
+	for (int i = 0; i < plain.length(); i++) {
+		if (i == whole) {
+			out += p_like.point;
+			continue;
+		}
+		const int left = whole - i; // digits still to come before the point
+		if (p_like.group && i > 0 && i < whole && (left == 3 || (left > 3 && (left - 3) % p_like.far_group == 0))) {
+			out += p_like.group;
+		}
+		out += char32_t(p_like.zero + (plain[i] - '0'));
+	}
+	return out;
+}
+
+void ViewBindings::_write_text(HtmlView &p_view, NodeId p_text, const String &p_value, bool p_first) {
+	Dom &dom = p_view.get_dom();
+	const NodeId parent = dom.get(p_text).parent;
+	const String *how = parent == INVALID_NODE ? nullptr : dom.get_attribute(parent, SNAME("bind:roll"));
+	rolls.erase(p_text);
+	Roll roll;
+	if (how && !p_first && !p_view.is_reduced_motion_active() && parse_roll(*how, roll.duration, roll.easing) && roll.duration > 0) {
+		// One number changed and nothing else: it counts. Anything else is a new text.
+		const String shown = dom.get(p_text).text;
+		int at = 0;
+		while (true) {
+			const NumberInText from = find_number(shown, at);
+			const NumberInText to = find_number(p_value, at);
+			if (!from.is_valid() || !to.is_valid() || from.begin != to.begin || shown.substr(0, from.begin) != p_value.substr(0, to.begin)) {
+				break;
+			}
+			if (shown.substr(from.begin, from.end - from.begin) == p_value.substr(to.begin, to.end - to.begin)) {
+				at = to.end;
+				continue;
+			}
+			if (shown.substr(from.end) == p_value.substr(to.end)) {
+				roll.generation = dom.get(p_text).generation;
+				roll.final_text = p_value;
+				roll.begin = to.begin;
+				roll.end = to.end;
+				roll.from = from.value;
+				roll.to = to.value;
+				rolls[p_text] = roll;
+				p_view.queue_update();
+				return; // What is shown stays, and step_rolls() goes on from it.
+			}
+			break;
+		}
+	}
+	dom.set_text(p_text, p_value);
+}
+
+void ViewBindings::step_rolls(HtmlView &p_view, double p_delta) {
+	if (likely(rolls.is_empty())) {
+		return;
+	}
+	Dom &dom = p_view.get_dom();
+	LocalVector<NodeId> ended;
+	for (KeyValue<NodeId, Roll> &kv : rolls) {
+		Roll &roll = kv.value;
+		if (!dom.is_alive(kv.key, roll.generation)) {
+			ended.push_back(kv.key);
+			continue;
+		}
+		roll.elapsed += p_delta;
+		String text = roll.final_text;
+		if (roll.elapsed >= roll.duration) {
+			ended.push_back(kv.key);
+		} else {
+			NumberInText like = find_number(text, roll.begin);
+			const String before = dom.get(kv.key).text;
+			const NumberInText shown = find_number(before, MIN(roll.begin, before.length()));
+			if (!like.group && Math::abs(roll.from) > Math::abs(roll.to)) {
+				like.group = shown.group; // 1,200 to 900: the thousands keep their comma on the way down.
+			}
+			const double value = Math::lerp(roll.from, roll.to, (double)roll.easing.sample(roll.elapsed / roll.duration));
+			text = text.substr(0, roll.begin) + write_number(value, like) + text.substr(roll.end);
+		}
+		if (dom.get(kv.key).text != text) {
+			dom.set_text(kv.key, text);
+			p_view.note_node_changed(dom.get(kv.key).parent);
+		}
+	}
+	for (const NodeId n : ended) {
+		rolls.erase(n);
+	}
+}
+
+const String &ViewBindings::get_final_text(const Dom &p_dom, NodeId p_text) const {
+	const Roll *roll = rolls.is_empty() ? nullptr : rolls.getptr(p_text);
+	return roll && roll->generation == p_dom.get(p_text).generation ? roll->final_text : p_dom.get(p_text).text;
+}
+
 String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const {
 	String file;
 	int line = 0;
@@ -1038,6 +1263,23 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			warn("bind:key needs bind:for on the same element.");
 		}
 		return;
+	} else if (rest == "move" || rest == "leave") {
+		double duration = 0;
+		CanvasItemMotion::Easing easing;
+		if (!parse_roll(p_text, duration, easing)) {
+			warn(vformat("bind:%s takes a duration, such as \"300ms\"%s.", rest, rest == "move" ? ", and an easing" : ""));
+		}
+		if (!is_template || !dom.has_attribute(p_node, SNAME("bind:for"))) {
+			warn(vformat("bind:%s needs bind:for on the same element.", rest));
+		}
+		return; // Read when the list changes.
+	} else if (rest == "roll") {
+		double duration = 0;
+		CanvasItemMotion::Easing easing;
+		if (!parse_roll(p_text, duration, easing)) {
+			warn("bind:roll takes a duration and an easing, such as \"600ms ease-out\". Both may be left out.");
+		}
+		return; // Read when the text changes.
 	} else if (rest == "text") {
 		kind = K_TEXT;
 	} else if (rest == "if") {
@@ -1068,7 +1310,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			unit = "%";
 		}
 	} else {
-		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:value and bind:checked.");
+		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:move, bind:leave, bind:roll, bind:value and bind:checked.");
 		return;
 	}
 	if (is_template && kind != K_FOR && kind != K_IF) {
@@ -1369,6 +1611,13 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	dom.set_attribute(tmpl, SNAME("bind:for"), for_text);
 	if (has_key) {
 		dom.set_attribute(tmpl, SNAME("bind:key"), key_text);
+	}
+	for (const StringName &name : { SNAME("bind:move"), SNAME("bind:leave") }) {
+		if (const String *value = dom.get_attribute(p_node, name)) {
+			const String text = *value;
+			dom.set_attribute(tmpl, name, text);
+			dom.remove_attribute(p_node, name);
+		}
 	}
 	for (Attribute &a : dom.get_mut(tmpl).attributes) {
 		a.value_span = a.name == SNAME("bind:for") ? for_span : key_span; // messages find their line through it
@@ -1980,13 +2229,14 @@ void ViewBindings::_process_interpolation(HtmlView &p_view, Binding &p_binding) 
 	if (p_binding.has_last && String(p_binding.last) == out) {
 		return;
 	}
+	const bool first_value = !p_binding.has_last;
 	p_binding.last = out;
 	p_binding.has_last = true;
 	stats.dom_writes++;
 	if (p_binding.kind == K_INTERP_ATTR) {
 		set_attribute_noting(p_view, dom, p_binding.node, p_binding.target, &out);
 	} else {
-		dom.set_text(p_binding.node, out);
+		_write_text(p_view, p_binding.node, out, first_value);
 		p_view.note_node_changed(dom.get(p_binding.node).parent);
 	}
 }
@@ -2006,12 +2256,13 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 			if (p_binding.has_last && String(p_binding.last) == s) {
 				return;
 			}
+			const bool first_value = !p_binding.has_last;
 			p_binding.last = s;
 			p_binding.has_last = true;
 			stats.dom_writes++;
 			const NodeId first = dom.get(node).first_child;
 			if (first != INVALID_NODE && dom.get(first).next_sibling == INVALID_NODE && dom.get(first).type == NODE_TEXT) {
-				dom.set_text(first, s);
+				_write_text(p_view, first, s, first_value);
 			} else if (first == INVALID_NODE && s.is_empty()) {
 				return;
 			} else {
@@ -2423,6 +2674,208 @@ ViewBindings::Row *ViewBindings::_create_row(HtmlView &p_view, Binding &p_bindin
 	return row;
 }
 
+// ---- bind:move and bind:leave ----
+
+Vector2 ViewBindings::Slide::get_offset() const {
+	return elapsed >= duration ? Vector2() : from * (1 - easing.sample(elapsed / duration));
+}
+
+static bool row_rect(HtmlView &p_view, NodeId p_node, Rect2 &r_rect) {
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.get_layout_tree().node_to_box.find(p_node);
+	if (!it) {
+		return false;
+	}
+	r_rect = p_view.get_layout_tree().boxes[it->value].border_rect;
+	return true;
+}
+
+// The layout is still the one from before the change: no new one is made for this.
+void ViewBindings::_note_places(HtmlView &p_view, const LocalVector<Row *> &p_rows, const String &p_how) {
+	Dom &dom = p_view.get_dom();
+	Slide how;
+	if (!parse_roll(p_how, how.duration, how.easing) || how.duration <= 0) {
+		return;
+	}
+	for (const Row *row : p_rows) {
+		for (const NodeId n : row->nodes) {
+			Rect2 rect;
+			if (!dom.is_alive(n) || dom.get(n).type != NODE_ELEMENT || !row_rect(p_view, n, rect)) {
+				continue;
+			}
+			Slide slide = how;
+			slide.generation = dom.get(n).generation;
+			slide.was = rect.position;
+			if (const Slide *old = slides.getptr(n)) {
+				if (!old->placed) {
+					continue; // Changed twice before a layout: the first place counts.
+				}
+				slide.was += old->get_offset(); // On its way: from where it is seen.
+				slide.animation = old->animation;
+			}
+			slides[n] = slide;
+			lists_wait_for_layout = true;
+		}
+	}
+}
+
+// A removed row stays to be seen leaving: out of the layout, so that the others close up at once, and dead to input. False when
+// there is nothing to see.
+bool ViewBindings::_leave(HtmlView &p_view, Row *p_row, double p_duration) {
+	Dom &dom = p_view.get_dom();
+	bool any = false;
+	for (uint32_t i = 0; i < p_row->nodes.size(); i++) {
+		const NodeId n = p_row->nodes[i];
+		Rect2 rect;
+		if (!dom.is_alive(n, p_row->generations[i]) || dom.get(n).type != NODE_ELEMENT || !row_rect(p_view, n, rect)) {
+			if (dom.is_alive(n, p_row->generations[i])) {
+				row_scopes.erase(n);
+				p_view.notify_subtree_removed(n);
+				dom.destroy_subtree(n);
+			}
+			continue;
+		}
+		any = true;
+		row_scopes.erase(n);
+		p_view.notify_subtree_removed(n); // Its bindings, focus and captures end here; only its looks go on.
+		Leaving leaving;
+		leaving.node = n;
+		leaving.generation = dom.get(n).generation;
+		leaving.was = rect;
+		if (const Slide *slide = slides.getptr(n)) {
+			leaving.was.position = slide->was;
+			slides.erase(n);
+		}
+		leaving.left = p_duration;
+		leavings.push_back(leaving);
+		static const String yes;
+		set_attribute_noting(p_view, dom, n, SNAME("inert"), &yes);
+		static const String hidden = "true";
+		set_attribute_noting(p_view, dom, n, SNAME("aria-hidden"), &hidden);
+		set_class_present(dom, n, "leaving", true);
+		const String *style = dom.get_attribute(n, SNAME("style"));
+		const String placed = (style && !style->strip_edges().is_empty() ? style->strip_edges().trim_suffix(";") + "; " : String()) +
+				vformat("position: absolute; box-sizing: border-box; margin: 0; left: 0; top: 0; width: %spx; height: %spx", String::num(rect.size.x, 3), String::num(rect.size.y, 3));
+		set_attribute_noting(p_view, dom, n, SNAME("style"), &placed);
+		p_view.note_node_changed(n);
+		lists_wait_for_layout = true;
+	}
+	if (!any) {
+		// Nothing of it is left in the page: the row itself goes as usual.
+		p_row->nodes.clear();
+		p_row->generations.clear();
+		return false;
+	}
+	if (p_row->scope) {
+		memdelete(p_row->scope);
+	}
+	memdelete(p_row);
+	stats.rows_removed++;
+	return true;
+}
+
+bool ViewBindings::after_layout(HtmlView &p_view) {
+	if (likely(!lists_wait_for_layout)) {
+		return false;
+	}
+	lists_wait_for_layout = false;
+	Dom &dom = p_view.get_dom();
+	bool changed = false;
+	LocalVector<NodeId> gone;
+	for (KeyValue<NodeId, Slide> &kv : slides) {
+		Slide &slide = kv.value;
+		if (slide.placed) {
+			continue;
+		}
+		Rect2 rect;
+		if (!dom.is_alive(kv.key, slide.generation) || !row_rect(p_view, kv.key, rect)) {
+			gone.push_back(kv.key);
+			continue;
+		}
+		if (slide.animation) {
+			p_view.get_style_engine().animation_command(dom, kv.key, slide.animation, ANIM_CANCEL);
+			slide.animation = 0;
+			changed = true;
+		}
+		slide.from = slide.was - rect.position;
+		slide.placed = true;
+		if (slide.from.length_squared() < 0.25) {
+			gone.push_back(kv.key);
+			continue;
+		}
+		Vector<AnimationKeyframeSpec> frames;
+		const int count = CLAMP(int(slide.duration * 30), 8, 40);
+		for (int i = 0; i <= count; i++) {
+			Slide at = slide;
+			at.elapsed = slide.duration * i / count;
+			const Vector2 offset = at.get_offset();
+			AnimationKeyframeSpec frame;
+			frame.offset = double(i) / count;
+			frame.properties.push_back({ SNAME("transform"), vformat("translate(%spx, %spx)", String::num(offset.x, 3), String::num(offset.y, 3)) });
+			frames.push_back(frame);
+		}
+		AnimationTimingSpec timing;
+		timing.duration = slide.duration * 1000;
+		timing.composite = "add";
+		String error;
+		slide.animation = p_view.get_style_engine().create_script_animation(dom, kv.key, frames, timing, String(), error);
+		changed = true;
+	}
+	for (const NodeId n : gone) {
+		slides.erase(n);
+	}
+	for (Leaving &leaving : leavings) {
+		Rect2 rect;
+		if (leaving.placed || !dom.is_alive(leaving.node, leaving.generation) || !row_rect(p_view, leaving.node, rect)) {
+			continue;
+		}
+		leaving.placed = true;
+		const Vector2 to = leaving.was.position - rect.position;
+		const String style = *dom.get_attribute(leaving.node, SNAME("style"));
+		const String placed = style + vformat("; left: %spx; top: %spx", String::num(to.x, 3), String::num(to.y, 3));
+		set_attribute_noting(p_view, dom, leaving.node, SNAME("style"), &placed);
+		p_view.note_node_changed(leaving.node);
+		changed = true;
+	}
+	return changed;
+}
+
+void ViewBindings::step_lists(HtmlView &p_view, double p_delta) {
+	if (likely(slides.is_empty() && leavings.is_empty())) {
+		return;
+	}
+	Dom &dom = p_view.get_dom();
+	LocalVector<NodeId> arrived;
+	for (KeyValue<NodeId, Slide> &kv : slides) {
+		if (kv.value.placed) {
+			kv.value.elapsed += p_delta;
+			if (kv.value.elapsed >= kv.value.duration) {
+				arrived.push_back(kv.key);
+			}
+		}
+	}
+	for (const NodeId n : arrived) {
+		slides.erase(n);
+	}
+	for (uint32_t i = 0; i < leavings.size();) {
+		Leaving &leaving = leavings[i];
+		const bool alive = dom.is_alive(leaving.node, leaving.generation);
+		if (alive && leaving.placed) {
+			leaving.left -= p_delta;
+		}
+		if (alive && leaving.left > 0) {
+			i++;
+			continue;
+		}
+		const NodeId n = leaving.node;
+		leavings.remove_at(i);
+		if (alive) {
+			p_view.notify_subtree_removed(n);
+			dom.destroy_subtree(n);
+			p_view.queue_update();
+		}
+	}
+}
+
 void ViewBindings::_destroy_row(HtmlView &p_view, Row *p_row) {
 	Dom &dom = p_view.get_dom();
 	for (uint32_t i = 0; i < p_row->nodes.size(); i++) {
@@ -2602,6 +3055,16 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			}
 		}
 	}
+	// Where the rows are now, before anything changes (bind:move), and whether one that goes is seen leaving (bind:leave).
+	const bool still = p_view.is_reduced_motion_active();
+	if (const String *how = fs.has_key && !still && !old_rows.is_empty() ? dom.get_attribute(tmpl, SNAME("bind:move")) : nullptr) {
+		_note_places(p_view, old_rows, *how);
+	}
+	double leave_time = 0;
+	if (const String *how = still ? nullptr : dom.get_attribute(tmpl, SNAME("bind:leave"))) {
+		CanvasItemMotion::Easing unused;
+		parse_roll(*how, leave_time, unused);
+	}
 	// Rows whose key is gone.
 	LocalVector<Row *> survivors;
 	for (Row *r : old_rows) {
@@ -2609,7 +3072,9 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			survivors.push_back(r);
 		} else {
 			fs.by_key.erase(r->key);
-			_destroy_row(p_view, r);
+			if (leave_time <= 0 || !_leave(p_view, r, leave_time)) {
+				_destroy_row(p_view, r);
+			}
 		}
 	}
 	// Where the rows end: the node after the last surviving row (or after the template).

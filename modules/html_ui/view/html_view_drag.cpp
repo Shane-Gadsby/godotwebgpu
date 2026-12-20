@@ -939,21 +939,16 @@ bool DragDrop::_autoscroll(HtmlView &p_view, double p_delta) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The drag image
 
-void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_grab) {
-	_free_ghost(p_view);
-	NodeId img = p_source;
-	Vector2 offset = p_grab;
-	if (transfer->has_drag_image() && p_view.dom.is_alive(transfer->get_image_node(), transfer->get_image_generation())) {
-		img = transfer->get_image_node();
-		offset = transfer->get_image_offset();
-	}
+// What is drawn of one element and what is in it, as a display list of its own. Returns where it is in the view.
+Rect2 DragDrop::capture_element(HtmlView &p_view, NodeId p_node, bool p_drag_image, DisplayList &r_list) {
 	// Capture with :-godot-drag-image set, so a stylesheet can restyle the snapshot (a tilt, a shadow) without touching the source.
-	p_view.dom.set_state(img, STATE_DRAG_IMAGE, true);
+	if (p_drag_image) {
+		p_view.dom.set_state(p_node, STATE_DRAG_IMAGE, true);
+	}
 	p_view.update_now();
-	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(img);
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	Rect2 rect;
-	ghost_list.clear();
-	ghost_ops = 0;
+	r_list.clear();
 	Rect2 visual;
 	if (it) {
 		const BoxId root = it->value;
@@ -961,7 +956,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 		// Where the snapshot lands is the element as it is drawn: every transform of it and of its ancestors, 2D and 3D, is in it,
 		// as it is in Chrome's drag image. The ancestors' layers that move or project (a rotation, a tilt in perspective) are replayed
 		// around the element's own ops, bare of their opacity, filter, mask and material; nothing else of an ancestor is.
-		visual = p_view._visual_rect_of(img, false);
+		visual = p_view._visual_rect_of(p_node, false);
 		HashSet<BoxId> ancestor_layers;
 		for (BoxId b = p_view.layout_tree.boxes[root].parent; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
 			ancestor_layers.insert(b);
@@ -991,7 +986,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 						bare.mask_index = -1;
 						bare.resource_index = -1;
 						included.push_back(true);
-						ghost_list.ops.push_back(bare);
+						r_list.ops.push_back(bare);
 						break;
 					}
 					for (BoxId b = op.box; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
@@ -1014,21 +1009,35 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 				} break;
 			}
 			if (inc) {
-				ghost_list.ops.push_back(op);
+				r_list.ops.push_back(op);
 			}
 		}
-		ghost_list.gradients = p_view.display_list.gradients;
-		ghost_list.styleboxes = p_view.display_list.styleboxes;
-		ghost_list.materials = p_view.display_list.materials;
-		ghost_list.textures = p_view.display_list.textures;
-		ghost_list.filters = p_view.display_list.filters;
-		ghost_list.viewports = p_view.display_list.viewports;
-		ghost_list.polygons = p_view.display_list.polygons;
-		ghost_list.masks = p_view.display_list.masks;
-		ghost_ops = ghost_list.ops.size();
+		r_list.gradients = p_view.display_list.gradients;
+		r_list.styleboxes = p_view.display_list.styleboxes;
+		r_list.materials = p_view.display_list.materials;
+		r_list.textures = p_view.display_list.textures;
+		r_list.filters = p_view.display_list.filters;
+		r_list.viewports = p_view.display_list.viewports;
+		r_list.polygons = p_view.display_list.polygons;
+		r_list.masks = p_view.display_list.masks;
 	}
-	p_view.dom.set_state(img, STATE_DRAG_IMAGE, false);
-	p_view.queue_update();
+	if (p_drag_image) {
+		p_view.dom.set_state(p_node, STATE_DRAG_IMAGE, false);
+		p_view.queue_update();
+	}
+	return visual;
+}
+
+void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_grab) {
+	_free_ghost(p_view);
+	NodeId img = p_source;
+	Vector2 offset = p_grab;
+	if (transfer->has_drag_image() && p_view.dom.is_alive(transfer->get_image_node(), transfer->get_image_generation())) {
+		img = transfer->get_image_node();
+		offset = transfer->get_image_offset();
+	}
+	const Rect2 visual = capture_element(p_view, img, true, ghost_list);
+	ghost_ops = ghost_list.ops.size();
 	ghost_offset = offset;
 	ghost_size = visual.size;
 	ghost_origin = visual.position;

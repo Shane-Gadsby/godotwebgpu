@@ -630,6 +630,17 @@
 				[b]Note:[/b] The node must be inside the scene tree.
 			</description>
 		</method>
+		<method name="play_effect">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="effect" type="StringName" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Plays a short effect on this item: [code]"bounce"[/code], [code]"pop"[/code], [code]"shake"[/code], [code]"pulse"[/code], [code]"flash"[/code], or one added with [method CanvasItemMotion.register_effect].
+				[param options] can have [code]duration[/code] and [code]delay[/code] in seconds, [code]strength[/code] (default [code]1.0[/code]), [code]direction[/code] (a [Vector2] for bounce and shake) and [code]repeat[/code] (how many times, [code]0[/code] until cancelled).
+				Only the way the item is drawn changes, none of its properties. So it can move, rotate or play the effect again meanwhile, and is never left displaced.
+				If the player asked the system for less motion, only [code]"flash"[/code] plays.
+			</description>
+		</method>
 		<method name="queue_redraw">
 			<return type="void" />
 			<description>
@@ -675,6 +686,31 @@
 			<description>
 				Show the [CanvasItem] if it's currently hidden. This is equivalent to setting [member visible] to [code]true[/code].
 				[b]Note:[/b] For controls that inherit [Popup], the correct way to make them visible is to call one of the multiple [code]popup*()[/code] functions instead.
+			</description>
+		</method>
+		<method name="translate_to">
+			<return type="CanvasItemMotion" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Moves this item to [param target] over a moment: another [CanvasItem] (the middle of a [Control], the origin of a [Node2D]), a [Node3D] as the camera sees it, an element of an [HtmlView], or a [Vector2] in this item's canvas, as [member Node2D.global_position]. A target that moves is followed to the end. One that goes away is where it last was.
+				[codeblock]
+				# Fly a copy of the apple into the bag, and let the bag hop when it arrives.
+				await $Apple.translate_to($HUD/Bag, { "clone": true, "arc": 60, "scale": 0.5 }).finished
+				$HUD/Bag.play_effect("bounce")
+				[/codeblock]
+				[param options] can have:
+				- [code]duration[/code]: in seconds ([code]0.5[/code]), or as a string such as [code]"500ms"[/code]. The default is [code]0.5[/code].
+				- [code]delay[/code]: the time before it starts.
+				- [code]easing[/code]: a CSS easing ([code]"linear"[/code], [code]"ease-in"[/code], [code]"cubic-bezier(0.2, 0, 0, 1)"[/code]), a [Tween] transition such as [code]"ease-out-back"[/code] or [code]"ease-in-quad"[/code], a [Curve], or a [Callable] from [code]0.0[/code]-[code]1.0[/code] to a position on the way. The default is [code]"ease-in-out"[/code].
+				- [code]arc[/code]: how far the path bends, in pixels. Positive bends up.
+				- [code]scale[/code], [code]rotation[/code] (radians) and [code]opacity[/code]: what it has changed to when it arrives, relative to how it is now.
+				- [code]from[/code]: a position or a thing to start from instead.
+				- [code]clone[/code]: [code]true[/code] moves a picture of it, above everything else in the window, and leaves the original alone. The picture takes no input and goes away when it arrives. It goes on even if the original is freed.
+				- [code]count[/code]: several pictures (up to 256), [code]stagger[/code] seconds apart, each straying up to [code]spread[/code] pixels from the path.
+				- [code]on_land[/code]: a [Callable] called as each arrives, with its number.
+				A [Control] in a [Container] moves by its offset transform, so it keeps its place in the container.
+				If the player asked the system for less motion, it arrives in the next frame, without flying.
 			</description>
 		</method>
 	</methods>

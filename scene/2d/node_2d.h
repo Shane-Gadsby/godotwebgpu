@@ -34,6 +34,8 @@
 #include "scene/gui/control.h"
 #include "scene/main/canvas_item.h"
 
+class Walk2D;
+
 class Node2D : public CanvasItem {
 	GDCLASS(Node2D, CanvasItem);
 	friend class Viewport; // The pointer target slot and hit rules.
@@ -124,6 +126,7 @@ private:
 	_FORCE_INLINE_ bool _is_xform_dirty() const { return is_group_processing() ? xform_dirty.mt.is_set() : xform_dirty.st; }
 	void _set_xform_dirty(bool p_dirty) const;
 
+	virtual void _update_drawn_transform() override;
 	void _update_transform();
 
 	void _update_xform_values() const;
@@ -217,6 +220,9 @@ public:
 	real_t get_global_rotation_degrees() const;
 	real_t get_global_skew() const;
 	Size2 get_global_scale() const;
+
+	Ref<Walk2D> walk_to(const Variant &p_target, const Dictionary &p_options = Dictionary());
+	Ref<Walk2D> get_walk() const; // null while it stands
 
 	void set_transform(const Transform2D &p_transform);
 	void set_global_transform(const Transform2D &p_transform);

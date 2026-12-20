@@ -41,6 +41,8 @@
 
 class HtmlView;
 
+#include "scene/animation/canvas_item_motion.h"
+
 namespace HtmlUI {
 
 class HtmlBindProxy;
@@ -87,6 +89,42 @@ public:
 	};
 
 private:
+	struct Row;
+	struct Roll {
+		uint32_t generation = 0;
+		String final_text;
+		int begin = 0, end = 0; // the number in final_text
+		double from = 0, to = 0;
+		double elapsed = 0, duration = 0.5;
+		CanvasItemMotion::Easing easing;
+	};
+	HashMap<NodeId, Roll> rolls; // by text node
+
+	// A row element that slides to its place.
+	struct Slide {
+		uint32_t generation = 0;
+		Vector2 was; // the corner it was seen at, in the page without scrolling
+		Vector2 from; // how far from its place it started
+		double elapsed = 0, duration = 0;
+		CanvasItemMotion::Easing easing;
+		uint32_t animation = 0;
+		bool placed = false; // false: waiting for the layout that says where it goes
+		Vector2 get_offset() const;
+	};
+	struct Leaving {
+		NodeId node = INVALID_NODE;
+		uint32_t generation = 0;
+		Rect2 was;
+		double left = 0;
+		bool placed = false;
+	};
+	HashMap<NodeId, Slide> slides;
+	LocalVector<Leaving> leavings;
+	bool lists_wait_for_layout = false;
+	void _note_places(HtmlView &p_view, const LocalVector<Row *> &p_rows, const String &p_how);
+	bool _leave(HtmlView &p_view, Row *p_row, double p_duration);
+	void _write_text(HtmlView &p_view, NodeId p_text, const String &p_value, bool p_first);
+
 	enum Kind : uint8_t {
 		K_FOR, // phase 0: structure first
 		K_IF,
@@ -243,6 +281,14 @@ public:
 	void flush(HtmlView &p_view);
 	// Per frame: poll mode marks every binding for comparison.
 	void tick(HtmlView &p_view);
+	// Numbers that count to their new value (bind:roll).
+	void step_rolls(HtmlView &p_view, double p_delta);
+	// Lists that move (bind:move, bind:leave): removes rows that have left, and after a layout starts the rows that changed
+	// place from where they were. True when the page has to be brought up to date once more before it is drawn.
+	void step_lists(HtmlView &p_view, double p_delta);
+	bool after_layout(HtmlView &p_view);
+	// What a text node says in the end, for a screen reader: not the numbers on the way.
+	const String &get_final_text(const Dom &p_dom, NodeId p_text) const;
 	// An input or change event reached p_target: write the control's value into the model.
 	void form_event(HtmlView &p_view, NodeId p_target);
 	// The value of a for-row variable (`item`, `index` or the names used in bind:for) visible at p_node.

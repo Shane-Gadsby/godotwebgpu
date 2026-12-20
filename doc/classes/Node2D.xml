@@ -151,6 +151,12 @@
 				Returns the [Transform2D] relative to this node's parent.
 			</description>
 		</method>
+		<method name="get_walk" qualifiers="const">
+			<return type="Walk2D" />
+			<description>
+				Returns the walk started with [method walk_to], or [code]null[/code] while the node stands.
+			</description>
+		</method>
 		<method name="global_translate">
 			<return type="void" />
 			<param index="0" name="offset" type="Vector2" />
@@ -310,6 +316,25 @@
 			<return type="void" />
 			<description>
 				Moves and resizes the node to where its anchors and offsets put it now. This happens on its own when the rectangle the node is anchored to changes size, when the viewport is resized and when an ancestor moves, so it is rarely needed.
+			</description>
+		</method>
+		<method name="walk_to">
+			<return type="Walk2D" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Walks to a global position or to another [Node2D], at a speed. A target that moves is followed.
+				[codeblock]
+				if await customer.walk_to($Register, { "speed": 60, "route": grid }).finished:
+					customer.order()
+				[/codeblock]
+				[param options] can have:
+				- [code]speed[/code]: in pixels per second. The default is [code]100[/code].
+				- [code]route[/code]: an [AStarGrid2D] in global coordinates, a [PackedVector2Array] of points to pass, or [code]"straight"[/code]. Without it, the route is found on the navigation map if the scene has a [NavigationRegion2D], and is a straight line if not. On a grid, the node cuts corners where the way is free, and ends on the exact spot.
+				- [code]stop_distance[/code]: how far before the target it stops.
+				- [code]partial[/code]: [code]true[/code] goes as near as it can when there is no way there. Otherwise it stays, and [signal Walk2D.finished] says [code]false[/code].
+				- [code]navigation_layers[/code]: the layers of the navigation map it may use.
+				A new walk ends the one before. The node is moved directly: it doesn't collide with bodies on the way. For characters that push through a crowd, use a [NavigationAgent2D] with a [CharacterBody2D].
 			</description>
 		</method>
 	</methods>

@@ -33,11 +33,14 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/error/error_macros.h"
+#include "core/io/dir_access.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/main/player_settings.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 #include "modules/gdscript/gdscript.h"
 #include "modules/html_ui/tests/test_html_ui_timing.h"
@@ -184,6 +187,150 @@ TEST_CASE("[HtmlUI][Binding] text, attribute, class and style bindings read the 
 	CHECK(c->has_class("c"));
 	CHECK(c->has_class("base")); // classes the binding did not add stay
 	CHECK(view->get_element_by_id("px")->get_style("width") == "10px");
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Binding] PlayerSettings: bound both ways by name, and followed without notify_changed()") {
+	ScriptingOn scripting;
+	PlayerSettings *settings = PlayerSettings::get_singleton();
+	const String path = TestUtils::get_temp_path("html_player_settings.cfg");
+	settings->set_path(path);
+	settings->add("test/amount", 0.5);
+	settings->add("test/on", false);
+	const Variant model = make_object("extends RefCounted\n");
+	HtmlView *view = make_view(R"(<input id="r" type="range" min="0" max="1" step="0.01" bind:value="PlayerSettings.test_amount">
+		<input id="c" type="checkbox" bind:checked="PlayerSettings.test_on"><p id="t" bind:text="'on' if PlayerSettings.test_on else 'off'"></p>)",
+			model);
+	CHECK(view->get_element_by_id("r")->get_value() == "0.5");
+	CHECK(text_of(view, "t") == "off");
+	settings->set_value("test/amount", 0.25);
+	settings->set_value("test/on", true);
+	view->update_now();
+	CHECK(view->get_element_by_id("r")->get_value() == "0.25");
+	CHECK(view->get_element_by_id("c")->matches(":checked"));
+	CHECK(text_of(view, "t") == "on");
+	view->get_element_by_id("c")->click();
+	view->update_now();
+	CHECK(settings->get_value("test/on") == Variant(false));
+	CHECK(text_of(view, "t") == "off");
+	memdelete(view);
+	settings->reset_all();
+	settings->finish();
+	DirAccess::remove_absolute(path);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:move and bind:leave: rows slide to their place, and a removed one is seen leaving") {
+	ScriptingOn scripting;
+	const Variant model = make_object("extends RefCounted\nvar items = ['a', 'b', 'c', 'd']\n");
+	Object *m = model.get_validated_object();
+	HtmlView *view = make_view(R"(<style>body{margin:0} p{margin:0;height:20px}</style><div id="top"></div><p bind:for="item in items" bind:key="item" bind:move="1s linear" bind:leave="500ms" bind:attr.id="item" bind:text="item"></p><div id="end">end</div>)", model);
+	view->set_reduced_motion(HtmlView::MOTION_NO_PREFERENCE);
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0);
+	const auto y = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_transformed_bounding_rect().position.y; };
+	const auto set = [&](const Array &p_items) {
+		m->set("items", p_items);
+		view->notify_changed("items");
+		view->update_now();
+	};
+	CHECK(y("d") == doctest::Approx(60));
+	Array order = { "d", "a", "b", "c" };
+	set(order);
+	CHECK(y("d") == doctest::Approx(60)); // Seen where it was, in the very first frame.
+	CHECK(y("a") == doctest::Approx(0));
+	CHECK(view->get_element_by_id("d")->get_bounding_rect().position.y == doctest::Approx(0)); // Its place is already the new one.
+	view->process_frame_for_test(0.5);
+	CHECK(Math::abs(y("d") - 30) < 1);
+	CHECK(Math::abs(y("a") - 10) < 1);
+
+	SUBCASE("Sorted again halfway, it goes on from where it is") {
+		Array back = { "a", "b", "c", "d" };
+		const real_t d = y("d"), a = y("a");
+		set(back);
+		CHECK(Math::abs(y("d") - d) < 1);
+		CHECK(Math::abs(y("a") - a) < 1);
+		view->process_frame_for_test(1.1);
+		view->process_frame_for_test(0);
+		CHECK(y("d") == doctest::Approx(60));
+		CHECK(y("a") == doctest::Approx(0));
+	}
+	SUBCASE("Leaving") {
+		view->process_frame_for_test(1);
+		view->process_frame_for_test(0);
+		Array fewer = { "d", "b", "c" };
+		Ref<HtmlElement> gone = view->get_element_by_id("a");
+		set(fewer);
+		REQUIRE(gone->is_valid());
+		CHECK(gone->has_class("leaving"));
+		CHECK(gone->has_attribute("inert"));
+		CHECK(gone->get_transformed_bounding_rect().is_equal_approx(Rect2(0, 20, 400, 20)));
+		CHECK(view->get_element_by_id("end")->get_bounding_rect().position.y == doctest::Approx(60)); // It takes no room.
+		CHECK(y("b") == doctest::Approx(40));
+		view->process_frame_for_test(0.3);
+		CHECK(gone->is_valid());
+		CHECK(y("b") < 35);
+		view->process_frame_for_test(0.3);
+		CHECK_FALSE(gone->is_valid());
+		set(Array());
+		view->process_frame_for_test(0.6);
+		view->process_frame_for_test(0);
+		CHECK(view->query_selector_all("p").is_empty());
+	}
+	SUBCASE("With reduced motion everything is in its place at once") {
+		view->process_frame_for_test(1);
+		view->set_reduced_motion(HtmlView::MOTION_REDUCE);
+		Array fewer = { "c", "d" };
+		set(fewer);
+		CHECK(y("c") == doctest::Approx(0));
+		CHECK(view->query_selector_all("p").size() == 2);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:roll: a number counts to its new value, in its own format") {
+	ScriptingOn scripting;
+	const Variant model = make_object(String::utf8("extends RefCounted\nvar a = '$900'\nvar b = 10\nvar c = '1:30'\nvar d = '1.234,50 €'\nvar e = '٥'\n"));
+	Object *m = model.get_validated_object();
+	HtmlView *view = make_view(R"(<p id="a" bind:text="a" bind:roll="1s linear"></p><p id="b" bind:roll="1000ms linear">Score {{ b }} of 100</p><p id="c" bind:text="c" bind:roll="1s linear"></p><p id="d" bind:text="d" bind:roll="1s linear"></p><p id="e" bind:text="e" bind:roll="1s linear"></p>)", model);
+	view->set_reduced_motion(HtmlView::MOTION_NO_PREFERENCE);
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0);
+	CHECK(text_of(view, "a") == "$900"); // At once, not from 0.
+	CHECK(text_of(view, "b") == "Score 10 of 100");
+	const auto set = [&](const char *p_name, const Variant &p_value) {
+		m->set(p_name, p_value);
+		view->notify_changed(p_name);
+		view->update_now();
+	};
+	set("a", "$1,300");
+	set("b", 20);
+	set("c", "2:30");
+	set("d", String::utf8("1.334,50 €"));
+	set("e", String::utf8("١٥"));
+	view->process_frame_for_test(0.5);
+	CHECK(text_of(view, "a") == "$1,100");
+	CHECK(text_of(view, "b") == "Score 15 of 100");
+	CHECK(text_of(view, "d") == String::utf8("1.284,50 €"));
+	CHECK(text_of(view, "e") == String::utf8("١٠"));
+	// Halfway it is sent elsewhere, and goes on from what is shown.
+	set("b", 5);
+	CHECK(text_of(view, "b") == "Score 15 of 100");
+	view->process_frame_for_test(0.5);
+	CHECK(text_of(view, "b") == "Score 10 of 100");
+	CHECK(text_of(view, "a") == "$1,300");
+	CHECK(text_of(view, "c") == "2:30");
+	view->process_frame_for_test(0.6);
+	CHECK(text_of(view, "b") == "Score 5 of 100");
+	set("a", "$-200");
+	view->process_frame_for_test(0.2);
+	CHECK(text_of(view, "a") == "$1,000");
+	view->process_frame_for_test(0.8);
+	CHECK(text_of(view, "a") == "$-200");
+	set("a", "sold out"); // Another text altogether is not counted to.
+	CHECK(text_of(view, "a") == "sold out");
+	view->set_reduced_motion(HtmlView::MOTION_REDUCE);
+	set("b", 90);
+	CHECK(text_of(view, "b") == "Score 90 of 100");
 	memdelete(view);
 }
 

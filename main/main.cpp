@@ -64,6 +64,7 @@
 #include "main/main_timer_sync.h"
 #include "main/performance.h"
 #include "main/splash.gen.h"
+#include "scene/main/player_settings.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/property_list_helper.h"
@@ -195,6 +196,7 @@ static DisplayServer *display_server = nullptr;
 static RenderingServer *rendering_server = nullptr;
 static TextServerManager *tsman = nullptr;
 static ThemeDB *theme_db = nullptr;
+static PlayerSettings *player_settings = nullptr;
 #ifndef XR_DISABLED
 static XRServer *xr_server = nullptr;
 #endif // XR_DISABLED
@@ -375,9 +377,12 @@ void finalize_display() {
 
 void initialize_theme_db() {
 	theme_db = memnew(ThemeDB);
+	player_settings = memnew(PlayerSettings);
 }
 
 void finalize_theme_db() {
+	memdelete(player_settings);
+	player_settings = nullptr;
 	memdelete(theme_db);
 	theme_db = nullptr;
 }
@@ -4639,6 +4644,8 @@ int Main::start() {
 
 		if (!project_manager && !editor) { // game
 			if (!game_path.is_empty() || !script.is_empty()) {
+				PlayerSettings::get_singleton()->start(sml); // What the player chose last time, before anything can be seen or heard.
+
 				//autoload
 				OS::get_singleton()->benchmark_begin_measure("Startup", "Load Autoloads");
 				HashMap<StringName, ProjectSettings::AutoloadInfo> autoloads(ProjectSettings::get_singleton()->get_autoload_list());
@@ -5440,6 +5447,8 @@ void Main::cleanup(bool p_force) {
 		movie_writer->end();
 		movie_writer = nullptr;
 	}
+
+	PlayerSettings::get_singleton()->finish(); // While user:// and the servers are still there.
 
 	GDExtensionManager::get_singleton()->shutdown();
 
