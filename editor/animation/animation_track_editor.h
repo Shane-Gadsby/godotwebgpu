@@ -73,6 +73,7 @@ public:
 	PropertyInfo hint;
 	NodePath base;
 	bool use_fps = false;
+	bool use_msec = false;
 	AnimationTrackEditor *editor = nullptr;
 
 	bool _hide_script_from_inspector() { return true; }
@@ -111,6 +112,7 @@ public:
 	Node *root_path = nullptr;
 
 	bool use_fps = false;
+	bool use_msec = false;
 	AnimationTrackEditor *editor = nullptr;
 
 	bool _hide_script_from_inspector() { return true; }
@@ -142,6 +144,7 @@ public:
 	Ref<Animation> animation;
 	StringName marker_name;
 	bool use_fps = false;
+	bool use_msec = false;
 
 	AnimationMarkerEdit *marker_edit = nullptr;
 
@@ -225,6 +228,7 @@ class AnimationTimelineEdit : public Range {
 
 	bool editing = false;
 	bool use_fps = false;
+	bool use_msec = false;
 
 	Ref<ViewPanner> panner;
 	void _pan_callback(Vector2 p_scroll_vec, Ref<InputEvent> p_event);
@@ -279,6 +283,8 @@ public:
 
 	void set_use_fps(bool p_use_fps);
 	bool is_using_fps() const;
+	void set_use_msec(bool p_use_msec);
+	bool is_using_msec() const;
 
 	void set_hscroll(HScrollBar *p_hscroll);
 
@@ -410,7 +416,7 @@ public:
 	void set_play_position(float p_pos);
 	void update_play_position();
 
-	void set_use_fps(bool p_use_fps);
+	void set_use_fps(bool p_use_fps, bool p_use_msec);
 
 	PackedStringArray get_selected_section() const;
 	bool is_marker_selected(const StringName &p_marker) const;
@@ -1001,6 +1007,7 @@ public:
 	float get_moving_selection_offset() const;
 	float snap_time(float p_value, bool p_relative = false);
 	float get_snap_unit();
+	bool is_using_msec() const;
 	bool is_grouping_tracks();
 	bool is_sorting_alphabetically();
 	PackedStringArray get_selected_section() const;
@@ -1033,6 +1040,7 @@ class AnimationTrackKeyEditEditor : public EditorProperty {
 	int track = -1;
 	real_t key_ofs = 0.0;
 	bool use_fps = false;
+	bool use_msec = false;
 
 	EditorSpinSlider *spinner = nullptr;
 
@@ -1047,7 +1055,7 @@ class AnimationTrackKeyEditEditor : public EditorProperty {
 	void _time_edit_exited();
 
 public:
-	AnimationTrackKeyEditEditor(Ref<Animation> p_animation, int p_track, real_t p_key_ofs, bool p_use_fps);
+	AnimationTrackKeyEditEditor(Ref<Animation> p_animation, int p_track, real_t p_key_ofs, bool p_use_fps, bool p_use_msec);
 };
 
 // AnimationMarkerKeyEditEditorPlugin
@@ -1058,11 +1066,12 @@ class AnimationMarkerKeyEditEditor : public EditorProperty {
 	Ref<Animation> animation;
 	StringName marker_name;
 	bool use_fps = false;
+	bool use_msec = false;
 
 	EditorSpinSlider *spinner = nullptr;
 
 	void _time_edit_exited();
 
 public:
-	AnimationMarkerKeyEditEditor(Ref<Animation> p_animation, const StringName &p_name, bool p_use_fps);
+	AnimationMarkerKeyEditEditor(Ref<Animation> p_animation, const StringName &p_name, bool p_use_fps, bool p_use_msec);
 };
