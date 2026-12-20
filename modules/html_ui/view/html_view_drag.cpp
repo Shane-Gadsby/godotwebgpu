@@ -36,6 +36,7 @@
 
 #include "core/input/input.h"
 #include "core/input/input_map.h"
+#include "scene/2d/drop_zone_2d.h"
 #include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -418,6 +419,9 @@ bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vect
 		grab = p_pos - p_view._visual_rect_of(p_source, true).position;
 	}
 	_build_ghost(p_view, p_source, grab);
+#ifndef PHYSICS_2D_DISABLED
+	DropZone2D::page_drag_started(&p_view, transfer); // While the drag is on the page the viewport has nothing to tell them.
+#endif
 
 	if (kind == KIND_KEYBOARD) {
 		_fire(p_view, "drag", p_source, INVALID_NODE, true, p_pos);
@@ -577,6 +581,11 @@ void DragDrop::_reset(HtmlView &p_view) {
 		p_view.dom.set_state(accepted.id, STATE_DROP_TARGET, false);
 	}
 	_free_ghost(p_view);
+#ifndef PHYSICS_2D_DISABLED
+	if (phase == PHASE_ACTIVE && !foreign) {
+		DropZone2D::page_drag_ended(&p_view);
+	}
+#endif
 	const Kind was = kind;
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
@@ -616,6 +625,11 @@ void DragDrop::clear(HtmlView &p_view) {
 		p_view.dom.set_state(source.id, STATE_DRAGGING, false);
 	}
 	_free_ghost(p_view);
+#ifndef PHYSICS_2D_DISABLED
+	if (phase == PHASE_ACTIVE && !foreign) {
+		DropZone2D::page_drag_ended(&p_view);
+	}
+#endif
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
 	accepting = native = foreign = dropped_here = finishing = only_over = false;
@@ -1209,6 +1223,17 @@ void DragDrop::_collect_controls(HtmlView &p_view, ::Node *p_node, LocalVector<C
 	}
 }
 
+// The keyboard or gamepad drag moves away from the Control it was on.
+void DragDrop::_leave_control() {
+#ifndef PHYSICS_2D_DISABLED
+	Control *c = ctrl_target.is_valid() ? ObjectDB::get_instance<Control>(ctrl_target) : nullptr;
+	if (c) {
+		DropZone2D::drag_left_control(c);
+	}
+#endif
+	ctrl_target = ObjectID();
+}
+
 // The drag moves onto a Control: the page's target is left, and the Viewport's drag (Godot's own, which tells every Control that a
 // drag began and ends) carries it from here, as it does when the pointer leaves the page.
 void DragDrop::_kbd_enter_control(HtmlView &p_view, Control *p_control, const Vector2 &p_center) {
@@ -1226,6 +1251,9 @@ void DragDrop::_kbd_enter_control(HtmlView &p_view, Control *p_control, const Ve
 	_fire(p_view, "drag", source.id, INVALID_NODE, true, p_center);
 	if (phase != PHASE_ACTIVE) {
 		return;
+	}
+	if (ctrl_target != p_control->get_instance_id()) {
+		_leave_control();
 	}
 	ctrl_target = p_control->get_instance_id();
 	accepting = true;
@@ -1361,7 +1389,7 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		if (phase != PHASE_ACTIVE) {
 			return true;
 		}
-		ctrl_target = ObjectID();
+		_leave_control();
 		_set_target(p_view, cand.node, center);
 		if (phase == PHASE_ACTIVE) {
 			_dragover(p_view, center);

@@ -36,9 +36,11 @@
 #include "core/io/file_access.h"
 #include "core/io/json.h"
 #include "core/object/callable_mp.h"
+#include "scene/2d/drop_zone_2d.h"
 #include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/2d/rectangle_shape_2d.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/view/html_data_transfer.h"
@@ -1146,6 +1148,72 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] gamepad: a drag moves onto a Control, b
 	memdelete(view);
 	memdelete(target);
 }
+
+#ifndef PHYSICS_2D_DISABLED
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] a DropZone2D in the world takes drags by gamepad and pointer, and knows of them from the start") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view(PAD_ROWS, Size2(300, 300));
+	root->add_child(view);
+	Ref<RectangleShape2D> rect;
+	rect.instantiate();
+	rect->set_size(Size2(100, 100));
+	DropZone2D *zones[2];
+	for (int i = 0; i < 2; i++) {
+		zones[i] = memnew(DropZone2D);
+		zones[i]->set_shape(rect);
+		zones[i]->set_position(Vector2(500 + i * 150, 70));
+		root->add_child(zones[i]);
+	}
+	DndLog log;
+	Ref<RefCounted> item;
+	item.instantiate();
+	log.payload = item;
+	watch(view, log, ids("a", "b"));
+
+	SUBCASE("Gamepad") {
+		view->get_element_by_id("a")->focus();
+		view->gui_input(action("ui_accept"));
+		REQUIRE(view->is_dragging());
+		CHECK_FALSE(root->gui_is_dragging()); // Still the page's own drag.
+		CHECK(zones[0]->is_drag_possible());
+		CHECK_FALSE(zones[0]->is_drag_over());
+		view->gui_input(action("ui_right"));
+		CHECK(zones[0]->is_drag_over());
+		view->gui_input(action("ui_right"));
+		CHECK_FALSE(zones[0]->is_drag_over());
+		CHECK(zones[1]->is_drag_over());
+		view->gui_input(action("ui_accept"));
+		CHECK(log.end_effect == "copy");
+		CHECK_FALSE(zones[1]->is_drag_over());
+		CHECK_FALSE(zones[1]->is_drag_possible());
+	}
+
+	SUBCASE("A drag that never leaves the page") {
+		view->get_element_by_id("a")->focus();
+		view->gui_input(action("ui_accept"));
+		CHECK(zones[1]->is_drag_possible());
+		view->cancel_drag();
+		CHECK_FALSE(zones[1]->is_drag_possible());
+	}
+
+	SUBCASE("The page goes away in the middle") {
+		view->get_element_by_id("a")->focus();
+		view->gui_input(action("ui_accept"));
+		CHECK(zones[0]->is_drag_possible());
+		memdelete(view);
+		view = nullptr;
+		SceneTree::get_singleton()->process(0.01);
+		CHECK_FALSE(zones[0]->is_drag_possible());
+	}
+
+	for (DropZone2D *zone : zones) {
+		memdelete(zone);
+	}
+	if (view) {
+		memdelete(view);
+	}
+}
+#endif // PHYSICS_2D_DISABLED
 
 TEST_CASE("[SceneTree][HtmlUI][DragDrop] gamepad: a Control that takes nothing is not a target") {
 	Window *root = SceneTree::get_singleton()->get_root();

@@ -488,6 +488,10 @@ func drop(event: HtmlEvent) -> void:
 	dropped = event.data_transfer.get_data("item")
 ```
 
+To drop onto something in the 2D world, put a `DropZone2D` node there with a `shape`, set `accept_check` to
+`func(data): return data is HtmlDataTransfer and data.has_data("item")` and connect `dropped(data, position)`. Its `highlight` node shows
+by itself while something that fits is dragged. It follows the camera, works by gamepad and blocks no clicks: no Control needed.
+
 **HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 

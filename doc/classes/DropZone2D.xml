@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DropZone2D" inherits="Node2D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A place in the 2D world that things can be dropped on.
+	</brief_description>
+	<description>
+		Takes what is dragged with Godot's drag and drop: from a [Control], from a [Node2D] with [method Node2D._get_drag_data], or an element of an [HtmlView] with [code]draggable="true"[/code]. Use it to drop an item from the inventory onto a machine or a counter in the game.
+		Give it a [member shape], say what it takes with [member accept_check] or [method _can_drop], and connect [signal dropped]:
+		[codeblock]
+		func _ready():
+			$DropZone2D.accept_check = func(data): return data is HtmlDataTransfer and data.has_data("meal")
+			$DropZone2D.dropped.connect(_on_dropped)
+
+		func _on_dropped(data, _position):
+			cook(data.get_data("meal"))
+		[/codeblock]
+		Without either check, it takes everything.
+		The zone follows the camera, and works with touch and with drags by keyboard or gamepad. It is only in the way while something that it takes is being dragged: clicks and other drags go to what is behind it. What is drawn in front of it, such as a panel, gets the drop first. A disabled or hidden zone takes nothing.
+	</description>
+	<tutorials>
+		<link title="Node2D pointer input">$DOCS_URL/tutorials/2d/node_2d_pointer_input.html</link>
+	</tutorials>
+	<methods>
+		<method name="_can_drop" qualifiers="virtual const">
+			<return type="bool" />
+			<param index="0" name="data" type="Variant" />
+			<description>
+				Returns whether [param data] can be dropped here. If this is implemented, [member accept_check] is not used. It is called often during a drag, so keep it cheap.
+			</description>
+		</method>
+		<method name="accepts" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="data" type="Variant" />
+			<description>
+				Returns [code]true[/code] if [param data] could be dropped here right now: the zone has a shape, is neither disabled nor hidden, and its check agrees.
+			</description>
+		</method>
+		<method name="is_drag_over" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while something this zone takes is held over it.
+			</description>
+		</method>
+		<method name="is_drag_possible" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while something this zone takes is being dragged, wherever it is.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="accept_check" type="Callable" setter="set_accept_check" getter="get_accept_check" default="Callable()">
+			Called with the dragged data, returns whether it can be dropped here. It is called often during a drag, so keep it cheap. Its answer may change during a drag.
+		</member>
+		<member name="disabled" type="bool" setter="set_disabled" getter="is_disabled" default="false">
+			If [code]true[/code], nothing can be dropped here.
+		</member>
+		<member name="highlight" type="NodePath" setter="set_highlight" getter="get_highlight" default="NodePath(&quot;&quot;)">
+			A [CanvasItem], such as an arrow, that is shown while something can be dropped here and hidden otherwise. See [member highlight_when].
+		</member>
+		<member name="highlight_when" type="int" setter="set_highlight_when" getter="get_highlight_when" enum="DropZone2D.HighlightWhen" default="0">
+			When [member highlight] is shown.
+		</member>
+		<member name="shape" type="Shape2D" setter="set_shape" getter="get_shape">
+			The area that takes drops. Edit it with the handles in the 2D editor, as for a [CollisionShape2D]. It has nothing to do with physics.
+		</member>
+	</members>
+	<signals>
+		<signal name="drag_ended">
+			<description>
+				Emitted after [signal drag_started] when the drag is over, however it ended, or when the zone stops taking what is dragged.
+			</description>
+		</signal>
+		<signal name="drag_entered">
+			<param index="0" name="data" type="Variant" />
+			<description>
+				Emitted when something this zone takes is held over it.
+			</description>
+		</signal>
+		<signal name="drag_exited">
+			<description>
+				Emitted after [signal drag_entered] when what is dragged leaves the zone, is dropped on it or the drag is cancelled.
+			</description>
+		</signal>
+		<signal name="drag_started">
+			<param index="0" name="data" type="Variant" />
+			<description>
+				Emitted when something this zone takes starts to be dragged, anywhere in the viewport. Use it, or [member highlight], to show the player where it can go.
+			</description>
+		</signal>
+		<signal name="dropped">
+			<param index="0" name="data" type="Variant" />
+			<param index="1" name="position" type="Vector2" />
+			<description>
+				Emitted when something is dropped on the zone. [param position] is in the zone's local coordinates. For data from an [HtmlView], [param data] is an [HtmlDataTransfer].
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="HIGHLIGHT_WHEN_DRAGGING" value="0" enum="HighlightWhen">
+			The highlight is shown from the start of the drag to its end.
+		</constant>
+		<constant name="HIGHLIGHT_WHEN_OVER" value="1" enum="HighlightWhen">
+			The highlight is shown only while the drag is over the zone.
+		</constant>
+	</constants>
+</class>

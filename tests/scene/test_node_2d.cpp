@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_node_2d)
 #include "core/input/input_map.h"
 #include "core/object/callable_mp.h"
 #include "scene/2d/animated_sprite_2d.h"
+#include "scene/2d/drop_zone_2d.h"
 #include "scene/2d/line_2d.h"
 #include "scene/2d/node_2d.h"
 #include "scene/2d/polygon_2d.h"
@@ -48,6 +49,7 @@ TEST_FORCE_LINK(test_node_2d)
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
+#include "scene/resources/2d/circle_shape_2d.h"
 #include "scene/resources/atlas_texture.h"
 #include "scene/resources/image_texture.h"
 #include "scene/resources/packed_scene.h"
@@ -1467,6 +1469,158 @@ TEST_CASE("[SceneTree][Node2D] Pointer input: pixels, tooltips, drag and drop, f
 
 	log.clear();
 }
+
+#ifndef PHYSICS_2D_DISABLED
+class DropZoneLog : public Object {
+	GDSOFTCLASS(DropZoneLog, Object);
+
+public:
+	Vector<String> log;
+	bool takes = true;
+	void started(const Variant &p_data) { log.push_back("started:" + String(p_data)); }
+	void ended() { log.push_back("ended"); }
+	void entered(const Variant &p_data) { log.push_back("entered:" + String(p_data)); }
+	void exited() { log.push_back("exited"); }
+	void dropped(const Variant &p_data, const Vector2 &p_position) { log.push_back("dropped:" + String(p_data) + String(p_position.round())); }
+	bool check(const Variant &p_data) { return takes && p_data == Variant("apple"); }
+	String take() {
+		const String s = String(" ").join(log);
+		log.clear();
+		return s;
+	}
+	void watch(DropZone2D *p_zone) {
+		p_zone->connect("drag_started", callable_mp(this, &DropZoneLog::started));
+		p_zone->connect("drag_ended", callable_mp(this, &DropZoneLog::ended));
+		p_zone->connect("drag_entered", callable_mp(this, &DropZoneLog::entered));
+		p_zone->connect("drag_exited", callable_mp(this, &DropZoneLog::exited));
+		p_zone->connect("dropped", callable_mp(this, &DropZoneLog::dropped));
+		p_zone->set_accept_check(callable_mp(this, &DropZoneLog::check));
+	}
+};
+
+TEST_CASE("[SceneTree][DropZone2D] Drops from a Control, with a moved and zoomed world") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	const Transform2D canvas_before = root->get_canvas_transform();
+	DropZoneLog log;
+	SEND_GUI_MOUSE_MOTION_EVENT(Point2i(900, 500), MouseButtonMask::NONE, Key::NONE);
+
+	CanvasLayer *hud = memnew(CanvasLayer);
+	root->add_child(hud);
+	DragControl *source = memnew(DragControl);
+	source->set_size(Vector2(100, 100));
+	source->offered = "apple";
+	hud->add_child(source);
+
+	// A circle of 20 around (100, 50) in a world drawn at twice its size and moved by (200, 0): 40 around (400, 100).
+	root->set_canvas_transform(Transform2D(0, Size2(2, 2), 0, Vector2(200, 0)));
+	DropZone2D *zone = memnew(DropZone2D);
+	Ref<CircleShape2D> circle;
+	circle.instantiate();
+	circle->set_radius(20);
+	zone->set_shape(circle);
+	zone->set_position(Vector2(100, 50));
+	Node2D *arrow = memnew(Node2D);
+	arrow->set_name("Arrow");
+	zone->add_child(arrow);
+	zone->set_highlight(NodePath("Arrow"));
+	log.watch(zone);
+	root->add_child(zone);
+	CHECK_FALSE(arrow->is_visible());
+
+	SUBCASE("Over the shape, out again and dropped") {
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(log.take() == "started:apple");
+		CHECK(arrow->is_visible());
+		CHECK(zone->is_drag_possible());
+		// Inside the shape's box, outside the circle.
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(365, 65), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(log.take() == "");
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(410, 100), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(log.take() == "entered:apple");
+		CHECK(zone->is_drag_over());
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(600, 300), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(log.take() == "exited");
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(410, 100), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(410, 100), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(log.take() == "entered:apple exited dropped:apple(5.0, 0.0) ended");
+		CHECK(root->gui_is_drag_successful());
+		CHECK_FALSE(arrow->is_visible());
+	}
+
+	SUBCASE("What it does not take, and a check that changes its mind") {
+		source->offered = "pear";
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(400, 100), MouseButtonMask::LEFT, Key::NONE);
+		CHECK_FALSE(arrow->is_visible());
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(400, 100), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(root->gui_is_drag_successful());
+		CHECK(log.take() == "");
+
+		source->offered = "apple";
+		log.takes = false;
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(log.take() == "");
+		log.takes = true;
+		SceneTree::get_singleton()->process(0.01);
+		CHECK(log.take() == "started:apple");
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(400, 100), MouseButtonMask::LEFT, Key::NONE);
+		log.takes = false;
+		SceneTree::get_singleton()->process(0.01);
+		CHECK(log.take() == "entered:apple exited ended");
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(400, 100), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(root->gui_is_drag_successful());
+	}
+
+	SUBCASE("It stays out of the way of clicks and of drags it does not take") {
+		CHECK(root->gui_find_control(Point2(400, 100)) == nullptr);
+		DragControl *behind = memnew(DragControl);
+		behind->set_position(Vector2(350, 50));
+		behind->set_size(Vector2(100, 100));
+		behind->accepts = "pear";
+		source->offered = "pear";
+		hud->add_child(behind);
+		hud->set_layer(-1);
+		CHECK(root->gui_find_control(Point2(400, 100)) == behind);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(400, 100), MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(400, 100), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(behind->received == Variant("pear"));
+	}
+
+	SUBCASE("Disabled, hidden, or with no shape") {
+		CHECK(zone->accepts("apple"));
+		zone->set_disabled(true);
+		CHECK_FALSE(zone->accepts("apple"));
+		zone->set_disabled(false);
+		zone->hide();
+		CHECK_FALSE(zone->accepts("apple"));
+		zone->show();
+		zone->set_shape(Ref<Shape2D>());
+		CHECK_FALSE(zone->accepts("apple"));
+		CHECK(zone->get_configuration_warnings().size() == 1);
+	}
+
+	SUBCASE("The highlight while it is over") {
+		zone->set_highlight_when(DropZone2D::HIGHLIGHT_WHEN_OVER);
+		SEND_GUI_MOUSE_BUTTON_EVENT(Point2i(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(70, 50), MouseButtonMask::LEFT, Key::NONE);
+		CHECK_FALSE(arrow->is_visible());
+		SEND_GUI_MOUSE_MOTION_EVENT(Point2i(400, 100), MouseButtonMask::LEFT, Key::NONE);
+		CHECK(arrow->is_visible());
+		root->gui_cancel_drag();
+		CHECK_FALSE(arrow->is_visible());
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2i(400, 100), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+	}
+
+	memdelete(zone);
+	memdelete(hud);
+	root->set_canvas_transform(canvas_before);
+}
+#endif // PHYSICS_2D_DISABLED
 
 TEST_CASE("[SceneTree][Node2D] Pointer input: the spatial index for many targets") {
 	Window *root = SceneTree::get_singleton()->get_root();

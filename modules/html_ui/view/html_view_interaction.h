@@ -149,6 +149,7 @@ private:
 	static bool _kbd_score(const Rect2 &p_cur, const Rect2 &p_c, float &r_score);
 	static Rect2 _control_rect(HtmlView &p_view, Control *p_control);
 	void _collect_controls(HtmlView &p_view, ::Node *p_node, LocalVector<Control *> &r_out, int &r_budget);
+	void _leave_control();
 	void _kbd_enter_control(HtmlView &p_view, Control *p_control, const Vector2 &p_center);
 	Vector2 last_pushed; // the viewport position of the last mouse motion a touch drag made for the Viewport
 	void _push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what);
