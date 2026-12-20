@@ -13534,3 +13534,8 @@ adapter lacks are named and skipped.
   group, so every level past the first stayed empty. `make_mipmap()` now picks a variant by the level's format (RGBA8, RGBA16F, RGBA32F).
   `webgpu_tests/html_view_3d/run.sh` is the check: panels near, far, curved and lit, one behind the camera, a click through the window's
   input, natively and in real-GPU Chrome; console errors fail it.
+- **The clang sanitizer editor's four failures** (409, CI run 49644885675): two paint tests laid out 1,600 boxes in over a second, so the
+  view's update budget left them empty (they now run without one); the problems tests' `settle()` gave the analysis 1.2 s (now up to 30 s
+  by the clock); the malloc counting test cannot see ASan's malloc (skipped under ASan). Leaks: fontconfig's caches and one Lottie layer
+  name in thorvg are suppressed in `misc/error_suppressions/lsan.txt`; the Lottie one is not explained yet. The GCC sanitizer job's
+  `MAX_TRACE_THREADS` clash was already fixed on webgpu-4.8.

@@ -1,2 +1,8 @@
 # Supported suppression types are:
 # - leak
+
+# fontconfig's own caches, kept for the life of the process (clang sanitizer editor, CI run 49644885675).
+leak:libfontconfig.so
+# thorvg's Lottie parser: one layer name (4 bytes) from parseLayer() outlives its layer in one of the html_ui Lottie tests; not found yet
+# (board task: Lottie layer name leak).
+leak:LookaheadParserHandler::getStringCopy

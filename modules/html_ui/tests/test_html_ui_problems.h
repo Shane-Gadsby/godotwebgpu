@@ -504,7 +504,9 @@ static CodeEdit *make_focused_edit(const String &p_path, const String &p_text, c
 static void settle(CodeEdit *p_edit) {
 	HtmlCodeEditor *editor = HtmlCodeEditor::get_for(p_edit);
 	HtmlCodeProblems *problems = HtmlCodeProblems::get_for(p_edit);
-	for (int i = 0; i < 600 && !(editor->is_document_current() && problems->is_ready()); i++) {
+	// Up to 30 s by the clock: a sanitizer build analyses a 3,000 line page for several seconds.
+	const uint64_t give_up = OS::get_singleton()->get_ticks_msec() + 30000;
+	while (!(editor->is_document_current() && problems->is_ready()) && OS::get_singleton()->get_ticks_msec() < give_up) {
 		MessageQueue::get_singleton()->flush();
 		OS::get_singleton()->delay_usec(2000);
 	}

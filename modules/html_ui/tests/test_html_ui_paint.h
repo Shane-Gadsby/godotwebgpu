@@ -624,7 +624,11 @@ static String list_signature(const DisplayList &p_list) {
 }
 
 TEST_CASE("[HtmlUI][Paint] a scroll reuses the culling data of the last build and paints what a fresh view paints") {
-	HtmlView *view = make_view(cull_list_html());
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_update_budget_ms(0); // a sanitizer build takes over a second to lay out these 2,000 boxes, which is what the budget is for
+	view->load_html_string(cull_list_html());
+	view->update_now();
 	REQUIRE(view->get_layout_tree().boxes.size() >= 1500);
 	CHECK_FALSE(view->get_cull_cache().reused);
 	Ref<HtmlElement> sc = view->get_element_by_id("sc");
@@ -830,10 +834,19 @@ TEST_CASE("[HtmlUI][Paint] a page that fits the window works out no culling data
 		tiles += "<i style='display:block;width:4px;height:4px;background:#468'></i>";
 	}
 	tiles += "</div>";
-	HtmlView *fits = make_view(tiles);
+	// No update budget: a sanitizer build takes over a second to lay out 1,600 boxes, which is what the budget is for.
+	auto unbudgeted = [](const String &p_html) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->set_update_budget_ms(0);
+		view->load_html_string(p_html);
+		view->update_now();
+		return view;
+	};
+	HtmlView *fits = unbudgeted(tiles);
 	REQUIRE(fits->get_layout_tree().boxes.size() >= 1500);
 	CHECK_FALSE(fits->get_cull_cache().valid);
-	HtmlView *tall = make_view(tiles + "<div style='height:2000px'></div>");
+	HtmlView *tall = unbudgeted(tiles + "<div style='height:2000px'></div>");
 	CHECK(tall->get_cull_cache().valid);
 	memdelete(tall);
 	memdelete(fits);
