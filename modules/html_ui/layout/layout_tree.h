@@ -597,6 +597,7 @@ public:
 	// A confined region layout settles the scrollable overflow of the regions and the boxes above them only (FlowCtx::finish_regions());
 	// false: the whole page every time (tests: what the regions must give the same answers as).
 	bool regional_overflow = true;
+	uint8_t overflow_frame = 0; // the frame and the viewport the document's overflow was last settled in (FlowCtx::settle_document_overflow())
 	// Boxes changed, moved, resized, or rebuilt since the last display list consumed this damage list.
 	LayoutDamage damage;
 
@@ -701,6 +702,11 @@ public:
 	EdgeSizes scrollbar_edges(const Box &p_box);
 	EdgeSizes document_scrollbar_edges(const Dom &p_dom);
 	bool settle_scrollbars(LayoutTree &r_tree);
+	// The elements whose transform changed (Dom::get_moved_nodes()) reach somewhere else now: the scrollable overflow of the boxes above
+	// each is settled again, up to the first that stays as it was. Nothing is laid out. r_scrolls takes the boxes whose scroll range is
+	// another one now. True when an automatic scrollbar has to come or go for it, which takes a layout from scratch. Takes the sticky
+	// offsets off: apply_sticky_offsets() has to follow, as it does after a layout.
+	bool refresh_moved_overflow(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree, LocalVector<BoxId> &r_scrolls);
 	// Anchored boxes follow the scroll of the containers their anchors are in: once the scroll offsets are known (or have changed),
 	// lays them out again against where the anchors are drawn (anchor_layout.cpp).
 	void reposition_anchored(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);

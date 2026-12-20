@@ -13494,3 +13494,13 @@ pinned clang through a folder of its own ahead on `PATH`).
 
 `webgpu_tests/async_readback` (`mipmaps_*`) reads BC1, BC3, BC7, ETC2, ASTC, RGBA8 and 3D textures both ways; formats the
 adapter lacks are named and skipped.
+
+### 4.146 Small items before the 1.7 release (December 2026) *(board tasks 464, 418, 495)*
+
+- **Milliseconds in the animation timeline** (464): a third unit beside Seconds and FPS for the ruler, length, step, playhead box, key and
+  marker times and the tooltips. Animations still store seconds. `fps_mode` in a scene's saved editor state stays a bool and `msec_mode` is new
+  beside it, so official Godot opens the same state in Seconds. Test: `tests/animation_timeline/run.sh`.
+- **Auto exposure on Mobile** (418): upstream's Mobile tonemapper has none, yet the scene was metered every frame, the post process left its
+  subpass and the editor redrew without end. `RendererSceneRenderRD::_needs_auto_exposure()` now decides: where the buffers cannot be storage,
+  only the Scene Luminance debug view asks for it.
+- **The scroll range follows a transform** (495): `modules/html_ui/DESIGN.md`, "The scroll range after a transform".

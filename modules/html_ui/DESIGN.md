@@ -2560,6 +2560,12 @@ walk's (it is a set; the content-visibility pass hashes it in order and at worst
 `boxes[0].scroll_min` come from box 0's stored ink (`settle_document_overflow()`). `LayoutTree::regional_overflow = false` makes
 every layout take the full walk.
 
+**The scroll range after a transform (board task 495).** A change between two transforms lays nothing out, but it moves what the
+element adds to the scrollable overflow above it. `css_diff_styles()` says so with `STYLE_DIFF_MOVED`, the style pass lists the element
+(`Dom::mark_transform_moved()`), and `LayoutEngine::refresh_moved_overflow()` runs `overflow_of_box()` from it upwards until a box stays
+as it was. A running animation or transition is listed once, when it comes to rest: Chrome follows every frame, which here would read
+every box beside each ancestor for every element that moves.
+
 `collect_content_visibility()` follows the same rule: after a regional last pass (`LayoutTree::last_layout_regional`,
 `last_regions`, reset by every pass) it drops the `cv_boxes` entries inside the regions (and dropped boxes), walks the regions
 again and recomputes `has_skipped` / `has_cv_auto` from the list; any other pass collects in full.

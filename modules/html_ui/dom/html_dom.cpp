@@ -109,6 +109,7 @@ void Dom::clear() {
 	}
 	nodes[0].type = NODE_DOCUMENT;
 	dirty_nodes.clear();
+	moved_nodes.clear();
 	_set_dirty(0, DIRTY_ALL_OWN, true);
 	id_index.clear();
 	id_index_dirty = true;

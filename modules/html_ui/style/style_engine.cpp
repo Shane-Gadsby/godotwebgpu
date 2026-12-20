@@ -3810,6 +3810,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			} else if (patch_diff & STYLE_DIFF_PAINT) {
 				p_dom.mark_dirty(child, DIRTY_PAINT);
 			}
+			if (patch_diff & STYLE_DIFF_MOVED) {
+				p_dom.mark_transform_moved(child);
+			}
 			any_change = any_change || patch_diff != 0;
 			need = false; // nothing a child inherits or matches changed
 		} else if (need) {
@@ -4190,6 +4193,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				p_dom.mark_containing_dirty(child);
 			} else if (diff & STYLE_DIFF_PAINT) {
 				p_dom.mark_dirty(child, DIRTY_PAINT);
+			}
+			if (diff & STYLE_DIFF_MOVED) {
+				p_dom.mark_transform_moved(child);
 			}
 			changed = diff != 0;
 			any_change = any_change || changed;

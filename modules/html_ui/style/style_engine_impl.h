@@ -336,6 +336,7 @@ struct ElementAnim {
 	// element's style holds the overlay of the base outside this list, so the next tick may rewrite just these fields.
 	LocalVector<uint16_t> applied_props;
 	bool applied_in_place = false;
+	bool moved = false; // a tick changed the transform since the scroll range around the element was last settled (when the animation ends)
 };
 
 struct StyleEngine::Impl {
@@ -783,6 +784,7 @@ struct StyleEngine::Impl {
 	void clear_hidden_subtree(Dom &p_dom, StyleResult &r_result, NodeId p_root, bool p_only_styled_or_dirty, LocalVector<NodeId> *r_deferred_anim_erase = nullptr);
 	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim, LocalVector<NodeId> *r_deferred_anim_erase = nullptr);
+	void anim_settle_moved(Dom &p_dom, NodeId p_node, ElementAnim &ea, bool p_running);
 };
 
 } // namespace HtmlUI

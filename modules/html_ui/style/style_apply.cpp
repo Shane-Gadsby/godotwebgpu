@@ -4938,6 +4938,10 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	if (!eq(a.f, b.f)) { \
 		d |= STYLE_DIFF_PAINT; \
 	}
+#define MOVED(f) \
+	if (!eq(a.f, b.f)) { \
+		d |= STYLE_DIFF_PAINT | STYLE_DIFF_MOVED; \
+	}
 #define OTHER(f) \
 	if (!eq(a.f, b.f)) { \
 		d |= STYLE_DIFF_OTHER; \
@@ -5082,24 +5086,27 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	if (a.makes_containing_block() != b.makes_containing_block()) {
 		d |= STYLE_DIFF_CONTAINING;
 	}
-	PAINT(transform)
+	MOVED(transform)
 	PAINT(filter)
 	PAINT(backdrop_filter)
 	PAINT(mix_blend_mode)
 	PAINT(isolation_isolate)
-	if (css_masking_styles_differ(a, b) || css_motion_styles_differ(a, b)) {
+	if (css_masking_styles_differ(a, b)) {
 		d |= STYLE_DIFF_PAINT;
 	}
-	PAINT(transform_origin[0])
-	PAINT(transform_origin[1])
-	PAINT(transform_origin_z)
-	PAINT(translate_property)
-	PAINT(rotate_property)
-	PAINT(scale_property)
-	PAINT(perspective)
-	PAINT(perspective_origin[0])
-	PAINT(perspective_origin[1])
-	PAINT(transform_style_preserve_3d)
+	if (css_motion_styles_differ(a, b)) {
+		d |= STYLE_DIFF_PAINT | STYLE_DIFF_MOVED;
+	}
+	MOVED(transform_origin[0])
+	MOVED(transform_origin[1])
+	MOVED(transform_origin_z)
+	MOVED(translate_property)
+	MOVED(rotate_property)
+	MOVED(scale_property)
+	MOVED(perspective)
+	MOVED(perspective_origin[0])
+	MOVED(perspective_origin[1])
+	MOVED(transform_style_preserve_3d)
 	PAINT(backface_hidden)
 	PAINT(object_fit)
 	LAYOUT(content_visibility)
@@ -5230,6 +5237,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(timeline_scope)
 	OTHER(custom_properties)
 #undef LAYOUT
+#undef MOVED
 #undef PAINT
 #undef OTHER
 	return d;
@@ -5330,7 +5338,7 @@ const InPlaceEntry *in_place_table() {
 				break;
 		}
 		if (kind >= IN_PLACE_TRANSFORM) {
-			e.diff = STYLE_DIFF_PAINT;
+			e.diff = STYLE_DIFF_PAINT | (kind >= IN_PLACE_TRANSFORM && kind <= IN_PLACE_SCALE ? STYLE_DIFF_MOVED : 0);
 		} else {
 			e.diff = css_diff_styles(*a, *b);
 		}
@@ -5488,7 +5496,7 @@ bool css_patch_property(CssProp p_prop, const CssToken *p_tokens, int p_count, S
 			s.transform = old;
 			return false;
 		}
-		r_diff |= eq(old, s.transform) ? 0 : STYLE_DIFF_PAINT;
+		r_diff |= eq(old, s.transform) ? 0 : (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED);
 		return true;
 	}
 	if (Length *length = css_length_field(p_prop, s)) {

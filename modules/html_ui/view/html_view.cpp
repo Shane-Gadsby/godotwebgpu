@@ -710,6 +710,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		}
 	}
 	if (p_clear) {
+		dom.clear_moved_nodes();
 		dom.compact_dirty_nodes();
 	}
 	r_flags = flags;
@@ -848,6 +849,20 @@ void HtmlView::_update_once(bool p_force) {
 	const Size2 size = get_size();
 	bool laid_out = false;
 	const NodeId root = _root_element();
+	if (root != INVALID_NODE && !layout_forced && !(flags & DIRTY_LAYOUT) && laid_out_size == size && !dom.get_moved_nodes().is_empty()) {
+		// Only transforms changed: nothing is laid out, but the page and the boxes that scroll may reach somewhere else now.
+		LocalVector<BoxId> scrolls;
+		if (layout_engine.refresh_moved_overflow(dom, style_result, size, layout_tree, scrolls)) {
+			layout_tree.retained = false; // a scrollbar comes or goes, and takes or gives room
+			flags |= DIRTY_LAYOUT;
+		} else if (!scrolls.is_empty() || layout_tree.has_sticky) {
+			_apply_scroll_offsets();
+			for (const BoxId b : scrolls) {
+				_mark_scrolled_box(b); // its scrollbar
+			}
+			timelines_dirty = timelines_dirty || !scrolls.is_empty();
+		}
+	}
 	if (root != INVALID_NODE && (layout_forced || (flags & DIRTY_LAYOUT) || laid_out_size != size)) {
 		if (layout_forced) {
 			layout_tree.retained = false; // Fonts, sheets or the like changed: no partial layout may reuse the tree.

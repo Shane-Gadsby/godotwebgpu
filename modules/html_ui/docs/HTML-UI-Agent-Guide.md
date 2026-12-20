@@ -418,6 +418,7 @@ not the numbers.
    The exception is a bar's fill that a script sets with `set_style("width", ...)` alone: it lays nothing out when the fill is a block (not a flex
    or grid item, not floated) in a parent whose own width does not come from its content, and holds nothing, or one left-aligned line with
    `white-space: nowrap`. With a transition on `width` it is laid out as before.
+   The scroll range of the page or panel follows a transform set by a class or a script at once, and an animated one when it ends.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
 5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
    either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
