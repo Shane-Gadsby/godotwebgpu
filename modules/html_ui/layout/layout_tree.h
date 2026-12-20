@@ -518,6 +518,7 @@ public:
 		BoxId backdrop = INVALID_BOX;
 	};
 	LocalVector<TopLayerEntry> top_layer;
+	LocalVector<NodeId> top_layer_nodes; // the DOM's list it was built from
 	// Anchor positioning (anchor_layout.cpp): the absolutely positioned boxes that name an anchor wait here, in the order layout met
 	// them, until everything else is placed; then each is laid out against its anchor (and the ones its own layout meets after it).
 	LocalVector<BoxId> anchored;
@@ -618,6 +619,7 @@ public:
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
 	uint32_t text_patches = 0; // Statistics: texts swapped in their line without a layout (FlowCtx::patch_text()). Not reset by clear().
 	uint32_t width_patches = 0; // Statistics: boxes a script gave another width with nothing laid out (patch_width()). Not reset by clear().
+	uint32_t transform_patches = 0; // boxes that got or lost a transform with nothing below them placed by it: no layout
 	uint32_t positioned_regions = 0; // absolutely positioned boxes laid out alone
 	uint32_t reused_boxes = 0; // boxes rebuilt by partial layouts that kept the ids of the boxes they replaced
 	uint32_t renewed_boxes = 0; // boxes of empty elements made new where they were, not taken out and built (FlowCtx::renew_empty_child())

@@ -726,6 +726,47 @@ static void check_painter_equiv(HtmlView *p_view, const String &p_label, bool p_
 }
 
 // A positioned box with a z-index is painted by a chunk above the box it is in (that one makes no stacking context), and moves with it.
+TEST_CASE("[HtmlUI][Paint][Chunks] with a tooltip at an anchor, an edit elsewhere redraws that and the tooltip only") {
+	String html = "<style>body{margin:0;font:12px sans-serif}#g{display:grid;grid-template-columns:repeat(10,36px);gap:4px}.cell{width:36px;height:28px;background:#334}"
+				  ".wide{width:20px;margin-left:9px}#k25{anchor-name:--a}#tip{position:absolute;position-anchor:--a;position-area:bottom;background:#fe8;border:1px solid #000;padding:2px}"
+				  "#s{height:40px;overflow:auto}#t{height:300px}</style><div id='g'>";
+	for (int i = 0; i < 60; i++) {
+		html += vformat("<div class='cell' id='k%d'><span id='l%d'>%d</span></div>", i, i, i);
+	}
+	html += "</div><div id='tip'>tip <b id='in'>1</b></div><div id='s'><div id='t'>scrolls</div></div>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(440, 320));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(440, 320));
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	for (int step = 0; step < 4; step++) {
+		for (HtmlView *v : { inc, fresh }) {
+			v->get_element_by_id("l7")->set_text_content(itos(step + 3));
+			v->update_now();
+		}
+		CHECK_FALSE(pc.full_rebuild);
+		CHECK_MESSAGE(pc.chunks_rebuilt <= 6, "rebuilt=", pc.chunks_rebuilt);
+		check_equiv(inc, fresh, vformat("text elsewhere, step %d", step));
+	}
+	// What moves or changes the tooltip: its text, its anchor, a hover transform, the page above it, a scroll.
+	const char *what[] = { "its text", "its anchor moves", "a transform on its anchor", "back", "the row above grows", "a scroll" };
+	for (int step = 0; step < 6; step++) {
+		for (HtmlView *v : { inc, fresh }) {
+			switch (step) {
+				case 0: v->get_element_by_id("in")->set_text_content("a longer text"); break;
+				case 1: v->get_element_by_id("k25")->add_class("wide"); break;
+				case 2: v->get_element_by_id("k25")->set_style("transform", "scale(1.2)"); break;
+				case 3: v->get_element_by_id("k25")->set_style("transform", ""); break;
+				case 4: v->get_element_by_id("k3")->set_style("height", "60px"); break;
+				case 5: v->get_element_by_id("s")->scroll_to(Vector2(0, 30)); break;
+			}
+			v->update_now();
+		}
+		check_equiv(inc, fresh, what[step]);
+	}
+	memdelete(inc);
+	memdelete(fresh);
+}
+
 TEST_CASE("[HtmlUI][Paint][Chunks] a popup painted above its box moves with the box") {
 	const String html = "<style>body{margin:0;font:12px sans-serif}#g{display:flex;gap:2px}.c{position:relative;width:36px;height:24px;background:#234}.off{display:none}"
 						".tip{position:absolute;left:10px;top:20px;width:90px;height:30px;z-index:5;background:#112}.in{position:absolute;left:4px;top:4px;width:9px;height:9px;background:#fa0}"

@@ -2420,7 +2420,9 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 static void build_top_layer(FlowCtx &p_ctx, BoxId p_icb) {
 	LayoutTree &tree = p_ctx.tree;
 	tree.top_layer.clear();
+	tree.top_layer_nodes.clear();
 	for (NodeId n : p_ctx.dom.get_top_layer()) {
+		tree.top_layer_nodes.push_back(n);
 		const HashMap<NodeId, BoxId>::Iterator it = tree.node_to_box.find(n);
 		if (!it) {
 			continue;

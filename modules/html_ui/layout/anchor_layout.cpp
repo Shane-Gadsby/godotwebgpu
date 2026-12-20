@@ -1306,7 +1306,18 @@ void LayoutEngine::reposition_anchored(const Dom &p_dom, const StyleResult &p_st
 	if (framed) {
 		ctx.restore_frames();
 	}
-	r_tree.damage.mark_full();
+	if (r_tree.has_flows) {
+		r_tree.damage.mark_full();
+		return;
+	}
+	// Nothing else moved: an anchored box is out of the flow, and what is in it goes with it.
+	for (const BoxId id : r_tree.anchored) {
+		r_tree.damage.mark_subtree(id);
+	}
+	for (const BoxId id : order) {
+		r_tree.damage.mark_subtree(id);
+	}
+	r_tree.damage.positioned_changed = true;
 }
 
 } // namespace HtmlUI

@@ -540,6 +540,7 @@ const uint16_t *css_property_apply_order(int &r_count);
 enum StyleDiff : uint8_t {
 	STYLE_DIFF_LAYOUT = 1,
 	STYLE_DIFF_PAINT = 2,
+	STYLE_DIFF_CONTAINING = 8, // Only whether the element is the containing block of absolute and fixed descendants: layout, if it has any.
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
 };
 uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b);
@@ -556,7 +557,7 @@ bool css_property_animates_in_place(CssProp p_prop);
 // What css_diff_styles() reports for the one longhand p_prop (STYLE_DIFF_* bits), read from p_a and p_b's field for it only. Not the
 // "makes a containing block" part of the diff, which looks at several fields: ask css_property_may_make_containing_block().
 uint8_t css_diff_animated_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
-// Whether a change of this longhand can change ComputedStyle::makes_containing_block() (the diff then adds STYLE_DIFF_LAYOUT).
+// Whether a change of this longhand can change ComputedStyle::makes_containing_block() (the diff then adds STYLE_DIFF_CONTAINING).
 bool css_property_may_make_containing_block(CssProp p_prop);
 bool css_styles_equal_property(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b);
 

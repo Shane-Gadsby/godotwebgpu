@@ -557,20 +557,23 @@ struct StyleEngine::Impl {
 
 	// Style sharing (perf): elements whose cascade picked the same declarations and whose parents have the same computed
 	// style get the same computed style, so it is computed once. A style's class id names what it was computed from (the
-	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (inline
-	// style, animation, the root) get an id of their own. The class, the font-size keyword and whether the cascade read custom
+	// winning declarations and the parent's class id); styles that were not computed from a shareable cascade (a
+	// `style` attribute a script writes to, animation, the root) get an id of their own. The class, the font-size keyword and whether the cascade read custom
 	// properties are kept per slot of the pool (StylePool::Entry), where the donor is: an element that finds an entry takes that slot.
 	struct SharedStyle {
 		int32_t slot = -1; // a donor of the result's pool (StylePool::is_donor_for(slot, key))
 		uint64_t epoch = 0; // of that pool
 	};
 	HashMap<uint64_t, SharedStyle> shared_styles;
+	// Keys of styles with a `style` attribute in them that one element had: the second one with the same key is made the donor. Most
+	// such styles are of one element only (a `left` written per item), and a donor would keep a style nobody else asks for.
+	HashSet<uint64_t> inline_share_seen;
 	// The table was emptied outside update(): its donors are let go of at the next update() (when the pool is still of that epoch).
 	LocalVector<SharedStyle> pending_donor_drops;
 	bool pooling_enabled = true; // false: every element has a slot of its own (the tests compare)
 	void forget_shared_styles(); // empties the table; its donors are let go of at the next update()
 	uint32_t next_style_class = 1;
-	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
+	uint64_t cascade_signature(const CascadeResult &p_cascade, uint64_t p_inline_hash) const;
 	bool has_any_pseudo_rules() const {
 		for (int i = 0; i < PSEUDO_ELEMENT_SCROLLBAR; i++) { // the scrollbar parts are styled on demand, not by the update
 			if (has_pseudo_rules[i]) {

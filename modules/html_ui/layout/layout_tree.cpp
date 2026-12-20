@@ -166,6 +166,7 @@ void LayoutTree::clear() {
 	hit_special.clear();
 	positioned_children.clear();
 	top_layer.clear();
+	top_layer_nodes.clear();
 	anchored.clear();
 	anchored_next = 0;
 	anchored_state.clear();

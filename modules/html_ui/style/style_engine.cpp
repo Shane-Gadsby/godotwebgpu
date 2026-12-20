@@ -1583,11 +1583,20 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 
 // What the cascade chose for one element, as a 64 bit number: the winning declaration of every property (they are
 // pointers into the rule index, which lives until the next rebuild, which also empties the share cache).
-uint64_t StyleEngine::Impl::cascade_signature(const CascadeResult &c) const {
+// What names a winning declaration: its address, and for one of a `style` attribute the text of the attribute and the place in it, so
+// elements with the same attribute have the same signature.
+static _FORCE_INLINE_ uint64_t _declaration_key(const Winner &p_winner, uint64_t p_inline_hash) {
+	if (!p_winner.set || p_winner.set->origin != ORIGIN_INLINE || !p_winner.decl) {
+		return (uint64_t)(uintptr_t)p_winner.decl;
+	}
+	return p_inline_hash + 0x9E3779B97F4A7C15ull * (uint64_t)(p_winner.decl - p_winner.set->decls.ptr() + 1);
+}
+
+uint64_t StyleEngine::Impl::cascade_signature(const CascadeResult &c, uint64_t p_inline_hash) const {
 	uint64_t h = 0x9E3779B97F4A7C15ull * (uint64_t)(c.touched.size() + 1);
 	for (uint16_t p : c.touched) {
 		const Winner &w = c.winners[p];
-		uint64_t x = ((uint64_t)p << 48) ^ (uint64_t)(uintptr_t)w.decl;
+		uint64_t x = ((uint64_t)p << 48) ^ _declaration_key(w, p_inline_hash);
 		x *= 0xBF58476D1CE4E5B9ull;
 		x ^= x >> 31;
 		h += x;
@@ -1600,7 +1609,7 @@ uint64_t StyleEngine::Impl::cascade_signature(const CascadeResult &c) const {
 		}
 	}
 	for (const KeyValue<StringName, Winner> &kv : c.custom) {
-		uint64_t x = ((uint64_t)kv.key.hash() << 32) ^ (uint64_t)(uintptr_t)kv.value.decl;
+		uint64_t x = ((uint64_t)kv.key.hash() << 32) ^ _declaration_key(kv.value, p_inline_hash);
 		x *= 0xD6E8FEB86659FD93ull;
 		x ^= x >> 32;
 		h += x;
@@ -3795,6 +3804,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const bool width_only = I.patched_width_only && (!(pn.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || pn.layout_width_only);
 				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
 				p_dom.get_mut(child).layout_width_only = width_only;
+			} else if (patch_diff & STYLE_DIFF_CONTAINING) {
+				p_dom.mark_containing_dirty(child);
 			} else if (patch_diff & STYLE_DIFF_PAINT) {
 				p_dom.mark_dirty(child, DIRTY_PAINT);
 			}
@@ -3843,10 +3854,16 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const ElementAnim *custom_anim = I.anims.getptr(child);
 				shareable = !custom_anim || custom_anim->custom_applied.is_empty(); // Its animated custom properties make its style its own.
 			}
+			// An element with a `style` attribute takes part in sharing by its cascade (the attribute's text is in the key), not by its
+			// fingerprint, which holds nothing of it. One a script writes to has a style of its own: it is about to change again.
+			uint64_t inline_hash = 0;
 			if (shareable) {
 				static const StringName style_attribute("style");
 				const String *inline_style = p_dom.get_attribute(child, style_attribute);
-				shareable = !inline_style || inline_style->is_empty();
+				if (inline_style && !inline_style->is_empty()) {
+					inline_hash = inline_style->hash64() | 1;
+					shareable = I.sharing_enabled && (!was_styled || parent_force);
+				}
 			}
 			if (shareable) {
 				static const StringName lang_attribute("lang");
@@ -3884,7 +3901,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			// Fingerprint sharing: an element every selector reads the same as one already styled, under the same parent
 			// style, takes its style without matching any selector.
 			// Container queries read the size of a container, which no fingerprint holds: with any, every element matches.
-			const bool fp_active = shareable && fp_enabled && !I.has_container_rules && !I.has_cq_units;
+			const bool fp_active = shareable && inline_hash == 0 && fp_enabled && !I.has_container_rules && !I.has_cq_units;
 			uint64_t element_key = 0;
 			bool took_share = false;
 			if (fp_active) {
@@ -3923,10 +3940,16 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				}
 				// Style sharing: same winners, same parent style class, same root font size: same computed style.
 				if (shareable) {
-					share_key = I.cascade_signature(I.cascade) * 0x9E3779B97F4A7C15ull + (uint64_t)r_result.styles.entry(parent_slot).klass * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
+					share_key = I.cascade_signature(I.cascade, inline_hash) * 0x9E3779B97F4A7C15ull + (uint64_t)r_result.styles.entry(parent_slot).klass * 0xC2B2AE3D27D4EB4Full + (uint64_t)hash_murmur3_one_float(I.root_font_size) + ((uint64_t)parent_kw << 56);
 					const int32_t donor = find_donor(share_key);
 					if (donor >= 0) {
 						take_donor(donor);
+					} else if (inline_hash != 0 && !I.inline_share_seen.has(share_key)) {
+						if (I.inline_share_seen.size() > 4096) {
+							I.inline_share_seen.clear();
+						}
+						I.inline_share_seen.insert(share_key);
+						shareable = false; // the first of its kind, and perhaps the only one
 					}
 				}
 				const bool got_donor = style_class != 0;
@@ -4160,6 +4183,8 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			}
 			if (diff & STYLE_DIFF_LAYOUT) {
 				p_dom.mark_dirty(child, DIRTY_LAYOUT | DIRTY_PAINT);
+			} else if (diff & STYLE_DIFF_CONTAINING) {
+				p_dom.mark_containing_dirty(child);
 			} else if (diff & STYLE_DIFF_PAINT) {
 				p_dom.mark_dirty(child, DIRTY_PAINT);
 			}

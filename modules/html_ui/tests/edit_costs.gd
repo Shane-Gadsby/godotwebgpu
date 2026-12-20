@@ -22,7 +22,7 @@ func _run() -> void:
 	for edit: String in ["text", "same text", "paint class", "transform class", "scale class, scale kept", "inline transform", "width", "text of all", "write and read x10", "write x10, read x10"]:
 		_measure("fixed cells", edit)
 		_measure("content-sized cells", edit)
-	for state: String in ["closed popover", "open popover", "open dialog", "title tooltip", "one anchored box", "inline style per cell", "page that fits", "page 200 px taller than the view", "page 300 px taller than the view", "edited cell out of view"]:
+	for state: String in ["closed popover", "open popover", "open dialog", "title tooltip", "one anchored box", "inline style per cell", "same inline style", "page that fits", "page 200 px taller than the view", "page 300 px taller than the view", "edited cell out of view"]:
 		_measure(state, "text")
 	quit()
 
@@ -30,7 +30,13 @@ func _run() -> void:
 func _measure(p_state: String, p_edit: String) -> void:
 	var rows := ""
 	for i in cells:
-		rows += "<div class=c title=tip%s><span>%d</span></div>" % [" style='--i:%d'" % i if p_state == "inline style per cell" else "", i]
+		var style := ""
+		match p_state:
+			"inline style per cell":
+				style = " style='--i:%d'" % i
+			"same inline style":
+				style = " style='background: #345; margin: 0 1px'"
+		rows += "<div class=c title=tip%s><span>%d</span></div>" % [style, i]
 	var after := ""
 	match p_state:
 		"closed popover", "open popover":

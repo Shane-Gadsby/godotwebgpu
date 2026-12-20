@@ -398,28 +398,30 @@ not the numbers.
 | --- | --- | --- |
 | Text of one cell | 0.03 ms | 0.8 ms |
 | Class that changes only paint (colour, background) | 0.025 ms | 0.025 ms |
-| `transform` or `scale` of one cell that already has one | 0.17 ms | 0.17 ms |
-| Class that adds or removes a `transform` | 1.0 ms | 1.1 ms |
+| `transform` or `scale` of one cell that already has one | 0.055 ms | 0.055 ms |
+| Class that adds or removes a `transform` | 0.46 ms | 0.47 ms |
 | Width of one cell | 1.5 ms | 2.2 ms |
 | Text of all 1,000 cells | 10 ms | 13 ms |
 | Writing the value that is already there | 0.003 ms | 0.003 ms |
 | Padding of ten cells, reading each back as it is written | 19 ms | |
 | Padding of ten cells, all written, then all read | 3 ms | |
-| Text of one cell **while a popover, dialog or tooltip is open** | 6.5 ms | |
+| Text of one cell while a popover, dialog or tooltip is open, or an anchored box shows | 0.05 to 0.09 ms | |
 
 1. **Give whatever changes at runtime a definite px width and height** (slots, bars, counters, panels). It is the largest single win: 25 times
    here. Percentages and `auto` do not count.
 2. **Write, then read.** `get_bounding_rect()` and `get_computed_style()` run the pending pass.
 3. Animate `transform` and `opacity`, never `width`, `top` or `margin`. A bar is `scaleX()`, a slide is `translate`. Where a class toggles a
-   transform, give the resting state one too (`scale: 1`): going from `none` to a value lays out.
+   transform, give the resting state one too (`scale: 1`): going from `none` to a value redraws more, and lays out when an absolute or fixed
+   box is inside.
    The exception is a bar's fill that a script sets with `set_style("width", ...)` alone: it lays nothing out when the fill is a block (not a flex
    or grid item, not floated) in a parent whose own width does not come from its content, and holds nothing, or one left-aligned line with
    `white-space: nowrap`. With a transition on `width` it is laid out as before.
 4. Notify the narrowest path: `"items[500].n"` took 0.05 ms, `"items"` or `""` 0.35 ms.
-5. Style by class, not by an inline `style` on every row: equal elements share one computed style. 1,000 cells held 0.05 MB of styles, or
-   11.8 MB and three times the first layout with a `style` attribute on each.
-6. Avoid updating a big page under an open popover, tooltip (`title` included) or dialog, or with any anchored box showing: every edit is then a
-   full layout, 7 ms for 1,000 cells and 35 ms for 4,000. Put a live HUD and the menus over it in separate `HtmlView`s.
+5. Style by class, or give equal elements the same `style` text: equal elements share one computed style. 1,000 cells held 0.05 MB of styles
+   either way, but 11.8 MB and three times the first layout when each `style` differed (`--i: 1`, `--i: 2`...). An element a script writes to
+   with `set_style()` has a style of its own.
+6. An open popover, tooltip (`title` included) or dialog, or an anchored box, costs nothing extra while the edits elsewhere are inside boxes with
+   a definite size (rule 1). An edit that is not, or one inside the popover or its anchor, is a full layout: 7 ms for 1,000 cells, 35 ms for 4,000.
 7. Long lists: fixed-height rows with `content-visibility: auto` and `contain-intrinsic-size`.
 8. Keep handles in variables rather than query each frame; change things on a signal, not in `_process()`.
 9. `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, 3D transforms and group `opacity` cost extra GPU passes. A few, not one per row.

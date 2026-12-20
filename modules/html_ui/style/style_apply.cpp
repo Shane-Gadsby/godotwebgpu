@@ -5007,7 +5007,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	// at paint time and by hit testing), so it stays paint-only. perspective, will-change and contain do the same job in browsers
 	// but are not properties here.
 	if (a.makes_containing_block() != b.makes_containing_block()) {
-		d |= STYLE_DIFF_LAYOUT;
+		d |= STYLE_DIFF_CONTAINING;
 	}
 	PAINT(transform)
 	PAINT(filter)

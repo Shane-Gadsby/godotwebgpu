@@ -1586,13 +1586,15 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	}
 	anim_stats.property_diffs += anim_props.size();
 	if (containing_block && was_containing_block != style.makes_containing_block()) {
-		diff |= STYLE_DIFF_LAYOUT;
+		diff |= STYLE_DIFF_CONTAINING;
 	}
 	if (diff) {
 		// (No note_style(): it looks at fields none of these longhands is.)
 		r_result.styles.klass(p_dom.get(p_node).style_index) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+		} else if (diff & STYLE_DIFF_CONTAINING) {
+			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
 			p_dom.mark_dirty(p_node, DIRTY_PAINT);
 		}
@@ -1668,6 +1670,8 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		r_result.styles.klass(slot) = next_style_class++; // No longer what its cascade alone gives.
 		if (diff & STYLE_DIFF_LAYOUT) {
 			p_dom.mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+		} else if (diff & STYLE_DIFF_CONTAINING) {
+			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
 			p_dom.mark_dirty(p_node, DIRTY_PAINT);
 		}

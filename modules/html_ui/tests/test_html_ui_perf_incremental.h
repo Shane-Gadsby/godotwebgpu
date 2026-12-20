@@ -1083,6 +1083,95 @@ static String tooltip_grid_html(const char *p_cell_css, int p_cells) {
 static const char *TIP_CSS = ".cell { width: 60px; height: 40px; padding: 6px; border: 1px solid #333; } .tip { display: none; position: absolute; margin: -14px 0 0 50px; padding: 4px; width: 120px; border: 1px solid #fa0; }"
 							 " .tip b { display: block; } .tip span { display: block; font-size: 12px; } .shown { display: block; }";
 
+TEST_CASE("[HtmlUI][Perf][Incremental] a transform that comes or goes lays nothing out, unless it contains a positioned box") {
+	IncPage page(slot_grid_html("width:48px;height:48px", 24) + "<div id='box'><div id='in' style='position:absolute;top:5px;left:5px'>in</div></div>", String(SLOT_CSS) + ".up { transform: translateY(400px); } .blur { filter: blur(2px); }");
+	const uint32_t regions = page.tree.region_layouts;
+	uint32_t patches = page.tree.transform_patches;
+	const char *classes[] = { "slot up", "slot", "slot blur", "slot" };
+	for (int i = 0; i < 4; i++) {
+		apply_edit(page, Fixture::Edit{ "s21", "c", classes[i] });
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after class '%s': %s", classes[i], diff));
+		CHECK(page.tree.transform_patches - patches == 1);
+		patches = page.tree.transform_patches;
+	}
+	CHECK(page.tree.region_layouts == regions);
+	// With an absolute box inside, it is placed by the one that has the transform now.
+	for (const char *cls : { "up", "", "blur", "" }) {
+		apply_edit(page, Fixture::Edit{ "box", "c", cls });
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("with a positioned box inside, after class '%s': %s", cls, diff));
+	}
+	CHECK(page.tree.transform_patches == patches);
+	// Together with another change of the same element.
+	apply_edit(page, Fixture::Edit{ "s21", "s", "width:30px;height:48px;transform:scale(2)" });
+	CHECK(page.diff_from_scratch().is_empty());
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] with a popover open or an anchored box on the page, a slot is still laid out alone") {
+	const String grid = slot_grid_html("width:48px;height:48px", 24);
+	struct Case {
+		const char *name;
+		const char *extra; // after the grid
+		bool in_top_layer; // #pop
+		const char *implicit; // the anchor of #pop
+	};
+	const Case cases[] = {
+		{ "an open popover", "<div id='pop' style='position:fixed;left:30px;top:30px;width:100px'>popover <b id='inpop'>1</b></div>", true, nullptr },
+		{ "a tooltip on a slot", "<div id='pop' style='position:fixed;position-area:bottom;'>tip <b id='inpop'>1</b></div>", true, "s9" },
+		{ "a box at a named anchor", "<div id='pop' style='position:absolute;position-anchor:--a;position-area:right'>here <b id='inpop'>1</b></div>", false, nullptr },
+	};
+	for (const Case &c : cases) {
+		IncPage page(grid + c.extra, SLOT_CSS);
+		apply_edit(page, Fixture::Edit{ "s3", "s", "width:48px;height:48px;anchor-name:--a" });
+		if (c.in_top_layer) {
+			page.dom.top_layer_add(page.id("pop"));
+		}
+		if (c.implicit) {
+			page.dom.set_implicit_anchor(page.id("pop"), page.id(c.implicit));
+		}
+		page.update(true);
+		REQUIRE_MESSAGE(page.diff_from_scratch().is_empty(), c.name);
+		const uint32_t before = page.tree.region_layouts;
+		const char *texts[] = { "7", "1234567890 a long count that wraps and overflows the slot", "", "99" };
+		for (int i = 0; i < 12; i++) {
+			apply_edit(page, Fixture::Edit{ i % 2 ? "n8" : "n14", "t", texts[i % 4] });
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, after text %d: %s", c.name, i, diff));
+		}
+		CHECK_MESSAGE(page.tree.region_layouts - before >= 11, vformat("%s: only %d of 12 edits were laid out as a region of their own", c.name, (int)(page.tree.region_layouts - before)));
+		// What does reach it: its own content, its anchor, a new anchor of the same name, and the page's flow above the anchor.
+		const Fixture::Edit reaching[] = {
+			{ "inpop", "t", "a much longer text than before" },
+			{ "s9", "s", "width:48px;height:20px;margin-left:10px" },
+			{ "s3", "s", "width:48px;height:30px;anchor-name:--a" },
+			{ "n3", "t", "in the anchor" },
+			{ "n17", "s", "anchor-name:--a" },
+			{ "n17", "s", "" },
+			{ "grid", "s", "display:grid;grid-template-columns:repeat(6,60px);margin:40px" },
+			{ "pop", "s", "display:none" },
+			{ "n8", "t", "x" },
+		};
+		for (const Fixture::Edit &e : reaching) {
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s, after an edit of %s: %s", c.name, e.id, diff));
+		}
+		if (c.in_top_layer) {
+			page.dom.top_layer_remove(page.id("pop"));
+			apply_edit(page, Fixture::Edit{ "n8", "t", "closed" });
+			CHECK(page.diff_from_scratch().is_empty());
+		}
+		RandomPCG rng(99);
+		for (int i = 0; i < 80 * soak_factor(); i++) {
+			const String what = random_edit(page, rng, false);
+			page.update();
+			const String diff = page.diff_from_scratch();
+			REQUIRE_MESSAGE(diff.is_empty(), vformat("%s, random edit %d (%s): %s", c.name, i, what, diff));
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip shown inside a fixed-size grid item is laid out with the item alone") {
 	IncPage page(tooltip_grid_html("", 24), TIP_CSS);
 	CHECK(page.diff_from_scratch().is_empty());

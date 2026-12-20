@@ -153,6 +153,7 @@ struct Node {
 	bool dirty_paint_self = false; // This node's own paint changed (set only on the node marked DIRTY_PAINT, not propagated to ancestors).
 	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
 	bool layout_width_only = false; // DIRTY_LAYOUT_SELF is set because a script wrote another `width` (StyleEngine::update()), and for nothing else
+	bool layout_containing_only = false; // the same, because it started or stopped being a containing block (a transform came or went)
 	uint32_t state = 0;
 	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
 	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
@@ -299,6 +300,7 @@ private:
 		}
 		if (p_flags & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) {
 			n.layout_width_only = false;
+			n.layout_containing_only = false;
 		}
 		if (p_paint_self) {
 			n.dirty_paint_self = true;
@@ -385,6 +387,13 @@ public:
 	// The top layer: an ordered list of elements drawn above the rest of the view whatever the z-index, clipping, transforms
 	// and stacking contexts of their ancestors, each with a ::backdrop box behind it. Adding an element that is already in it
 	// moves it to the front. Removing an element from the document (or moving it) takes it, and what is below it, out.
+	// A transform (or a filter) came or went, and nothing else that layout reads.
+	void mark_containing_dirty(NodeId p_node) {
+		const bool only = !(nodes[p_node].dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || nodes[p_node].layout_containing_only;
+		mark_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
+		nodes[p_node].layout_containing_only = only;
+	}
+
 	void top_layer_add(NodeId p_element);
 	void top_layer_remove(NodeId p_element);
 	_FORCE_INLINE_ bool is_in_top_layer(NodeId p_element) const { return p_element < nodes.size() && (nodes[p_element].state & STATE_TOP_LAYER) != 0; }
