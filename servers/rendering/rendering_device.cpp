@@ -9661,8 +9661,8 @@ void RenderingDevice::_download_batch_complete(DownloadBatch &p_batch, bool p_fa
 			for (uint32_t j = 0; j < request.frame_local_count; j++) {
 				uint32_t local_index = request.frame_local_index + j;
 				const RDD::BufferTextureCopyRegion &region = p_batch.buffer_texture_copy_regions[local_index];
-				uint32_t w = STEPIFY(request.width >> region.texture_subresource.mipmap, block_w);
-				uint32_t h = STEPIFY(request.height >> region.texture_subresource.mipmap, block_h);
+				uint32_t w = STEPIFY(MAX(1u, request.width >> region.texture_subresource.mipmap), block_w);
+				uint32_t h = STEPIFY(MAX(1u, request.height >> region.texture_subresource.mipmap), block_h);
 				uint32_t region_w = MIN(region_size, w - region.texture_offset.x);
 				uint32_t region_h = MIN(region_size, h - region.texture_offset.y);
 

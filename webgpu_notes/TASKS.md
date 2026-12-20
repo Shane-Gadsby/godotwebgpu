@@ -13482,3 +13482,15 @@ nothing for native builds, for the same reason.
 Checked with the same 60 files in two fresh worktrees: the second one hit 60 of 60 for the editor, dev editor and web
 release template, and the WGSL tool went from 53 s to 1 s. Not cached: `build.sh`'s macOS cross-builds (osxcross calls its
 pinned clang through a folder of its own ahead on `PATH`).
+
+### 4.145 Reading back compressed and mipmapped textures (December 2026) *(board task 502)*
+
+- **Compressed textures could not be read back on the web.** `command_copy_texture_to_buffer()` took its row size from
+  `wgpu_format_pixel_size()`, which is 0 for a compressed format, so Chrome refused the copy ("bytesPerRow (0)").
+- **The synchronous `texture_get_data()` on the web returned the first mipmap only**, and of a 3D texture the first slice;
+  every other backend returns them all. It now copies every mipmap and slice, in blocks where the format has them.
+- **`texture_get_data_async()` lost the thinnest mipmaps on every backend** when a texture is not square: a 70x9 texture's
+  fifth mipmap is 4x1, and the height came out as 9 >> 4 = 0. The fault is upstream's.
+
+`webgpu_tests/async_readback` (`mipmaps_*`) reads BC1, BC3, BC7, ETC2, ASTC, RGBA8 and 3D textures both ways; formats the
+adapter lacks are named and skipped.
