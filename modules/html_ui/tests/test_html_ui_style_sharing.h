@@ -278,6 +278,28 @@ TEST_CASE("[HtmlUI][StyleSharing] elements with the same style attribute share o
 	}
 }
 
+TEST_CASE("[HtmlUI][StyleSharing] style attributes that are nearly the same text do not share a style") {
+	// The last two differ in two neighboring characters that String::hash64() alone gives the same value.
+	const char *styles[] = { "orphans:2;widows:2", "orphans:2;widows:3", "orphans:3;widows:2", "orphans:3;widows:3", "flex-grow:0.46", "flex-grow:0.47", "flex-grow:0.48", "--p:1Az;color:red", "--p:2 z;color:red" };
+	String html;
+	for (int i = 0; i < 90; i++) {
+		html += vformat("<p id='p%d' style='%s'>x</p>", i, styles[i % 9]);
+	}
+	REQUIRE(String(styles[7]).hash64() == String(styles[8]).hash64());
+	check_page("nearly the same", html, "p::before { content: var(--p); }");
+	Rig rig(html, "", true);
+	rig.update(true);
+	const StringName p("--p");
+	auto style = [&](int p_i) -> const ComputedStyle & { return rig.result.styles[rig.dom.get(rig.dom.get_element_by_id("p" + itos(p_i))).style_index]; };
+	for (int i = 18; i < 90; i++) {
+		CHECK(style(i).orphans == style(i % 9).orphans);
+		CHECK(style(i).widows == style(i % 9).widows);
+		CHECK(style(i).flex_grow == style(i % 9).flex_grow);
+		CHECK(StyleEngine::get_property_value_text(style(i), p) == StyleEngine::get_property_value_text(style(i % 9), p));
+	}
+	CHECK(StyleEngine::get_property_value_text(style(7), p) != StyleEngine::get_property_value_text(style(8), p));
+}
+
 TEST_CASE("[HtmlUI][StyleSharing] ancestors that differ keep cousins apart") {
 	const String css = ".dark .x { color: #000001; } .light .x { color: #ffffff; } .box > .x { width: 3px; } .hov:hover .x { height: 4px; } .x { margin-left: 1px; } [data-theme=a] .x { opacity: 0.4; } :lang(fr) .x { padding-left: 6px; } .x:dir(rtl) { margin-top: 2px; }";
 	String html;

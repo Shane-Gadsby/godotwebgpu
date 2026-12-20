@@ -3861,7 +3861,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				static const StringName style_attribute("style");
 				const String *inline_style = p_dom.get_attribute(child, style_attribute);
 				if (inline_style && !inline_style->is_empty()) {
-					inline_hash = inline_style->hash64() | 1;
+					// Both hashes: String's alone gives texts that differ in two neighboring characters the same value too easily.
+					const uint32_t mixed = hash_murmur3_buffer(inline_style->ptr(), inline_style->length() * sizeof(char32_t));
+					inline_hash = MAX(inline_style->hash64() * 0x9E3779B97F4A7C15ull ^ ((uint64_t)mixed << 32 | mixed), 1u); // 0: none
 					shareable = I.sharing_enabled && (!was_styled || parent_force);
 				}
 			}
