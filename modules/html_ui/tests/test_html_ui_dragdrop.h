@@ -1315,6 +1315,38 @@ static Control *ghost_of(HtmlView *p_view) {
 	return nullptr;
 }
 
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] a drag that comes back over its own view keeps its picture and drag events moving") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view(ROWS);
+	root->add_child(view);
+	DndLog log;
+	watch(view, log, ids("a", "b"));
+	SEND_GUI_MOUSE_BUTTON_EVENT(Vector2(50, 50), MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+	SEND_GUI_MOUSE_MOTION_EVENT(Vector2(50, 150), MouseButtonMask::LEFT, Key::NONE);
+	SEND_GUI_MOUSE_MOTION_EVENT(Vector2(450, 50), MouseButtonMask::LEFT, Key::NONE);
+	REQUIRE(view->get_drag_drop().is_native());
+	view->process_frame_for_test(0.02);
+	REQUIRE(ghost_of(view));
+	const Vector2 held = Vector2(450, 50) - ghost_of(view)->get_position();
+	// Back over the page, onto rows that do not take it (the empty page beside them lets the pointer through), and on.
+	for (const Vector2 &at : { Vector2(60, 170), Vector2(50, 130), Vector2(70, 150) }) {
+		log.clear();
+		SEND_GUI_MOUSE_MOTION_EVENT(at, MouseButtonMask::LEFT, Key::NONE);
+		view->process_frame_for_test(0.02);
+		REQUIRE(view->get_drag_drop().is_native());
+		CHECK(ghost_of(view)->get_position().is_equal_approx(at - held));
+		CHECK(log.log.count("drag@a") == 1);
+		// A pointer that rests moves nothing.
+		log.clear();
+		view->process_frame_for_test(0.02);
+		CHECK_FALSE(log.log.has("drag@a"));
+	}
+	SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Vector2(60, 170), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+	CHECK_FALSE(view->is_dragging());
+	root->remove_child(view);
+	memdelete(view);
+}
+
 TEST_CASE("[SceneTree][HtmlUI][DragDrop] the picture glides back, trails and is pulled, when asked to") {
 	HtmlView *view = make_view(ROWS);
 	SceneTree::get_singleton()->get_root()->add_child(view);

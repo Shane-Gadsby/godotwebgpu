@@ -729,7 +729,11 @@ bool DragDrop::can_drop(HtmlView &p_view, const Point2 &p_point, const Variant &
 		}
 	}
 	pos = p_point;
-	canvas_pos = p_view.get_global_transform().xform(p_point);
+	// tick() follows the pointer for a drag of the page's own that the Viewport carries, and knows by canvas_pos that it moved: writing it
+	// here would leave the picture and the `drag` events behind while the pointer is over the view.
+	if (foreign || kind == KIND_KEYBOARD) {
+		canvas_pos = p_view.get_global_transform().xform(p_point);
+	}
 	_set_target(p_view, _hit(p_view, p_point), p_point);
 	if (phase == PHASE_ACTIVE) {
 		_dragover(p_view, p_point);
