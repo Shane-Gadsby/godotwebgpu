@@ -473,8 +473,11 @@ registerProcessor('godot-hrtf-voice', GodotHrtfVoice);
 	const RAMP_TIME = MIX_BLOCK_FRAMES / sampleRate;
 	/** Seconds of silence after the ending in the buffer of a stream that has one (see createStreamWithEnding()). */
 	const ENDING_GAP = 0.1;
-	/** A time to stop a source at that never comes: AudioScheduledSourceNode.stop() cannot be taken back, only moved. */
-	const NEVER = 1e9;
+	/**
+	 * A time to stop a source at that never comes: AudioScheduledSourceNode.stop() cannot be taken back, only moved. 92 days:
+	 * Firefox throws a RangeError from 2^23 seconds on (97 days), which stopped the game.
+	 */
+	const NEVER = 8e6;
 	const RAMP_TIME_CONSTANT = RAMP_TIME / 4; // setTargetAtTime() is within 2% of its target after 4 time constants.
 	// A volume vector holds one gain per output channel, in Godot's order (L, R, C, LFE, RL, RR, SL, SR). That is
 	// also the Web Audio order of the stereo, 5.1 and 7.1 layouts, the only ones GodotAudio.init() picks.
