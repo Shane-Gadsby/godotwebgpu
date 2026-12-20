@@ -13519,3 +13519,13 @@ adapter lacks are named and skipped.
   subpass and the editor redrew without end. `RendererSceneRenderRD::_needs_auto_exposure()` now decides: where the buffers cannot be storage,
   only the Scene Luminance debug view asks for it.
 - **The scroll range follows a transform** (495): `modules/html_ui/DESIGN.md`, "The scroll range after a transform".
+- **A sound with `loop_end` stopped the game in Firefox** (172): the web sample driver parked `stop()` at 1e9 seconds, and Firefox throws a
+  RangeError from 2^23 on, inside `play()`. It is 8e6 now. `web_audio/run_e2e.mjs --browser firefox` hung on it without a word; `--console`
+  prints page errors as they come.
+- **Two HTML UI tests that failed by chance** (437): paint runs are cut where a hash that holds the font's RID says so, so the item count of
+  a changed text depends on the tests before it; and one finished problems check set the gutter icon of every line again while someone typed.
+- **Four chunks in a small paint bucket, not two** (474): the tooltips screen draws 678 times instead of 753, the inventory 1,120 instead of
+  1,237, the transitions 99 instead of 106. One changed text or colour costs the same or a little less (44 us against 48). What is left of
+  the tooltips' difference from Controls (604) is the price of recording little when something changes.
+- **One cell resized in a 4,000 cell grid** (413) costs 7.8 ms, a `GridContainer` 3.0: half the cells move, and a moved box is recorded again.
+  Profiled, no hot spot; moving a box's drawing instead needs relative coordinates from the display list to hit testing. Left.
