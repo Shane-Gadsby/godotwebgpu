@@ -964,13 +964,16 @@ TEST_CASE("[HtmlUI][Paint] a run recorded again reuses the canvas item of the ru
 	view->update_now();
 	const CanvasPainter::Stats stats = view->get_painter().get_stats();
 	CHECK(stats.created >= 1);
-	CHECK_MESSAGE(stats.recycled == stats.created, "recycled ", stats.recycled, " of ", stats.created);
-	CHECK(stats.freed == 0);
-	CHECK(view->get_painter().count_items() == items);
+	// Runs are cut where a hash of their commands says so, and that holds the font's RID: after other tests the new text may make one
+	// cut more or less. Only a run there was none for takes a new item, and only one that is gone gives its item up.
+	const int grown = view->get_painter().count_items() - items;
+	CHECK_MESSAGE(int(stats.created) - int(stats.recycled) == MAX(0, grown), "recycled ", stats.recycled, " of ", stats.created, ", items ", items, " + ", grown);
+	CHECK(int(stats.freed) == MAX(0, -grown));
 	String error;
 	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
 	HtmlView *fresh = make_row_view(hud_like_html().replace(">value 20<", ">changed<"), false, false);
 	CHECK(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest());
+	CHECK(view->get_painter().count_items() == fresh->get_painter().count_items());
 	memdelete(fresh);
 	memdelete(view);
 }

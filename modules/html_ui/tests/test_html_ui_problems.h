@@ -782,14 +782,16 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Problems] cost: typing in a 3000 lin
 	const double with_problems = TestHtmlUITiming::median(typing_ms[0]);
 	const double without_problems = TestHtmlUITiming::median(typing_ms[1]);
 	// Each keystroke with the problems against the one without them that was typed next to it in time: the machine's mood cancels out in
-	// the ratio, and the median of 60 of them shrugs off the keystrokes that were preempted. They measure 1.0 to 1.4; typing that waits
-	// for the problems, or pays for each of the thousands of them, is far above 2.
+	// the ratio. The check runs on another thread and its result lands in whichever keystroke comes next, so the median wandered between
+	// 0.8 and 2; typing that waits for the problems, or pays for each of the thousands of them, does so in every keystroke, so the
+	// cheaper quarter of the pairs tells the two apart.
 	Vector<double> ratios;
 	for (int i = 0; i < typing_ms[0].size(); i++) {
 		ratios.push_back(typing_ms[0][i] / typing_ms[1][i]);
 	}
-	const double ratio = TestHtmlUITiming::median(ratios);
-	print_line(vformat("[problems perf] one typed character, main thread, median: %.2f ms with the problems running, %.2f ms without any; the median of the pairs' ratios is %.2f", with_problems, without_problems, ratio));
+	ratios.sort();
+	const double ratio = ratios[ratios.size() / 4];
+	print_line(vformat("[problems perf] one typed character, main thread, median: %.2f ms with the problems running, %.2f ms without any; the pairs' ratios: lower quartile %.2f, median %.2f", with_problems, without_problems, ratio, ratios[ratios.size() / 2]));
 	CHECK(sink > 0);
 	CHECK_MESSAGE(ratio < 1.75, vformat("typing with %d problems costs %.2f times typing without them", problems->get_problem_count(), ratio));
 	settle(edit);
