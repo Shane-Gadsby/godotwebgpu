@@ -13527,8 +13527,14 @@ adapter lacks are named and skipped.
 - **Four chunks in a small paint bucket, not two** (474): the tooltips screen draws 678 times instead of 753, the inventory 1,120 instead of
   1,237, the transitions 99 instead of 106. One changed text or colour costs the same or a little less (44 us against 48). What is left of
   the tooltips' difference from Controls (604) is the price of recording little when something changes.
-- **One cell resized in a 4,000 cell grid** (413) costs 7.8 ms, a `GridContainer` 3.0: half the cells move, and a moved box is recorded again.
-  Profiled, no hot spot; moving a box's drawing instead needs relative coordinates from the display list to hit testing. Left.
+- **One cell resized in a 4,000 cell grid** (413) costs 7.1 ms (was 11.6, minimum of four interleaved `edit_costs.gd` runs; 1.3 ms against
+  1.7 at 1,000 cells), a `GridContainer` 3.0. Two causes found by sampling the layout stage: `compute_overflow()` walked every box of the page
+  after each layout (a third of it), and a layout that marked more than 256 boxes (every cell a track change moves) made the display list take
+  the whole page again. The inks are relative to the box now, so a subtree the cache kept is not walked, and the damage limit is a fifth of the
+  boxes (`modules/html_ui/DESIGN.md`, "Inks relative to the box"). A cell in the middle column of 4,000 went from 9.5 to 6.1 ms, the last
+  column from 5.5 to 3.5. What is left is each moved cell recorded again by the painter (text is drawn again, coordinates are absolute in
+  ops, hashes and rows), the grid's own pass over every item (`collect_items`, `contribution`, 10 to 20 %), and an edit of an off-screen
+  cell, whose display list stage (50 to 110 us) rebuilds the parent's chunk and merges all of its children's extents again.
 - **HtmlView3D panels seen from afar were blank on the web** (237, 172): `DrawableTexture2D`'s mip chain is made by copy.glsl's
   `MODE_MIPMAP`, which declared an `rgba16f` storage image, and a panel's texture is RGBA8. Vulkan let it pass; WebGPU refused the bind
   group, so every level past the first stayed empty. `make_mipmap()` now picks a variant by the level's format (RGBA8, RGBA16F, RGBA32F).

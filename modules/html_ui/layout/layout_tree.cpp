@@ -371,7 +371,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 		if (kb.top_layer) { // the top layer is tested first, on its own (LayoutTree::hit_test())
 			continue;
 		}
-		if (prune && kb.hit_ink_valid && c < tree.hit_special.size() && !tree.hit_special[c] && !kb.hit_ink.has_point(kid_point)) {
+		if (prune && kb.hit_ink_valid && c < tree.hit_special.size() && !tree.hit_special[c] && !kb.hit_rect().has_point(kid_point)) {
 			continue;
 		}
 		classes[paint_class(kb)].push_back(c);

@@ -228,8 +228,12 @@ struct Box {
 	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
 	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
 	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
+	// Both inks are kept relative to border_rect.position, so that a box that only moved (a cached subtree a grid track pushed along)
+	// still holds them: compute_overflow() leaves such a subtree alone (task 413). hit_rect() and ink_rect() give them in view space.
 	bool hit_ink_valid = false;
+	bool scroll_below = false; // this box or one below it is a scroll container (compute_overflow() lists them, so it walks such a subtree)
 	Rect2 hit_ink;
+	Vector2 ink_size; // the size of the border box when both inks were settled: a parent that stretched a kept box since has made them stale
 	// Writing modes (layout/layout_frame.h). `frame` is the box's own flow (FlowFrame of its writing-mode); while the tree is being laid
 	// out, `style` is the physical style seen from `view_frame`, the frame of the layout that places the box (its parent's, or its
 	// containing block's for an absolutely positioned box), and `pstyle` the physical one. Outside a layout, and in a tree with no
@@ -288,6 +292,8 @@ struct Box {
 	// overflow, before the parent applies the box's transform): kept so a layout of a region can recompute the boxes above it from their
 	// children's, and stop where one's did not change.
 	Rect2 overflow_ink;
+	_FORCE_INLINE_ Rect2 ink_rect() const { return Rect2(overflow_ink.position + border_rect.position, overflow_ink.size); }
+	_FORCE_INLINE_ Rect2 hit_rect() const { return Rect2(hit_ink.position + border_rect.position, hit_ink.size); }
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -436,7 +442,11 @@ struct CollapsedGrid {
 // What layout passes since the last clear() changed (task 397): read by the retained display list so a frame rebuilds
 // only the chunks of boxes that moved, resized, or were rebuilt, rather than the whole page.
 struct LayoutDamage {
-	static constexpr uint32_t MAX_BOXES = 256;
+	// How many boxes may be marked before the whole tree counts as damaged. It starts here, and an incremental layout of a large tree
+	// raises it with the size of the tree (LayoutEngine::layout_incremental()): a grid whose column grew moves every cell to its right,
+	// each of them is marked, and rebuilding everything for a part of the tree costs more than rebuilding the part (task 413).
+	static constexpr uint32_t MIN_LIMIT = 256;
+	uint32_t limit = MIN_LIMIT;
 	bool full = true; // Whole tree must be rebuilt (initial layout, clear(), full layout, vertical flows, or damage cap exceeded).
 	bool structural = false; // Boxes were added, removed, or replaced under an owner.
 	bool positioned_changed = false; // An out-of-flow box was added, removed, or re-placed against an outside containing block.
@@ -444,48 +454,78 @@ struct LayoutDamage {
 	LocalVector<BoxId> subtree_boxes; // Boxes whose entire subtree may have changed or moved.
 	LocalVector<BoxId> self_boxes; // Boxes whose own geometry, edges, scroll size, or child list changed (unchanged cached children kept).
 
+	// What is in the two lists, by box (1 subtree, 2 self), so that marking a box twice is answered at once, not by a walk of the lists:
+	// thousands of boxes are marked when a grid track changes.
+	LocalVector<uint8_t> marks;
+
 	void clear() {
 		full = false;
 		structural = false;
 		positioned_changed = false;
 		document_scroll_changed = false;
-		subtree_boxes.clear();
-		self_boxes.clear();
+		limit = MIN_LIMIT;
+		_forget();
 	}
 	void mark_full() {
 		full = true;
 		structural = true;
-		subtree_boxes.clear();
-		self_boxes.clear();
+		_forget();
 	}
 	void mark_subtree(BoxId p_box) {
 		if (full || p_box == INVALID_BOX) {
 			return;
 		}
-		if (subtree_boxes.has(p_box)) {
+		if (_marked(p_box, 1)) {
 			return;
 		}
-		if (subtree_boxes.size() + self_boxes.size() >= MAX_BOXES) {
+		if (subtree_boxes.size() + self_boxes.size() >= limit) {
 			mark_full();
 			return;
 		}
+		_mark(p_box, 1);
 		subtree_boxes.push_back(p_box);
 	}
 	void mark_self(BoxId p_box) {
 		if (full || p_box == INVALID_BOX) {
 			return;
 		}
-		if (subtree_boxes.has(p_box) || self_boxes.has(p_box)) {
+		if (_marked(p_box, 3)) {
 			return;
 		}
-		if (subtree_boxes.size() + self_boxes.size() >= MAX_BOXES) {
+		if (subtree_boxes.size() + self_boxes.size() >= limit) {
 			mark_full();
 			return;
 		}
+		_mark(p_box, 2);
 		self_boxes.push_back(p_box);
 	}
 	bool is_empty() const {
 		return !full && !structural && !positioned_changed && !document_scroll_changed && subtree_boxes.is_empty() && self_boxes.is_empty();
+	}
+
+private:
+	bool _marked(BoxId p_box, uint8_t p_mask) const {
+		return p_box < marks.size() && (marks[p_box] & p_mask) != 0;
+	}
+	void _mark(BoxId p_box, uint8_t p_bit) {
+		if (p_box >= marks.size()) {
+			const uint32_t old = marks.size();
+			marks.resize(MAX((uint32_t)p_box + 1, old * 2));
+			for (uint32_t i = old; i < marks.size(); i++) {
+				marks[i] = 0;
+			}
+		}
+		marks[p_box] |= p_bit;
+	}
+	void _forget() {
+		for (BoxId b : subtree_boxes) {
+			marks[b] = 0;
+		}
+		for (BoxId b : self_boxes) {
+			marks[b] = 0;
+		}
+		subtree_boxes.clear();
+		self_boxes.clear();
 	}
 };
 
@@ -626,6 +666,7 @@ public:
 	uint32_t renewed_boxes = 0; // boxes of empty elements made new where they were, not taken out and built (FlowCtx::renew_empty_child())
 	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
 	uint32_t owner_rebuilds = 0;
+	uint32_t overflow_boxes = 0; // Statistics: boxes whose overflow the last layout worked out (a subtree the cache kept is not walked again, so this is far below the box count)
 	uint32_t blocks_laid_out = 0; // Statistics: boxes whose own layout ran (block, flex, grid and replaced boxes the cache did not answer for). Not reset by clear().
 	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one

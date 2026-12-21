@@ -752,12 +752,24 @@ TEST_CASE("[HtmlUI][Paint][Chunks] with a tooltip at an anchor, an edit elsewher
 	for (int step = 0; step < 6; step++) {
 		for (HtmlView *v : { inc, fresh }) {
 			switch (step) {
-				case 0: v->get_element_by_id("in")->set_text_content("a longer text"); break;
-				case 1: v->get_element_by_id("k25")->add_class("wide"); break;
-				case 2: v->get_element_by_id("k25")->set_style("transform", "scale(1.2)"); break;
-				case 3: v->get_element_by_id("k25")->set_style("transform", ""); break;
-				case 4: v->get_element_by_id("k3")->set_style("height", "60px"); break;
-				case 5: v->get_element_by_id("s")->scroll_to(Vector2(0, 30)); break;
+				case 0:
+					v->get_element_by_id("in")->set_text_content("a longer text");
+					break;
+				case 1:
+					v->get_element_by_id("k25")->add_class("wide");
+					break;
+				case 2:
+					v->get_element_by_id("k25")->set_style("transform", "scale(1.2)");
+					break;
+				case 3:
+					v->get_element_by_id("k25")->set_style("transform", "");
+					break;
+				case 4:
+					v->get_element_by_id("k3")->set_style("height", "60px");
+					break;
+				case 5:
+					v->get_element_by_id("s")->scroll_to(Vector2(0, 30));
+					break;
 			}
 			v->update_now();
 		}
@@ -1426,6 +1438,65 @@ TEST_CASE("[HtmlUI][Paint][Chunks] a small box alone in its item is drawn in one
 	CHECK(interiors() == 1);
 	view->get_element_by_id("b")->set_style("height", "20px");
 	CHECK(interiors() == 0);
+	memdelete(view);
+}
+
+// Task 413: a grid track that grows moves every cell after it, and each cell is a box the layout marks. Up to a fifth of the boxes of a
+// page, the display list rebuilds the chunks of the marked ones (the rest stay); it used to take the whole page again past 256 boxes.
+static String cell_grid_html(int p_cells) {
+	String html = "<style>body{margin:0}#grid{display:grid;grid-template-columns:repeat(25,auto);gap:2px;justify-content:start}"
+				  ".c{width:44px;height:20px;background:#333}</style><div id=grid>";
+	for (int i = 0; i < p_cells; i++) {
+		html += vformat("<div class=c id=s%d><span>%d</span></div>", i, i);
+	}
+	return html + "</div>";
+}
+
+TEST_CASE("[HtmlUI][Paint][Chunks] a grid track that grows rebuilds the chunks that moved, not the page") {
+	const String html = cell_grid_html(1000);
+	HtmlView *inc = make_chunk_view(html, true, Size2(1280, 1000));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(1280, 1000));
+	const PaintCache &pc = inc->get_paint_cache();
+	// Column 15 of 25: 9 columns in 40 rows move, 360 boxes, more than the 256 a layout used to be allowed to mark.
+	for (const char *w : { "50px", "41px", "48px" }) {
+		inc->get_element_by_id("s390")->set_style("width", w);
+		fresh->get_element_by_id("s390")->set_style("width", w);
+		inc->update_now();
+		fresh->update_now();
+		CHECK_FALSE(inc->get_layout_tree().damage.full);
+		CHECK_MESSAGE(!pc.full_rebuild, "width ", w);
+		CHECK_MESSAGE(pc.chunks_kept >= 500, "kept=", pc.chunks_kept, " rebuilt=", pc.chunks_rebuilt);
+		CHECK_MESSAGE(pc.chunks_rebuilt <= 450, "rebuilt=", pc.chunks_rebuilt);
+		check_equiv(inc, fresh, vformat("column grew to %s", w));
+	}
+	// Column 0: nearly every cell moves, which the whole page rebuilds cheaper than cell by cell.
+	inc->get_element_by_id("s500")->set_style("width", "52px");
+	fresh->get_element_by_id("s500")->set_style("width", "52px");
+	inc->update_now();
+	fresh->update_now();
+	check_equiv(inc, fresh, "first column grew");
+	memdelete(inc);
+	memdelete(fresh);
+}
+
+// The cells a track moved keep the ink they had (it is kept relative to the box), and the layout does not walk them again.
+TEST_CASE("[HtmlUI][Layout] a cached subtree that only moved keeps its ink and is not walked again") {
+	HtmlView *view = make_chunk_view(cell_grid_html(1000), true, Size2(1280, 1000));
+	const LayoutTree &tree = view->get_layout_tree();
+	const int boxes = tree.boxes.size();
+	view->get_element_by_id("s390")->set_style("width", "50px");
+	view->update_now();
+	// The cells of the column are laid out again (40, and what is in them); the 360 that moved are not.
+	CHECK_MESSAGE(tree.overflow_boxes < boxes / 3, "walked ", tree.overflow_boxes, " of ", boxes);
+	// The pointer finds a cell where it moved to, through the ink its parent kept.
+	const Rect2 moved = view->get_element_by_id("s399")->get_bounding_rect();
+	CHECK(moved.position.x > 15 * 46);
+	Ref<HtmlElement> hit = view->get_element_at_point(Vector2(moved.position.x + moved.size.x - 2.0f, moved.get_center().y)); // (past the number in it)
+	REQUIRE(hit.is_valid());
+	CHECK(hit->get_id() == "s399");
+	hit = view->get_element_at_point(Vector2(moved.position.x - 1.0f - 20.0f, moved.get_center().y));
+	REQUIRE(hit.is_valid());
+	CHECK(hit->get_id() != "s399");
 	memdelete(view);
 }
 
