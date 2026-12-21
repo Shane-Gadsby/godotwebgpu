@@ -9832,6 +9832,12 @@ shader written as C++ text should get the same check (through a `Shader` resourc
   differ from the ones the sheets were made with (`--theme-*` pages still always do). A page that sets a size, a model and a
   binding in `_init()` is one update at its first frame (`tests/test_html_ui_new_view.h`, the `[NewView]` cases; the hidden ones
   time the creation and a count changing in an inventory bar). A forced `update_now()` of a view that is already laid out and
+  clean costs 3-5 us. **Second half, found by the flying-ghost frames (task 534): a control that `translate_to()` moves has its size
+  derived from its offsets again and changes by 1e-5 px a frame, and the exact size comparison in the environment and layout
+  restyled (`height: 100vh`), laid out and painted the whole page every frame of a flight: ~55 us a ghost-frame, 0.4 ms with eight in
+  the air. The page is now laid out and styled for the size on a 1/1024 px grid (`HtmlView::_layout_size()`); eight flying ghosts went
+  from ~430-720 us to ~150 us a frame in the `[NewView]` flight case. Any "a frame costs a full update for no visible reason" report:
+  print what `env_equal()` differs on before blaming the page.** A forced `update_now()` of a view that is already laid out and
   clean costs 3-5 us; do not read a per-frame cost off a test where the font is not shared (`FontDisplay::add` shares a face through
   `ResourceCache`; a fixture that loads a fresh font per view measures the font, ~10 ms).
 

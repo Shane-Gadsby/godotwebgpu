@@ -523,9 +523,17 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 // ---------------------------------------------------------------------------------------------------------------------
 // The pipeline
 
+// The size the page is laid out and styled for: the Control's size on a grid of 1/1024 px. A control that moves (translate_to() sets its
+// position, and Control derives the size from the offsets again) changes its size by 1e-5 px a frame from float rounding, and that is
+// not a resize: it restyled (100vh), laid out and painted the whole page every frame of a flight (task 534).
+Size2 HtmlView::_layout_size() const {
+	const Size2 s = get_size();
+	return Size2(Math::round(s.x * 1024.0f) / 1024.0f, Math::round(s.y * 1024.0f) / 1024.0f);
+}
+
 HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	MediaEnvironment env;
-	env.viewport_size = get_size();
+	env.viewport_size = _layout_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
 	const SystemEnvironment::Global &sys = SystemEnvironment::get_global();
@@ -648,7 +656,7 @@ void HtmlView::update_now() {
 // What input needs before it hit-tests: the layout of whatever changed since the last frame. update_now() forces a pass even when
 // nothing did (about 20 ms on a page of 5,000 rows, task 199), so a wheel notch asks only for a pass that is pending.
 void HtmlView::_update_if_pending() {
-	if (laid_out_size != get_size()) {
+	if (laid_out_size != _layout_size()) {
 		update_now();
 		return;
 	}
@@ -870,7 +878,7 @@ void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	layout_tree.sync_styles(dom, style_result); // the boxes of the elements whose style moved to another slot: what reads them from here on sees the new one
 	uint8_t flags = 0;
 	_scan_and_clear_dirty(flags, false);
-	const Size2 size = get_size();
+	const Size2 size = _layout_size();
 	bool laid_out = false;
 	const NodeId root = _root_element();
 	if (root != INVALID_NODE && !layout_forced && !(flags & DIRTY_LAYOUT) && laid_out_size == size && !dom.get_moved_nodes().is_empty()) {
@@ -1429,7 +1437,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		// there: the view's own tree must not be the one measured, or its boxes stay turned (an input in a vertical div 158 x 21 instead of 21 x 158).
 		measure_engine.base_path = _document_path();
 		measure_tree.incremental_enabled = true;
-		measure_engine.layout(dom, style_result, get_size(), measure_tree);
+		measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
 		min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
 		measure_tree.retained = false;
 	} else {
@@ -1443,7 +1451,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 	// page whose styles read the height has no content height of its own to give: its height is the view's.
 	if (!style_engine.is_viewport_height_dependent()) {
 		// (In quirks mode the root element and the body fill the viewport, block_layout.cpp: the same answer.)
-		bool derive = !dom.is_quirks_mode() && p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
+		bool derive = !dom.is_quirks_mode() && p_main_layout_current && laid_out_size == Size2(min_w, _layout_size().y);
 		for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {
 			// (The scratch engine has no scrollbars to make room for: a layout with bars is not the one it would make.)
 			const HtmlUI::EdgeSizes &bars = layout_tree.boxes[i].scrollbar;
@@ -1454,7 +1462,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 			// gives that tree), unless its content reaches the view's bottom edge, where a height that follows the view's (a percentage
 			// of it) cannot be told from one that does not: those are measured in the scratch layout below.
 			min_h = content_height_of(layout_tree);
-			derive = min_h < get_size().y - 0.5f;
+			derive = min_h < _layout_size().y - 0.5f;
 		}
 		if (derive) {
 			// The scratch tree falls behind the document, so it is laid out in full the next time.
@@ -1484,7 +1492,7 @@ void HtmlView::_measure_min_size_only() {
 	measure_engine.base_path = _document_path();
 	measure_tree.retained = false;
 	measure_tree.incremental_enabled = true;
-	measure_engine.layout(dom, style_result, get_size(), measure_tree);
+	measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
 	const float min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
 	float min_h = 0.0f;
 	if (!style_engine.is_viewport_height_dependent()) {

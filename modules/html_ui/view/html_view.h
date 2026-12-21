@@ -757,6 +757,7 @@ private:
 	void _on_theme_variant_changed(const String &p_variant);
 	void _on_root_font_scale_changed(float p_scale);
 	HtmlUI::MediaEnvironment _make_environment() const;
+	Size2 _layout_size() const;
 	String _document_path() const;
 
 	void _clear_interaction_state();

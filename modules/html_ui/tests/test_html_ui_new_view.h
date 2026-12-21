@@ -71,12 +71,15 @@ static Ref<FontFile> write_fixture() {
 	theme += "}\nhtml {\n\t--game-font: \"Custombet\";\n\t--food-stroke: drop-shadow(1px 0 var(--palette-1)) drop-shadow(-1px 0 var(--palette-1)) drop-shadow(0 1px var(--palette-1)) drop-shadow(0 -1px var(--palette-1));\n\t--outline-colour: var(--palette-6);\n}\n";
 	theme += "html, body { margin: 0; padding: 0; font-family: \"Custombet\"; }\n.button { padding: 14px 10px 6px; border: 1px solid var(--palette-39); border-radius: 6px; background-color: var(--palette-5); cursor: pointer; transition: all 60ms ease-in-out; width: 200px; color: var(--palette-36); font-family: var(--game-font); font-size: 32px; line-height: 1; text-transform: uppercase; }\n.button:hover { border-color: var(--palette-3); background-color: var(--palette-39); }\n.button:active, .button:active:hover { background-color: var(--palette-37); }\n";
 	write_text("theme.css", theme);
-	write_text("ghost.css", R"(.ghost { display: flex; align-items: center; justify-content: center; height: 100vh; animation: ghost-fade 700ms linear forwards; }
+	String ghost_css = R"(.ghost { display: flex; align-items: center; justify-content: center; height: 100vh; animation: ghost-fade 700ms linear forwards; }
 .ghost.held { opacity: 0.7; animation: none; }
 .ghost-food { position: relative; top: 0.1px; left: 0.1px; width: 35px; height: 35px; image-rendering: pixelated; filter: var(--food-stroke); }
 .ghost-money { color: var(--palette-21); font-family: var(--game-font); font-size: 32px; font-weight: bold; white-space: nowrap; filter: var(--food-stroke); }
-@keyframes ghost-fade { 0%, 85% { opacity: 0.7; } 100% { opacity: 0.2; } }
-)");
+@keyframes ghost-fade { 0%, 85% { opacity: 0.7; } 100% { opacity: 0.2; } })";
+	if (OS::get_singleton()->has_environment("GHOST_NOANIM")) { // for telling what the animation costs
+		ghost_css = ghost_css.replace("animation: ghost-fade 700ms linear forwards;", "");
+	}
+	write_text("ghost.css", ghost_css + "\n");
 	write_text("ghost.html", R"(<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -159,6 +162,33 @@ TEST_CASE("[SceneTree][HtmlUI][NewView] a view made during play settles after on
 	CHECK_MESSAGE(after_first_frame == 1, "the pipeline ran ", after_first_frame, " times before the first frame was drawn");
 	CHECK(int64_t(later["sheets"]) < 100); // (microseconds: the sheets are not collected again)
 	CHECK(int64_t(later["layout"]) < 100);
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][NewView] a size that changes by float rounding is not a resize") {
+	const Ref<FontFile> font = write_fixture();
+	HtmlView *view = make_ghost(false);
+	for (int i = 0; i < 4; i++) {
+		SceneTree::get_singleton()->process(0.016);
+	}
+	// A control that translate_to() moves has its size derived from its offsets again: 1e-5 px a frame. The page is 100vh tall, so a
+	// resize would restyle, lay out and paint it all.
+	// (The animation runs a cheap update every frame; what a resize adds is a display list and a paint.)
+	int64_t rebuilt = 0;
+	for (int i = 0; i < 6; i++) {
+		view->set_size(Size2(100.0f + (i % 2) * 0.00002f, 45.0f));
+		SceneTree::get_singleton()->process(0.016);
+		const Dictionary t = view->get_update_timings();
+		rebuilt += int64_t(t["display_list"]) + int64_t(t["paint"]);
+	}
+	CHECK_MESSAGE(rebuilt == 0, "rounding noise in the size rebuilt the page for ", rebuilt, " us");
+	// ... and a real resize still is.
+	view->set_size(Size2(100.0f, 60.0f));
+	SceneTree::get_singleton()->process(0.016);
+	const Dictionary t = view->get_update_timings();
+	CHECK(int64_t(t["display_list"]) + int64_t(t["paint"]) > 0);
+	CHECK(view->query_selector(".ghost")->get_bounding_rect().size.y == doctest::Approx(60.0f));
 	SceneTree::get_singleton()->get_root()->remove_child(view);
 	memdelete(view);
 }
@@ -292,6 +322,60 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] one count changes in an inventory bar
 	MESSAGE("a count changes: update ", total / rounds, " us: style ", style / rounds, ", layout ", layout / rounds, ", display list ", list / rounds, ", paint ", paint / rounds);
 	SceneTree::get_singleton()->get_root()->remove_child(view);
 	memdelete(view);
+}
+
+// Eight ghosts in flight, frames 16 ms of real time apart (their animation runs on the clock): what one frame costs.
+TEST_CASE("[SceneTree][HtmlUI][NewView][.] a frame while ghosts fly") {
+	const Ref<FontFile> font = write_fixture();
+	Vector<HtmlView *> views;
+	for (int i = 0; i < 8; i++) {
+		views.push_back(make_ghost(i % 2 == 0));
+		views[i]->set_position(Vector2(i * 10, 0));
+	}
+	Control *target = memnew(Control); // where they fly to, as the game's inventory bar is
+	target->set_position(Vector2(900, 10));
+	target->set_size(Size2(50, 50));
+	SceneTree::get_singleton()->get_root()->add_child(target);
+	for (HtmlView *v : views) {
+		Dictionary options;
+		options["from"] = Vector2(100, 300);
+		options["duration"] = 0.7;
+		options["easing"] = "ease-in-quad";
+		v->call("translate_to", target, options);
+	}
+	SceneTree::get_singleton()->process(0.016);
+	uint64_t total = 0;
+	int frames = 0;
+	const String prof_out = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT");
+	auto frame = [&]() {
+		OS::get_singleton()->delay_usec(16000);
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		SceneTree::get_singleton()->process(0.016);
+		total += OS::get_singleton()->get_ticks_usec() - t0;
+		frames++;
+	};
+#if defined(__linux__) && !defined(__ANDROID__)
+	if (!prof_out.is_empty()) {
+		TestHtmlUIPerf::profile_fn([&](int p_iter) { frame(); }, prof_out);
+	} else
+#endif
+	{
+		String line;
+		for (int i = 0; i < 40; i++) { // 640 ms of the 700 ms they live
+			const uint64_t before = total;
+			frame();
+			const Dictionary t = views[0]->get_update_timings();
+			line += vformat(" %d[%d:%d/%d/%d/%d]", int(total - before), int(views[0]->get_paint_stats()["updates"]), int64_t(t["style"]), int64_t(t["layout"]), int64_t(t["display_list"]), int64_t(t["paint"]));
+		}
+		MESSAGE("frame us [updates:style/layout/list/paint of ghost 0]:", line);
+		MESSAGE("a frame with 8 ghosts flying: ", total / double(frames), " us");
+	}
+	SceneTree::get_singleton()->get_root()->remove_child(target);
+	memdelete(target);
+	for (HtmlView *v : views) {
+		SceneTree::get_singleton()->get_root()->remove_child(v);
+		memdelete(v);
+	}
 }
 
 } // namespace TestHtmlUINewView
