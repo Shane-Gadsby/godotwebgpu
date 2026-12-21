@@ -82,6 +82,12 @@ inline Plan get_plan(int p_mode) {
 	return plan;
 }
 
+// Whether "Compile shaders while loading" (shader_warmup/compile_shaders_while_loading, board task 382) does anything in a mode:
+// only a WebGL 2 build compiles programs ahead (WebGPU bakes its shaders instead), so a WebGPU export ignores the option.
+inline bool compiles_shaders_while_loading(int p_mode, bool p_option) {
+	return p_option && get_plan(p_mode).webgl_build;
+}
+
 // "web[_dlink][_nothreads]_{debug,release}.zip" for the WebGPU templates, with "web_webgl..." for the WebGL 2 ones.
 inline String get_template_name(bool p_extension, bool p_thread_support, bool p_debug, bool p_webgl) {
 	String name = p_webgl ? "web_webgl" : "web";

@@ -38,6 +38,11 @@
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "main/main.h"
+#include "servers/rendering/rendering_server.h"
+
+#ifdef GLES3_ENABLED
+#include "drivers/gles3/shader_warmup_gles3.h"
+#endif
 
 #ifdef TOOLS_ENABLED
 #include "core/io/file_access.h"
@@ -152,6 +157,7 @@ enum StartupStep {
 	STARTUP_STEP_RENDER_THREAD,
 	STARTUP_STEP_SETUP2,
 	STARTUP_STEP_START,
+	STARTUP_STEP_SHADER_WARMUP,
 	STARTUP_STEP_FIRST_FRAME,
 };
 
@@ -213,7 +219,30 @@ void startup_step_callback() {
 			}
 #endif
 			startup_step = STARTUP_STEP_FIRST_FRAME;
+#ifdef GLES3_ENABLED
+			// "Compile shaders while loading" (the Web export's shader_warmup/compile_while_loading): the export put a list
+			// of the shader programs the game uses in its pack. They compile over the next frames, before the first one is
+			// drawn, so the page keeps painting and the first frames do not stall on the browser's compiler.
+			if (RenderingServer::get_singleton()->get_current_rendering_driver_name() == "opengl3" && ShaderWarmupGLES3::start_from_file(ShaderWarmupGLES3::get_pack_path())) {
+				godot_js_os_startup_progress(vformat("ShaderWarmup:0/%d", ShaderWarmupGLES3::get_total()).utf8().get_data(), 0.0);
+				startup_step = STARTUP_STEP_SHADER_WARMUP;
+			}
+#endif
 		} break;
+
+		case STARTUP_STEP_SHADER_WARMUP: {
+#ifdef GLES3_ENABLED
+			// A few milliseconds of compiling a frame: the page stays responsive and the bar moves.
+			const bool done = ShaderWarmupGLES3::step(ShaderWarmupGLES3::frame_budget_ms);
+			godot_js_os_startup_progress(vformat("ShaderWarmup:%d/%d", ShaderWarmupGLES3::get_done(), ShaderWarmupGLES3::get_total()).utf8().get_data(), 0.0);
+			if (!done) {
+				return;
+			}
+			ShaderWarmupGLES3::print_summary();
+#endif
+			startup_step = STARTUP_STEP_FIRST_FRAME;
+			[[fallthrough]];
+		}
 
 		case STARTUP_STEP_FIRST_FRAME: {
 			// Hand over to the real main loop. The first iteration is run immediately

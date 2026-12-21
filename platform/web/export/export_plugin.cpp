@@ -745,6 +745,14 @@ void EditorExportPlatformWeb::get_export_options(List<ExportOption> *r_options) 
 	// them. A group the game turns on anyway compiles from source at that point.
 	// See webgpu_notes/TASKS.md §2.27.
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "shader_baker/variant_pruning", PROPERTY_HINT_ENUM, "Disabled,Automatic"), 1));
+
+	// WebGL 2 cannot take precompiled shaders, so nothing can be baked; the browser compiles each program the first time
+	// something is drawn with it. With this on, the export lists the programs the game uses and the build compiles them
+	// before its first frame (drivers/gles3/shader_warmup_gles3.h, webgpu_notes/TASKS.md, board task 382). Off by
+	// default: loading takes longer and every compiled program stays in the GPU's memory.
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/compile_shaders_while_loading"), false));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_warmup/record_scenes"), true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::ARRAY, "shader_warmup/extra_lists", PROPERTY_HINT_ARRAY_TYPE, itos(Variant::STRING) + "/" + itos(PROPERTY_HINT_GLOBAL_FILE) + ":*.glshaders"), Array()));
 }
 
 bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
@@ -754,6 +762,17 @@ bool EditorExportPlatformWeb::get_export_option_visibility(const EditorExportPre
 	}
 	if (p_option == "custom_template/webgl_debug" || p_option == "custom_template/webgl_release") {
 		return advanced_options_enabled && WebRenderer::get_plan(p_preset->get("variant/renderer")).has_fallback;
+	}
+
+	// Only a WebGL 2 build compiles programs ahead; its recording and extra lists matter only when it is on.
+	if (p_option.begins_with("shader_warmup/")) {
+		if (!WebRenderer::get_plan(p_preset->get("variant/renderer")).webgl_build) {
+			return false;
+		}
+		if (p_option != "shader_warmup/compile_shaders_while_loading") {
+			return p_preset->get("shader_warmup/compile_shaders_while_loading").operator bool();
+		}
+		return true;
 	}
 
 	// A WebGL 2 export has no WebGPU shaders to bake, and no WebGPU-only startup.
