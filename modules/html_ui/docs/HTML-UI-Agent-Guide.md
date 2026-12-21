@@ -450,6 +450,11 @@ not the numbers.
     unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs
     0.2 ms a view (7.5 ms before, from the font lookups every view then repeated), and leaves no fonts behind in the long-lived views. A view
     whose rules differ from the last one registered still starts the font tables over, so pages that share a theme file share the cheap case.
+    A style sheet that is a file (a `<link>` or a `stylesheets` entry) is likewise checked and expanded once for the whole process, not once
+    per view: a second view takes the first one's expansion of each rule (`<style>` text and `add_stylesheet_string()` are per view, so a
+    theme in a `.css` file is the cheap case here too). A view that is resized, or that enters a tree at another size, keeps its rule index
+    unless a media query in its sheets reads the size: a `vh` or `vw` in a value only restyles. On Tuckr's two-element ghost the style stage of
+    its first update went from 138 to 113 us (median of four interleaved runs).
 12. A view that is hidden (`visible = false` on it or an ancestor) costs nothing per change: while it is not shown it flushes no bindings and
     runs no style, layout or paint, so a closed cookbook or inventory can stay in the tree and keep its `notify_changed()` calls. The first
     frame after it is shown catches up. `update_now()` still brings it up to date while hidden, so call it before reading a hidden view's

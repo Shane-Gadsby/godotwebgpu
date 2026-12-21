@@ -402,6 +402,11 @@ struct StyleEngine::Impl {
 	// Something this engine styled (or indexed) was computed from the size of the viewport or from env(): a vw or vh unit, a media query on the
 	// width, the height, the aspect ratio or the orientation (css_viewport_read_count()). Once true it stays true; while false, a resize restyles nothing.
 	bool viewport_dependent = false;
+	// ... and the index itself (a media query, not a value that only gets checked): a resize then builds it again. While false, a
+	// resize that restyles keeps the index.
+	bool index_viewport_dependent = false;
+	uint32_t index_builds = 0; // (tests)
+	uint32_t validation_viewport_reads = 0; // reads add_style_rule() made only to check a value, which the index does not hold
 	bool viewport_height_dependent = false; // ... from the viewport's height (css_viewport_height_read_count()): HtmlView then gives no content minimum height
 	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
@@ -739,6 +744,8 @@ struct StyleEngine::Impl {
 	};
 	// Checks a registration (an @property rule's descriptors, or the arguments of registerProperty) and builds it.
 	RegistrationError make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out);
+	bool load_shared_expansion(const CssStyleSheetData *p_sheet, int p_rule, LocalVector<ExpandedDecl> &r_out);
+	void store_shared_expansion(const CssStyleSheetData *p_sheet, int p_rule, const LocalVector<ExpandedDecl> &p_decls, uint32_t p_seq_start, bool p_has_cq_units, bool p_custom_cq);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	// p_validated: the caller has run css_declaration_is_valid() on it, so a longhand is not applied to a scratch style again.
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated = false);

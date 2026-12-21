@@ -299,6 +299,10 @@ public:
 
 	// Frees the user-agent sheets every engine shares (the module's teardown).
 	static void release_shared_sheets();
+	// Drops what is kept about a sheet's rules (see add_style_rule()): the sheet is going away.
+	static void forget_sheet_expansions(const CssStyleSheetData *p_sheet);
+	static uint64_t get_shared_expansion_hits_for_test(); // rules whose expansion a view took from another's (tests)
+	uint32_t get_index_build_count_for_test() const; // how many times this engine built its rule index (tests)
 	// The built-in sheet (or the quirks sheet) the engines share; tests read it.
 	static const CssStyleSheetData *get_user_agent_sheet_for_test(bool p_quirks);
 	// The user-agent sheet is indexed once per process and flag (quirks or not) and every view reads that index beside its own, which
