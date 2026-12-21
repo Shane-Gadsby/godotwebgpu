@@ -116,6 +116,30 @@ TEST_CASE("[HtmlUI][Lottie][Fonts] the font comparison tells the fonts apart") {
 	CHECK(share_off(draw("font_file.lottie", false), reference("text_named")) < 1.0); // (drew something, did not fail)
 }
 
+// Malformed fonts (thirdparty/thorvg/patches/0008): ThorVG took the length of a name a garbled file left out.
+TEST_CASE("[HtmlUI][Lottie][Fonts] text whose font has no name is drawn with the fallback font") {
+	SKIP_WITHOUT_FONTS();
+	ERR_PRINT_OFF;
+	// text_named.json with the "f" key of its text document spelt "#": no font name to look for, as for a font that is not found.
+	const Ref<Image> no_doc_name = draw("bad_text_font.json");
+	// text_embedded.json with the font list's "fName" key spelt "#Name": the font cannot be found by the text's name.
+	const Ref<Image> no_font_name = draw("bad_font_name.json");
+	// text_embedded.json whose font data is no font: the text is drawn with the fallback font, and the data is freed.
+	const Ref<Image> no_font_data = draw("bad_font_data.json");
+	ERR_PRINT_ON;
+	CHECK(share_off(no_doc_name, reference("text_named")) < 0.004);
+	// Drawn, in the fallback font or in a font of that name that an earlier test registered.
+	for (const Ref<Image> &img : { no_font_name, no_font_data }) {
+		int inked = 0;
+		for (int y = 0; y < img->get_height(); y++) {
+			for (int x = 0; x < img->get_width(); x++) {
+				inked += img->get_pixel(x, y).a > 0.5f ? 1 : 0;
+			}
+		}
+		CHECK(inked > 50);
+	}
+}
+
 // ---- Merge paths ----
 
 // A group of two rectangles above a merge path of the given mode and a red fill: A (top of the list) spans x 10 to 60, B (the one

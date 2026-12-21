@@ -371,6 +371,17 @@ struct LottiePathSet : LottieProperty
         return (*frames)[frames->count];
     }
 
+    //A keyframe's end value is read into the slot after the last frame (nextFrame()); if no frame follows (a file cut short, say)
+    //nothing owns the path in it.
+    void releaseNextFrame()
+    {
+        if (!frames || frames->count >= frames->reserved) return;
+        auto& next = (*frames)[frames->count];
+        tvg::free(next.value.cmds);
+        tvg::free(next.value.pts);
+        next.value = PathSet();
+    }
+
     void release();
     void copy(LottiePathSet& rhs, bool shallow = true);
     LottieScalarFrame<PathSet>& newFrame();

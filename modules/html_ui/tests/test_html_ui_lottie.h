@@ -903,6 +903,21 @@ TEST_CASE("[HtmlUI][Lottie] a precomp layer that holds shapes is drawn without r
 	}
 }
 
+TEST_CASE("[HtmlUI][Lottie] a mask keyframe whose end value no frame follows is drawn") {
+	SKIP_WITHOUT_LOTTIE();
+	// circle.json with a keyframed mask (old keyframe form) whose last keyframe has an end value ("e"): ThorVG read it ahead into a slot
+	// that nothing owned, a leak the sanitizer build (tests/lottie/asan/run.sh) finds; the mask itself is a square that grows.
+	LottiePlayer p;
+	ERR_PRINT_OFF;
+	const bool loaded = load_sample(p, "bad_mask_path");
+	ERR_PRINT_ON;
+	REQUIRE(loaded);
+	p.set_frame(30); // the circle is at x 50: inside the mask's square
+	REQUIRE(p.get_texture(Vector2i(100, 100)).is_valid());
+	CHECK(p.get_image()->get_pixel(50, 50).a > 0.9f);
+	CHECK(p.get_image()->get_pixel(5, 5).a < 0.01f);
+}
+
 // Task 258: dotLottie (.lottie) files, the zip the LottieFiles tools export.
 #define SKIP_WITHOUT_DOTLOTTIE() \
 	SKIP_WITHOUT_LOTTIE(); \

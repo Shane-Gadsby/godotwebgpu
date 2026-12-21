@@ -1428,6 +1428,12 @@ Patches:
   `LottieBuilder::updatePrecomp()` cast every child to a layer, reading past the end of a shape (heap-buffer-overflow) and updating a
   shape as a layer. A child that is not a layer is skipped now; a precomp whose `refId` names an image or audio asset is no longer read as a
   composition.)
+- `0008-lottie-garbled-font-names.patch` (this fork: a font or a text document whose name a malformed file leaves out is a null pointer that
+  `LottieBuilder::updateURLFont()`, `_attachFont()` and `LottieParser::postProcess()` passed to `strlen()` and `strcmp()` (a crash); a
+  missing name matches nothing now, and text with no font name uses the fallback font. A font with no name no longer leaves its data
+  unowned, a second `fPath` frees the first, and a text document's `f` and `t` keys free the string they replace.)
+- `0009-lottie-mask-end-value-freed.patch` (this fork: the old keyframe form's end value (`e`) is read into the slot after the last frame, and
+  when no frame follows (a file cut short, or one whose last keyframe has an `e`) nothing owned that path: `getPathSet()` frees it now.)
 
 `src/loaders/sfnt` (the TrueType reader, `tvgSfntLoader`, `tvgSfntReader`, `tvgTtfReader`, no OpenType) is copied from the upstream tag
 as well, for text layers in a font held in the file; `update-thorvg.sh` copies it and `modules/svg/SCsub` builds it with the `lottie` option.
