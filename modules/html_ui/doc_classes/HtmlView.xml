@@ -797,7 +797,7 @@
 		<method name="update_now">
 			<return type="void" />
 			<description>
-				Runs style and layout now instead of at the end of the frame.
+				Runs style and layout now instead of at the end of the frame. A view that is in the tree but not visible ([member CanvasItem.visible] false on it or an ancestor) does no update on its own: model changes only mark its bindings, and nothing is flushed, styled or laid out until the view is shown again or a script calls this, which brings the page up to date whether it is hidden or not. Its animation clocks keep running.
 			</description>
 		</method>
 	</methods>

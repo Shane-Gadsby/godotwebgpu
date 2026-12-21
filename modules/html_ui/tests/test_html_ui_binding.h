@@ -476,6 +476,116 @@ TEST_CASE("[HtmlUI][Binding] keyed lists: insert creates only the new row, reord
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Binding] a bind:if on the root of a bind:for row keeps its row while hidden: nothing is rebuilt when nothing changed (task 507)") {
+	for (const bool keyed : { false, true }) {
+		Array items;
+		for (int i = 0; i < 4; i++) {
+			items.push_back(dict({ { "id", i }, { "name", String("n") + itos(i) }, { "hide", i % 2 == 1 } }));
+		}
+		Dictionary model = dict({ { "items", items } });
+		const String key = keyed ? " bind:key='item.id'" : "";
+		HtmlView *view = make_view("<body><ul id='l'><template bind:for='item in items'" + key + "><li class='row' bind:if='not item.hide' bind:text='item.name'></li></template><li id='tail'>end</li></ul></body>", model);
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n2" }));
+		CHECK(stat(view, "rows_created") == 4);
+		TypedArray<HtmlElement> shown = view->query_selector_all(".row");
+		Ref<HtmlElement> n0 = shown[0], n2 = shown[1];
+
+		// Nothing changed: the same rows, none made or removed (the hidden ones used to be made again at every flush).
+		for (int i = 0; i < 3; i++) {
+			view->notify_changed("items");
+			view->update_now();
+		}
+		CHECK(stat(view, "rows_created") == 4);
+		CHECK(stat(view, "rows_removed") == 0);
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n2" }));
+		shown = view->query_selector_all(".row");
+		CHECK(Ref<HtmlElement>(shown[0])->is_same(n0));
+		CHECK(Ref<HtmlElement>(shown[1])->is_same(n2));
+
+		// A row that is hidden is shown by its condition changing, in its place among the others, and the other way round.
+		items[1] = dict({ { "id", 1 }, { "name", "n1" }, { "hide", false } });
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n1", "n2" }));
+		items[0] = dict({ { "id", 0 }, { "name", "n0" }, { "hide", true } });
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n1", "n2" }));
+		CHECK(stat(view, "rows_removed") == 0);
+
+		// Reordering keeps the hidden rows' places: the rows that show come out in the new order, before the tail.
+		Array reversed;
+		for (int i = items.size() - 1; i >= 0; i--) {
+			reversed.push_back(items[i]);
+		}
+		model["items"] = reversed;
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n2", "n1" }));
+		Ref<HtmlElement> tail = view->get_element_by_id("tail");
+		REQUIRE(tail.is_valid());
+		CHECK(view->query_selector("#l")->get_children().size() == 4); // the template, two rows and the tail: no placeholder shows as an element
+		if (keyed) {
+			CHECK(stat(view, "rows_created") == 4);
+		}
+
+		// Removing a hidden row and a shown one.
+		reversed.remove_at(3); // n0 (hidden)
+		reversed.remove_at(0); // n3 (hidden)
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n2", "n1" }));
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Binding][SceneTree] a view in the tree that is hidden flushes no bindings and runs no update until it is shown or asked (task 506)") {
+	Array items;
+	items.push_back(item(1, "A"));
+	items.push_back(item(2, "B"));
+	Dictionary model = dict({ { "n", 1 }, { "items", items } });
+	HtmlView *view = make_view("<body><p id='n' bind:text='n'></p><ul><template bind:for='item in items' bind:key='item.id'><li class='row' bind:text='item.name'></li></template></ul></body>", model);
+	view->set_manual_clock(true);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "1");
+	const int64_t evaluations = stat(view, "evaluations");
+	const int64_t rows = stat(view, "rows_created");
+	const int64_t updates = view->get_paint_stats()["updates"];
+
+	// Hidden: model changes only mark. Nothing is evaluated, built, laid out or painted, however many frames pass.
+	view->hide();
+	for (int i = 0; i < 4; i++) {
+		model["n"] = 2 + i;
+		items.push_back(item(10 + i, "C"));
+		view->notify_changed("n");
+		view->notify_changed("items");
+		view->process_frame_for_test(0.016);
+	}
+	CHECK(stat(view, "evaluations") == evaluations);
+	CHECK(stat(view, "rows_created") == rows);
+	CHECK((int64_t)view->get_paint_stats()["updates"] == updates);
+	CHECK(text_of(view, "n") == "1");
+
+	// A script that asks gets the current page, still hidden.
+	view->update_now();
+	CHECK(text_of(view, "n") == "5");
+	CHECK(row_texts(view).size() == 6);
+
+	// Shown: the next frame catches up with what changed since.
+	model["n"] = 9;
+	view->notify_changed("n");
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "5");
+	view->show();
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "9");
+	CHECK((int64_t)view->get_paint_stats()["updates"] > updates);
+
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] a reorder keeps focus, form state and sits where the list was") {
 	Array items;
 	items.push_back(item(1, "a"));

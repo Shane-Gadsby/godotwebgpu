@@ -431,6 +431,16 @@ not the numbers.
 8. Keep handles in variables rather than query each frame; change things on a signal, not in `_process()`.
 9. `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, 3D transforms and group `opacity` cost extra GPU passes. A few, not one per row.
 10. `display: none` costs nearly nothing, so keep hidden panels in the page.
+11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
+    unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs
+    0.2 ms a view (7.5 ms before, from the font lookups every view then repeated), and leaves no fonts behind in the long-lived views. A view
+    whose rules differ from the last one registered still starts the font tables over, so pages that share a theme file share the cheap case.
+12. A view that is hidden (`visible = false` on it or an ancestor) costs nothing per change: while it is not shown it flushes no bindings and
+    runs no style, layout or paint, so a closed cookbook or inventory can stay in the tree and keep its `notify_changed()` calls. The first
+    frame after it is shown catches up. `update_now()` still brings it up to date while hidden, so call it before reading a hidden view's
+    elements (`get_element_by_id()`, `query_selector()`, `get_bounding_rect()` see the page as of its last update). A 32-row bound list
+    cost 0.35 ms of CPU per change while hidden (9,240 binding evaluations over 1,500 changes) and now none (66). Pages that hide a panel
+    with CSS (`display: none`) are not this case: the view is shown, so a change to the model still flushes their bindings, rows included.
 
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update

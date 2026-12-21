@@ -2955,6 +2955,23 @@ static void longest_increasing(const LocalVector<int> &p_values, LocalVector<boo
 	}
 }
 
+// The node that stands for p_node in the tree: p_node itself, or the placeholder of a hidden bind:if element (which is out of the tree,
+// its parent INVALID_NODE). A row whose root has a bind:if that is false is still in its list: it must not look dead (task 507).
+NodeId ViewBindings::_placed(Dom &p_dom, NodeId p_node) {
+	if (p_dom.get(p_node).parent != INVALID_NODE) {
+		return p_node;
+	}
+	if (HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(p_node)) {
+		for (const uint32_t id : it->value) {
+			const Binding *b = slots[id];
+			if (b && b->if_state && !b->if_state->present && b->node == p_node && p_dom.is_alive(b->if_state->anchor, b->if_state->anchor_generation)) {
+				return b->if_state->anchor;
+			}
+		}
+	}
+	return p_node;
+}
+
 void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source) {
 	Dom &dom = p_view.get_dom();
 	ForState *fsp = p_binding.for_state;
@@ -3047,7 +3064,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			Row *row = it->value;
 			bool alive = !row->nodes.is_empty();
 			for (uint32_t j = 0; j < row->nodes.size() && alive; j++) {
-				alive = dom.is_alive(row->nodes[j], row->generations[j]) && dom.get(row->nodes[j]).parent == parent;
+				alive = dom.is_alive(row->nodes[j], row->generations[j]) && dom.get(_placed(dom, row->nodes[j])).parent == parent; // (a root a bind:if hides is out of the tree: its placeholder stands for it there, task 507)
 			}
 			if (alive) {
 				row->pass = fs.pass;
@@ -3086,7 +3103,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 				last = r;
 			}
 		}
-		end_ref = dom.get(last->nodes[last->nodes.size() - 1]).next_sibling;
+		end_ref = dom.get(_placed(dom, last->nodes[last->nodes.size() - 1])).next_sibling;
 	}
 	// New rows.
 	bool structure_changed = !old_rows.is_empty() && survivors.size() != old_rows.size();
@@ -3155,7 +3172,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 		if (!stay[i]) {
 			const bool is_new = row->old_pos < 0;
 			for (uint32_t j = 0; j < row->nodes.size(); j++) {
-				const NodeId n = row->nodes[j];
+				const NodeId n = _placed(dom, row->nodes[j]);
 				if (dom.get(n).parent != INVALID_NODE) {
 					dom.remove_child(n);
 				}
@@ -3170,7 +3187,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 				structure_changed = true;
 			}
 		}
-		ref = row->nodes[0];
+		ref = _placed(dom, row->nodes[0]);
 	}
 	fs.rows = next_rows;
 	// New rows are in the document now: expand components in them, then bind what the expansion created.

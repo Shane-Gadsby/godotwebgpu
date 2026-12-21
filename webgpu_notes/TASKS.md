@@ -13550,3 +13550,25 @@ adapter lacks are named and skipped.
   by the clock); the malloc counting test cannot see ASan's malloc (skipped under ASan). Leaks: fontconfig's caches and one Lottie layer
   name in thorvg are suppressed in `misc/error_suppressions/lsan.txt`; the Lottie one is not explained yet. The GCC sanitizer job's
   `MAX_TRACE_THREADS` clash was already fixed on webgpu-4.8.
+
+### 4.147 Three HtmlView CPU costs found in Tuckr, and the leak behind one (December 2026) *(board tasks 505, 506, 507, 509)*
+
+Found by profiling the game's café: a food "ghost" (a two-element page, made every 100 ms) cost 10 to 15 ms of main thread, a closed
+cookbook cost about 2 ms of every money change, and the inventory bar kept about 1 MB per ghost.
+
+- **505 and 509: a view with the page's `@font-face` rules threw every other view's resolved fonts away.** `FontResolver::clear_font_faces()`
+  emptied the font caches, the twin RIDs, the system font lookups (fontconfig) and the metrics cache whenever a face had ever been
+  registered, and each view calls it before registering its own rules. It now sets the registered list aside (by font instance id) and
+  puts the clear off: a registration that repeats the next entry costs nothing, and a different one, or the first read with entries
+  left over, does the clear. A two-element page made 100 times beside a long-lived view: 7.5 ms a view before, 0.18 ms after (headless,
+  medians, load average 14 from other builds). 509 was the same fault seen as memory: the long-lived view's next layout made new font
+  objects and kept the old ones, 4 objects a ghost in the test (240 over 60 views, none after), which is the 1 MB a ghost in the game.
+  Tests: `[HtmlUI][FontFaces]`.
+- **506: a hidden view still flushed bindings and laid out at every change.** `_frame()` now skips `bindings.tick()` and `_update(false)` for
+  a view that is in the tree and not `is_visible_in_tree()`; the first visible frame catches up and `update_now()` always works. A
+  32-row bound list changed 1,500 times while hidden: 9,240 binding evaluations before, 66 after, CPU 0.9 s against 0.3 s for the run.
+  Tests: `[HtmlUI][Binding][SceneTree]` (task 506).
+- **507: `bind:if` on a `bind:for` row's root rebuilt the row at every flush while it was false.** The hidden root is out of the tree, so
+  `_apply_for()` found the row "dead"; `ViewBindings::_placed()` now stands the comment placeholder in for it. 32 rows, half hidden: 1,952
+  rows created and 1,920 removed over 120 changes before, 32 and 0 after; 0.30 ms a change before, 0.01 after. Test: `[HtmlUI][Binding]` (task 507).
+- Not measured on the game itself (Tuckr's own frame times and RSS): the lead or the investigation session reruns `tuckr-bench` with a template built from this branch.
