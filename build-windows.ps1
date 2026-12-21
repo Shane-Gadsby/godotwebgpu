@@ -32,6 +32,13 @@
     opengl3=yes), which the Web export's "WebGL 2 (Compatibility)" and "WebGPU
     with WebGL 2 fallback" renderers use. The WebGPU templates are unaffected.
 
+.PARAMETER NoLto
+    Build the release templates (Windows and web) without link-time optimisation. They are built with it by default
+    (production=yes, plus lto=full on Windows, where production=yes leaves MSVC's /GL off), as upstream's release
+    templates are (board task 529: a native template is smaller and a game uses about 10 MB less memory; a web one
+    grows about 3%), but a slow link. Debug
+    templates and the editor never use it.
+
 .PARAMETER Jobs
     Parallel build jobs for scons (-j). Defaults to the logical processor count.
 
@@ -58,6 +65,7 @@ param(
     [switch]$SkipInstall,
     [switch]$SkipWeb,
     [switch]$SkipWebGL,
+    [switch]$NoLto,
     [int]$Jobs = 0,
     [string]$SconsVersion = "4.10.1",
     [string]$EmsdkDir = (Join-Path $HOME "emsdk"),
@@ -67,6 +75,11 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RepoRoot
+
+# Added to every template_release scons call (never to a debug template or the editor). platform/web/detect.py turns
+# production=yes into ThinLTO; platform/windows/detect.py leaves MSVC's LTO off under it ("doesn't help"), so ask for it.
+$ReleaseLtoArgs = if ($NoLto) { @() } else { @("production=yes") }
+$WindowsReleaseLtoArgs = if ($NoLto) { @() } else { @("production=yes", "lto=full") }
 
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Write-Ok($msg) { Write-Host $msg -ForegroundColor Green }
@@ -387,7 +400,8 @@ function Build-WebTemplate {
     # ".webgl" suffix, and the editor looks for "web_webgl*" names (WebRenderer::get_template_name()).
     $rendererArgs = if ($Renderer -eq "webgl") { @("webgpu=no", "opengl3=yes") } else { @("webgpu=yes", "opengl3=no") }
     Write-Step "Building web/$Renderer export template ($label, dlink=$Dlink, threads=no)..."
-    Invoke-Native scons platform=web target=$Target dlink_enabled=$Dlink @rendererArgs threads=no -j $Jobs
+    $ltoArgs = if ($Target -eq "template_release") { $ReleaseLtoArgs } else { @() }
+    Invoke-Native scons platform=web target=$Target dlink_enabled=$Dlink @rendererArgs @ltoArgs threads=no -j $Jobs
 
     $sconsZip = "godot.web.$Target.wasm32.nothreads"
     if ($Dlink -eq "yes") { $sconsZip += ".dlink" }
@@ -474,7 +488,7 @@ Invoke-Native scons platform=windows target=template_debug `
 
 Write-Step "Building export template (release)..."
 Invoke-Native scons platform=windows target=template_release `
-    d3d12=$d3d12Enabled accesskit=$accesskitEnabled angle=$angleEnabled -j $Jobs
+    d3d12=$d3d12Enabled accesskit=$accesskitEnabled angle=$angleEnabled @WindowsReleaseLtoArgs -j $Jobs
 
 # Renamed to match the filenames Godot's export_templates directory expects
 # (~\AppData\Roaming\Godot\export_templates\$Version\), same convention as

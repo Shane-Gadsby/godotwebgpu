@@ -278,7 +278,7 @@ jobs:
       - name: Build WebGPU export template
         uses: ./.github/actions/godot-build
         with:
-          scons-flags: ${{ env.SCONS_FLAGS }} threads=no dlink_enabled=yes webgpu=yes opengl3=no
+          scons-flags: ${{ env.SCONS_FLAGS }} threads=no dlink_enabled=yes webgpu=yes opengl3=no production=yes
           platform: web
           target: template_release
 
@@ -294,7 +294,7 @@ jobs:
       - name: Build WebGL 2 export template
         uses: ./.github/actions/godot-build
         with:
-          scons-flags: ${{ env.SCONS_FLAGS }} threads=no dlink_enabled=yes webgpu=no opengl3=yes
+          scons-flags: ${{ env.SCONS_FLAGS }} threads=no dlink_enabled=yes webgpu=no opengl3=yes production=yes
           platform: web
           target: template_release
 

@@ -50,6 +50,8 @@ jobs:
           - name: Template (target=template_release)
             cache-name: windows-template
             target: template_release
+            # LTO: production=yes alone leaves MSVC's off ("doesn't help"), so lto=full asks for /GL and /LTCG.
+            scons-flags: production=yes lto=full
             bin: ./bin/godot.windows.template_release.x86_64.console.exe
             compiler: msvc
 
@@ -63,7 +65,7 @@ jobs:
             cache-name: windows-template-gcc
             # MinGW takes MUCH longer to compile; save time by only targeting Template.
             target: template_release
-            scons-flags: use_mingw=yes
+            scons-flags: use_mingw=yes production=yes
             bin: ./bin/godot.windows.template_release.x86_64.console.exe
             compiler: gcc
 

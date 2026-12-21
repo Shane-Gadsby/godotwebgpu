@@ -22,7 +22,13 @@
 # build would otherwise silently keep serving stale WGSL from whatever
 # wgsl_convert_cli last happened to produce.
 #
-# Usage: ./build.sh
+# Every RELEASE template (web, Windows, macOS) is built with link-time optimisation (production=yes), as upstream's own
+# release templates are (board task 529: a native template is smaller and a game uses about 10 MB less memory; a web one
+# grows about 3%). It makes
+# the link slow, so `./build.sh --no-lto` (or RELEASE_LTO=no) builds them without it while iterating. Debug templates and
+# the editor never use it. The macOS one is ThinLTO (lto=thin: production=yes alone leaves it off there).
+#
+# Usage: ./build.sh [--skip-webgl] [--no-lto]
 #
 # Env overrides:
 #   JOBS=N            parallel build jobs (default: nproc)
@@ -163,9 +169,17 @@ esac
 # The WebGL 2 templates (web_webgl_*), which the Web export's "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers
 # use, are built after each WebGPU pair. `./build.sh --skip-webgl` (or SKIP_WEBGL=1) leaves them out.
 SKIP_WEBGL="${SKIP_WEBGL:-0}"
+RELEASE_LTO="${RELEASE_LTO:-yes}"
 for arg in "$@"; do
 	[[ "$arg" == "--skip-webgl" ]] && SKIP_WEBGL=1
+	[[ "$arg" == "--no-lto" ]] && RELEASE_LTO=no
 done
+# Added to every template_release scons call below (not to debug templates or the editor).
+RELEASE_LTO_ARGS=()
+[[ "$RELEASE_LTO" == "yes" ]] && RELEASE_LTO_ARGS=(production=yes)
+# macOS: platform/macos/detect.py leaves LTO off under production=yes ("benefits not clearly established"), so ask for it.
+MACOS_LTO_ARGS=(${RELEASE_LTO_ARGS[@]+"${RELEASE_LTO_ARGS[@]}"})
+[[ "$RELEASE_LTO" == "yes" ]] && MACOS_LTO_ARGS+=(lto=thin)
 
 # Builds one threads=no web template, with or without GDExtension
 # support (dlink), and installs it into $3 under the name Godot's export
@@ -184,7 +198,9 @@ build_web_template() {
 		dest_name="web_webgl"
 	fi
 	echo -e "${BOLD}Building web/$renderer export template ($label, dlink=$dlink, threads=no)...${NC}"
-	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" threads=no -j"$JOBS"
+	local lto_args=()
+	[[ "$target" == "template_release" ]] && lto_args=(${RELEASE_LTO_ARGS[@]+"${RELEASE_LTO_ARGS[@]}"})
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" ${lto_args[@]+"${lto_args[@]}"} threads=no -j"$JOBS"
 
 	local scons_zip="bin/godot.web.$target.wasm32.nothreads"
 	[[ "$dlink" == "yes" ]] && scons_zip+=".dlink"
@@ -378,7 +394,7 @@ build_windows_templates() {
 	scons platform=windows target=template_debug arch=x86_64 use_mingw=yes d3d12=no -j"$JOBS"
 
 	echo -e "${BOLD}Building Windows export template (release)...${NC}"
-	scons platform=windows target=template_release arch=x86_64 use_mingw=yes d3d12=no -j"$JOBS"
+	scons platform=windows target=template_release arch=x86_64 use_mingw=yes d3d12=no ${RELEASE_LTO_ARGS[@]+"${RELEASE_LTO_ARGS[@]}"} -j"$JOBS"
 
 	local dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
@@ -445,7 +461,7 @@ build_macos_templates() {
 	scons platform=macos target=template_debug arch=arm64 vulkan=no osxcross_sdk="$OSXCROSS_SDK_VER" -j"$JOBS"
 
 	echo -e "${BOLD}Building macOS export template (release, arm64) + bundling...${NC}"
-	scons platform=macos target=template_release arch=arm64 vulkan=no osxcross_sdk="$OSXCROSS_SDK_VER" bundle_sign_identity="" generate_bundle=yes -j"$JOBS"
+	scons platform=macos target=template_release arch=arm64 vulkan=no osxcross_sdk="$OSXCROSS_SDK_VER" bundle_sign_identity="" generate_bundle=yes ${MACOS_LTO_ARGS[@]+"${MACOS_LTO_ARGS[@]}"} -j"$JOBS"
 
 	local dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
