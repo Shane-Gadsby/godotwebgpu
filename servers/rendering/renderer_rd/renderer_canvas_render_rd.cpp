@@ -644,8 +644,11 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 	group_run_screen_shift.clear();
 	r_last = nullptr;
 	r_shifted = 0;
-	LocalVector<Rect2i> rects; // what each group of the run clears and reads
-	LocalVector<Rect2i> owns; // what each draws
+	// (the lists of the planning live in the renderer: allocating them for every group of a page every frame cost more than the planning)
+	LocalVector<Rect2i> &rects = group_plan_rects; // what each group of the run clears and reads
+	LocalVector<Rect2i> &owns = group_plan_owns; // what each draws
+	rects.clear();
+	owns.clear();
 	Item *owner = nullptr;
 	uint32_t children_mark = 0;
 	uint32_t screen_mark = 0;
@@ -655,7 +658,9 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 	Vector2i shift; // of the open group
 	const uint32_t limit = MAX_RENDER_ITEMS - 2;
 	bool open = false; // a group has begun and its owner is not reached yet
+	group_plan_visited = 0;
 	for (Item *c = p_first; c; c = c->next) {
+		group_plan_visited++; // the cache of the plan (canvas_group_run_cache.cpp) must key everything looked at
 		if (!_canvas_group_run_item_ok(c)) {
 			break;
 		}
@@ -721,9 +726,12 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 		// The pictures of a run do not meet, so the order the children are drawn in only matters inside a group. A batch has one
 		// clip rectangle, which moves with the children (group_shift): draw those with the same shift together, in the order they
 		// had, or the batches break at every group of the bar.
-		LocalVector<Item *> ordered;
-		LocalVector<Vector2i> ordered_shift;
-		LocalVector<Vector2i> kinds;
+		LocalVector<Item *> &ordered = group_plan_ordered;
+		LocalVector<Vector2i> &ordered_shift = group_plan_ordered_shift;
+		LocalVector<Vector2i> &kinds = group_plan_kinds;
+		ordered.clear();
+		ordered_shift.clear();
+		kinds.clear();
 		for (uint32_t i = 0; i < group_run_children_shift.size() && kinds.size() <= 8; i++) {
 			if (!kinds.has(group_run_children_shift[i])) {
 				kinds.push_back(group_run_children_shift[i]);
@@ -753,24 +761,31 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 // moved behind it in the list, so the groups come together and _plan_canvas_group_run() finds them. p_first begins a group and
 // p_planned is how many groups a run from there has already; true when the list was changed to make a longer one.
 bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planned) {
-	struct Segment {
-		Item *first; // a group (its children up to its owner) or a single item
-		Item *last;
-		bool taken;
-	};
+	typedef GroupHoistSegment Segment;
 	const int max_steps = 192; // items looked at, from p_first
 	const uint32_t max_skipped = 48;
-	LocalVector<Segment> segments;
-	LocalVector<Rect2i> skipped; // what the segments left behind draw
-	LocalVector<Rect2i> owns; // of the groups taken: what they draw, and what they clear and read
-	LocalVector<Rect2i> reaches;
+	LocalVector<Segment> &segments = group_hoist_segments;
+	LocalVector<Rect2i> &skipped = group_hoist_skipped; // what the segments left behind draw
+	LocalVector<Rect2i> &owns = group_hoist_owns; // of the groups taken: what they draw, and what they clear and read
+	LocalVector<Rect2i> &reaches = group_hoist_reaches;
+	segments.clear();
+	skipped.clear();
+	owns.clear();
+	reaches.clear();
 	int steps = 0;
 	int taken_count = 0;
 	int last_taken = -1;
 	int first_skipped = -1;
 	Item *c = p_first;
+	uint32_t position = 0; // of c in the list
+	group_hoist_visited = 0; // how far into the list it looked, for the cache of the plan (canvas_group_run_cache.cpp)
+	group_hoist_before.clear();
+	group_hoist_after.clear();
+	group_hoist_rest = nullptr;
 	while (c && steps < max_steps && skipped.size() < max_skipped && group_hoist_budget > 0) {
 		group_hoist_budget--;
+		group_hoist_visited = MAX(group_hoist_visited, position + 1);
+		uint32_t segment_items = 1;
 		Segment seg;
 		seg.first = c;
 		seg.last = c;
@@ -785,16 +800,20 @@ bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planne
 			Item *o = c->canvas_group_owner;
 			Item *k = c;
 			bool whole = true;
+			uint32_t at = 0;
 			while (true) {
 				steps++;
+				group_hoist_visited = MAX(group_hoist_visited, position + at + 1);
 				if (!_canvas_group_run_item_ok(k) || (k != c && k->canvas_group_owner != nullptr) || (k != o && k->canvas_group != nullptr)) {
 					whole = false;
 					break;
 				}
 				if (k == o) {
+					segment_items = at + 1;
 					break;
 				}
 				k = k->next;
+				at++;
 				if (k == nullptr || steps > max_steps) {
 					whole = false;
 					break;
@@ -848,12 +867,20 @@ bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planne
 		}
 		segments.push_back(seg);
 		c = seg.last->next;
+		position += segment_items;
 	}
 	if (taken_count < 2 || taken_count <= p_planned || first_skipped < 0 || first_skipped > last_taken) {
 		return false; // no run, or the groups are together already
 	}
 	// The groups taken first, then what was left behind up to the last of them, then the rest of the list as it was.
 	Item *rest = segments[last_taken].last->next;
+	for (Item *k = p_first;; k = k->next) {
+		group_hoist_before.push_back(k); // for the cache of the plan
+		if (k == segments[last_taken].last) {
+			break;
+		}
+	}
+	group_hoist_rest = rest;
 	Item *tail = nullptr;
 	auto append = [&](const Segment &p_seg) {
 		if (tail != nullptr) {
@@ -872,6 +899,9 @@ bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planne
 		}
 	}
 	tail->next = rest;
+	for (Item *k = p_first; group_hoist_after.size() < group_hoist_before.size(); k = k->next) {
+		group_hoist_after.push_back(k);
+	}
 	return true;
 }
 
@@ -1162,6 +1192,9 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	int groups_alone = 0;
 	int runs_first = 0; // runs whose children were drawn before the items waiting on the target
 	int runs_cleared = 0; // runs whose children's pass cleared the back buffer itself
+	group_run_plans_reused = 0;
+	group_run_plans_made = 0;
+	group_run_plan_usec = 0;
 
 	RenderTarget to_render_target;
 	to_render_target.render_target = p_to_render_target;
@@ -1174,13 +1207,13 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			Item *run_last = nullptr;
 			Rect2i run_clear;
 			int run_shifted = 0;
-			int run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear, backbuffer_size, run_shifted);
 			// Groups drawn elsewhere in the back buffer share the passes, but their owners are drawn in the order of the list: an
 			// icon, its count, the next icon, its count draw one batch each, since the filters differ. Hoisted first, the icons
-			// come together and the counts after them, as batches, and the counts are the ones drawn elsewhere.
-			if (group_hoists && _hoist_canvas_group_run(ci, run_shifted > 0 ? 0 : run_groups)) {
-				run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear, backbuffer_size, run_shifted);
-			}
+			// come together and the counts after them, as batches, and the counts are the ones drawn elsewhere. A page that has
+			// not changed since the last frame is planned and hoisted as it was then (canvas_group_run_cache.cpp, task 549).
+			const uint64_t plan_begin = OS::get_singleton()->get_ticks_usec();
+			const int run_groups = _plan_canvas_group_run_cached(ci, group_hoists, run_last, run_clear, backbuffer_size, run_shifted);
+			group_run_plan_usec += OS::get_singleton()->get_ticks_usec() - plan_begin;
 			if (run_groups >= 2) {
 				runs_drawn++;
 				run_groups_drawn += run_groups;
@@ -1408,7 +1441,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	}
 
 	if (groups_alone + run_groups_drawn > 0 && OS::get_singleton()->is_stdout_verbose()) {
-		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer, %d runs drawn before the items waiting, %d runs cleared in their pass", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted, runs_first, runs_cleared));
+		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer, %d runs drawn before the items waiting, %d runs cleared in their pass, %d plans reused, %d plans made, %d us planning", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted, runs_first, runs_cleared, group_run_plans_reused, group_run_plans_made, (int)group_run_plan_usec));
 	}
 
 	lighting_2d.end(r_render_info);

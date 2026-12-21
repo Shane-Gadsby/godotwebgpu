@@ -698,6 +698,84 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	bool _canvas_group_run_item_ok(Item *p_item);
 	bool _canvas_group_run_rects(Item *p_owner, Rect2i &r_own, Rect2i &r_reach);
 	int group_hoist_budget = 0; // steps and rectangle tests _hoist_canvas_group_run() may still make in this frame
+
+	// The plan of a canvas group run and the hoist before it, kept from frame to frame while nothing they read has changed (task 549).
+	// What they read of each item of the list they walk is a GroupRunKey; a plan is reused when the keys of the same items, in the
+	// same order, are the same (_group_run_keys_match()), so a static page plans its groups once. canvas_group_run_cache.cpp.
+	struct GroupRunKey {
+		Item *item;
+		Item *group_owner;
+		Item *material_owner;
+		RID material;
+		RID owner_material; // the material of material_owner
+		Rect2 rect; // global_rect_cache
+		float transform[4]; // final_transform's first two columns
+		uint32_t flags; // what the item has (a copy of the back buffer, a skeleton, ...), see _group_run_key_fill()
+		uint32_t shader; // what the material's shader says (uses the screen, time, a distance field)
+		uint32_t group_mode;
+		float group_sample_reach;
+		float group_clear_margin;
+		uint32_t group_blur_mipmaps;
+	};
+	struct GroupRunPlan {
+		bool used = false;
+		uint64_t clock = 0; // when it was last reused or made
+		Item *first = nullptr;
+		bool shift_ok = false;
+		bool hoists = false;
+		Size2i backbuffer_size;
+		LocalVector<GroupRunKey> keys; // of the items the plan looked at, in the order of the list as it was given
+		uint32_t count = 0; // the items they cover
+		Item *tail = nullptr; // the item after them
+		int budget_used = 0; // of group_hoist_budget
+		LocalVector<Item *> hoist_before; // the items the hoist moved, as they stood, and as they were put (empty: no hoist)
+		LocalVector<Item *> hoist_after;
+		LocalVector<Item *> children;
+		LocalVector<Item *> screen;
+		LocalVector<Vector2i> children_shift;
+		LocalVector<Vector2i> screen_shift;
+		Item *last = nullptr;
+		Rect2i clear;
+		int shifted = 0;
+		int groups = 0;
+	};
+	enum {
+		GROUP_RUN_PLANS = 32,
+		GROUP_RUN_PLAN_MAX_ITEMS = 4096,
+	};
+	GroupRunPlan group_run_plans[GROUP_RUN_PLANS];
+	uint64_t group_run_plan_clock = 0;
+	uint32_t group_plan_visited = 0; // how many items of the list _plan_canvas_group_run() and _hoist_canvas_group_run() looked at
+	uint32_t group_hoist_visited = 0;
+	LocalVector<Item *> group_hoist_before;
+	LocalVector<Item *> group_hoist_after;
+	Item *group_hoist_rest = nullptr; // what followed the items the hoist moved
+	struct GroupHoistSegment {
+		Item *first; // a group (its children up to its owner) or a single item
+		Item *last;
+		bool taken;
+	};
+	LocalVector<GroupHoistSegment> group_hoist_segments; // the lists of the planning and the hoist, kept to reuse their memory
+	LocalVector<Rect2i> group_hoist_skipped;
+	LocalVector<Rect2i> group_hoist_owns;
+	LocalVector<Rect2i> group_hoist_reaches;
+	LocalVector<Rect2i> group_plan_rects;
+	LocalVector<Rect2i> group_plan_owns;
+	LocalVector<Item *> group_plan_ordered;
+	LocalVector<Item *> group_run_seen; // the items of a plan being kept, in order
+	LocalVector<Vector2i> group_plan_ordered_shift;
+	LocalVector<Vector2i> group_plan_kinds;
+	uint64_t group_run_plan_usec = 0; // spent in _plan_canvas_group_run_cached() in this canvas_render_items(), for the verbose log
+	uint32_t group_run_plans_reused = 0; // for the verbose log
+	uint32_t group_run_plans_made = 0;
+	struct GroupRunShaderMemo { // what the shaders asked of in one pass said (nothing changes in the middle of a pass)
+		const CanvasShaderData *shader[8];
+		uint32_t bits[8];
+		uint32_t count = 0;
+	};
+	void _group_run_key_fill(GroupRunKey &r_key, Item *p_item, uint32_t p_skip, GroupRunShaderMemo &r_memo);
+	bool _group_run_keys_match(const GroupRunPlan &p_plan, Item *p_first, uint32_t p_skip);
+	int _plan_canvas_group_run_cached(Item *p_first, bool p_hoists, Item *&r_last, Rect2i &r_clear, const Size2i &p_backbuffer_size, int &r_shifted);
 	void _render_batch_items(RenderTarget p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer = false, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void _record_item_commands(const Item *p_item, RenderTarget p_render_target, const Transform2D &p_base_transform, Item *&r_current_clip, Light *p_lights, bool &r_batch_broken, bool &r_sdf_used, Batch *&r_current_batch);
 	void _render_batch(RD::DrawListID p_draw_list, CanvasShaderData *p_shader_data, RenderingDevice::FramebufferFormatID p_framebuffer_format, Light *p_lights, const Batch *p_batch, RenderingServerTypes::RenderInfo *r_render_info = nullptr);

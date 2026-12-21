@@ -9910,6 +9910,12 @@ temporary dump of `texture_owner` and the buffer owners from `RenderingDevice::_
 before suspecting a texture; `webgpu_tests/text_atlas_staging/run.sh` reads that difference. VmRSS did not move with it (the blocks
 are driver memory, not the process heap), so an RSS comparison alone would not have shown it.
 
+155. **An element drawn as several overlapping draws must tell `scan_opacity()`** (2026-12-22, task 548). A faded parent (`opacity: .8`) paints its
+children with the opacity on each item unless it finds descendants whose pictures overlap, which makes it a group. A filtered element
+counted as "nesting", not "overlapping", because its filter group faded as one picture; once the `<img>` outline became draws under the
+image, each draw was faded separately and the outline showed through the picture (mean difference 6.2 against 0.5). Anything that
+replaces a group with overlapping draws has to set `res.overlap` there. The pixel fixture has the case (`img_shadow` cell 21).
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
@@ -13828,8 +13834,7 @@ profiles) because the timing runs queue for the shared GPU box:
 - Main thread per frame on an idle cafe (SIGPROF sampler, lavapipe, same engine): HtmlView 1144 us against the port 784 us. The
   excess is driver submit and present (+180 to +300 us, the passes), canvas culling and planning (+60) and HtmlView calls (+50).
   `_hoist_canvas_group_run` alone is 45 us a frame on the cookbook screen and is the next target.
-- Not done: a direct-draw path for a filtered image (one pass per icon, as the port's `icon_stroke` shader does), which would remove
-  the groups the stroke needs. It changes pixels at the edge and needs a look hand-off first.
+- A direct-draw path for a filtered image (as the port's `icon_stroke` shader does) is §4.155 (board task 548).
 ### 4.154 HtmlView memory against the Control port: what is left, and the staging blocks that were not HtmlUI's (December 2026) *(board task 536)*
 
 Row 4 of the HTML UI performance hand-over, measured natively (release templates, Vulkan Forward+, 1200x720 in a 200x120 window under
@@ -13968,6 +13973,115 @@ are in the board task 535 note's folder. For a function-level profile link a non
 would do it but recompiles everything with `-g`); `Profiler.start` from the `__boot` hook and a tree print from the node named
 `HtmlView::_update_once` gives the table above. The V8 trace line is `Compiled function ...#N using Liftoff, took T us and B bytes`,
 N is the function index, so the wasm's name section gives each one a name.
+
+### 4.157 Canvas group runs: the plan and the hoist kept from frame to frame (December 2026) *(board task 549, subtask of 172)*
+
+`_plan_canvas_group_run()` and `_hoist_canvas_group_run()` (task 533's group runs) ran for every run of every frame: 17.6 + 26.0 us on
+the cookbook screen and 13.1 + 4.7 us on the cafe (SIGPROF sampler on CHI, lavapipe, `RendererCanvasRenderRD::_plan_canvas_group_run`
+and `_hoist_canvas_group_run`, inclusive, per frame). `_plan_canvas_group_run_cached()` (`servers/rendering/renderer_rd/canvas_group_run_cache.cpp`)
+now keeps what they found, per first item of a run (32 plans, least recently used out), and reuses it while the list is the same.
+
+- **The key** is everything the two functions read, nothing else. For each item of the list from the run's first item to the last one
+  either looked at (counted as they go: `group_plan_visited`, `group_hoist_visited`; the three calls of a plan, the hoist and the
+  plan again are combined), a `GroupRunKey`: the item itself (so its place in the list), its group owner, `global_rect_cache`,
+  `final_transform`'s two columns, `material`, its `material_owner` and that one's material, what the material's shader says
+  (valid, uses the screen, a distance field, time: `_canvas_group_run_item_ok()` asks the same), the flags `copy_back_buffer`,
+  `skeleton`, `vp_render`, `repeat_source`, `repeat_source_item` and whether it has a canvas group, and the group's `mode`,
+  `sample_reach`, `clear_margin` and `blur_mipmaps`. The first item of a group is followed by its owner's key when the owner is not
+  among the items kept (the plan reads the owner before it gets there). After the last item, the item that follows it (or the end).
+  Not in it: the commands, z (the list is in z order), clip (`_render_batch_items()` reads the live items), modulate. Outside the
+  list: the back buffer size, whether groups may be drawn elsewhere in it (no lights) and the hoisting flag, which belong to the plan,
+  and the frame's `group_hoist_budget`: a plan that spent more than the budget left is not reused, and one made when the budget had
+  run out is never kept (the budget gates decided it). A reused plan spends what it spent.
+- **What is kept** is the hoist's new order of the items it moved (put back by relinking `next`, the rest of the list as it stands),
+  `group_run_children`, `group_run_screen` and their shifts, the last item, the clear rectangle, and the counts. Items are compared
+  by pointer and field, never dereferenced from the plan: only items the live list has are touched.
+- **Tests**: `modules/html_ui/tests/group_run_cache/run.sh` (about 10 s; HtmlView page in `tests/pixel/group_run_cache/`, plain groups
+  through the RenderingServer in `rs.gd`) changes one input at a time and checks from the verbose log (`N plans reused, M plans
+  made, K us planning`) that the first frame after it made a plan and the next three none, that a page left alone (and a box
+  only recoloured) reused, that the pictures equal a run with `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1`, and that a run with
+  `GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1` (which plans every frame as well and prints `ERROR: Canvas group run cache: a reused plan
+  differs` when the two disagree) is silent. `MUTATE=all` leaves each field out of the key (`GODOT_CANVAS_GROUP_RUN_CACHE_SKIP=<field,...>`)
+  and passes when the steps meant for it fail: rect (an icon or a box moved, a child moved), item (two boxes of the same rectangle
+  changing z: only the order differs), group (blur, clip only), material (another material of the same shader), shader (the code
+  of the material's shader now uses the screen), flags (a copy of the back buffer). Run by hand, each was caught. **Not isolated**:
+  `transform` (every HTML step that turns an icon also changes its items), `owner` and `material_owner`/`owner_material` (another
+  field always carries the same change: the owner's own key, its material); they are in the key because the plan reads them, and the
+  verify runs below are what covers them. With every field left out, the run reports stale plans and errors, as expected.
+- **Checked**: filter_group_run (and `MUTATE=1`), live_pixels on Vulkan and OpenGL (also with the verify switch), the 269 pixel
+  fixtures with the verify switch (no report) and with the cache off (identical pictures), the `[HtmlUI]` unit tests (2299 cases),
+  `webgpu_tests/lighting_2d/run_native.sh` (all three renderers).
+- **Numbers** (CHI under load from other workers, lavapipe, `Canvas group runs` log line's own timer around the call, 300 frames of
+  the cookbook screen and of the cafe, 4 runs each, A/B in one binary with `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1`): a reused plan costs
+  6-8 us (the key compare of about 70 items), a new one 29-35 us. Mean per frame: cookbook 38.3 us without the cache and 26.6 with,
+  cafe 27.1 and 14.8. Against the code as it stood (sampler, before and after): cookbook 43.6 us to 26.6, cafe 17.8 to 14.8 (the
+  sampler's resolution is a few us). The page is not static: one item bobs 1 px every few frames on the cookbook screen (and one
+  every ~20 frames on the cafe), which is a real change of the hoist's input, so 60-65% of the frames in these runs reused (95% on
+  the cafe in a quicker run: it depends on the frame rate against the animation). Reuse needs a page that stays the same; the rest
+  is board task 559 (resume the plan from the first changed item: each decision depends only on the items before it).
+- **The other half of the cost** was memory: the hoist and the plan made their lists (`segments`, `skipped`, `owns`, `reaches`,
+  `rects`, ...) as locals, so every call of every frame allocated them: 43 of the 100 samples of `_hoist_canvas_group_run` were
+  `realloc`. They are members now (cleared, not freed). This also speeds a page that never reuses a plan.
+- **Switches** (all read once): `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1` plans every frame as before; `GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1`;
+  `GODOT_CANVAS_GROUP_RUN_CACHE_SKIP=item,owner,material_owner,material,owner_material,rect,transform,flags,shader,group` (tests only).
+### 4.158 A filtered `<img>` with blur-free drop-shadows draws with no canvas group (December 2026) *(board task 548, branch `w548`)*
+
+Tuckr's food outline is `filter: drop-shadow(1px 0) drop-shadow(-1px 0) drop-shadow(0 1px) drop-shadow(0 -1px)` on an `<img>`: a canvas
+group per icon, composited with the 16-tap filter shader. Now (`plan_img_shadows()` in `display_list_builder.cpp`) a plain `<img>`
+whose filter is only zero-blur drop-shadows draws as silhouettes of its picture, one per layer, under the picture:
+- **The layers.** Drop-shadow() is Chrome's chain: shadow k is cast by C(k-1) (the picture with the first k-1 shadows) and C(k) is C(k-1)
+  over it, so shadow k is C(k-1) moved by offset k in colour k: 2^n - 1 draws for n shadows (15 and the picture for Tuckr's four). A
+  silhouette is a `PaintOp` image with `silhouette` set; the painter sends it as a negative alpha in the quad's colour and the painter
+  shader (`v_mod.a < 0`) draws the texture's alpha in that colour. No new run, material or canvas item: the draws batch with the images around.
+- **When.** A loaded raster `<img>` with no border, background, box-shadow, outline, rounded box, mask, blend, isolation or fade, only
+  drop-shadows with blur 0, at most four, every shadow after the first opaque (a union of layers is not scaled by an alpha), and a layer
+  transform that is a translation (under a scale or rotation it measured further from Chrome than the group: 1.99 against 1.19 mean
+  at scale 1.4). Everything else keeps its group. `scan_opacity()` counts such an `<img>` as overlapping, so a faded parent of it is one group.
+- **Pixels.** `tests/img_shadow_run/run.sh` (24 icons, pixel fixture `img_shadow`, and `img_shadow_keep` for what must stay a group) renders
+  the shortcut against `GODOT_HTML_UI_IMG_SHADOW=0`: on whole pixel offsets at most 4 levels and no pixel over 8 differ (rounding); at
+  fractions (0.5, 1.5, 1.3/0.7, 2.25/1.75 px) the outline's edge pixels differ, up to 102 levels over 55 to 129 pixels, and both are as far
+  from Chrome (`tests/pixel/compare.py`: mean 2.71 against 2.72 at 0.5 px, 1.67 against 1.68 at 1.3/0.7). `=force` takes the shortcut on
+  a blur, a fade and a translucent later shadow, which the check sees (109, 80 and 15 levels); `FORCE=1` and `MUTATE=1` make it fail.
+  `tests/filter_group_run` exports `=0` since its icons are such images.
+- **Measured** (media server, GTX 1080, one export in three modes, 5 interleaved rounds, medians, `media-gpu` lock): GPU time of the
+  cafe 0.31 ms (groups) to 0.26 ms (shortcut), the port 0.18; the cookbook 0.45 to 0.36, the port 0.25; the flying phase 0.35 to 0.27
+  (port 0.24). Main thread (the bench's schedstat): cafe 1.08 to 1.02 ms (port 0.91), cookbook 1.31 to 1.21 (1.05). The SIGPROF sampler on
+  CHI (load 20 to 30) saw no difference outside its noise. Draw calls rise (cafe 39 to 59, port 56) since each icon is 16 quads.
+  Canvas groups: cafe 33 to 17, cookbook 61 to 31; draw lists stay 2 (port 1), because the 17 left are the text counts with the same
+  outline (`.inventory-count`, a `filter` on a `<span>`): board task 560.
+- Not done: the text counts (560); a translucent later shadow or a blur, which keep the group.
+### 4.159 One ccache folder per project, a pool of six worktrees, shared baseline builds (December 2026) *(board task 552, parent 547)*
+
+The development-loop evaluation found a worker's first build in a fresh worktree averaging 223 s against 69 s for later ones
+(19.4 of 60 build hours), and ccache full at 30 GB. Three things, none of them live until the user's switch (§4.143 stays true
+until then):
+
+- **`misc/scripts/worktree_pool.sh`**: `take <task>` locks a free slot of `wt-1`..`wt-6`, creates it on first use, switches it to
+  `w<task>` (a new branch from `webgpu-4.8`, or the existing one) and prints its path; `give` frees it (refuses a dirty tree,
+  detaches HEAD where it is, keeps the branch). Nothing ever cleans the tree, so objects, `.sconsign5.dblite` and `bin/` stay and
+  SCons rebuilds only what the branch changed. `take --seed <built tree>` copies the ignored build files of a built tree into
+  a slot that has none; a seeded copy at another path showed 0 targets to build in `scons -n` (editor, `gen/` and all).
+  `baseline publish` copies the editor, `wgsl_convert_cli` and the templates of a clean tree into
+  `/mnt/109313D2109313D2/temp/artefacts/<commit>/` and keeps the newest five; `baseline path` prints the newest.
+- **`misc/scripts/ccache_per_project/`**: a 800 KB static `ccache` front end (`ccache_project.c`) that picks
+  `CCACHE_DIR=/mnt/slow-storage-2/ccaches/<project>` from the git common directory (so worktrees share), sets `CCACHE_BASEDIR`
+  to the folder holding the main tree, makes the folder with its own `ccache.conf` on first use (`_defaults.conf`, 10 GB;
+  godotwebgpu 100 GB) and execs `/usr/bin/ccache` with the same argv. It sits in the masquerade folder and on `PATH` as
+  `ccache`, so SCons builds, Emscripten's C wrapper and other projects (ESPHome calls `ccache` from `PATH`) all get it, with no
+  environment variable that SCons would drop. A build that already sets `CCACHE_DIR` or `CCACHE_CONFIGPATH` keeps its own.
+  Outside git: `<root>/default`. Cost: 0.23 ms a compile (median over 3,000 runs, 1.57 against 1.80 ms for `ccache --version`).
+  `switch.sh on|off|sync|status|trim` installs it under `/mnt/109313D2109313D2/applications/ccache-per-project/`.
+- **Measured, 3,688-step editor rebuild (`accesskit=yes webgpu=yes dlss=yes`, objects deleted, 99.9% hits, `-j6`, load 13-38 on
+  24 threads from other workers):** the SSD cache 40 s and 65 s; the same cache copied to the spinning drive 217 s with its
+  page cache dropped, 188 s straight after, 181 s dropped again. A warm hit is 4 ms on either drive; a cold one on the
+  spinning drive averaged 367 ms (p90 1.35 s) while that drive was also serving another job's writes. So the spinning drive is
+  3 to 4.5 times slower for a full warm rebuild and the user decides. `--hot-tier <dir>` is the middle road, tested on 60
+  files: the working cache stays on the SSD and the spinning drive holds ccache's secondary storage (stores go to both, a
+  primary miss found there is copied up, one more hit is then local). ccache never cleans a secondary, so `switch.sh trim`
+  deletes entries not hit for N days.
+- **The switch costs one rebuild per existing tree.** SCons records the compiler file it finds on `PATH`, and the wrapper is
+  another file than `/usr/bin/ccache`: after retargeting the masquerade links `scons -n` wants all 3,689 targets again, all
+  hits. Seed standing worktrees from a tree built after the switch. Copying the 28 GB cache to the spinning drive took 624 s.
 
 ## 5. References: retired docs
 

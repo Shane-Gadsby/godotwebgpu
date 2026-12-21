@@ -445,6 +445,12 @@ not the numbers.
    and count of a bar is cheap (Tuckr's café went from 5 render passes to 3). Elements with the same `filter` and the same size also draw their group in one call, not one each
    (Tuckr's inventory bar went from 68 to 38 draw calls), so give the icons of a row one filter value and one size. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask` and 3D keep a pass each.
    A `filter` or group `opacity` whose picture has no free place in the buffer (one big element over most of the screen, a page under lights) also keeps its own.
+   An `<img>` whose `filter` is only `drop-shadow()`s with no blur (the 1 px or 2 px icon outline: four shadows) needs no group at all: it draws as
+   the picture again in each shadow's colour, moved by the offsets, under the picture itself (2^n draws for n shadows, 16 quads for the four-shadow outline,
+   batched with the page's other images). That holds for a loaded raster image with no border, background, box-shadow, `border-radius`, `mask`, blend mode or
+   fade of its own, under no scale or rotation, whose shadows after the first are opaque; anything else (a blur, `brightness()` before the shadows, an `opacity` on the image)
+   keeps the group. At whole pixel offsets the picture is the group's to rounding; at fractions of a pixel the outline's edge pixels differ a little. A `filter` on text (a count with an outline) still
+   takes a group per element. `GODOT_HTML_UI_IMG_SHADOW=0` in the environment turns the shortcut off (the pixel tests compare with it).
 10. `display: none` costs nearly nothing, so keep hidden panels in the page.
 11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
     unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs
