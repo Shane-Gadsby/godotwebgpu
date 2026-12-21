@@ -2,7 +2,7 @@
 # The engine's `rider` formatter preset against what Rider's own GDScript formatter made of the same files
 # (webgpu_notes/TASKS.md, board task 308). Every inputs/<group>/<file>.gd is formatted with the default settings and must
 # equal rider/<group>/<file>.gd, which record.sh made with Rider. inputs/known/ holds the files where the engine deliberately
-# differs (Rider's `! a`, `a< b`, an inner class's first enum losing its indentation, nested wraps): the engine's expected
+# differs (Rider's `! a` and `~ a`, `a %b`, an inner class's first enum losing its indentation): the engine's expected
 # output is in ours/known/ and must still differ from Rider's, so a change either way is noticed. Each output is also
 # formatted again and must not change.
 #
@@ -35,5 +35,13 @@ for input in "$here"/inputs/*/*.gd; do
 		echo "FAIL (differs from Rider) $rel"; diff "$here/rider/$rel" "$out" | head -6; fail=$((fail + 1))
 	fi
 done
+# The corpus is Rider's output, so a Rider whose formatter changed makes it stale: say so (record.sh re-records it).
+if [ -f "$here/rider/RECORDED_WITH.txt" ]; then
+	now="$("$here/rider_version.sh")"
+	if [ "$now" != "$(cat "$here/rider/RECORDED_WITH.txt")" ]; then
+		echo "NOTE: Rider is not the one that recorded rider/ (rider/RECORDED_WITH.txt); run record.sh and read git diff:"
+		echo "$now" | diff "$here/rider/RECORDED_WITH.txt" - | sed 's/^/  /'
+	fi
+fi
 echo "gdscript_rider_format: $checked files, $fail failures"
 [ "$fail" = 0 ]
