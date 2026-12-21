@@ -13657,6 +13657,38 @@ through a corner` (`tests/core/math/test_geometry_2d.cpp`), proven to fail on th
 NavigationPolygon, ConvexPolygonShape2D, CapsuleShape2D, LightOccluder2D, editor click selection, Wayland, `core_bind`) get the
 fix with no change.
 
+### 4.151 HtmlPointer3D against a simulated OpenXR runtime (December 2026) *(board task 237)*
+
+`HtmlPointer3D`'s class doc said it had not been tried on a headset. It is now tried against Monado's simulated devices (still not a
+real headset): `webgpu_tests/html_pointer_3d_xr/run.sh`. Nothing in the pointer needed fixing.
+
+- **The runtime**: Monado v25.1.0, built by `webgpu_tests/html_pointer_3d_xr/build_monado.sh` into
+  `/mnt/109313D2109313D2/applications/monado/` (`src/`, `build/`, `deps/` for Eigen, `install/`), about 20 s, no root and nothing
+  outside that folder. It is **not** registered as the system's OpenXR runtime: `run.sh` sets `XR_RUNTIME_JSON` for the one Godot
+  process. It is the in-process runtime (`XRT_FEATURE_SERVICE=OFF`, `libopenxr_monado.so` loaded by the app, no `monado-service`),
+  with the null compositor (`XRT_COMPOSITOR_NULL=1`) and `P_OVERRIDE_ACTIVE_CONFIG=remote`. Godot renders on Vulkan (the real card)
+  in a window under Xvfb; the session reaches FOCUSED within seconds.
+- **Driving fake devices**: Monado's `remote` driver listens on a TCP port (default 4242, set per run with
+  `$XDG_CONFIG_HOME/monado/config_v0.json`: `{"remote":{"version":0,"port":N,"view_count":2}}`) when the OpenXR instance is created.
+  One client sends a 376 byte struct (`r_remote_data`, `src/xrt/drivers/remote/r_interface.h`): head, then left and right controller
+  pose, velocities, finger curls, trigger/squeeze/thumbstick/trackpad values and every button, plus `active` and
+  `hand_tracking_active`. The runtime holds the last packet. `project/xr_remote.gd` is that client in GDScript (it patches the packet
+  the hub sends at connect, offsets checked with gcc against the header). The device reports as a Valve Index controller (so the
+  action map binds `/interaction_profiles/valve/index_controller`, written by `make_action_map.gd`) and, with
+  `hand_tracking_active`, as an `XR_EXT_hand_tracking` hand simulated from five finger curls: index 0.8 with thumb 0.7 puts the tips
+  14 mm apart, an open hand 121 mm.
+- **What it checks** (19, PASS/FAIL lines): the session focuses and both controllers track; the aim pose is the pose sent; the ray
+  lands on the button within 6 page pixels; `trigger_click` reaches `XRController3D.is_button_pressed()` and clicks the button; the
+  thumbstick on the `primary` action scrolls a list down and back up (the stick pulled back, `y = -1`, scrolls down); a click on a text
+  field focuses it; then, with the controllers' pointers off, the hand's ray (wrist through the middle knuckle) lands on the button,
+  an open hand is no pinch, a pinch (thumb and index tips under 25 mm, released over 45 mm) clicks it. A pinch has no input of its
+  own: `pinch_ray.gd` is the recipe and the docs describe it.
+- **Each check can fail**: `MUTATE=button` points the right pointer at an action that does not exist, `scroll` the left one's
+  scroll action, `pinch` never calls `set_pressed()`; `run.sh --mutants` passes only when each fails in its own check (and the run is
+  green without). A script error in a `SceneTree` script run with `-s` does not quit Godot: always `timeout` it.
+- **Not covered**: a real headset's controller profiles and tracking quality, `XR_EXT_hand_interaction`'s own pinch pose (this fakes
+  the pinch from joint positions, which is what Godot's `XRHandTracker` gives every runtime), and a pinch scrolling (nothing wires one).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed

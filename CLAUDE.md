@@ -160,6 +160,10 @@ modules/html_ui/tests/filter_group_run/run.sh
 # must not draw, a click through the window's input; console errors fail it (~1 min; SHOTS=<dir>, BROWSER=firefox):
 webgpu_tests/html_view_3d/run.sh
 
+# HtmlPointer3D with OpenXR actions and a hand-tracking pinch against Monado's simulated devices, no headset (build_monado.sh once into
+# applications/monado; Vulkan under Xvfb, ~30 s; --mutants cuts each wire and expects the check to fail; TASKS.md 4.151):
+webgpu_tests/html_pointer_3d_xr/run.sh
+
 # Node2D width, height, the align button and anchor presets (TASKS.md 4.135): real clicks and a handle drag in a windowed editor under Xvfb
 # (SHOTS=<dir> screenshots, ~20 s); the rules are in the [Node2D] unit tests:
 tests/node_2d_layout/run.sh

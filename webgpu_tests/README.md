@@ -557,6 +557,22 @@ webgpu_tests/web_mouse_buttons/run.sh
 Swallows chosen `mouseup` events in the page, as Vivaldi does with back, forward and its mouse gestures, and fails if the
 project still sees the button held. Ordinary clicks, chords and touches must get one release each, when they end.
 
+### 20. HtmlPointer3D with OpenXR (the native editor; Vulkan on Xvfb; Monado built once)
+
+```bash
+webgpu_tests/html_pointer_3d_xr/build_monado.sh        # once: Monado into /mnt/109313D2109313D2/applications/monado (about 20 s)
+webgpu_tests/html_pointer_3d_xr/run.sh                 # about 30 s
+webgpu_tests/html_pointer_3d_xr/run.sh --mutants       # the same run with a wire cut: each must fail in its own check
+```
+
+`HtmlPointer3D` on `XRController3D` nodes and on a hand-tracking pinch, with no headset. Monado (the open source OpenXR runtime)
+runs inside the Godot process, with its `remote` driver for the devices and the null compositor; the project plays the person
+through the driver's TCP socket: it aims the controllers at a button, a scrolling list and a text field, pulls the trigger, pushes the
+thumbstick, then closes a simulated hand into a pinch. Checks read back the page (clicks, scroll offset, focus). The runtime is
+chosen per process with `XR_RUNTIME_JSON` (`MONADO=<install folder>` to use another), never registered as the system's. The
+mutants (`MUTATE=button|scroll|pinch`) break one action name or the pinch and have to fail. Details and the packet layout:
+`webgpu_notes/TASKS.md` 4.151.
+
 ### 19. WebGL 2 performance (`gl_perf/`: the editor, a WebGL 2 template, and real-GPU Chrome on Xvfb)
 
 ```bash

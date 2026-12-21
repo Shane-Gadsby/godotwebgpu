@@ -1,0 +1,41 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Script" path="res://pinch_ray.gd" id="2"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8, 0, 3, 0)
+
+[node name="XROrigin3D" type="XROrigin3D" parent="."]
+
+[node name="XRCamera3D" type="XRCamera3D" parent="XROrigin3D"]
+
+[node name="LeftHand" type="XRController3D" parent="XROrigin3D"]
+tracker = &"left_hand"
+pose = &"aim"
+
+[node name="Pointer" type="HtmlPointer3D" parent="XROrigin3D/LeftHand"]
+pointer_id = 2
+
+[node name="RightHand" type="XRController3D" parent="XROrigin3D"]
+tracker = &"right_hand"
+pose = &"aim"
+
+[node name="Pointer" type="HtmlPointer3D" parent="XROrigin3D/RightHand"]
+pointer_id = 1
+
+[node name="PinchRay" type="Node3D" parent="XROrigin3D"]
+script = ExtResource("2")
+hand = "right"
+
+[node name="Pointer" type="HtmlPointer3D" parent="XROrigin3D/PinchRay"]
+pointer_id = 3
+ray_color = Color(1, 0.8, 0.2, 0.85)
+
+[node name="Panel" type="HtmlView3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.3, -1.8)
+size = Vector2(1.6, 1)
+resolution = Vector2i(960, 600)
