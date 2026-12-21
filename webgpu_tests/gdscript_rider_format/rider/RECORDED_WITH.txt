@@ -1,0 +1,3 @@
+rider_build=RD-263.8311.205
+rider_version=2026.3.1
+gdscript_plugin_sha256=2a58985bf85e8e2985a6beacf8dad1777b8b0448e1290c8dac9a5722fe44f280

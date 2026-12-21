@@ -800,6 +800,20 @@ bool _wrap_fill(Vector<String> &r_out, Vector<OutPieces> &r_pieces, const Vector
 				}
 				for (int g = 0; g < groups.size(); g++) {
 					const int opener = groups[g];
+					// A call whose only argument is a plain call (`f(g(...))`): when no list around has an item to break
+					// before, Rider puts the inner call on its own line, and wraps what is left. A call that is a member
+					// (`a.g(...)`), a call among other arguments and a bracketed list are not moved this way.
+					if (g + 2 == groups.size() && entry_of.has(opener)) {
+						const int inner_opener = groups[g + 1];
+						const int e0 = entry_of[opener];
+						const Piece &open_piece = p_pieces[opener];
+						const Piece &inner_piece = p_pieces[inner_opener];
+						if (open_piece.opens == BRACKET_PAREN && !open_piece.annotation_args && !open_piece.param_list && inner_piece.opens == BRACKET_PAREN && !inner_piece.param_list && open_piece.partner >= 0 && inner_piece.partner >= 0 && entry_of.has(inner_opener) && entry_of.has(inner_piece.partner) && entry_of.has(open_piece.partner) && e0 > 0 && p_pieces[line[e0 - 1].y].type == Token::IDENTIFIER && entry_of[inner_opener] == e0 + 2 && p_pieces[line[e0 + 1].y].type == Token::IDENTIFIER && entry_of[inner_piece.partner] + 1 == entry_of[open_piece.partner] && e0 + 1 > first && e0 + 1 < p_at + 1) {
+							break_entry = e0 + 1;
+							break_group = opener;
+							return true;
+						}
+					}
 					const int opener_entry = entry_of.has(opener) ? entry_of[opener] : -1;
 					int best = -1;
 					for (int e = opener_entry + 1; e < p_at; e++) {

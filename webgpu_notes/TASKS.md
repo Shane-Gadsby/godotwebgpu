@@ -9771,7 +9771,10 @@ and never mix the two; and compare against the same scene with only the one swit
      reformatted, 52 no longer parsed, and some spellings (`! a`, `a< b`, `a%b`) are its quirks, not a style. The engine's `rider`
      preset matches Rider's layout, never its output blindly: `webgpu_tests/gdscript_rider_format/run.sh` compares with the recorded
      output and keeps the deliberate differences in its `known/` list; re-record with `record.sh`, and read every new difference
-     before adding it there. Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
+     before adding it there. `rider/RECORDED_WITH.txt` names the Rider build and the hash of its GDScript plugin jar; `run.sh` prints a note when the
+     installed Rider differs (task 320: Rider 2026.3.1, build 263.8311.205, re-recorded identical; `a< b` no longer happens, and `! a`, `~ a`
+     and `a %b` are Rider ignoring its own settings or lexing `%b` as a node path, so they stay known differences; the nested-call wrap was
+     matched). Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
      it is not meant to normalise (`tests/braced_gdscript/perturb.py`'s `keep` mode).
 
 142. **Concurrent `--test` runs share their files** (2026-12-13, task 334). Several worktrees run the unit tests at once, and `TestUtils::get_temp_path()` used to be one `<cache>/godot_test` folder that every run erased at start; `user://` was one shared `[unnamed project]` folder the logger tests wiped. So `[HtmlUI][Cascade]` `@import` tests failed ("Cannot remove non-existent file", false CHECK failures) in full runs and passed alone. Each test process now gets `godot_test/<pid>` and a `godot_test_<pid>` app name (its own `user://`), removed at exit; folders of dead pids are pruned at the next start (task 334). A new test needing a fixed file name gets it through `get_temp_path()` or `user://`, never a hand-built path under the cache folder, and never sets `application/config/name` to a constant. Exit code 139 at the end of a `--test` run was a separate teardown crash, fixed by task 337 (trap 145).
