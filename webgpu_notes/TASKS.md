@@ -13916,6 +13916,58 @@ other benches.
   looks at alpha only). The gizmo test caught that the radius handle did not record the inner radius it clamps. Full unit suite:
   3943 cases pass. The web (WebGPU) run of the pixel fixture is not done: export `webgpu_tests/lighting_2d_shapes/project` with the
   web template and compare with the native images.
+### 4.156 HtmlView on the web against the same game as Controls: first update, download, start-up (December 2026) *(board task 535, rows 3 and 5 of 533)*
+
+Tuckr twice (HtmlView in `code`, Controls in `code-stock`, "the port"), baked web exports of both on the same fork template, headed
+Chrome 159 on the media server (i7-6700K, GTX 1080, Xvfb), 12 interleaved rounds, medians; every number is for that machine, read the
+ratios. `Bench._ready` is the game's `_ready`; the frames after it are timed in the page (`requestAnimationFrame` callback, GL and WebGPU
+calls wrapped to see what a slow frame waits on). Production (LTO) templates, `webgl=no/opengl3=yes` and `webgpu=yes`, no threads.
+
+| | WebGL 2: HtmlView | port | WebGPU: HtmlView | port |
+|---|---|---|---|---|
+| page start to `Bench._ready` | 1,445 ms | 1,534 | 1,819 | 1,883 |
+| main thread in the first 12 frames after it | 160 ms | 73 | 149 | 74 |
+| longest of those frames | 94 ms | 60 | 89 | 60 |
+| download, gzip -9, whole export | 14.39 MB | 14.40 (same template) | 22.72 | 22.41 |
+| the same template without html_ui, with the port | | 12.86 | | 20.87 |
+| official 4.8 template, with the port | | 11.45 | | |
+
+- **Start-up.** HtmlView's game reaches `_ready` before the port, not after (the port builds its themes and Controls first). The module
+  itself costs a page 37 ms in WebGL 2 and 21 ms in WebGPU: the same port on the template with html_ui against the one without, paired
+  rounds, medians, range -27 to +80. In a compile trace it is about 4 ms of lazy compile (182 functions, mostly the `_bind_methods` of the
+  html_ui classes) and the rest the bigger wasm. There is no start-up gap to close.
+- **First update (row 3).** After `_ready` the HtmlView game spends 160 ms of main thread against the port's 73 in the next 12 frames
+  (+87 ms WebGL, +75 WebGPU); page start to a settled menu is +30 ms (WebGL) to +70 (WebGPU) once the port's later `_ready` is counted.
+  The frame that holds the menus' first update is 94 ms against the port's longest 60. What it is made of, from a CPU profile with function
+  names kept (`KEEP_NAMES`, below) and V8's own trace (`--js-flags=--trace-wasm-compilation-times`, the log read through
+  `DEBUG=pw:browser`): about 60 ms of the 120 ms are V8's **lazy WebAssembly compile**, which is linear in the function body (44 us per
+  KB, 1,700 functions, 1.4 MB compiled; html_ui is 0.9 MB of it, 38 ms, the text server, harfbuzz and fonts 20 ms), and with every
+  function compiled ahead (`--no-wasm-lazy-compilation`) `_update_once` is 28 to 35 ms, 16 to 21 of it the **user-agent style sheet**'s parse
+  and index (`build_ua_index`, once per process: board task 556). One canvas shader program compiles at the first draw (8 to 17 ms; the
+  port's are in the boot batch). The font load (11 ms) is the port's too, it only happens in an earlier frame there.
+- **Download (row 5).** html_ui is 3.9 MB of WebAssembly (1.54 MB gzipped) of the 39.1 MB WebGL 2 template and in WebGPU too; the rest of
+  the fork against official 4.8 is the other fork-only modules (4.149). A WebGPU export carries 0.3 MB more than the port's for the shaders
+  html_ui bakes (`index.shaders.pck`).
+
+**Done.** The web release template compiles html_ui with `-Oz` instead of `-Os` (`html_ui_size_opt`, default yes, web release only):
+html_ui's code 3.5 to 2.6 MB (1.08 MB of wasm, 0.25 MB gzipped: 14% of the module's download), 1.8 to 1.5 MB gzipped. In the V8 trace of
+a names-kept non-LTO build the first update compiles 880 to 710 KB of html_ui and 6 ms less; in the LTO templates end to end the first 12 frames
+read 160.9 and 160.4 ms, the longest frame 96.7 and 93.9 ms (WebGPU 155.5 to 148.9, 91.8 to 89.0): inside the noise of 12 rounds, so the
+first update is not claimed to be faster. Steady frame cost (Tuckr's bench phases, `rAF` callback, 5 interleaved rounds) is the same
+within noise (cafe 1.71 and 2.04 ms, book 1.94 and 2.13, book_pages 8.28 and 8.33, flying 4.15 and 4.34; before and after). Pictures:
+menu, cafe and book screenshots of the exports are byte-identical before and after.
+
+**Tried and dropped.** Splitting `layout_incremental`, `Builder::try_incremental_build` and `_sync_prompts` into a guard and a `_NO_INLINE_` body
+(they bail on a first update, but are not first calls: a frame updates several views, and the first one already has two passes, so they
+compile anyway; html_ui bodies compiled went 705 to 699 KB). `-Oz` for the whole engine (detect.py's comment: 100 KB). Other Binaryen inline limits against the shipped 500, same non-LTO names build, 3 traces each: 300 compiles 684 to 691 KB of html_ui in 30.8 to 31.3 ms and a 109 to 114 ms update frame, 0 compiles 646 to 661 KB in 29.6 to 30.3 ms and a 117 to 121 ms frame, 500 (with -Oz) 694 to 699 KB, 32 to 34.5 ms, 109 to 129: nothing to choose (the wasm without inlining is 0.36 MB larger gzipped).
+
+**How to measure it again.** Export both projects (scratch copies, never the user's) from an editor of the same tree, run each export
+in Chrome from the harness (`pb proc browser-gpu --files <dir>` writes it; the argument is a folder), under Xvfb, interleaved. The scripts
+are in the board task 535 note's folder. For a function-level profile link a non-LTO template with names kept: temporary
+`if not os.environ.get("KEEP_NAMES")` around `-Wl,-s` in the SConstruct plus `linkflags="--profiling-funcs"` (`debug_symbols=yes`
+would do it but recompiles everything with `-g`); `Profiler.start` from the `__boot` hook and a tree print from the node named
+`HtmlView::_update_once` gives the table above. The V8 trace line is `Compiled function ...#N using Liftoff, took T us and B bytes`,
+N is the function index, so the wasm's name section gives each one a name.
 
 ## 5. References: retired docs
 
