@@ -160,10 +160,18 @@ struct FontMetrics {
 	float zero_advance = 0.0f; // advance of "0" ('ch')
 	float ideograph_advance = 0.0f; // 'ic'
 };
-typedef bool (*FontMetricsProvider)(const ComputedStyle &p_style, FontMetrics &r_metrics);
+// The fields of FontMetrics that cost a glyph measurement: a provider fills them only when asked (ascent, descent, line_gap and
+// ideograph_advance are always filled).
+enum FontMetricField : uint32_t {
+	FONT_METRIC_X_HEIGHT = 1,
+	FONT_METRIC_CAP_HEIGHT = 2,
+	FONT_METRIC_ZERO_ADVANCE = 4,
+	FONT_METRIC_ALL = 7,
+};
+typedef bool (*FontMetricsProvider)(const ComputedStyle &p_style, FontMetrics &r_metrics, uint32_t p_fields);
 // The layout package registers the real font lookup; without one, proportional estimates of a typical serif font are used.
 void css_set_font_metrics_provider(FontMetricsProvider p_provider);
-FontMetrics css_get_font_metrics(const ComputedStyle &p_style);
+FontMetrics css_get_font_metrics(const ComputedStyle &p_style, uint32_t p_fields = FONT_METRIC_ALL);
 
 // ---- Calc ----
 

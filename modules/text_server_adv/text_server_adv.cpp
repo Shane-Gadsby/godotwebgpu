@@ -4857,6 +4857,11 @@ void TextServerAdvanced::_font_set_opentype_feature_overrides(const RID &p_font_
 	ERR_FAIL_NULL(fd);
 
 	MutexLock lock(fd->mutex);
+	if (p_overrides.is_empty() && fd->feature_overrides.is_empty()) {
+		// Nothing to change, so no face has to be opened for it: FontFile makes its RID with this call, and a font nothing has drawn
+		// with yet (the theme's default, a fallback in a chain) would decompress and parse its whole file at size 16 for nothing (task 514).
+		return;
+	}
 	Vector2i size = _get_size(fd, 16);
 	FontForSizeAdvanced *ffsd = nullptr;
 	ERR_FAIL_COND(!_ensure_cache_for_size(fd, size, ffsd));

@@ -445,6 +445,14 @@ not the numbers.
     elements (`get_element_by_id()`, `query_selector()`, `get_bounding_rect()` see the page as of its last update). A 32-row bound list
     cost 0.35 ms of CPU per change while hidden (9,240 binding evaluations over 1,500 changes) and now none (66). Pages that hide a panel
     with CSS (`display: none`) are not this case: the view is shown, so a change to the model still flushes their bindings, rows included.
+13. A page's first update costs what no later one does: the style sheets are parsed, the fonts opened, the painter's shaders compiled. Tuckr's
+    menu on the web was 106 ms (median of five, a shared PC) and is 89 now. Most of it was the first line of text measuring each font:
+    it copied the theme's default font (opening a WOFF2 twice) and loaded the outlines of `x` and `H` and the advance of `0` for every
+    font size. Now a font is measured once, its glyph measurements (`ex`, `cap` and `ch` units, `vertical-align: middle`) are taken when a
+    style uses one, and a copy of a font nothing has drawn with opens no face. On a build without worker threads (a web export without thread
+    support) the first layout of a view also waits for its `@font-face` files, which load on the main thread there anyway, so a page is laid
+    out once in its own font instead of in the fallback first. Where there are threads the first frame still goes on without a face, and the
+    text that wants it is laid out again when it arrives.
 
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update

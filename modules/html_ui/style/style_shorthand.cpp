@@ -59,7 +59,10 @@ Toks tok_str(const String &p_text) {
 }
 
 Toks initial_value() {
-	return tok("initial");
+	// Every longhand a shorthand leaves out gets one, and tokenising the word each time was a fifth of a page's first shorthand
+	// expansions (task 514): built once (a function-local static is initialised under the compiler's lock, and a copy shares the tokens).
+	static const Toks initial = tok("initial");
+	return initial;
 }
 
 CssToken ws_token() {

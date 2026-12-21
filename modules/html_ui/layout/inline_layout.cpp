@@ -166,7 +166,7 @@ struct InlineMetrics {
 	float desc = 0.0f; // half-leading-adjusted descent D'
 	float font_asc = 0.0f; // content area ascent (unleaded)
 	float font_desc = 0.0f;
-	float x_height = 0.0f;
+	const ComputedStyle *style = nullptr; // for the x-height, which only vertical-align: middle reads, so it is measured then
 	float font_size = 16.0f;
 	float line_height = 0.0f;
 	float shift = 0.0f; // the box's baseline below the root baseline (y down)
@@ -2172,7 +2172,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			m.font_asc = asc_for_lead = fm.descent;
 			m.font_desc = desc_for_lead = fm.ascent;
 		}
-		m.x_height = fm.x_height;
+		m.style = &s;
 		m.font_size = s.font_size;
 		m.line_height = resolve_line_height(s, fm);
 		if (ifc.frame == FRAME_LR) {
@@ -2220,7 +2220,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					rel = p_under - under;
 					break;
 				case VerticalAlign::MIDDLE:
-					rel = -pm.x_height / 2.0f + (over - under) / 2.0f;
+					rel = -(pm.style ? measure_x_height(*pm.style) : 0.0f) / 2.0f + (over - under) / 2.0f;
 					break;
 				case VerticalAlign::BASELINE_MIDDLE:
 					rel = (over - under) / 2.0f;
@@ -3679,7 +3679,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							rel = p_under - under;
 							break;
 						case VerticalAlign::MIDDLE:
-							rel = -pm.x_height / 2.0f + (over - under) / 2.0f;
+							rel = -(pm.style ? measure_x_height(*pm.style) : 0.0f) / 2.0f + (over - under) / 2.0f;
 							break;
 						case VerticalAlign::BASELINE_MIDDLE:
 							rel = (over - under) / 2.0f;

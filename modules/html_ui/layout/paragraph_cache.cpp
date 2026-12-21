@@ -83,12 +83,18 @@ uint64_t hash_variant(const Variant &p_v) {
 // What the TextServer holds for one face: everything that changes the glyphs or their advances.
 uint64_t face_settings_key(TextServer *p_ts, const RID &p_rid) {
 	uint64_t k = 0x66;
-	k = mix(k, p_ts->font_get_name(p_rid).hash64());
-	k = mix(k, p_ts->font_get_style_name(p_rid).hash64());
+	// The text server answers the name, style and weight from the face, and opening a face of a font nothing has drawn with costs its
+	// whole file read again (a WOFF2 is decompressed): the fallbacks of every chain would be opened by their key alone (task 514). A
+	// font with no face open has had none of them set (setting one opens it), so they are what the data says, which the key has
+	// already hashed: it leaves them out, and any font that was set or drawn with before its key is made has them in.
+	if (!p_ts->font_get_size_cache_list(p_rid).is_empty()) {
+		k = mix(k, p_ts->font_get_name(p_rid).hash64());
+		k = mix(k, p_ts->font_get_style_name(p_rid).hash64());
+		k = mix(k, (uint64_t)(int64_t)p_ts->font_get_style(p_rid));
+		k = mix(k, (uint64_t)p_ts->font_get_weight(p_rid));
+		k = mix(k, (uint64_t)p_ts->font_get_stretch(p_rid));
+	}
 	k = mix(k, (uint64_t)p_ts->font_get_face_index(p_rid));
-	k = mix(k, (uint64_t)(int64_t)p_ts->font_get_style(p_rid));
-	k = mix(k, (uint64_t)p_ts->font_get_weight(p_rid));
-	k = mix(k, (uint64_t)p_ts->font_get_stretch(p_rid));
 	k = mix(k, (uint64_t)p_ts->font_get_antialiasing(p_rid));
 	k = mix(k, (uint64_t)p_ts->font_get_hinting(p_rid));
 	k = mix(k, (uint64_t)p_ts->font_get_subpixel_positioning(p_rid));
