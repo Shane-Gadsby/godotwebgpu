@@ -102,12 +102,62 @@ struct State {
 		Ref<Font> owner;
 	};
 	HashMap<uint64_t, TwinRid> twin_rids;
+	// Task 505: the faces a view registers one by one after clear_font_faces(), in the order it registered them, so the next
+	// clear_font_faces() can tell that the same view (or another page with the same @font-face rules) registers the same list again.
+	struct Registration {
+		String family; // lower case
+		int weight = 400;
+		FontStyle style = FONT_STYLE_NORMAL;
+		ObjectID font; // by id, so a list that is set aside does not keep a face alive that nothing else holds
+		Vector<Vector2i> ranges;
+		bool operator==(const Registration &p_other) const {
+			return family == p_other.family && weight == p_other.weight && style == p_other.style && font == p_other.font && ranges == p_other.ranges;
+		}
+	};
+	Vector<Registration> registered;
+	// The list the last clear_font_faces() set aside instead of throwing away what was resolved from it. While `holding`, each
+	// register_font_face() call that repeats the next entry of it costs nothing; the first that differs, or the first read of the
+	// resolver with entries left over, makes the clear that was put off (end_holding()).
+	Vector<Registration> held;
+	int held_pos = 0;
+	bool holding = false;
 };
 
 // Never destroyed: Ref<Font> members must not be released after the engine's own teardown. clear_font_faces(true) empties it.
-State &state() {
+State &state_raw() {
 	static State *s = memnew(State);
 	return *s;
+}
+
+void drop_resolved(State &s) {
+	s.cache.clear();
+	s.fast_cache.clear();
+	s.twin_rids.clear();
+	s.system_family_exists.clear();
+	clear_font_metrics_cache();
+}
+
+// Ends a put-off clear_font_faces(): faces that were not registered again are gone, so what was resolved with them goes too.
+void end_holding(State &s) {
+	if (!s.holding) {
+		return;
+	}
+	const bool all_again = s.held_pos >= s.held.size();
+	s.holding = false;
+	s.held.clear();
+	s.held_pos = 0;
+	if (!all_again) {
+		drop_resolved(s);
+	}
+}
+
+// What every reader of the resolver goes through: the faces are settled first.
+State &state() {
+	State &s = state_raw();
+	if (s.holding) {
+		end_holding(s);
+	}
+	return s;
 }
 
 bool is_generic_family(const String &p_lower) {
@@ -317,29 +367,51 @@ Ref<Font> adapt_face(const FaceEntry &p_face, int p_weight, FontStyle p_style, f
 
 void FontResolver::register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges) {
 	ERR_FAIL_COND(p_font.is_null());
-	State &s = state();
+	State &s = state_raw();
 	FaceEntry e;
 	e.weight = p_weight;
 	e.style = p_style;
 	e.font = p_font;
 	e.ranges = p_ranges;
+	const String lower = p_family.strip_edges().to_lower();
+	// The same face again, in the place it had before the clear_font_faces() that put its clear off: nothing a view resolved with it
+	// changes, so the font tables and everything resolved from them stay (a view with the page's @font-face rules does this each time
+	// it is made: task 505).
+	State::Registration reg;
+	reg.family = lower;
+	reg.weight = p_weight;
+	reg.style = p_style;
+	reg.font = p_font->get_instance_id();
+	reg.ranges = p_ranges;
+	bool again = false;
+	if (s.holding) {
+		again = s.held_pos < s.held.size() && s.held[s.held_pos] == reg;
+		if (again) {
+			s.held_pos++;
+		} else {
+			end_holding(s); // a different list: what was set aside is gone
+		}
+	}
 	if (!p_ranges.is_empty()) {
-		s.ranged_families.insert(p_family.strip_edges().to_lower());
+		s.ranged_families.insert(lower);
 	}
 	Ref<FontFile> ff = p_font;
-	if (ff.is_valid()) {
+	if (ff.is_valid() && !again) {
 		ff->set_hinting(TextServer::HINTING_NONE);
 		ff->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 		ff->set_bitmap_scale_by_ppem(true); // the page's own face, so like the hinting above it is set in place: see emoji_sized()
 	}
-	s.faces[p_family.strip_edges().to_lower()].push_back(e);
-	s.cache.clear();
-	s.fast_cache.clear();
-	clear_font_metrics_cache();
+	s.faces[lower].push_back(e);
+	s.registered.push_back(reg);
+	if (!again) {
+		s.cache.clear();
+		s.fast_cache.clear();
+		clear_font_metrics_cache();
+	}
 }
 
 void FontResolver::block_family(const String &p_family, bool p_blocked) {
-	State &s = state();
+	State &s = state_raw();
 	const String key = p_family.strip_edges().to_lower();
 	int &count = s.blocked_families[key];
 	count = MAX(0, count + (p_blocked ? 1 : -1));
@@ -352,11 +424,11 @@ void FontResolver::block_family(const String &p_family, bool p_blocked) {
 }
 
 uint32_t FontResolver::get_release_serial() {
-	return state().release_serial;
+	return state_raw().release_serial;
 }
 
 void FontResolver::get_families_released_since(uint32_t p_serial, Vector<String> &r_families) {
-	for (const KeyValue<String, uint32_t> &kv : state().released_families) {
+	for (const KeyValue<String, uint32_t> &kv : state_raw().released_families) {
 		if (kv.value > p_serial) {
 			r_families.push_back(kv.key);
 		}
@@ -364,18 +436,30 @@ void FontResolver::get_families_released_since(uint32_t p_serial, Vector<String>
 }
 
 bool FontResolver::is_first_family_blocked(const ComputedStyle &p_style) {
-	State &s = state();
+	State &s = state_raw();
 	return !s.blocked_families.is_empty() && !p_style.font_family.is_empty() && s.blocked_families.has(String(p_style.font_family[0]).strip_edges().to_lower());
 }
 
 void FontResolver::clear_font_faces(bool p_release_twins) {
-	State &s = state();
+	State &s = state_raw();
+	end_holding(s); // a clear the one before put off is settled first
 	// With no face registered there is nothing the resolved chains, the font metrics and the system font lookups could have been made
 	// from: every view's first update comes here, and starting those over for each (the fontconfig lookups and measuring a glyph of each
 	// font) was most of the first layout of a page that loads no @font-face. register_font_face() clears them when a face is added.
 	// A table that has grown large is started over all the same.
 	const bool had_faces = !s.faces.is_empty() || !s.ranged_families.is_empty();
-	const bool keep_resolved = !had_faces && !p_release_twins && s.cache.size() <= 1024 && s.system_family_exists.size() <= 1024;
+	const bool small = !p_release_twins && s.cache.size() <= 1024 && s.system_family_exists.size() <= 1024;
+	// With faces registered, the views that make their page's @font-face rules register them again (a new view of the same page, the
+	// same rules in each of Tuckr's pages): the clear is put off until a read or a registration that differs shows that the list
+	// changed, and a list that came back the same costs nothing (task 505, measured at 10-15 ms a new view before).
+	const bool hold = had_faces && small && !s.registered.is_empty();
+	const bool keep_resolved = (!had_faces && small) || hold;
+	if (hold) {
+		s.held = s.registered;
+		s.held_pos = 0;
+		s.holding = true;
+	}
+	s.registered.clear();
 	s.faces.clear();
 	s.ranged_families.clear();
 	if (!keep_resolved) {
