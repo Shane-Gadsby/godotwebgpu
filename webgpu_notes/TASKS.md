@@ -9821,6 +9821,12 @@ shader written as C++ text should get the same check (through a `Shader` resourc
   enlarged by the browser, so `stretch/mode`, `aspect` and `scale_mode=integer` changed nothing visible: soft text, uneven pixel
   art. A web "it looks blurry" report: read `canvas.width` against `innerWidth * devicePixelRatio` first. Test fixtures that said
   `canvas_resize_policy=2` had in fact run as Project, so they now say 1, keeping their measured sizes.
+153. **A benchmark on a shared box dies in its queue, and `pb` breaks under an isolated XDG** (2026-12-22, task 533). `pb lock --wait`
+  gives up after 30 minutes unless `--timeout` says otherwise, so a script that waits for the shared `media-gpu` lock and then runs
+  must pass `--timeout 240m`; four workers queued for it for hours. `pb` also reads its config from `XDG_CONFIG_HOME` and the
+  project from the working directory, so a test harness that isolates XDG (as it should) loses `pb` ("no server for this project"):
+  call it through a wrapper that runs it from the repo with the real `HOME` config. A script rewritten while a bash is still
+  reading it runs garbage from the middle of the old text: write a new file name for each version.
 
 ## 4. Archive: completed work
 
@@ -13656,6 +13662,30 @@ closest-point check with `is_equal_approx`, as the old intersection check did. T
 through a corner` (`tests/core/math/test_geometry_2d.cpp`), proven to fail on the old code. Callers (CollisionPolygon2D, Polygon2D,
 NavigationPolygon, ConvexPolygonShape2D, CapsuleShape2D, LightOccluder2D, editor click selection, Wayland, `core_bind`) get the
 fix with no change.
+
+### 4.151 HTML UI against its Control port: fewer passes for filter groups, parsed selectors, money text (December 2026) *(board task 533, branch `htmlui-perf`)*
+
+Tuckr's HtmlView build against the same game on Controls. What was found and changed, measured natively on lavapipe (counts and
+profiles) because the timing runs queue for the shared GPU box:
+
+- **Passes.** The cafe screen (33 filtered groups: the food outline is four chained zero-blur drop-shadows per icon) drew 3 draw
+  lists and 1 compute dispatch a frame, the cookbook the same; the port draws 1. A canvas group run now draws its children first and
+  the back buffer is cleared by the loadOp of that pass, with the items that were waiting joining the screen pass
+  (`RendererCanvasRenderRD`, `group_prepass`, `group_pass_clear`): 2 draw lists, 0 compute. `GODOT_NO_CANVAS_GROUP_PREPASS=1` and
+  `GODOT_NO_CANVAS_GROUP_PASSCLEAR=1` turn each off; `modules/html_ui/tests/filter_group_run/run.sh` has a `nopre` shot and checks
+  the counters (it fails with the switches exported, which proves the check can fail). All 269 pixel fixtures are identical
+  with and without. What is left is the second list (the run's own children pass) and the per-group composite with the 16-tap
+  filter shader; the port has no groups at all.
+- **`query_selector`, `query_selector_all`, `matches`** parse the selector once (`css_parse_selector_list_cached`, 256 entries): a game
+  that asks every frame spent 16 us a frame on it (7 us parsing), which is 2% of the port's whole main thread.
+- **`$1043`** is a plain word for the line breaker (`$` and a digit stay together), so a money counter that changes each frame no
+  longer runs ICU's break analysis in `FlowCtx::patch_text` (22 of 34 samples of `shape`). The paragraph cache tests compare it with
+  the TextServer on random strings with `$` in the alphabet.
+- Main thread per frame on an idle cafe (SIGPROF sampler, lavapipe, same engine): HtmlView 1144 us against the port 784 us. The
+  excess is driver submit and present (+180 to +300 us, the passes), canvas culling and planning (+60) and HtmlView calls (+50).
+  `_hoist_canvas_group_run` alone is 45 us a frame on the cookbook screen and is the next target.
+- Not done: a direct-draw path for a filtered image (one pass per icon, as the port's `icon_stroke` shader does), which would remove
+  the groups the stroke needs. It changes pixels at the edge and needs a look hand-off first.
 
 ## 5. References: retired docs
 
