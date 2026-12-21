@@ -13435,6 +13435,66 @@ differences page, the wiki's "Audio One-Shots". Tests: `--test-case="*AudioOneSh
 - The name was checked against the user's projects: GDScript's `NATIVE_METHOD_OVERRIDE` is an error by default, so a script
   with its own `play_audio_one_shot()` would stop compiling; Dialogic defines `play_sound`, hence the longer name.
 
+### 4.148 Where the web template's extra size comes from, and what was cut (December 2026) *(board task 510)*
+
+The fork's WebGL 2 template (`web_webgl_nothreads_release.zip`) is 12.14 MB of wasm gzipped against official 4.8's 9.55 MB (38.9 and
+32.0 MB raw). Measured by building the same template with one module switched off at a time (`module_<name>_enabled=no`, ccache warm, a
+relink and a few recompiles each, so a run is about a minute), release, `threads=no dlink_enabled=no`, raycast and braced GDScript on as
+the build scripts have them, `gzip -9` of the `.wasm`:
+
+| build | wasm raw | gzipped | against the fork's default |
+|---|---|---|---|
+| fork, as shipped | 38.91 MB | 12.14 MB | |
+| `module_html_ui_enabled=no` (HtmlView, lexbor, Lottie) | 34.17 MB | 10.45 MB | -1.70 MB |
+| `module_raycast_enabled=no` (Embree, occlusion culling) | 37.83 MB | 11.88 MB | -0.26 MB |
+| `module_box3d_physics_enabled=no` | 38.33 MB | 11.89 MB | -0.25 MB |
+| `module_metahuman_enabled=no` (with OpenRigLogic) | 37.89 MB | 11.92 MB | -0.22 MB |
+| `module_terrain_enabled=no` | 38.87 MB | 12.13 MB | -0.02 MB |
+| `gdscript_braces=no` | 38.90 MB | 12.14 MB | -0.005 MB |
+| `module_jolt_physics_enabled=no` (official ships it too) | 37.53 MB | 11.75 MB | -0.40 MB |
+| html_ui, raycast, Box3D, MetaHuman and terrain all off | 31.44 MB | 9.73 MB | -2.41 MB |
+| official 4.8 | 32.01 MB | 9.55 MB | -2.59 MB |
+
+So the whole 2.6 MB is the five fork-only modules (they add up to 2.45 MB alone), and the fork's own changes to core, scene, servers and the
+GLES3 driver cost about 0.18 MB gzipped (the HRTF table, 211 KB raw, is the largest single item) while the raw size ends up 0.6 MB
+smaller. Nothing else is hiding in the WebGL 2 template, and no module there is editor-only or unable to run on the web. The object-level
+breakdown (a link map, `-Wl,-Map=`; the release link strips names, so a function-level view needs the map, not the wasm) puts html_ui at
+5.4 MB of the 49.7 MB of code and data before the linker's and Binaryen's shrinking, Embree 1.5, OpenRigLogic 1.2, Box3D 0.8 and 0.2 for its
+module, lexbor 0.2 (its HTML entity table alone is 236 KB), terrain 0.06. Link-time optimisation is not the difference: `lto=thin` made the
+template larger (40.0 MB raw, 12.57 MB gzipped), so LTO is not what makes the official template smaller.
+
+**WebGPU template** (`webgpu=yes opengl3=no`): 48.65 MB raw, 15.62 MB gzipped. On top of the WebGL 2 contents it carries the Forward+
+and Mobile renderers (about 5 MB of objects), SPIRV-Tools 1.5 and SPIRV-Cross WGSL 1.1 (the runtime converter), the WebGPU driver 0.4 and
+the precompiled WGSL table. **The table is not waste**: removing it (an empty `_wgsl_precompiled`) saves 2.39 MB raw and 0.42 MB
+gzipped, but an export baked the usual way then translates 17 shaders at start (container creation 101 ms with the table, 338 ms
+without), and an unbaked (`--headless`) export 337 instead of 210 (2.6 s against 3.7 s in container creation).
+
+**Cut: FSR 3 in the web template.** FSR 3 cannot run on the web (`has_os_feature("fsr3")` is false there: 32 bit image atomics), a viewport
+asking for it is already moved to FSR 2, yet the SDK (`thirdparty/amd-fsr3`), its 19 passes' GLSL and the backend (`fsr3.cpp`, 1,650
+lines) were compiled into every WebGPU template: 0.78 MB of objects. A web build now compiles `fsr3/fsr3_web_stub.cpp` (the same
+interface; every `create_context()` returns null, which `RenderForwardClustered` already treats as "set up failed, use FSR 2") and leaves
+the SDK out: 48,648,118 to 47,901,574 bytes raw, 15,618,248 to 14,983,471 gzipped (-0.64 MB). Native builds compile what they did
+(`scons platform=linuxbsd ... -n` lists `fsr3.cpp` and the SDK). Checked in real-GPU Chrome on a baked Forward+ export with
+`scaling_3d_mode = FSR3`: `is_fsr3_supported()` false, one "falling back to FSR 2" warning, a frame drawn.
+
+**Start-up.** On this machine (load average 12 to 20 from other builds, so read it as a range) the fixture's time to the first autoload,
+interleaved rounds, median of 16, cold profile, gzip served from loopback, real GPU, Chrome: official 1,139 ms, fork 1,207, fork
+without the five modules 1,189 (WebGL 2); WebGPU 1,925 before the FSR 3 cut and 1,817 after. Splitting the load (10 rounds, instantiate
+timed in the page): fetching, compiling and instantiating the wasm took 173 ms official, 183 fork, 159 without the five modules; the page up to
+the wasm request and the engine start after it are the same for all three (473 and 496 ms). So the size costs about 10 ms of
+compile on loopback; the 100 to 160 ms seen in Tuckr is not the template's size (a real connection pays the 2.6 MB download instead:
+about 0.2 s at 100 Mbit). Look at the game's own start-up next (board task 511).
+
+**Left for the user to decide** (each is a trade-off, none was changed):
+- A web template without html_ui for games that do not use `HtmlView`: -1.70 MB gzipped (-14%), by building
+  `module_html_ui_enabled=no`; it needs a second template pair and an export option to choose it.
+- One 3D physics engine: Jolt is 0.40 MB gzipped and Box3D is the default; dropping Jolt breaks a project that selects it.
+- MetaHuman (0.22 MB) and terrain (0.02 MB) are in every web template for the few projects that use them.
+- The runtime GLSL compiler (glslang 1.2 MB of objects) and SPIR-V converter (2.5 MB) in the WebGPU template serve shaders written in
+  the game; a project that bakes everything does not need them.
+- Brotli instead of gzip on the host shrinks every figure above by about a fifth (quality 9: official 7.70 MB, fork 9.99 MB); the
+  templates cannot choose that, the host does.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
