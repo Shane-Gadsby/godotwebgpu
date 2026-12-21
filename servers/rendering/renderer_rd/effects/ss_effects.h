@@ -151,6 +151,10 @@ public:
 	// Environment settings (SSAOSettings) and project quality settings, and writes the same RB_SCOPE_SSAO/RB_FINAL
 	// texture, so the scene shader, the AO light affect settings and the SSAO debug draw need no change.
 	void ssao_set_method(RSE::EnvironmentSSAOMethod p_method);
+
+	// Loads the GTAO shaders and makes their pipelines now, which otherwise wait for the first frame that draws GTAO.
+	// The shader baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
 	RSE::EnvironmentSSAOMethod ssao_get_method() const { return ssao_method; }
 
 	struct GTAORenderBuffers {
@@ -515,7 +519,10 @@ private:
 		GtaoShaderRD shader;
 		RID shader_version;
 		PipelineDeferredRD pipelines[GTAO_MAX];
+		bool ready = false; // The shader group is on and the pipelines made.
 	} gtao;
+
+	void _ensure_gtao();
 
 	/* Screen Space Reflection */
 

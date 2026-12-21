@@ -164,6 +164,10 @@ public:
 	// after Atmosphere::prepare() and before anything reads the render buffers' cloud data (the scene's uniform buffer).
 	void prepare(RenderDataRD *p_render_data, float p_time);
 
+	// Loads the shaders and makes the pipelines now, which otherwise wait for the first Environment that draws clouds.
+	// The shader baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
+
 	// The noise and the shadow map, before the opaque pass reads it. Needs prepare() and Atmosphere::dispatch() first.
 	void dispatch(RenderDataRD *p_render_data);
 
@@ -192,6 +196,9 @@ private:
 	CloudsShaderRD shader;
 	RID shader_version;
 	RID pipelines[MODE_MAX];
+	bool passes_ready = false; // The shader groups are on and the pipelines made.
+
+	void _ensure_passes();
 
 	CloudsComposeShaderRD compose_shader;
 	RID compose_shader_version;

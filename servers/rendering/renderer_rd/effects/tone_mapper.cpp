@@ -55,12 +55,17 @@ ToneMapper::ToneMapper(bool p_use_mobile_version) {
 		tonemap_modes.push_back("\n#define USE_MULTIVIEW\n#define SUBPASS\n");
 		tonemap_modes.push_back("\n#define USE_MULTIVIEW\n#define SUBPASS\n#define USE_1D_LUT\n");
 
-		// With the camera effects compiled in, chosen only when a camera uses one (TASKS §2.66).
+		// With the camera effects compiled in, chosen only when a camera uses one (TASKS §2.66). They are a group of their own
+		// that stays off until then, so a game that never uses one holds none of those shader modules.
+		Vector<ShaderRD::VariantDefine> tonemap_variants;
 		for (int i = 0; i < TONEMAP_MOBILE_MODE_CAMERA_EFFECTS; i++) {
-			tonemap_modes.push_back(tonemap_modes[i] + "#define USE_CAMERA_EFFECTS\n");
+			tonemap_variants.push_back(ShaderRD::VariantDefine(SHADER_GROUP_BASE, tonemap_modes[i], true));
+		}
+		for (int i = 0; i < TONEMAP_MOBILE_MODE_CAMERA_EFFECTS; i++) {
+			tonemap_variants.push_back(ShaderRD::VariantDefine(SHADER_GROUP_CAMERA_EFFECTS, tonemap_modes[i] + "#define USE_CAMERA_EFFECTS\n", false));
 		}
 
-		tonemap_mobile.shader.initialize(tonemap_modes);
+		tonemap_mobile.shader.initialize(tonemap_variants);
 
 		if (!RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			tonemap_mobile.shader.set_variant_enabled(TONEMAP_MOBILE_MODE_NORMAL_MULTIVIEW, false);
@@ -109,12 +114,17 @@ ToneMapper::ToneMapper(bool p_use_mobile_version) {
 		tonemap_modes.push_back("\n#define USE_MULTIVIEW\n#define USE_1D_LUT\n");
 		tonemap_modes.push_back("\n#define USE_MULTIVIEW\n#define USE_GLOW_FILTER_BICUBIC\n#define USE_1D_LUT\n");
 
-		// With the camera effects compiled in, chosen only when a camera uses one (TASKS §2.66).
+		// With the camera effects compiled in, chosen only when a camera uses one (TASKS §2.66). They are a group of their own
+		// that stays off until then, so a game that never uses one holds none of those shader modules.
+		Vector<ShaderRD::VariantDefine> tonemap_variants;
 		for (int i = 0; i < TONEMAP_MODE_CAMERA_EFFECTS; i++) {
-			tonemap_modes.push_back(tonemap_modes[i] + "#define USE_CAMERA_EFFECTS\n");
+			tonemap_variants.push_back(ShaderRD::VariantDefine(SHADER_GROUP_BASE, tonemap_modes[i], true));
+		}
+		for (int i = 0; i < TONEMAP_MODE_CAMERA_EFFECTS; i++) {
+			tonemap_variants.push_back(ShaderRD::VariantDefine(SHADER_GROUP_CAMERA_EFFECTS, tonemap_modes[i] + "#define USE_CAMERA_EFFECTS\n", false));
 		}
 
-		tonemap.shader.initialize(tonemap_modes);
+		tonemap.shader.initialize(tonemap_variants);
 
 		if (!RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			tonemap.shader.set_variant_enabled(TONEMAP_MODE_NORMAL_MULTIVIEW, false);
@@ -161,6 +171,23 @@ void CameraEffectsBufferRD::free_data() {
 
 CameraEffectsBufferRD::~CameraEffectsBufferRD() {
 	free_data();
+}
+
+void ToneMapper::_enable_camera_effects_group(ShaderRD &p_shader, RID p_version, int p_mode) {
+	if (p_shader.is_group_enabled(SHADER_GROUP_CAMERA_EFFECTS)) {
+		return;
+	}
+	p_shader.enable_group(SHADER_GROUP_CAMERA_EFFECTS);
+	// The pipelines hold the group's placeholder shaders: wait until the real ones have landed in them.
+	p_shader.version_get_shader(p_version, p_mode);
+}
+
+void ToneMapper::enable_on_demand_shaders() {
+	if (using_mobile_version) {
+		_enable_camera_effects_group(tonemap_mobile.shader, tonemap_mobile.shader_version, TONEMAP_MOBILE_MODE_CAMERA_EFFECTS);
+	} else {
+		_enable_camera_effects_group(tonemap.shader, tonemap.shader_version, TONEMAP_MODE_CAMERA_EFFECTS);
+	}
 }
 
 bool ToneMapper::_uses_camera_effects(const TonemapSettings &p_settings) const {
@@ -323,6 +350,7 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 	}
 	if (_uses_camera_effects(p_settings)) {
 		mode += TONEMAP_MODE_CAMERA_EFFECTS;
+		_enable_camera_effects_group(tonemap.shader, tonemap.shader_version, mode);
 	}
 
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -447,6 +475,7 @@ void ToneMapper::tonemapper_mobile(RID p_source_color, RID p_dst_framebuffer, co
 	}
 	if (_uses_camera_effects(p_settings)) {
 		mode += TONEMAP_MOBILE_MODE_CAMERA_EFFECTS;
+		_enable_camera_effects_group(tonemap_mobile.shader, tonemap_mobile.shader_version, mode);
 	}
 
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -554,6 +583,7 @@ void ToneMapper::tonemapper_subpass(RD::DrawListID p_subpass_draw_list, RID p_so
 	}
 	if (_uses_camera_effects(p_settings)) {
 		mode += TONEMAP_MOBILE_MODE_CAMERA_EFFECTS;
+		_enable_camera_effects_group(tonemap_mobile.shader, tonemap_mobile.shader_version, mode);
 	}
 
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

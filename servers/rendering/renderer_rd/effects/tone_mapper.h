@@ -298,6 +298,15 @@ public:
 	// draw list begins (buffers cannot be updated inside one).
 	// Whether a pass needs the tonemap variants with the camera effects compiled in (USE_CAMERA_EFFECTS).
 	bool _uses_camera_effects(const TonemapSettings &p_settings) const;
+	// The tonemap shaders' groups: the variants without the camera effects, and those with them, which are only loaded once a camera uses one.
+	enum ShaderGroup {
+		SHADER_GROUP_BASE,
+		SHADER_GROUP_CAMERA_EFFECTS,
+	};
+	void _enable_camera_effects_group(ShaderRD &p_shader, RID p_version, int p_mode);
+	// Loads the variants with the camera effects now, which otherwise wait for the first camera that uses one. The shader
+	// baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
 	RID get_camera_effects_buffer(const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_camera_attributes, const CameraEffectsContext &p_context);
 
 	// The EnvironmentEffects uniform buffer for a tonemap pass of these render buffers: their own, filled from the

@@ -453,6 +453,9 @@ void RenderForwardMobile::enable_features(BitField<FeatureBits> p_feature_bits) 
 	if (p_feature_bits.has_flag(FEATURE_VRS_BIT)) {
 		gi.enable_vrs_shader_group();
 	}
+
+	// The shader baker is the only caller, and it bakes what is loaded: the shaders that wait for their first use load now.
+	_enable_on_demand_shaders();
 }
 
 String RenderForwardMobile::get_name() const {

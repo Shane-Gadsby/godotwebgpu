@@ -282,31 +282,45 @@ Atmosphere::Atmosphere() {
 
 	// Two groups: the sky's passes (every device that can run the atmosphere) and the aerial perspective's, which only
 	// a device with a free scene texture slot ever creates. The second is off by default, so a web build neither
-	// compiles nor bakes it: the baker marks its requirement unmet for that target.
+	// compiles nor bakes it: the baker marks its requirement unmet for that target. Both groups stay off until an
+	// Environment uses the atmosphere (_ensure_passes()), so a game that never does holds none of these shader modules.
 	Vector<ShaderRD::VariantDefine> modes;
-	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_TRANSMITTANCE\n", true));
-	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_MULTISCATTER\n", true));
-	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_SKYVIEW\n", true));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_TRANSMITTANCE\n", false));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_MULTISCATTER\n", false));
+	modes.push_back(ShaderRD::VariantDefine(GROUP_SKY, "\n#define MODE_SKYVIEW\n", false));
 	modes.push_back(ShaderRD::VariantDefine(GROUP_AERIAL, "\n#define MODE_AERIAL\n", false));
 	modes.push_back(ShaderRD::VariantDefine(GROUP_AERIAL, "\n#define MODE_AERIAL\n#define SHAFTS\n#define SEGMENTS\n", false));
 	modes.push_back(ShaderRD::VariantDefine(GROUP_AERIAL, "\n#define MODE_AERIAL\n#define COMBINE\n", false));
 	shader.initialize(modes, "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n");
 	shader.set_group_bake_requirements(GROUP_AERIAL, ShaderRD::GROUP_BAKE_REQUIRES_ATMOSPHERE_AERIAL);
-	shader.enable_group(GROUP_SKY);
 	aerial_supported = device_supported();
+	shader_version = shader.version_create();
+	// Sets the version up with its groups off, which enable_group() needs to find it in.
+	shader.version_get_shader(shader_version, MODE_TRANSMITTANCE);
+
+	linear_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	point_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+}
+
+void Atmosphere::_ensure_passes() {
+	if (passes_ready) {
+		return;
+	}
+	passes_ready = true;
+	shader.enable_group(GROUP_SKY);
 	if (aerial_supported) {
 		shader.enable_group(GROUP_AERIAL);
 	}
-	shader_version = shader.version_create();
 	for (int i = 0; i < MODE_MAX; i++) {
 		if (i >= MODE_AERIAL && !aerial_supported) {
 			break;
 		}
 		pipelines[i] = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, i));
 	}
+}
 
-	linear_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	point_sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+void Atmosphere::enable_on_demand_shaders() {
+	_ensure_passes();
 }
 
 Atmosphere::~Atmosphere() {
@@ -385,6 +399,7 @@ void Atmosphere::prepare(RenderDataRD *p_render_data) {
 		}
 		return;
 	}
+	_ensure_passes();
 	if (data.is_null()) {
 		data.instantiate();
 		rb->set_custom_data(RB_SCOPE_ATMOSPHERE, data);

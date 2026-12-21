@@ -47,25 +47,25 @@ GpuDrivenRD *GpuDrivenRD::singleton = nullptr;
 GpuDrivenRD::GpuDrivenRD() {
 	singleton = this;
 
-	Vector<String> shader_modes;
-	shader_modes.push_back(""); // MODE_TEST
-	shader_modes.push_back("\n#define MODE_BUILD\n");
-	shader_modes.push_back("\n#define MODE_MULTIMESH\n");
+	// The shaders stay off until a pass first runs (_ensure_shaders()), so a game that never uses the GPU driven path holds none of their modules.
+	Vector<ShaderRD::VariantDefine> shader_modes;
+	shader_modes.push_back(ShaderRD::VariantDefine(0, "", false)); // MODE_TEST
+	shader_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_BUILD\n", false));
+	shader_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MULTIMESH\n", false));
 	shader.initialize(shader_modes);
 	// Only a device that can read a draw count from a buffer runs this, so a web export never bakes it.
 	shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
 	shader_version = shader.version_create();
-	test_pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 0));
-	build_pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 1));
-	multimesh_pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 2));
+	// Sets the version up with its group off, which enable_group() needs to find it in.
+	shader.version_get_shader(shader_version, 0);
 
 	{
-		Vector<String> hzb_modes;
-		hzb_modes.push_back("");
+		Vector<ShaderRD::VariantDefine> hzb_modes;
+		hzb_modes.push_back(ShaderRD::VariantDefine(0, "", false));
 		hzb_shader.initialize(hzb_modes);
 		hzb_shader.set_group_bake_requirements(0, ShaderRD::GROUP_BAKE_REQUIRES_DRAW_INDIRECT_COUNT);
 		hzb_shader_version = hzb_shader.version_create();
-		hzb_pipeline = RD::get_singleton()->compute_pipeline_create(hzb_shader.version_get_shader(hzb_shader_version, 0));
+		hzb_shader.version_get_shader(hzb_shader_version, 0);
 	}
 
 	print_statistics = OS::get_singleton()->has_environment("GODOT_GPU_DRIVEN_STATS");
@@ -80,6 +80,23 @@ GpuDrivenRD::GpuDrivenRD() {
 	}
 	// Bound where a mode does not use a binding its source declares.
 	dummy_buffer = RD::get_singleton()->storage_buffer_create(16 * sizeof(uint32_t));
+}
+
+void GpuDrivenRD::_ensure_shaders() {
+	if (shaders_ready) {
+		return;
+	}
+	shaders_ready = true;
+	shader.enable_group(0);
+	hzb_shader.enable_group(0);
+	test_pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 0));
+	build_pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 1));
+	multimesh_pipeline = RD::get_singleton()->compute_pipeline_create(shader.version_get_shader(shader_version, 2));
+	hzb_pipeline = RD::get_singleton()->compute_pipeline_create(hzb_shader.version_get_shader(hzb_shader_version, 0));
+}
+
+void GpuDrivenRD::enable_on_demand_shaders() {
+	_ensure_shaders();
 }
 
 GpuDrivenRD::~GpuDrivenRD() {
@@ -679,6 +696,7 @@ bool GpuDrivenRD::_cull(Context p_context, bool p_two_phase, DepthSource p_depth
 }
 
 void GpuDrivenRD::_dispatch(Context p_context, uint32_t p_phase, RID p_hzb_texture, uint32_t p_item_begin, uint32_t p_item_count, uint32_t p_multimesh_begin, uint32_t p_multimesh_count, RID p_items_visibility, Visibility *p_visibility) {
+	_ensure_shaders();
 	Buffers &buffer = buffers[p_context];
 	const Buffers::Pending &pending = buffer.pending;
 	RD *rd = RD::get_singleton();
@@ -789,6 +807,7 @@ void GpuDrivenRD::shadow_cull_finish() {
 		return;
 	}
 	buffer.pending.active = false;
+	_ensure_shaders();
 	RD *rd = RD::get_singleton();
 	const LocalVector<ShadowPass> &passes = buffer.pending.shadow_passes;
 	RID black = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);

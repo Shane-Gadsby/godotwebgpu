@@ -97,6 +97,9 @@ protected:
 
 	virtual RendererRD::ForwardIDStorage *create_forward_id_storage() { return memnew(RendererRD::ForwardIDStorage); }
 
+	// Loads the shaders that wait for their first use (RenderingShaderLibrary::FEATURE_ON_DEMAND_BIT), for the shader baker.
+	void _enable_on_demand_shaders();
+
 	void _update_vrs(Ref<RenderSceneBuffersRD> p_render_buffers);
 
 	virtual void setup_render_buffer_data(Ref<RenderSceneBuffersRD> p_render_buffers) = 0;
