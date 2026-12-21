@@ -134,6 +134,7 @@ private:
 		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
 		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
 		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
+		uint64_t filter_key = 0; // LAYER with a filter: html_ui_filter_material_key() of the pooled material it holds (0: it has none, `material` is its own)
 		LocalVector<StringName> material_params; // the uniforms last set on it
 		Node *parent = nullptr; // parent in the retained painter tree (null for root)
 		LocalVector<Node *> children;
@@ -269,6 +270,15 @@ private:
 	RID material;
 	RID simple_material; // the same data texture, the simple variant of the shader (made with the first run that takes it)
 	RID mask_material; // rounded clips only: see mask_shader_code()
+	// The materials of filter layers, one for each set of uniforms. Layers with the same filter (the 16 icons of a row with one outline)
+	// share it, so the engine draws their groups in one batch instead of one draw each (a batch ends where the material changes).
+	struct PooledFilter {
+		RID material;
+		int refs = 0;
+	};
+	HashMap<uint64_t, PooledFilter> filter_pool;
+	void _acquire_filter_material(Node *p_node, const FilterSpec &p_spec);
+	void _release_filter_material(Node *p_node);
 	int tex_pages = 0;
 	int tex_rows = 0; // rows per page
 	Vector<uint8_t> ops_bytes; // RGBA8 image data of the whole data texture.
@@ -510,6 +520,8 @@ public:
 	const Stats &get_stats() const { return stats; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
 	int count_items() const;
+	// The materials the filter layers hold between them (layers with the same uniforms share one, so the engine draws their groups in one batch).
+	int count_filter_materials() const { return (int)filter_pool.size(); }
 	// The offscreen viewports of the layers drawn into one (a blend mode, isolation, a projected plane), for profiling: a caller that
 	// wants their GPU time asks the server to measure them.
 	void get_viewport_rids(LocalVector<RID> &r_rids) const;

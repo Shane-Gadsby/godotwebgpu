@@ -441,7 +441,8 @@ not the numbers.
 9. `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, 3D transforms and group `opacity` cost extra GPU passes. A few, not one per row.
    A row of elements with a `filter` that has no blur (colour functions, `drop-shadow()` at blur 0: a 1 px icon outline) draws in about one
    pass when their pictures keep a few pixels apart, even with other elements between them in paint order (an icon, its count over it, the next
-   icon...), so an outline on every icon of a bar is cheap. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask`, 3D and a
+   icon...), so an outline on every icon of a bar is cheap. Elements with the same `filter` and the same size also draw their group in one call, not one each
+   (Tuckr's inventory bar went from 68 to 38 draw calls), so give the icons of a row one filter value and one size. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask`, 3D and a
    `filter` on elements that overlap each other keep a pass each.
 10. `display: none` costs nearly nothing, so keep hidden panels in the page.
 11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,

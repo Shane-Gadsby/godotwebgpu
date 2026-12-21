@@ -250,6 +250,33 @@ uint64_t html_ui_hash_filter_spec(const FilterSpec &p_spec) {
 	return h;
 }
 
+uint64_t html_ui_filter_material_key(const FilterSpec &p_spec) {
+	// Everything _apply_filter() puts in a material: the whole spec but where the rect lies (the rect's size is the rect_size uniform; its
+	// position is only in the group's own rect).
+	uint64_t h = 0xCBF29CE484222325ULL;
+	auto mix = [&](const void *p_data, size_t p_size) {
+		const uint8_t *b = (const uint8_t *)p_data;
+		for (size_t i = 0; i < p_size; i++) {
+			h = (h ^ b[i]) * 0x100000001B3ULL;
+		}
+	};
+	mix(&p_spec.pre_count, sizeof(int));
+	mix(&p_spec.post_count, sizeof(int));
+	mix(p_spec.stages, sizeof(p_spec.stages));
+	mix(&p_spec.sigma, sizeof(float));
+	mix(&p_spec.shadow_count, sizeof(int));
+	mix(p_spec.shadow_params, sizeof(p_spec.shadow_params));
+	mix(p_spec.shadow_color, sizeof(p_spec.shadow_color));
+	mix(&p_spec.op_count, sizeof(int));
+	mix(p_spec.ops, sizeof(p_spec.ops));
+	mix(&p_spec.rect.size, sizeof(Size2));
+	mix(p_spec.radii, sizeof(p_spec.radii));
+	mix(p_spec.clip_rect, sizeof(p_spec.clip_rect));
+	mix(p_spec.clip_radii, sizeof(p_spec.clip_radii));
+	mix(&p_spec.strength, sizeof(float));
+	return h;
+}
+
 uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 	uint64_t h = 0xCBF29CE484222325ULL;
 	auto mix = [&](const void *p_data, size_t p_size) {
