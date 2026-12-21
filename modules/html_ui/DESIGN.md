@@ -2543,9 +2543,19 @@ export compiled each from GLSL in wasm (a stutter, and on WebGPU a synchronous p
   `shader_create_from_code`, HtmlView3D's as `Shader` resources) and `_export_end()` frees them. The baker's "all-versions sweep"
   (`ShaderBakerExportPlugin::_begin_customize_resources()`, on for a platform with target capability overrides: WebGPU) bakes every
   version of every `ShaderRD` it has met, which now includes these. The cache key of a baked shader is its code (`ShaderRD`'s
-  version sha1) and `GODOT_SHADER_TOOLCHAIN_ID`, the code being the one the exported game asks for, so **templates need no rebuild**
-  and the toolchain id does not change (nothing under `editor/export/shader_baker` or the other inputs of `shader_toolchain.py` was
-  touched). Only a web export with `shader_baker/enabled` makes any; native platforms bake what the project's resources reach.
+  version sha1) and `GODOT_SHADER_TOOLCHAIN_ID`, the code being the one the exported game asks for, so **templates needed no rebuild**
+  then (nothing under `editor/export/shader_baker` or the other inputs of `shader_toolchain.py` was touched; the compile results
+  below changed that). Only a web export with `shader_baker/enabled` makes any; native platforms bake what the project's resources reach.
+- **Compile results** (task 522): a baked canvas shader still ran `ShaderLanguage` and `ShaderCompiler` at its first use (about 6 ms of
+  the painter's two, most of it the browser compiling that code's WebAssembly on its first call), because only `ShaderRD`'s variants
+  were baked. While the plugin makes the canvas shaders for the bake it records each compile (`ShaderCompileCache`,
+  `servers/rendering/shader_compile_cache.h`: `GeneratedCode`, the uniform table and the blend mode and usage flags
+  `CanvasShaderData::set_code()` keeps) and adds them to the pack as `res://.godot/shader_compile_cache.bin`, keyed by the sha256 of
+  the shader text and stamped with `GODOT_SHADER_TOOLCHAIN_ID`. `set_code()` takes a hit instead of compiling; the text it then hands
+  `ShaderRD` is the compile's own, so the variants baked from the editor's compile are the ones found. The toolchain id now covers
+  `shader_language`, `shader_compiler`, `shader_types`, the cache and `renderer_canvas_render_rd.cpp`, so templates built before this
+  change need rebuilding with their editor, and one from a commit where those files differ loads no results (it compiles, as
+  before). Shaders with `#include`s or global parameters are never recorded. Test: `[Servers][ShaderCompileCache]`.
 - **Setting** `html_ui/export/bake_shaders`: Automatic (0, default), Always (1), Never (2). Automatic scans the editor's file system
   once: a `.html`, `.htm` or `.css` file, or a `.gd`, `.gdb`, `.cs`, `.tscn` or `.tres` (up to 4 MB) that names `Html`,
   `StyleBoxCss` or `ThemeStylesheet`, makes the canvas shaders; naming `HtmlView3D` also makes the four spatial ones (the scene

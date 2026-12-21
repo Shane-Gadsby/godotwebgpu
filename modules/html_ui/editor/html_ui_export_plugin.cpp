@@ -40,6 +40,7 @@
 #include "core/io/file_access.h"
 #include "editor/file_system/editor_file_system.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/shader_compile_cache.h"
 
 void HtmlUIExportPlugin::get_bakeable_shader_codes(Vector<Pair<String, String>> &r_canvas, Vector<Pair<String, String>> &r_spatial) {
 	HtmlUI::CanvasPainter::get_shader_codes(r_canvas);
@@ -104,6 +105,8 @@ void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p
 	}
 	Vector<Pair<String, String>> canvas_codes, spatial_codes;
 	get_bakeable_shader_codes(canvas_codes, spatial_codes);
+	// The canvas shaders' compile results go into the pack too, so the export's first paint does not compile them (task 522).
+	ShaderCompileCache::begin_recording();
 	if (canvas) {
 		for (const Pair<String, String> &code : canvas_codes) {
 			const RID shader = rs->shader_create_from_code(code.second, code.first);
@@ -120,6 +123,10 @@ void HtmlUIExportPlugin::_export_begin(const HashSet<String> &p_features, bool p
 		}
 	}
 	rs->sync();
+	const PackedByteArray compile_results = ShaderCompileCache::end_recording();
+	if (canvas) {
+		add_file(ShaderCompileCache::FILE_PATH, compile_results, false);
+	}
 	print_verbose(vformat("HtmlUI: %d canvas and %d spatial shader(s) made for the shader bake.", baked_canvas_shaders.size(), baked_spatial_shaders.size()));
 }
 
