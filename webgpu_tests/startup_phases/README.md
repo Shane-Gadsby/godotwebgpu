@@ -69,6 +69,11 @@ cold profile, headed on the real card under Xvfb with `--use-angle=vulkan` (so W
 xvfb-run -a -s "-screen 0 1280x800x24" node ab_renderers.mjs --dirs webgpu=<export>,webgl2=<export> --rounds 6
 ```
 
+`cpu_profile.mjs` takes `--out <file.cpuprofile>` (keeps the raw profile), `--until-mark` (profile to the game's own `window.__markFrame1`
+instead of the engine's first frame) and `--after <ms>` (keep sampling that long past it); `callers.py <file.cpuprofile> <function>` prints the
+call paths that reach a function and what each costs. A release template has no function names: `-Wl,-s` in `SConstruct` strips the name
+section even with `--profiling-funcs`, so for a named profile comment that line out for one link (`linkflags="-g2 --profiling-funcs"`).
+
 ## What it can and cannot see
 
 On WebGPU the engine's first frame runs **synchronously inside `callMain()`**

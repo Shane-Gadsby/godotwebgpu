@@ -51,7 +51,8 @@ async function once(v) {
 	try {
 		const page = await ctx.newPage();
 		const log = [];
-		page.on('console', (m) => { if (m.type() === 'error') { log.push(m.text().slice(0, 160)); } });
+		page.on('response', (r) => { if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) { log.push(`${r.status()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`); } });
+		page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) { log.push(m.text().slice(0, 160)); } });
 		await page.goto(`http://127.0.0.1:${v.port}/index.html`, { waitUntil: 'commit' });
 		const t0 = Date.now();
 		let marks = null;
