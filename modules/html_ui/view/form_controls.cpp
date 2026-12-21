@@ -182,30 +182,6 @@ void pop_clip_op(Vector<PaintOp> &r_ops) {
 	r_ops.push_back(op);
 }
 
-// The OS clipboard through the DisplayServer; where the platform has none (headless), a process-wide stand-in so copy and
-// paste still work between fields.
-String &fallback_clipboard() {
-	static String text;
-	return text;
-}
-
-void clipboard_write(const String &p_text) {
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
-		ds->clipboard_set(p_text);
-	} else {
-		fallback_clipboard() = p_text;
-	}
-}
-
-String clipboard_read() {
-	DisplayServer *ds = DisplayServer::get_singleton();
-	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
-		return ds->clipboard_get();
-	}
-	return fallback_clipboard();
-}
-
 bool is_disabled(const Dom &p_dom, NodeId p_node) {
 	return (p_dom.get(p_node).state & STATE_DISABLED) || p_dom.has_attribute(p_node, names().disabled);
 }
@@ -289,6 +265,30 @@ NodeId first_text_child(const Dom &p_dom, NodeId p_node, bool &r_only) {
 }
 
 } // namespace
+
+// The OS clipboard through the DisplayServer; where the platform has none (headless), a process-wide stand-in so copy and
+// paste still work between fields.
+static String &fallback_clipboard() {
+	static String text;
+	return text;
+}
+
+void clipboard_write(const String &p_text) {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
+		ds->clipboard_set(p_text);
+	} else {
+		fallback_clipboard() = p_text;
+	}
+}
+
+String clipboard_read() {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_CLIPBOARD)) {
+		return ds->clipboard_get();
+	}
+	return fallback_clipboard();
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Classification

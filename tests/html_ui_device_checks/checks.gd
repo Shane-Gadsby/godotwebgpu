@@ -49,13 +49,19 @@ const CHECKS: Array[Dictionary] = [
 		"id": "touch.long_press_text", "card": 2, "step": 8, "widget": "plain",
 		"title": "Long-press the plain paragraph",
 		"do": "Long-press the plain paragraph.",
-		"expect": "No Android selection handles, callout or menu (the page is drawn on a canvas; HtmlView has no text selection outside fields yet).",
+		"expect": "No Android selection handles, callout or menu (the page is drawn on a canvas, and HtmlView selects page text by touch only when its option is on, which is step 10; it is off here).",
 	},
 	{
 		"id": "touch.swipe_feel", "card": 2, "step": 9, "widget": "swipe",
 		"title": "Swipes and taps",
 		"do": "Swipe the carousel fast and slow; scroll the list with small moves; tap items. Rate swipe feel and tap feel 1-5 below (the page shows the measured speed and distance).",
 		"expect": "Taps never start a drag, swipes neither stiff nor jumpy.",
+	},
+	{
+		"id": "touch.text_selection", "card": 2, "step": 10, "widget": "select",
+		"title": "Select text by long press (option)",
+		"do": "Tap \"Text selection by touch: OFF\" so it reads ON. Long-press a word of the paragraph. Drag the round end handle over the next words, then the start handle back. Tap Select All, then Copy, and paste somewhere (the URL bar). Long-press the grey line (user-select: none), then tap away from the text.",
+		"expect": "The word is selected with two handles you can grab easily and a Copy / Select All bar; the page's \"long presses\" counter goes up by one for each press (the page hears the long press first) but no context menu or click follows; the end handle scrolls the page when held near the screen edge; Copy puts the text on the clipboard and ends the selection; the grey line selects nothing; a tap elsewhere ends the selection. With the option OFF (as in step 8) none of this happens.",
 	},
 	{
 		"id": "pad.pickup_drop", "card": 3, "step": 2, "widget": "board",

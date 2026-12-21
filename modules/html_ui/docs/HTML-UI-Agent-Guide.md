@@ -320,6 +320,15 @@ Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scro
 A tap is a `click` (with `mousedown`, `mouseup` and focus) as in a browser, whether or not the project emulates the mouse from touch
 (`input_devices/pointing/emulate_mouse_from_touch`); a finger that travels, scrolls, drags or pinches makes no click.
 
+Selecting text by touch is off. A phone browser selects the word under a long press and a page of text for a reader or a log wants that; set
+`touch_text_selection = true` on the view (default: the project setting `html_ui/gestures/touch_text_selection`). A long press on text then selects
+the word, with two drag handles (44 px targets) and a bar offering Copy and Select All; the finger that made the selection keeps extending it, the
+view scrolls when a handle is held near an edge, and a tap elsewhere ends it. The page gets `-godot-long-press` first (cancel it and nothing is
+selected), then no `contextmenu`, no click, `pointercancel`; a finger on a handle or the bar is never the page's. Text in fields, buttons, links,
+draggable elements and `user-select: none` is not selected (so a HUD or a menu keeps its long press: put `user-select: none` on game chrome,
+leave it off body text). Style the highlight with `::selection { background-color: ... }`. `get_selected_text()`, `clear_selection()` and
+`select_all_text()` are the script side. Cost: nothing while no text is selected; a selection walks the page's text when the page changes and measures the selected lines on each frame.
+
 ### Bindings
 
 | Attribute | Effect |

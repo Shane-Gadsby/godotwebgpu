@@ -83,7 +83,13 @@ func _widget_html(widget: String) -> String:
 			return "<div class='widget'><div id='hold' draggable='true'>Hold me</div><div id='holdinfo'>long press: 0 | lifted: 0 | released: 0</div></div>"
 		"plain":
 			return "<div class='widget'><p id='plain'>A plain paragraph: long-press a word here. Android's own selection handles must not appear " \
-					+ "(the page is a canvas, and HtmlView selects text only in fields).</p></div>"
+					+ "(the page is a canvas, and HtmlView selects page text by touch only with its option on: step 10).</p></div>"
+		"select":
+			return "<div class='widget'><button id='seltoggle'>Text selection by touch: OFF</button>" \
+					+ "<p id='selectable'>The sentence you long-press: Wednesday carried an unusually heavy parcel across the harbour, and nobody noticed " \
+					+ "until the lanterns were lit. Keep going past the edge of the screen to try the scrolling of the end handle.</p>" \
+					+ "<p id='noselect'>This grey line has user-select: none, so a long press leaves it alone.</p>" \
+					+ "<div id='selinfo'>long presses: 0</div></div>"
 		"swipe":
 			var cells := ""
 			for i in range(1, 13):
@@ -129,6 +135,11 @@ func _bind() -> void:
 		frame.add_event_listener("-godot-pinch", _on_pinch)
 		frame.add_event_listener("-godot-gestureend", _on_gesture_end)
 		page.get_element_by_id("pinchreset").add_event_listener("click", func(_e: HtmlEvent) -> void: _set_pinch(1.0))
+	var seltoggle := page.get_element_by_id("seltoggle")
+	if seltoggle:
+		seltoggle.add_event_listener("click", _on_selection_toggle)
+		page.get_element_by_id("selectable").add_event_listener("-godot-long-press", func(_e: HtmlEvent) -> void: _count("long_press"))
+		page.get_element_by_id("noselect").add_event_listener("-godot-long-press", func(_e: HtmlEvent) -> void: _count("long_press"))
 	var hold := page.get_element_by_id("hold")
 	if hold:
 		hold.add_event_listener("-godot-long-press", func(_e: HtmlEvent) -> void: _count("long_press"))
@@ -272,6 +283,14 @@ func _update_pads() -> void:
 	_emit("pads", {"pads": names})
 
 
+func _on_selection_toggle(_event: HtmlEvent) -> void:
+	page.touch_text_selection = not page.touch_text_selection
+	var btn := page.get_element_by_id("seltoggle")
+	btn.text_content = "Text selection by touch: " + ("ON" if page.touch_text_selection else "OFF")
+	btn.toggle_class("on", page.touch_text_selection)
+	_emit("touch_text_selection", {"value": page.touch_text_selection})
+
+
 func _on_emulate_toggle(_event: HtmlEvent) -> void:
 	Input.emulate_mouse_from_touch = not Input.emulate_mouse_from_touch
 	_update_emulate_button()
@@ -377,6 +396,9 @@ func _hold_event(kind: String) -> void:
 func _update_hold() -> void:
 	page.get_element_by_id("holdinfo").text_content = "long press: %d | lifted: %d | released: %d" % [
 			counters.long_press, counters.get("hold_lifted", 0), counters.get("hold_released", 0)]
+	var selinfo := page.get_element_by_id("selinfo")
+	if selinfo:
+		selinfo.text_content = "long presses: %d" % counters.long_press
 
 
 func _count(what: String) -> void:
