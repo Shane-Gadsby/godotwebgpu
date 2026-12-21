@@ -44,6 +44,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server_default.h"
+#include "servers/rendering/shader_compile_cache.h"
 
 void RendererCanvasRenderRD::_update_transform_2d_to_mat4(const Transform2D &p_transform, float *p_mat4) {
 	p_mat4[0] = p_transform.columns[0][0];
@@ -1894,13 +1895,40 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	RendererCanvasRenderRD *canvas_singleton = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
 	MutexLock lock(canvas_singleton->shader.mutex);
 
-	Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
-	if (err != OK) {
-		if (version.is_valid()) {
-			canvas_singleton->shader.canvas_shader.version_free(version);
-			version = RID();
+	// A baked export has the compile's results for the shaders made for its bake (shader_compile_cache.h): a shader found there
+	// skips the parse and the GLSL generation.
+	bool compiled_before = false;
+	PackedByteArray cached;
+	if (ShaderCompileCache::find(code, cached)) {
+		Dictionary extra;
+		compiled_before = ShaderCompileCache::decode(cached, gen_code, uniforms, extra);
+		if (compiled_before) {
+			blend_mode = extra.get("blend_mode", BLEND_MODE_MIX);
+			uses_sdf = extra.get("uses_sdf", false);
+			uses_time = extra.get("uses_time", false);
+		} else {
+			uniforms.clear();
+			gen_code = ShaderCompiler::GeneratedCode();
 		}
-		ERR_FAIL_MSG("Shader compilation failed.");
+	}
+
+	if (!compiled_before) {
+		Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
+		if (err != OK) {
+			if (version.is_valid()) {
+				canvas_singleton->shader.canvas_shader.version_free(version);
+				version = RID();
+			}
+			ERR_FAIL_MSG("Shader compilation failed.");
+		}
+
+		if (ShaderCompileCache::is_recording() && ShaderCompileCache::is_cacheable(code, gen_code, uniforms)) {
+			Dictionary extra;
+			extra["blend_mode"] = blend_mode;
+			extra["uses_sdf"] = uses_sdf;
+			extra["uses_time"] = uses_time;
+			ShaderCompileCache::record(code, ShaderCompileCache::encode(gen_code, uniforms, extra));
+		}
 	}
 
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
