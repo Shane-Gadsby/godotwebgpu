@@ -602,6 +602,19 @@ void light_blend_resolve(inout vec3 color, vec3 lighten_acc, vec4 mix_acc) {
 	}
 }
 
+// LightingEnvironment2D's ambient occlusion (board task 543): how much of the ambient term (CanvasModulate) is left at a
+// screen position, from the distance to the nearest occluder polygon in the canvas SDF. Occluders the SDF knows are the
+// LightOccluder2Ds with sdf_collision; inside one nothing is occluded (the wall itself is not darkened). At distance d
+// outside: mix(1, pow(smoothstep(0, radius, d), power), intensity).
+float ambient_occlusion_factor(vec2 p_screen_pos) {
+	float d = texture_sdf(screen_uv_to_sdf(p_screen_pos * canvas_data.screen_pixel_size));
+	if (d < 0.0) {
+		return 1.0;
+	}
+	float t = smoothstep(0.0, max(canvas_data.ambient_occlusion.x, 0.0001), d);
+	return mix(1.0, pow(t, canvas_data.ambient_occlusion.z), canvas_data.ambient_occlusion.y);
+}
+
 float msdf_median(float r, float g, float b) {
 	return max(min(r, g), min(max(r, g), b));
 }
@@ -762,6 +775,9 @@ void main() {
 	float light_only_alpha = 0.0;
 #elif !defined(MODE_UNSHADED)
 	color *= canvas_data.canvas_modulation;
+	if (sc_use_ambient_occlusion()) {
+		color.rgb *= ambient_occlusion_factor(vertex);
+	}
 #endif
 
 #if !defined(MODE_UNSHADED)

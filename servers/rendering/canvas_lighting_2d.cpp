@@ -71,6 +71,22 @@ uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCa
 	uint32_t candidate_count = 0;
 	uint32_t candidates_total = 0;
 
+	if (p_item->beam_light) {
+		// A volumetric beam (board task 543) is lit by its light alone, whatever the masks and z ranges say, and the light's
+		// shadow always applies to it.
+		r_candidates = 0;
+		r_shadow_mask = 0;
+		for (const Light *light = p_lights; light; light = light->next_ptr) {
+			if (light == p_item->beam_light && light->render_index_cache >= 0) {
+				r_render_index[0] = uint8_t(light->render_index_cache);
+				r_shadow_mask = 1;
+				r_candidates = 1;
+				return 1;
+			}
+		}
+		return 0;
+	}
+
 	for (const Light *light = p_lights; light; light = light->next_ptr) {
 		if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
 			candidates_total++;
@@ -138,6 +154,9 @@ void FrameState::set_directional_lights(RendererCanvasRender::Light *p_direction
 }
 
 uint32_t FrameState::directional_exclude_bits(const RendererCanvasRender::Item *p_item) const {
+	if (p_item->beam_light) {
+		return ((1u << MAX_DIRECTIONAL_LIGHTS) - 1u) << DIRECTIONAL_EXCLUDE_SHIFT; // A beam answers to its own light only.
+	}
 	if (!settings.directional_item_mask) {
 		return 0;
 	}

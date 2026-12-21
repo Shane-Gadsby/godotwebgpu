@@ -201,7 +201,9 @@
 #include "scene/2d/drop_zone_2d.h"
 #include "scene/2d/gpu_particles_2d.h"
 #include "scene/2d/light_2d.h"
+#include "scene/2d/light_beam_2d.h"
 #include "scene/2d/light_occluder_2d.h"
+#include "scene/2d/lighting_environment_2d.h"
 #include "scene/2d/line_2d.h"
 #include "scene/2d/marker_2d.h"
 #include "scene/2d/mesh_instance_2d.h"
@@ -887,6 +889,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(OccluderPolygon2D);
 	GDREGISTER_CLASS(BackBufferCopy);
 	GDREGISTER_CLASS(CanvasModulate);
+	GDREGISTER_CLASS(LightingEnvironment2D);
 
 	OS::get_singleton()->yield(); // may take time to init
 
@@ -1406,6 +1409,9 @@ void unregister_scene_types() {
 	ParticleBurst::finalize();
 	SceneTransition::finalize();
 	Spotlight::finalize();
+#ifndef _2D_DISABLED
+	LightBeam2D::cleanup();
+#endif // _2D_DISABLED
 
 	SceneDebugger::deinitialize();
 	Node2D::clear_texture_outlines();

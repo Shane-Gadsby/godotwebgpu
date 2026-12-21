@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LightingEnvironment2D" inherits="Node" api_type="core" keywords="ambient occlusion, volumetric, god rays, light shafts" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Scene-wide settings for 2D lighting: ambient occlusion and volumetric light beams.
+	</brief_description>
+	<description>
+		[LightingEnvironment2D] holds the 2D lighting settings that belong to the whole picture rather than to one light, the way [WorldEnvironment] does for 3D. [CanvasModulate] stays the plain ambient color; this node adds what needs more than a color:
+		- [b]Ambient occlusion[/b] darkens the ambient light near [LightOccluder2D]s. It reads the viewport's 2D signed distance field, so only occluders with [member LightOccluder2D.sdf_collision] (the default) count. Lights are not darkened, so they still punch through.
+		- [b]Volumetric beams[/b] let a [PointLight2D] draw its light as a beam over the scene, see [member PointLight2D.volumetric_intensity].
+		Each viewport uses one environment: the first one in the tree. A second one in the same viewport has no effect and shows a configuration warning. Nothing is drawn, sampled or compiled for an effect that is off, so a scene without this node renders exactly as before.
+		All of it works with the Forward+, Mobile and Compatibility renderers, and in web exports.
+		[b]Note:[/b] Ambient occlusion multiplies the [CanvasModulate] term, and a canvas without a [CanvasModulate] has a white one, so with ambient occlusion on, everything near an occluder darkens by it. That is why it is off by default.
+	</description>
+	<tutorials>
+		<link title="2D lights and shadows">$DOCS_URL/tutorials/2d/2d_lights_and_shadows.html</link>
+	</tutorials>
+	<members>
+		<member name="ambient_occlusion_enabled" type="bool" setter="set_ambient_occlusion_enabled" getter="is_ambient_occlusion_enabled" default="false">
+			If [code]true[/code], the ambient term (the [CanvasModulate] color) is darkened near occluders. Items that are [constant CanvasItemMaterial.LIGHT_MODE_UNSHADED] are not. The viewport's 2D signed distance field is kept rendered while this is on, at the size [member ProjectSettings.rendering/2d/sdf/scale] says.
+		</member>
+		<member name="ambient_occlusion_intensity" type="float" setter="set_ambient_occlusion_intensity" getter="get_ambient_occlusion_intensity" default="0.6">
+			How much of the darkening applies, from [code]0.0[/code] (none) to [code]1.0[/code] (the ambient term goes to black against an occluder). At a distance [code]d[/code] outside an occluder the ambient term is multiplied by [code]mix(1, pow(smoothstep(0, radius, d), power), intensity)[/code]. Inside an occluder nothing is darkened.
+		</member>
+		<member name="ambient_occlusion_power" type="float" setter="set_ambient_occlusion_power" getter="get_ambient_occlusion_power" default="1.0">
+			The exponent of the falloff. Above [code]1.0[/code] keeps the darkening tight against the occluder, below [code]1.0[/code] spreads it out.
+		</member>
+		<member name="ambient_occlusion_radius" type="float" setter="set_ambient_occlusion_radius" getter="get_ambient_occlusion_radius" default="48.0">
+			The distance from an occluder, in pixels, past which the ambient term is not darkened. The signed distance field is stored at [member ProjectSettings.rendering/2d/sdf/scale] of the screen size, so a radius under a couple of its texels is blurred.
+		</member>
+		<member name="volumetric_dust_scale" type="float" setter="set_volumetric_dust_scale" getter="get_volumetric_dust_scale" default="256.0">
+			The size, in pixels, of one repeat of [member volumetric_dust_texture] in a beam.
+		</member>
+		<member name="volumetric_dust_speed" type="Vector2" setter="set_volumetric_dust_speed" getter="get_volumetric_dust_speed" default="Vector2(12, 4)">
+			How fast the dust drifts through the beams, in pixels per second.
+		</member>
+		<member name="volumetric_dust_strength" type="float" setter="set_volumetric_dust_strength" getter="get_volumetric_dust_strength" default="0.5">
+			How much the dust dims the beams: [code]0.0[/code] none, [code]1.0[/code] fully, where the texture is dark. Has no effect without a [member volumetric_dust_texture].
+		</member>
+		<member name="volumetric_dust_texture" type="Texture2D" setter="set_volumetric_dust_texture" getter="get_volumetric_dust_texture">
+			A tiling texture (usually a [NoiseTexture2D] with seamless on) whose red channel scrolls through every beam and makes it read as haze. Without one the beams are smooth.
+		</member>
+		<member name="volumetric_enabled" type="bool" setter="set_volumetric_enabled" getter="is_volumetric_enabled" default="false">
+			If [code]true[/code], every [PointLight2D] with a [member PointLight2D.volumetric_intensity] above [code]0[/code] draws its beam in this viewport. If [code]false[/code] the beams are not drawn and cost nothing.
+		</member>
+	</members>
+</class>

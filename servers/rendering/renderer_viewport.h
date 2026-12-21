@@ -34,6 +34,7 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "servers/display/display_server_enums.h"
+#include "servers/rendering/canvas_lighting_environment_2d.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -118,6 +119,7 @@ public:
 		bool shadow_atlas_16_bits = true;
 
 		bool sdf_active = false;
+		CanvasLightingEnvironment2D canvas_lighting; // The LightingEnvironment2D node's settings (board task 543).
 
 		float mesh_lod_threshold = 1.0;
 		bool gpu_driven_enabled = false;
@@ -419,6 +421,7 @@ public:
 	void viewport_set_default_canvas_item_texture_repeat(RID p_viewport, RSE::CanvasItemTextureRepeat p_repeat);
 
 	void viewport_set_sdf_oversize_and_scale(RID p_viewport, RSE::ViewportSDFOversize p_over_size, RSE::ViewportSDFScale p_scale);
+	void viewport_set_canvas_lighting(RID p_viewport, const Dictionary &p_settings);
 
 	virtual RID viewport_find_from_screen_attachment(DisplayServerEnums::WindowID p_id = DisplayServerEnums::MAIN_WINDOW_ID) const;
 

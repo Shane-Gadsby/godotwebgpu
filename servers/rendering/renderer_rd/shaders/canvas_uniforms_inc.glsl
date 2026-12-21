@@ -106,6 +106,12 @@ bool sc_use_lcd() {
 	return ((sc_packed_0() >> 2) & 1U) != 0;
 }
 
+// Ambient occlusion from the canvas SDF (LightingEnvironment2D, board task 543): a specialization, so a canvas without one
+// compiles none of it.
+bool sc_use_ambient_occlusion() {
+	return ((sc_packed_0() >> 3) & 1U) != 0;
+}
+
 // In vulkan, sets should always be ordered using the following logic:
 // Lower Sets: Sets that change format and layout less often
 // Higher sets: Sets that change format and layout very often
@@ -136,6 +142,8 @@ layout(set = 0, binding = 1, std140) uniform CanvasData {
 	float tex_to_sdf;
 	float shadow_pixel_size;
 	uint flags;
+
+	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with sc_use_ambient_occlusion().
 }
 canvas_data;
 

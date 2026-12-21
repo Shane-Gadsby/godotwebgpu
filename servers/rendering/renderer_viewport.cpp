@@ -905,6 +905,13 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		RendererCanvasRender::Light *directional_lights = nullptr;
 		RendererCanvasRender::Light *directional_lights_with_shadow = nullptr;
 
+		// The viewport's LightingEnvironment2D (board task 543): the canvas renderer and the cull read it while drawing, and
+		// ambient occlusion reads the canvas SDF, so it keeps the SDF rendered.
+		RSG::canvas_render->set_lighting_environment(p_viewport->canvas_lighting);
+		if (p_viewport->canvas_lighting.ambient_occlusion) {
+			p_viewport->sdf_active = true;
+		}
+
 		if (p_viewport->sdf_active) {
 			// Process SDF.
 
@@ -2503,6 +2510,13 @@ void RendererViewport::viewport_set_sdf_oversize_and_scale(RID p_viewport, RSE::
 	ERR_FAIL_NULL(viewport);
 
 	RSG::texture_storage->render_target_set_sdf_size_and_scale(viewport->render_target, p_size, p_scale);
+}
+
+void RendererViewport::viewport_set_canvas_lighting(RID p_viewport, const Dictionary &p_settings) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	viewport->canvas_lighting = CanvasLightingEnvironment2D::from_dictionary(p_settings);
 }
 
 RID RendererViewport::viewport_find_from_screen_attachment(DisplayServerEnums::WindowID p_id) const {

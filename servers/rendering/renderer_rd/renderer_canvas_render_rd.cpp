@@ -902,6 +902,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	//setup directional lights if exist
 
 	lighting_2d.begin();
+	lighting_ambient_occlusion = get_lighting_environment().ambient_occlusion;
 
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;
@@ -1117,6 +1118,12 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		if (lighting_2d.settings.order_independent_blend) {
 			state_buffer.flags |= CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT;
 		}
+
+		const CanvasLightingEnvironment2D &lighting_environment = get_lighting_environment();
+		state_buffer.ambient_occlusion[0] = lighting_environment.ambient_occlusion_radius;
+		state_buffer.ambient_occlusion[1] = lighting_environment.ambient_occlusion_intensity;
+		state_buffer.ambient_occlusion[2] = lighting_environment.ambient_occlusion_power;
+		state_buffer.ambient_occlusion[3] = 0.0f;
 
 		RD::get_singleton()->buffer_update(state.canvas_state_buffer, 0, sizeof(State::Buffer), &state_buffer);
 	}
@@ -3638,6 +3645,7 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 	pipeline_key.shader_specialization.use_lighting = p_batch->use_lighting;
 	pipeline_key.shader_specialization.use_msdf = p_batch->use_msdf;
 	pipeline_key.shader_specialization.use_lcd = p_batch->use_lcd;
+	pipeline_key.shader_specialization.use_ambient_occlusion = lighting_ambient_occlusion;
 	pipeline_key.lcd_blend = p_batch->has_blend;
 
 	switch (p_batch->command_type) {

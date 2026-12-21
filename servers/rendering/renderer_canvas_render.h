@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "servers/rendering/canvas_lighting_environment_2d.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -342,6 +343,9 @@ public:
 		CanvasGroup *canvas_group = nullptr;
 		bool use_canvas_group = false;
 		int light_mask;
+		// A volumetric beam (board task 543): the item is lit by this light only, whatever the masks say, and by no
+		// directional light, and it is skipped unless the viewport's LightingEnvironment2D enables volumetric lighting.
+		const Light *beam_light = nullptr;
 		int z_final;
 
 		mutable bool custom_rect;
@@ -549,6 +553,14 @@ public:
 	virtual void occluder_polygon_set_cull_mode(RID p_occluder, RSE::CanvasOccluderPolygonCullMode p_mode) = 0;
 	virtual void set_shadow_texture_size(int p_size) = 0;
 
+	// The LightingEnvironment2D settings of the viewport about to be drawn (set before its canvases are rendered).
+	void set_lighting_environment(const CanvasLightingEnvironment2D &p_environment) { lighting_environment = p_environment; }
+	const CanvasLightingEnvironment2D &get_lighting_environment() const { return lighting_environment; }
+
+private:
+	CanvasLightingEnvironment2D lighting_environment;
+
+public:
 	virtual bool free(RID p_rid) = 0;
 	virtual void update() = 0;
 

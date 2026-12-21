@@ -966,6 +966,14 @@
 				If [param interpolated] is [code]true[/code], turns on physics interpolation for the canvas item.
 			</description>
 		</method>
+		<method name="canvas_item_set_light_beam">
+			<return type="void" />
+			<param index="0" name="item" type="RID" />
+			<param index="1" name="light" type="RID" />
+			<description>
+				Makes the canvas item a volumetric beam of the canvas light [param light] (the one [member PointLight2D.volumetric_intensity] draws). The item is lit by that light alone, whatever its light mask and z range say, through the light's texture and shadow map, and by no [DirectionalLight2D]. It is skipped unless the viewport's [LightingEnvironment2D] enables [member LightingEnvironment2D.volumetric_enabled] (see [method viewport_set_canvas_lighting]). Pass an invalid [RID] to make it an ordinary item again.
+			</description>
+		</method>
 		<method name="canvas_item_set_light_mask">
 			<return type="void" />
 			<param index="0" name="item" type="RID" />
@@ -5294,6 +5302,15 @@
 			<param index="1" name="canvas_cull_mask" type="int" />
 			<description>
 				Sets the rendering mask associated with this [Viewport]. Only [CanvasItem] nodes with a matching rendering visibility layer will be rendered by this [Viewport].
+			</description>
+		</method>
+		<method name="viewport_set_canvas_lighting">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="settings" type="Dictionary" />
+			<description>
+				Sets the scene-wide 2D lighting settings of the viewport, which [LightingEnvironment2D] does for you. [param settings] holds the keys named like the node's properties: [code]ambient_occlusion_enabled[/code] ([bool]), [code]ambient_occlusion_radius[/code], [code]ambient_occlusion_intensity[/code], [code]ambient_occlusion_power[/code] ([float]) and [code]volumetric_enabled[/code] ([bool]). A missing key keeps its default (everything off) and an unknown key is ignored, so an empty dictionary turns every effect off.
+				Ambient occlusion reads the viewport's 2D signed distance field (see [method viewport_set_sdf_oversize_and_scale]) and keeps it rendered while it is on. The [b]Compatibility[/b] renderer supports every setting.
 			</description>
 		</method>
 		<method name="viewport_set_canvas_stacking">

@@ -16,6 +16,14 @@ const DEFAULT := { "light_selection": 0, "order_independent_blend": false, "dire
 const ORDER_INDEPENDENT := { "light_selection": 0, "order_independent_blend": true, "directional_lights_use_item_mask": false }
 const DIRECTIONAL_MASK := { "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": true }
 
+# LightingEnvironment2D properties of the environment runs.
+const AO := { "ambient_occlusion_enabled": true, "ambient_occlusion_radius": 48.0, "ambient_occlusion_intensity": 1.0, "ambient_occlusion_power": 1.0 }
+# Under a camera zoom of 2 the radius is in canvas units: 24 of them are 48 pixels.
+const AO_ZOOM := { "ambient_occlusion_enabled": true, "ambient_occlusion_radius": 24.0, "ambient_occlusion_intensity": 1.0, "ambient_occlusion_power": 1.0 }
+const BEAMS := { "volumetric_enabled": true }
+# Dust: a texture of horizontal stripes (red 0.25 and 0.75), 64 px a repeat, not moving.
+const BEAMS_DUST := { "volumetric_enabled": true, "volumetric_dust_strength": 1.0, "volumetric_dust_scale": 64.0, "volumetric_dust_speed": Vector2(0, 0), "dust": true }
+
 # [run name, scene function, settings, argument for the scene function]
 var runs := [
 	["lights12", "scene_lights12", LEGACY, null],
@@ -39,6 +47,23 @@ var runs := [
 	["lighten_add", "scene_lighten", LEGACY, 0],
 	["lighten", "scene_lighten", LEGACY, 3],
 	["lighten_oi", "scene_lighten", ORDER_INDEPENDENT, 3],
+	# LightingEnvironment2D (board task 543): ambient occlusion and volumetric beams. The scenes take a dictionary (see scene_env()).
+	["env_base", "scene_env", DEFAULT, {}],
+	["env_off", "scene_env", DEFAULT, { "env": {} }],
+	["ao_on", "scene_env", DEFAULT, { "env": AO }],
+	["lit", "scene_env", DEFAULT, { "light": true }],
+	["ao_lit", "scene_env", DEFAULT, { "env": AO, "light": true }],
+	["ao_zoom", "scene_env", DEFAULT, { "env": AO_ZOOM, "zoom": 2.0 }],
+	["ao_two", "scene_env", DEFAULT, { "env": {}, "env2": AO }],
+	["ao_two_removed", "scene_env", DEFAULT, { "env": {}, "env2": AO, "remove_first": true }],
+	["ao_subviewport", "scene_env", DEFAULT, { "env": AO, "subviewport": true }],
+	["beam_plain_off", "scene_beam", DEFAULT, { "intensity": 0.0, "env": BEAMS }],
+	["beam_plain", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS }],
+	["beam_wall_off", "scene_beam", DEFAULT, { "intensity": 0.0, "env": BEAMS, "wall": true }],
+	["beam_wall", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS, "wall": true }],
+	["beam_env_off", "scene_beam", DEFAULT, { "intensity": 0.5, "env": {}, "wall": true }],
+	["beam_noenv", "scene_beam", DEFAULT, { "intensity": 0.5, "wall": true }],
+	["beam_dust", "scene_beam", DEFAULT, { "intensity": 0.5, "env": BEAMS_DUST }],
 ]
 
 var out_dir := ""
@@ -75,9 +100,11 @@ func _run_all() -> void:
 			ProjectSettings.set_setting("rendering/2d/lighting/" + key, r[2][key])
 		root = Node2D.new()
 		add_child(root)
-		call(r[1], r[3])
+		var after = call(r[1], r[3])
 		for f in FRAMES:
 			await get_tree().process_frame
+			if f == 2 and after is Callable:
+				after.call() # a change made to the scene once it has rendered a few frames
 		await RenderingServer.frame_post_draw
 		var image: Image = await get_viewport().get_texture().get_image_awaitable()
 		# 12 is RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME (written as a number: engines before the fork's
@@ -308,3 +335,115 @@ func scene_lighten(mode) -> void:
 	for i in positions.size():
 		var light := point_light(positions[i], Color(1, 0.8, 0.5), 1.0, 2.2)
 		light.blend_mode = mode as Light2D.BlendMode
+
+
+# ---------------------------------------------------------------- LightingEnvironment2D (board task 543)
+
+# A flat floor, a dim ambient colour and a few occluders: what ambient occlusion and the beams are measured on. The argument:
+# "env" (properties of a LightingEnvironment2D to add; absent adds none), "env2" (a second environment after it), "remove_first"
+# (frees the first environment after a few frames), "light" (one point light), "zoom" (a Camera2D), "subviewport" (the right half
+# is the same scene in a SubViewport that has no environment).
+func scene_env(arg: Dictionary):
+	env_content(root, arg.get("zoom", 1.0), not arg.has("subviewport"))
+	if arg.has("light"):
+		point_light(Vector2(250, 130), Color(1, 0.9, 0.7), 0.45, 2.0, 128)
+	if arg.get("zoom", 1.0) != 1.0:
+		var camera := Camera2D.new()
+		camera.position = Vector2(320, 180)
+		camera.zoom = Vector2(arg["zoom"], arg["zoom"])
+		root.add_child(camera)
+	var first: Node = null
+	if arg.has("env"):
+		first = add_environment(arg["env"])
+	if arg.has("env2"):
+		add_environment(arg["env2"])
+	if arg.has("subviewport"):
+		var container := SubViewportContainer.new()
+		container.position = Vector2(420, 0)
+		container.size = Vector2(220, 360)
+		container.stretch = true
+		var viewport := SubViewport.new()
+		viewport.size = Vector2i(220, 360)
+		container.add_child(viewport)
+		var content := Node2D.new()
+		content.position = Vector2(-420, 0)
+		viewport.add_child(content)
+		# The same floor and occluders as the main viewport, moved over so the right of the picture is the same. The main viewport leaves the
+		# wall to the SubViewport: its own AO would darken the container too (the container is an item of the main canvas).
+		var saved_root := root
+		root = content
+		env_content(content, 1.0)
+		root = saved_root
+		var ambient_in_sub := CanvasModulate.new()
+		ambient_in_sub.color = AMBIENT
+		viewport.add_child(ambient_in_sub)
+		# The main canvas's CanvasModulate tints the container's picture too: twice the brightness cancels it.
+		container.modulate = Color(2, 2, 2)
+		root.add_child(container)
+	if arg.has("remove_first"):
+		return func(): first.queue_free()
+
+
+const AMBIENT := Color(0.5, 0.5, 0.5)
+
+
+func env_content(parent: Node, _zoom: float, wall := true) -> void:
+	var floor_rect := ColorRect.new()
+	floor_rect.color = Color(0.8, 0.8, 0.8)
+	floor_rect.position = Vector2(-320, -180) if _zoom != 1.0 else Vector2.ZERO
+	floor_rect.size = Vector2(1280, 720) if _zoom != 1.0 else Vector2(640, 360)
+	parent.add_child(floor_rect)
+	if parent == root:
+		ambient(AMBIENT)
+	# A square (right edge at x = 360 or, zoomed, 340), a small one and a thin wall.
+	var half := Vector2(40, 40) if _zoom == 1.0 else Vector2(20, 20)
+	occluder_in(parent, Vector2(320, 180), half)
+	occluder_in(parent, Vector2(120, 100), Vector2(12, 12) / _zoom)
+	if wall:
+		occluder_in(parent, Vector2(500, 280), Vector2(60, 6) / _zoom)
+
+
+func occluder_in(parent: Node, pos: Vector2, half: Vector2) -> void:
+	var saved := root
+	root = parent
+	occluder(pos, half)
+	root = saved
+
+
+func add_environment(props: Dictionary) -> Node:
+	var env: Node = ClassDB.instantiate("LightingEnvironment2D")
+	for key in props:
+		if key == "dust":
+			env.set("volumetric_dust_texture", dust_texture())
+		else:
+			env.set(key, props[key])
+	root.add_child(env)
+	return env
+
+
+# Horizontal stripes, 4 px each, red 0.25 and 0.75.
+func dust_texture() -> ImageTexture:
+	var image := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var v := 0.75 if (y / 4) % 2 == 0 else 0.25
+			image.set_pixel(x, y, Color(v, v, v, 1.0))
+	return ImageTexture.create_from_image(image)
+
+
+# A light with a beam over a floor in the dark. "intensity": the light's volumetric_intensity, "env": a LightingEnvironment2D's
+# properties (absent adds none), "wall": an occluder to the right of the light and shadows on.
+func scene_beam(arg: Dictionary) -> void:
+	var floor_rect := ColorRect.new()
+	floor_rect.color = Color(0.3, 0.3, 0.3)
+	floor_rect.size = Vector2(640, 360)
+	root.add_child(floor_rect)
+	ambient(Color(0.5, 0.5, 0.55))
+	var light := point_light(Vector2(260, 180), Color(1, 1, 1), 1.0, 2.5, 128)
+	light.set("volumetric_intensity", arg["intensity"])
+	if arg.has("wall"):
+		occluder(Vector2(330, 180), Vector2(6, 70))
+		light.shadow_enabled = true
+		light.shadow_filter = Light2D.SHADOW_FILTER_PCF5
+	if arg.has("env"):
+		add_environment(arg["env"])

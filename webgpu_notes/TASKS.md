@@ -8493,6 +8493,68 @@ Importance's 5 % of extra Compatibility GPU time is not explained by the code (b
 keeps a light over a whole tile map quadrant should split the quadrant, which the dropped-lights count now shows. Forward+ GPU rows
 within the noise of this card are not claimed as differences either way.
 
+**Phase 6, the lighting environment, ambient occlusion and volumetric beams (board task 543, `PHASE 6 BUILT 2026-12-22`):**
+
+- **`LightingEnvironment2D`** (`scene/2d/lighting_environment_2d.*`, a `Node`, like `WorldEnvironment`, with an icon and the groups "Ambient
+  Occlusion" and "Volumetric"). One environment is active per viewport: the first in tree order of the group
+  `_lighting_environment_2d_<viewport id>`; a second one, or one with both effects off, gets a configuration warning. It pushes its settings with
+  `RenderingServer.viewport_set_canvas_lighting(viewport, Dictionary)` (keys `ambient_occlusion_enabled/_radius/_intensity/_power`,
+  `volumetric_enabled`; unknown keys are ignored so phases 7 to 11 add keys, not API). The renderer holds them as
+  `CanvasLightingEnvironment2D` (`servers/rendering/canvas_lighting_environment_2d.*`). **Deviation from the brief:** the settings are
+  properties of the node, not a `LightingEnvironment2D` resource inside it (a node and a resource cannot share a ClassDB name, and the
+  design's API sketch (6.7) has node properties); a resource can still be added later behind the same dictionary.
+- **SDF ambient occlusion:** the ambient term (the `CanvasModulate` multiply) is scaled by `d < 0 ? 1 : mix(1, pow(smoothstep(0, radius, d), power),
+  intensity)`, `d` read from the canvas SDF at the fragment's screen position (`vertex` is already in screen pixels, so no `gl_FragCoord`
+  and canvas groups still work); inside an occluder the factor is 1. Lights are added after it, so they punch through. Enabling it forces
+  `sdf_active` for that viewport (no one frame delay). RD: specialisation constant bit 3 of `sc_packed_0` (`use_ambient_occlusion`) plus
+  a `vec4` appended to the `CanvasData` UBO, so with AO off the shader has no AO code (the ubershader reads the push constant); GLES3:
+  the `USE_AMBIENT_OCCLUSION` specialisation. Six canvas fragment variants now bind the SDF texture and sampler, which is why
+  `interface_reference.json` and `scan_reference.txt` were regenerated (numbering of the facts shifts) and `bake_key`'s reference refreshed.
+- **Volumetric beams:** a `PointLight2D` with `volumetric_intensity` > 0 owns a child canvas item (`scene/2d/light_beam_2d.*`: one shared
+  shader, one material and rect item per light) sized to the light's texture rect; `RenderingServer.canvas_item_set_light_beam(item, light)`
+  makes the item lit by that light only (masks and z range ignored, always its shadow, no directional light), and the shader adds
+  `light_color * intensity * dust` (blend add). `RendererCanvasCull::_cull_canvas_item` skips beam items unless the viewport's
+  environment has `volumetric_enabled`, so beams cost nothing without it. The dust is a scrolling texture (`volumetric_dust_texture`,
+  `_strength`, `_scale` px per repeat, `_speed` px/s) shared by every beam of the viewport. The beam draws at the light's z index and
+  tree position. `volumetric_intensity` is on `PointLight2D` only (a directional light has no area; the design sketched it on `Light2D`).
+- **Compatibility** runs all of it (SDF and shadows exist there), so nothing warns and does nothing; the checks give the same numbers.
+- **Checks** (`webgpu_tests/lighting_2d`, 16 new runs, 11 with references on each renderer; `check.py` 94 checks per renderer, native on
+  Forward+, Mobile and Compatibility and web in real-GPU Chrome): the AO profile against its formula (worst error 0.099 on all three; the
+  field is a quarter size, so the diagonal is the worst place, tolerance 0.12) and at camera zoom 2 (radius in canvas units); AO extent;
+  an environment with nothing enabled differs from none by 0; lights punch through (the light's own contribution differs by up to 1 with
+  AO on); the first environment wins and a freed first hands over to the second; a SubViewport has its own environment; the beam against
+  the light's own falloff (1.9 of 255 worst); the beam stopped by a wall (41 at the light's left, 0 behind the wall); beams with
+  `volumetric_enabled` off or no environment differ from no beams by 0; the dust. Every old run still matches its reference bit for bit.
+  Fifteen mutations (`MUTATE=1`, the eight new ones are `ao`, `punch`, `nearest`, `subviewport`, `beam`, `shadow`, `dust`, `beam_off`)
+  are each caught by the check named for them. Unit tests `[LightingEnvironment2D]` (`tests/scene/test_lighting_environment_2d.cpp`, 5
+  cases: the settings dictionary, the beam's light selection and directional exclusion, which environment is active and the warnings,
+  clamps). `converter_smoke` (326 modules, 0 invalid, after regenerating the two references) and `bake_key` (reference refreshed) pass.
+  **A trap:** an AO'd viewport's own items include a `SubViewportContainer`, so the container's picture is darkened by the *outer*
+  viewport's AO: keep it clear of occluders (the fixture does).
+- **Cost** (GTX 1080 media server, 1920x1080 under Xvfb, 15 shadow-casting lights of a 512 px footprint, 60 occluders, 510 sprites, interleaved,
+  `webgpu_tests/lighting_2d/bench/run_media_env.sh` and `run_media_web.sh`):
+
+| Row (15 shadow lights, 60 occluders) | Forward+ GPU ms | Compatibility GPU ms | Compatibility CPU ms |
+|---|---|---|---|
+| engine without phase 6 | 0.67 to 1.09 | 41.0 | 9.2 |
+| no environment node | 0.70 | 40.9 | 9.1 |
+| environment, both effects off | 0.55 | 41.0 | 9.1 |
+| environment off, lights with a volumetric intensity (beams culled) | 0.81 | 41.3 | 9.4 |
+| ambient occlusion | 1.63 | 115.5 | 80.8 |
+| beams | 0.88 | 70.2 | 9.1 |
+| beams with dust | 0.89 | 74.3 | 9.6 |
+| both | 2.28 | 144.9 | 80.9 |
+
+Medians of 2 interleaved repetitions (a third was cut to hand the server to the build queue), 360 frames each; the base editor is the main tree's before
+phase 6 and ran the first three rows. Forward+'s GPU time on this card jumps between values 0.3 ms apart, so a Forward+ difference under that is
+noise and the "off" rows are not measurably different from the engine without the node in either renderer (Compatibility, where the timer is steady:
+41.0 against 41.0, 41.0, 41.3). **What it says:** off is free. AO on Forward+ costs about 1.0 ms at 1080p (the SDF render plus one SDF read per
+item fragment) and beams 0.2 to 0.3 ms for 15 lights of a 512 px footprint; on Compatibility the same scene is far more expensive (AO +74 ms,
+of which 72 ms CPU: the SDF pass is probably what is slow there (the engine's existing GLES3 SDF cost; not checked separately from the AO read); lower `rendering/2d/sdf/scale`
+for it; beams +29 ms, 15 shadow-filtered lights drawn as 512 px quads on a Compatibility fill rate that already needs 41 ms for the lights).
+Compatibility is therefore a "works, mind the cost" tier for these two effects. **The web cost is not measured yet**: the export and
+`bench/run_media_web.sh` are ready, and the media server was handed to the build queue first; run `EXPORT=<export> bench/run_media_web.sh`.
+
 **Open:** phases 2 and 3 (light shapes, soft shadows, emission) and 5 to 7 of the design; a Lighten and a mask property per light if the
 owner wants them (they are project-wide now); the web export of the importance pick is covered by the web tier only at 24 lights.
 

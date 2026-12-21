@@ -32,6 +32,8 @@
 
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
+#include "scene/2d/light_beam_2d.h"
+#include "scene/2d/lighting_environment_2d.h"
 #include "scene/main/scene_tree.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -420,6 +422,7 @@ void PointLight2D::set_texture(const Ref<Texture2D> &p_texture) {
 		RS::get_singleton()->canvas_light_set_texture(_get_light(), RID());
 	}
 
+	_update_beam();
 	update_configuration_warnings();
 }
 
@@ -430,11 +433,71 @@ Ref<Texture2D> PointLight2D::get_texture() const {
 void PointLight2D::set_texture_offset(const Vector2 &p_offset) {
 	texture_offset = p_offset;
 	RS::get_singleton()->canvas_light_set_texture_offset(_get_light(), texture_offset);
+	_update_beam();
 	_layout_content_changed();
 }
 
 Vector2 PointLight2D::get_texture_offset() const {
 	return texture_offset;
+}
+
+// The beam of this light (board task 543): an item as big as the light's texture, drawn by the renderer with this light alone.
+void PointLight2D::_update_beam() {
+	if (volumetric_intensity <= 0.0 || texture.is_null()) {
+		if (beam) {
+			memdelete(beam);
+			beam = nullptr;
+		}
+		return;
+	}
+	if (!beam) {
+		beam = memnew(LightBeam2D(get_canvas_item(), _get_light()));
+	}
+	Size2 size = texture->get_size() * _scale;
+	beam->set_rect(Rect2(-size / 2.0 + texture_offset, size));
+	beam->set_intensity(volumetric_intensity);
+	LightingEnvironment2D *environment = LightingEnvironment2D::get_active(this);
+	beam->set_dust(environment ? environment->get_dust() : LightingEnvironment2D::Dust());
+}
+
+// Lights with a beam hear about the viewport's environment changing (its dust).
+void PointLight2D::_update_beam_group(bool p_member) {
+	if (!is_inside_tree()) {
+		return;
+	}
+	StringName group = LightingEnvironment2D::get_beam_group_name(this);
+	if (p_member && !is_in_group(group)) {
+		add_to_group(group);
+	} else if (!p_member && is_in_group(group)) {
+		remove_from_group(group);
+	}
+}
+
+void PointLight2D::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_ENTER_TREE: {
+			_update_beam_group(volumetric_intensity > 0.0);
+			_update_beam();
+		} break;
+
+		case NOTIFICATION_EXIT_TREE: {
+			_update_beam_group(false);
+		} break;
+
+		case LightingEnvironment2D::NOTIFICATION_ACTIVE_ENVIRONMENT_CHANGED: {
+			_update_beam();
+		} break;
+	}
+}
+
+void PointLight2D::set_volumetric_intensity(real_t p_intensity) {
+	volumetric_intensity = MAX(0.0, p_intensity);
+	_update_beam_group(volumetric_intensity > 0.0);
+	_update_beam();
+}
+
+real_t PointLight2D::get_volumetric_intensity() const {
+	return volumetric_intensity;
 }
 
 PackedStringArray PointLight2D::get_configuration_warnings() const {
@@ -454,6 +517,7 @@ void PointLight2D::set_texture_scale(real_t p_scale) {
 		_scale = CMP_EPSILON;
 	}
 	RS::get_singleton()->canvas_light_set_texture_scale(_get_light(), _scale);
+	_update_beam();
 	_layout_content_changed();
 }
 
@@ -487,11 +551,23 @@ void PointLight2D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "offset", PROPERTY_HINT_NONE, "suffix:px"), "set_texture_offset", "get_texture_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_scale", PROPERTY_HINT_RANGE, "0.01,50,0.01"), "set_texture_scale", "get_texture_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "height", PROPERTY_HINT_RANGE, "0,1024,1,or_greater,suffix:px"), "set_height", "get_height");
+
+	ClassDB::bind_method(D_METHOD("set_volumetric_intensity", "intensity"), &PointLight2D::set_volumetric_intensity);
+	ClassDB::bind_method(D_METHOD("get_volumetric_intensity"), &PointLight2D::get_volumetric_intensity);
+
+	ADD_GROUP("Volumetric", "volumetric_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volumetric_intensity", PROPERTY_HINT_RANGE, "0,8,0.01,or_greater"), "set_volumetric_intensity", "get_volumetric_intensity");
 }
 
 PointLight2D::PointLight2D() {
 	RS::get_singleton()->canvas_light_set_mode(_get_light(), RSE::CANVAS_LIGHT_MODE_POINT);
 	set_hide_clip_children(true);
+}
+
+PointLight2D::~PointLight2D() {
+	if (beam) {
+		memdelete(beam);
+	}
 }
 
 //////////

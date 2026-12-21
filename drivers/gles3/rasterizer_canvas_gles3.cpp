@@ -380,6 +380,12 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 		state_buffer.flags = state.lighting_2d.settings.order_independent_blend ? CanvasLighting2D::STATE_FLAG_ORDER_INDEPENDENT_BLEND : 0;
 
+		const CanvasLightingEnvironment2D &lighting_environment = get_lighting_environment();
+		state_buffer.ambient_occlusion[0] = lighting_environment.ambient_occlusion_radius;
+		state_buffer.ambient_occlusion[1] = lighting_environment.ambient_occlusion_intensity;
+		state_buffer.ambient_occlusion[2] = lighting_environment.ambient_occlusion_power;
+		state_buffer.ambient_occlusion[3] = 0.0f;
+
 		glBindBufferBase(GL_UNIFORM_BUFFER, BASE_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].state_ubo);
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(StateBuffer), &state_buffer, GL_STREAM_DRAW);
 
@@ -694,7 +700,10 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 
 	state.current_tex = RID();
 
-	const uint64_t base_specialization = GLES3::Config::get_singleton()->float_texture_supported ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
+	uint64_t base_specialization = GLES3::Config::get_singleton()->float_texture_supported ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
+	if (get_lighting_environment().ambient_occlusion) {
+		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
+	}
 
 	for (uint32_t i = 0; i <= state.current_batch_index; i++) {
 		// Skipping when there is no instances.

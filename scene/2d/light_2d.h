@@ -32,6 +32,8 @@
 
 #include "scene/2d/node_2d.h"
 
+class LightBeam2D;
+
 class Light2D : public Node2D {
 	GDCLASS(Light2D, Node2D);
 
@@ -146,7 +148,14 @@ private:
 	Ref<Texture2D> texture;
 	Vector2 texture_offset;
 
+	// The volumetric beam (LightingEnvironment2D, board task 543): made while the intensity is above 0 and there is a texture.
+	real_t volumetric_intensity = 0.0;
+	LightBeam2D *beam = nullptr;
+	void _update_beam();
+	void _update_beam_group(bool p_member);
+
 protected:
+	void _notification(int p_what);
 #ifndef DISABLE_DEPRECATED
 	bool _set(const StringName &p_name, const Variant &p_value);
 #endif // DISABLE_DEPRECATED
@@ -177,9 +186,13 @@ public:
 	void set_texture_scale(real_t p_scale);
 	real_t get_texture_scale() const;
 
+	void set_volumetric_intensity(real_t p_intensity);
+	real_t get_volumetric_intensity() const;
+
 	PackedStringArray get_configuration_warnings() const override;
 
 	PointLight2D();
+	~PointLight2D();
 };
 
 class DirectionalLight2D : public Light2D {
