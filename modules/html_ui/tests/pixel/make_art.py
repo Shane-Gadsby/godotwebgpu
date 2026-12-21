@@ -125,7 +125,48 @@ def mask_ramp():
     img.save(os.path.join(ART, "mask_ramp.png"))
 
 
+def food():
+    """art/food32.png: a 32x32 coloured picture with soft edges, a translucent glaze and a hole: a game icon that gets an outline
+    (task 548: a filtered <img> drawn as shifted silhouettes). Made at 8x and averaged down, so its edge pixels have every alpha."""
+    n = 8
+    big = Image.new("RGBA", (32 * n, 32 * n), (0, 0, 0, 0))
+    px = big.load()
+    for y in range(32 * n):
+        for x in range(32 * n):
+            fx, fy = (x + 0.5) / n, (y + 0.5) / n
+            d = ((fx - 15.6) ** 2 + (fy - 17.2) ** 2) ** 0.5
+            if d < 11.3 and not (((fx - 15.6) ** 2 + (fy - 17.2) ** 2) ** 0.5 < 3.1):  # a ring with a hole
+                px[x, y] = (
+                    (214, 60, 52, 255) if fy > 14 else (240, 170, 40, 160)
+                )  # red below, a translucent glaze above
+            if 13.5 < fx < 17.9 and 3.0 < fy < 8.6 + (fx - 13.5) * 0.5:  # a stalk
+                px[x, y] = (60, 150, 70, 255)
+    img = Image.new("RGBA", (32, 32))
+    out = img.load()
+    for y in range(32):
+        for x in range(32):
+            acc = [0, 0, 0, 0]
+            for j in range(n):
+                for i in range(n):
+                    r, g, b, a = px[x * n + i, y * n + j]
+                    acc[0] += r * a
+                    acc[1] += g * a
+                    acc[2] += b * a
+                    acc[3] += a
+            if acc[3] == 0:
+                out[x, y] = (0, 0, 0, 0)
+            else:
+                out[x, y] = (
+                    round(acc[0] / acc[3]),
+                    round(acc[1] / acc[3]),
+                    round(acc[2] / acc[3]),
+                    round(acc[3] / (n * n)),
+                )
+    img.save(os.path.join(ART, "food32.png"))
+
+
 frame()
 icon()
 mask_star()
 mask_ramp()
+food()

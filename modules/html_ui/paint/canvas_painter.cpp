@@ -721,6 +721,9 @@ void fragment() {
 //@FULL_END
 //@SIMPLE_ONLY res = draw_box(b, aa);
 		COLOR = res * v_mod;
+	} else if (v_mod.a < 0.0) {
+		// An image drawn as a silhouette (a drop-shadow of an <img> without a canvas group): the picture's alpha, in the colour of the item.
+		COLOR = vec4(v_mod.rgb, textureLod(TEXTURE, UV, 0.0).a * -v_mod.a);
 	}
 }
 )";
@@ -2016,10 +2019,16 @@ void CanvasPainter::_draw_image(const PaintOp &p_op) {
 	if (!p_op.texture.is_valid()) {
 		return;
 	}
-	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, p_op.color, false, p_op.clip_uv);
+	// A silhouette (the shadow of a filtered <img>, task 548) tells the shader by a negative alpha: it draws the texture's alpha in the
+	// colour's rgb and (the sign dropped) alpha, whatever colours the texture has. The item's own modulate is positive, so the sign stays.
+	Color color = p_op.color;
+	if (p_op.silhouette) {
+		color.a = -color.a;
+	}
+	RenderingServer::get_singleton()->canvas_item_add_texture_rect_region(_run(), p_op.shape.rect, p_op.texture, p_op.src_rect, color, false, p_op.clip_uv);
 	if (record_digest) {
 		cur_digest = hbytes(hmix(cur_digest, p_op.texture.get_id()), &p_op.shape.rect, sizeof(Rect2));
-		cur_digest = hmix(hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &p_op.color, sizeof(Color)), p_op.clip_uv ? 1 : 0);
+		cur_digest = hmix(hbytes(hbytes(cur_digest, &p_op.src_rect, sizeof(Rect2)), &color, sizeof(Color)), p_op.clip_uv ? 1 : 0);
 	}
 }
 
@@ -3197,7 +3206,7 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.texture.get_id());
-			h = hmix(h, (p_op.nearest ? 1 : 0) | (p_op.clip_uv ? 2 : 0));
+			h = hmix(h, (p_op.nearest ? 1 : 0) | (p_op.clip_uv ? 2 : 0) | (p_op.silhouette ? 4 : 0));
 			break;
 		case PAINT_STYLEBOX:
 			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
