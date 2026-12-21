@@ -709,13 +709,13 @@ uint8_t flipped_side(uint8_t p_side, const FlipCtx &p_flip, bool p_vertical_prop
 			case N::ANCHOR_LEFT:
 				return sides[p_flip.combined_map[3]];
 			case N::ANCHOR_START:
-				return swap_ends ? N::ANCHOR_END : p_side;
+				return swap_ends ? uint8_t(N::ANCHOR_END) : p_side;
 			case N::ANCHOR_END:
-				return swap_ends ? N::ANCHOR_START : p_side;
+				return swap_ends ? uint8_t(N::ANCHOR_START) : p_side;
 			case N::ANCHOR_SELF_START:
-				return swap_ends ? N::ANCHOR_SELF_END : p_side;
+				return swap_ends ? uint8_t(N::ANCHOR_SELF_END) : p_side;
 			case N::ANCHOR_SELF_END:
-				return swap_ends ? N::ANCHOR_SELF_START : p_side;
+				return swap_ends ? uint8_t(N::ANCHOR_SELF_START) : p_side;
 			case N::ANCHOR_SIZE_WIDTH:
 				return N::ANCHOR_SIZE_HEIGHT;
 			case N::ANCHOR_SIZE_HEIGHT:
