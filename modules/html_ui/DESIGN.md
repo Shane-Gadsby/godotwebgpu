@@ -280,7 +280,8 @@ element whose listener cancelled it. The ghost is the source's part of the displ
 its border box, since box ops carry no box id), captured with `:-godot-drag-image` set and drawn by a second
 `CanvasPainter` in a top-level Control. A drag leaving the view is handed to the Viewport (`force_drag`) with the
 `HtmlDataTransfer` as its data; a Control's drag arrives through `can_drop_data`/`drop_data`. Mouse is pointer 1, a touch
-`2 + index`; mouse events emulated from touch fire no pointer events. `touch-action` is intersected up the ancestors and
+`2 + index`; mouse events emulated from touch fire no pointer events. Without emulate_mouse_from_touch a tap makes them itself
+(`Pointers::_tap_as_mouse`: an emulated press and release through `_mouse_button`), so a tap clicks either way. `touch-action` is intersected up the ancestors and
 touch scrolling waits for `html_ui/gestures/touch_slop`. Gesture time comes from `Pointers::now()`
 (`HtmlView::process_frame_for_test(dt)` switches to a test clock).
 

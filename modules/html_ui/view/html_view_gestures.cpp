@@ -33,6 +33,8 @@
 
 #include "html_view.h"
 
+#include "core/input/input.h"
+
 using namespace HtmlUI;
 
 namespace {
@@ -84,6 +86,32 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 	menu->buttons = 1;
 	menu->button = 2;
 	p_view.dispatch_event(menu, target);
+}
+
+// A browser follows a tap with the mouse events it stands for: mousedown, mouseup and click, with focus and a form control's press.
+// Godot makes those itself when it emulates the mouse from touch; without it a tap would click nothing, so the view makes them here
+// (emulated, so they fire no pointer events of their own). One finger that did not travel, scroll, drag, pinch or turn into a long press.
+void Pointers::_tap_as_mouse(HtmlView &p_view, const Touch &p_touch) {
+	if (!Input::get_singleton() || Input::get_singleton()->is_emulating_mouse_from_touch()) {
+		return;
+	}
+	if (!p_touch.primary || p_touch.moved || p_touch.long_press_done || touches.size() > 1 || pinch_started) {
+		return;
+	}
+	if ((p_touch.pos - p_touch.start).length() > interaction_setting("html_ui/gestures/touch_slop", 8.0f)) {
+		return;
+	}
+	for (const bool pressed : { true, false }) {
+		Ref<InputEventMouseButton> mb;
+		mb.instantiate();
+		mb->set_device(InputEvent::DEVICE_ID_EMULATION);
+		mb->set_button_index(MouseButton::LEFT);
+		mb->set_button_mask(pressed ? MouseButtonMask::LEFT : MouseButtonMask::NONE);
+		mb->set_pressed(pressed);
+		mb->set_position(p_touch.pos);
+		mb->set_global_position(p_touch.pos);
+		p_view._mouse_button(mb);
+	}
 }
 
 void Pointers::_touch_released_gestures(HtmlView &p_view, const Touch &p_touch, const Vector2 &p_pos) {

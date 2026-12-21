@@ -1298,6 +1298,23 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] touch: a drag leaving the page reaches 
 	view->cancel_drag();
 	CHECK_FALSE(root->gui_is_dragging());
 	CHECK_FALSE(target->dropped);
+
+	// A stretched window (a phone, the project's canvas_items stretch): the mouse the touch hands over is in the Viewport's own
+	// coordinates, so the drop still lands on the Control under the finger. Pushed as screen coordinates, it fell short by the scale.
+	const Window::ContentScaleMode old_mode = root->get_content_scale_mode();
+	const real_t old_factor = root->get_content_scale_factor();
+	root->set_content_scale_mode(Window::CONTENT_SCALE_MODE_CANVAS_ITEMS);
+	root->set_content_scale_factor(2.0);
+	REQUIRE(root->get_final_transform() != Transform2D());
+	view->gui_input(touch(0, Vector2(50, 50), true));
+	view->gui_input(touch_drag(0, Vector2(50, 150), Vector2(0, 100)));
+	view->gui_input(touch_drag(0, Vector2(350, 60), Vector2(300, -90)));
+	view->gui_input(touch_drag(0, Vector2(500, 60), Vector2(150, 0)));
+	view->gui_input(touch(0, Vector2(500, 60), false));
+	CHECK(target->dropped);
+	root->set_content_scale_factor(old_factor);
+	root->set_content_scale_mode(old_mode);
+
 	root->remove_child(view);
 	root->remove_child(target);
 	memdelete(view);

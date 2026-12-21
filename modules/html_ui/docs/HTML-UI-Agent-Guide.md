@@ -317,6 +317,8 @@ In a scene, the node is `type="HtmlView"` with `document` set and full-rect anch
 Events: the DOM's pointer, mouse, key, focus, `input`, `change`, `submit`, `scroll`, `toggle`, `transitionend`, `animationend`, drag and
 `cancel`/`close` events, plus `on:action.<input_action>`, `holdstart` `holdprogress` `holdcomplete` `holdcancel`, and the gestures `-godot-swipe`,
 `-godot-pinch`, `-godot-rotate`, `-godot-long-press`, `-godot-doubletap`. `contextmenu` covers right click, long press, the Menu key and pad Y.
+A tap is a `click` (with `mousedown`, `mouseup` and focus) as in a browser, whether or not the project emulates the mouse from touch
+(`input_devices/pointing/emulate_mouse_from_touch`); a finger that travels, scrolls, drags or pinches makes no click.
 
 ### Bindings
 

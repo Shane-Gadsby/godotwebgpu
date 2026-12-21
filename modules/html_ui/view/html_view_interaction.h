@@ -307,6 +307,7 @@ private:
 	void _update_pinch(HtmlView &p_view);
 	void _long_press(HtmlView &p_view, Touch &p_touch);
 	void _touch_released_gestures(HtmlView &p_view, const Touch &p_touch, const Vector2 &p_pos);
+	void _tap_as_mouse(HtmlView &p_view, const Touch &p_touch);
 	Ref<HtmlEvent> _fire_gesture(HtmlView &p_view, const char *p_type, NodeId p_target, const Vector2 &p_pos, int p_touch_count, bool p_cancelable = true);
 
 public:

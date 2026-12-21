@@ -13540,6 +13540,11 @@ adapter lacks are named and skipped.
   now has its own usage (`WGPUTextureViewDescriptor.usage`): an sRGB view of a storage texture leaves out the storage usage
   (`_get_view_usage()`), and such a texture lists its sRGB view format. The same was true of every storage texture sampled as sRGB.
   `html_view_3d/run.sh` checks two of the page's colours on screen, natively and in the browser, within 24 (7 off now).
+- **Two touch faults found on the Razr with `emulate_mouse_from_touch` off** (252, the device checks): a tap clicked nothing, because a
+  page's `click` came only from Godot's emulated mouse (now `Pointers::_tap_as_mouse()` makes the press and release a browser would);
+  and a card dragged out of the page onto a Control fell short of it on a stretched window, because `DragDrop::_push_mouse()` pushed
+  Viewport coordinates as screen ones, so the stretch was undone twice (now pushed as local). Unit tests for both; neither shows on a
+  desktop window without stretch, which is all the tests had.
 - **The clang sanitizer editor's four failures** (409, CI run 49644885675): two paint tests laid out 1,600 boxes in over a second, so the
   view's update budget left them empty (they now run without one); the problems tests' `settle()` gave the analysis 1.2 s (now up to 30 s
   by the clock); the malloc counting test cannot see ASan's malloc (skipped under ASan). Leaks: fontconfig's caches and one Lottie layer

@@ -327,6 +327,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		active.erase(id);
 		if (!cancel && !drag_took && !copy.ignored) {
 			_touch_released_gestures(p_view, copy, copy.pos);
+			_tap_as_mouse(p_view, copy);
 		}
 		Touch *after = _find(index);
 		if (after) {

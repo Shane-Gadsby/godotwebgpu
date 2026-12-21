@@ -277,6 +277,8 @@ bool DragDrop::_emulating_mouse() {
 // Godot's drag and drop is driven by the mouse, and a touch has none unless the project asks Godot to make one
 // (input_devices/pointing/emulate_mouse_from_touch). Without it the touch hands the Viewport the mouse events it would have made:
 // p_what 0 is the finger moving, 1 it lifting. They carry the emulation device id, so the page ignores them as it does Godot's own.
+// The position is already the Viewport's own (the view's canvas transform): pushed as local, or a stretched window undoes its stretch
+// twice and the drop lands short of the Control under the finger.
 void DragDrop::_push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what) {
 	if (_emulating_mouse() || !p_view.is_inside_tree()) {
 		return;
@@ -291,7 +293,7 @@ void DragDrop::_push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what) {
 		mm->set_relative(at - last_pushed);
 		mm->set_button_mask(MouseButtonMask::LEFT);
 		last_pushed = at;
-		p_view.get_viewport()->push_input(mm);
+		p_view.get_viewport()->push_input(mm, true);
 	} else {
 		Ref<InputEventMouseButton> mb;
 		mb.instantiate();
@@ -301,7 +303,7 @@ void DragDrop::_push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what) {
 		mb->set_button_index(MouseButton::LEFT);
 		mb->set_pressed(false);
 		mb->set_button_mask(MouseButtonMask::NONE);
-		p_view.get_viewport()->push_input(mb);
+		p_view.get_viewport()->push_input(mb, true);
 	}
 }
 
