@@ -322,6 +322,9 @@ void HtmlView::_sync_theme_variables() {
 	_collect_variable_mentions(mentions);
 	String defaults, overrides;
 	_make_style_variable_sources(mentions, defaults, overrides);
+	variable_mentions = mentions;
+	variable_defaults_seen = defaults;
+	variable_overrides_seen = overrides;
 	style_variables_used = !defaults.is_empty() || !overrides.is_empty();
 	bool mentioned = false;
 	for (const String &name : mentions) {

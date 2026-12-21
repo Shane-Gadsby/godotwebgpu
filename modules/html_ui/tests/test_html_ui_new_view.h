@@ -1,0 +1,297 @@
+/**************************************************************************/
+/*  test_html_ui_new_view.h                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/image.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "scene/resources/font.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/tests/test_html_ui_perf.h"
+#include "modules/html_ui/view/html_view.h"
+
+// A view made while the game runs (Tuckr's flying ghost: a view of a few elements made in code, given a size, added to the scene, bound
+// to a model that is filled in after it was made) does its work once. It used to run the whole pipeline twice before its first frame:
+// asking for its minimum size at construction ran an update at 0 x 0 outside the tree, and entering the tree, a new size and a theme
+// that might have changed went through every stage again (task 534).
+
+namespace TestHtmlUINewView {
+
+using namespace HtmlUI;
+
+static const String DIR = "user://html_ui_new_view";
+
+// Tuckr's pages are a document linking two style sheets that are shared by every view of it: the project's theme (a palette of custom
+// properties, a font face, a few rules) and the page's own.
+static void write_text(const String &p_name, const String &p_text) {
+	Ref<FileAccess> f = FileAccess::open(DIR.path_join(p_name), FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_text);
+}
+
+// Returns the font the pages share: held by the caller for as long as it makes views, as an exported project's resources are.
+static Ref<FontFile> write_fixture() {
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(DIR));
+	String theme = "@font-face { font-family: \"Custombet\"; src: url(\"font.ttf\"); font-weight: 400; }\n@font-face { font-family: \"Custombet\"; src: url(\"font.ttf\"); font-weight: 700; }\nhtml {\n";
+	for (int i = 1; i <= 42; i++) {
+		theme += vformat("\t--palette-%d: #%02x%02x%02x;\n", i, i * 5, 255 - i * 4, i * 3);
+	}
+	theme += "}\nhtml {\n\t--game-font: \"Custombet\";\n\t--food-stroke: drop-shadow(1px 0 var(--palette-1)) drop-shadow(-1px 0 var(--palette-1)) drop-shadow(0 1px var(--palette-1)) drop-shadow(0 -1px var(--palette-1));\n\t--outline-colour: var(--palette-6);\n}\n";
+	theme += "html, body { margin: 0; padding: 0; font-family: \"Custombet\"; }\n.button { padding: 14px 10px 6px; border: 1px solid var(--palette-39); border-radius: 6px; background-color: var(--palette-5); cursor: pointer; transition: all 60ms ease-in-out; width: 200px; color: var(--palette-36); font-family: var(--game-font); font-size: 32px; line-height: 1; text-transform: uppercase; }\n.button:hover { border-color: var(--palette-3); background-color: var(--palette-39); }\n.button:active, .button:active:hover { background-color: var(--palette-37); }\n";
+	write_text("theme.css", theme);
+	write_text("ghost.css", R"(.ghost { display: flex; align-items: center; justify-content: center; height: 100vh; animation: ghost-fade 700ms linear forwards; }
+.ghost.held { opacity: 0.7; animation: none; }
+.ghost-food { position: relative; top: 0.1px; left: 0.1px; width: 35px; height: 35px; image-rendering: pixelated; filter: var(--food-stroke); }
+.ghost-money { color: var(--palette-21); font-family: var(--game-font); font-size: 32px; font-weight: bold; white-space: nowrap; filter: var(--food-stroke); }
+@keyframes ghost-fade { 0%, 85% { opacity: 0.7; } 100% { opacity: 0.2; } }
+)");
+	write_text("ghost.html", R"(<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Ghost</title>
+	<link rel="stylesheet" href="theme.css">
+	<link rel="stylesheet" href="ghost.css">
+</head>
+<body>
+<div class="ghost" bind:class.held="isHeld">
+	<img class="ghost-food" bind:if="food" bind:attr.src="food.texture.resource_path" alt="">
+	<span class="ghost-money" bind:if="not food">+${{ money }}</span>
+</div>
+</body>
+</html>)");
+	Ref<Image> img = Image::create_empty(35, 35, false, Image::FORMAT_RGBA8);
+	img->fill(Color(0.9, 0.5, 0.2));
+	img->save_png(DIR.path_join("food.png"));
+	Ref<FileAccess> in = FileAccess::open("modules/html_ui/tests/fonts/TestLineGap.ttf", FileAccess::READ);
+	REQUIRE(in.is_valid());
+	Ref<FileAccess> out = FileAccess::open(DIR.path_join("font.ttf"), FileAccess::WRITE);
+	out->store_buffer(in->get_buffer(in->get_length()));
+	out.unref();
+	// An exported project holds its fonts as imported resources that the resource cache shares between views.
+	Ref<FontFile> font;
+	font.instantiate();
+	REQUIRE(font->load_dynamic_font(DIR.path_join("font.ttf")) == OK);
+	font->set_path(DIR.path_join("font.ttf"));
+	return font;
+}
+
+static Dictionary make_model(bool p_food) {
+	Dictionary model;
+	model["money"] = 5;
+	model["isHeld"] = false;
+	if (p_food) {
+		Dictionary texture;
+		texture["resource_path"] = DIR.path_join("food.png");
+		Dictionary food;
+		food["texture"] = texture;
+		model["food"] = food;
+	}
+	return model;
+}
+
+static uint64_t serial_of(HtmlView *p_view) {
+	return (uint64_t)(int64_t)p_view->get_paint_stats()["updates"];
+}
+
+// Made as Tuckr's Ghost makes itself (a document, a model, a size), then filled in and added to the scene the way the game does it.
+static HtmlView *make_ghost(bool p_food = true, float p_width = 100) {
+	HtmlView *view = memnew(HtmlView);
+	Ref<FileAccess> f = FileAccess::open(DIR.path_join("ghost.html"), FileAccess::READ);
+	view->load_html_string(f->get_as_text(), DIR.path_join("ghost.html"));
+	Dictionary model = make_model(false);
+	view->set_model(model);
+	view->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+	view->set_size(Size2(p_width, 45));
+	if (p_food) {
+		model["food"] = make_model(true)["food"];
+		view->notify_changed("food");
+	}
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	return view;
+}
+
+TEST_CASE("[SceneTree][HtmlUI][NewView] a view made during play settles after one full update") {
+	const Ref<FontFile> font = write_fixture();
+	HtmlView *view = make_ghost();
+	// Its first frame.
+	SceneTree::get_singleton()->process(0.016);
+	const uint64_t after_first_frame = serial_of(view);
+	const Dictionary first = view->get_update_timings();
+	MESSAGE("updates before and in its first frame: ", after_first_frame, "; first frame style ", first["style"], " us, sheets ", first["sheets"], " us");
+	// The animation keeps asking for frames, but a frame with nothing to do does little: no stage but the animated style runs.
+	for (int i = 0; i < 3; i++) {
+		SceneTree::get_singleton()->process(0.016);
+	}
+	const Dictionary later = view->get_update_timings();
+	CHECK_MESSAGE(after_first_frame == 1, "the pipeline ran ", after_first_frame, " times before the first frame was drawn");
+	CHECK(int64_t(later["sheets"]) < 100); // (microseconds: the sheets are not collected again)
+	CHECK(int64_t(later["layout"]) < 100);
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][NewView] a view made during play: the answers a game asks of it are the same") {
+	const Ref<FontFile> font = write_fixture();
+	// What the pipeline gave before it ran once: the view's size (the content's width wins over a smaller size given) and where the
+	// content sits in it, with a picture and with the money.
+	struct Case {
+		bool food;
+		float width;
+		Size2 size;
+		Rect2 rect;
+		const char *selector;
+	};
+	const Case cases[] = {
+		{ true, 100, Size2(100, 45), Rect2(32.6, 5.1, 35, 35), ".ghost-food" },
+		{ false, 100, Size2(100, 45), Rect2(40, -0.5, 55, 46), ".ghost-money" },
+		{ false, 20, Size2(90, 45), Rect2(35, -0.5, 55, 46), ".ghost-money" }, // given less than its content needs: the content wins
+	};
+	for (const Case &c : cases) {
+		HtmlView *view = make_ghost(c.food, c.width);
+		SceneTree::get_singleton()->process(0.016);
+		const Ref<HtmlElement> element = view->query_selector(c.selector);
+		REQUIRE(element.is_valid());
+		const Rect2 rect = element->get_bounding_rect();
+		MESSAGE(c.selector, " given ", c.width, ": size ", view->get_size(), " rect ", rect);
+		CHECK(view->get_size() == c.size);
+		CHECK_MESSAGE(rect.is_equal_approx(c.rect), c.selector, " at ", rect, " not ", c.rect);
+		SceneTree::get_singleton()->get_root()->remove_child(view);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[SceneTree][HtmlUI][NewView][.] cost of making a view during play") {
+	const Ref<FontFile> font = write_fixture();
+#if defined(__linux__) && !defined(__ANDROID__)
+	const String prof_out = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT");
+	if (!prof_out.is_empty()) {
+		Vector<HtmlView *> live;
+		TestHtmlUIPerf::profile_fn([&](int p_iter) {
+			HtmlView *view = make_ghost();
+			SceneTree::get_singleton()->process(0.016);
+			live.push_back(view);
+			if (live.size() > 8) {
+				SceneTree::get_singleton()->get_root()->remove_child(live[0]);
+				memdelete(live[0]);
+				live.remove_at(0);
+			}
+		},
+				prof_out);
+		for (HtmlView *v : live) {
+			SceneTree::get_singleton()->get_root()->remove_child(v);
+			memdelete(v);
+		}
+		return;
+	}
+#endif
+	const int count = 300;
+	Vector<HtmlView *> views;
+	uint64_t made = 0, frames = 0;
+	for (int i = 0; i < count; i++) {
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		HtmlView *view = make_ghost();
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		SceneTree::get_singleton()->process(0.016);
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		made += t1 - t0;
+		frames += t2 - t1;
+		views.push_back(view);
+		if (views.size() > 8) {
+			SceneTree::get_singleton()->get_root()->remove_child(views[0]);
+			memdelete(views[0]);
+			views.remove_at(0);
+		}
+	}
+	MESSAGE("made+added: ", made / count, " us; first frame: ", frames / count, " us");
+	// What a frame costs while the ghosts fly: eight views, each animating its opacity.
+	SceneTree::get_singleton()->process(0.016);
+	uint64_t steady = 0;
+	for (int i = 0; i < 100; i++) {
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		SceneTree::get_singleton()->process(0.016);
+		steady += OS::get_singleton()->get_ticks_usec() - t0;
+	}
+	MESSAGE("a frame with ", views.size(), " animating ghosts: ", steady / 100.0, " us");
+	for (HtmlView *v : views) {
+		SceneTree::get_singleton()->get_root()->remove_child(v);
+		memdelete(v);
+	}
+}
+
+// Tuckr's inventory bar: a grid of two flex rows of food (a picture and a count each, both outlined by a filter), where a ghost landing
+// changes one count.
+TEST_CASE("[SceneTree][HtmlUI][NewView][.] one count changes in an inventory bar") {
+	const Ref<FontFile> font = write_fixture();
+	write_text("bar.css", R"(.inventory-bar { box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) 3px minmax(0, 1fr); width: 1147px; height: 69px; margin: 11px auto 0; padding: 11px 11px 0; image-rendering: pixelated; }
+.inventory-side { display: flex; align-items: center; padding: 0 8px; }
+.inventory-divider { margin: 4px 0 8px; background: var(--palette-36); }
+.inventory-item { position: relative; flex: 0 1 56px; min-width: 0; height: 56px; }
+.inventory-icon { position: absolute; top: 6.6px; left: calc(50% - 17.9px); width: 35px; height: 35px; filter: var(--food-stroke); }
+.inventory-count { position: absolute; right: 0; bottom: -1px; color: var(--palette-36); font-family: var(--game-font); font-size: 24px; font-weight: bold; line-height: 1; filter: drop-shadow(2px 0 var(--palette-4)) drop-shadow(-2px 0 var(--palette-4)) drop-shadow(0 2px var(--palette-4)) drop-shadow(0 -2px var(--palette-4)); }
+)");
+	String items;
+	for (int i = 0; i < 12; i++) {
+		items += vformat("<div class='inventory-item'><img class='inventory-icon' src='%s'><span class='inventory-count'>%d</span></div>\n", DIR.path_join("food.png"), i);
+	}
+	String html = "<!DOCTYPE html><html><head><link rel='stylesheet' href='theme.css'><link rel='stylesheet' href='bar.css'></head><body><div class='inventory-bar'><div class='inventory-side'>" + items + "</div><div class='inventory-divider'></div><div class='inventory-side'>" + items + "</div></div></body></html>";
+	HtmlView *view = memnew(HtmlView);
+	view->load_html_string(html, DIR.path_join("bar.html"));
+	view->set_size(Size2(1195, 80));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->update_now();
+	TypedArray<HtmlElement> counts = view->query_selector_all(".inventory-count");
+	REQUIRE(counts.size() == 24);
+	uint64_t layout = 0, list = 0, paint = 0, style = 0;
+	const int rounds = 300;
+	uint64_t total = 0;
+	for (int i = 0; i < rounds; i++) {
+		Ref<HtmlElement> c = counts[i % 24];
+		c->set_text_content(itos(100 + i));
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		view->update_now();
+		total += OS::get_singleton()->get_ticks_usec() - t0;
+		const Dictionary t = view->get_update_timings();
+		style += (int64_t)t["style"];
+		layout += (int64_t)t["layout"];
+		list += (int64_t)t["display_list"];
+		paint += (int64_t)t["paint"];
+	}
+	MESSAGE("a count changes: update ", total / rounds, " us: style ", style / rounds, ", layout ", layout / rounds, ", display list ", list / rounds, ", paint ", paint / rounds);
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
+}
+
+} // namespace TestHtmlUINewView

@@ -738,6 +738,8 @@ private:
 	Ref<CssStyleSheet> style_overrides_sheet;
 	bool style_variables_used = false; // The page spells out a custom property a theme or a runtime value can give.
 	bool style_variables_pending = false; // ... and was asked before the view was in a tree.
+	HashSet<String> variable_mentions; // the names the last sheet sync found, and the sources it made for them (task 534)
+	String variable_defaults_seen, variable_overrides_seen;
 	void _collect_variable_mentions(HashSet<String> &r_names) const;
 	void _make_style_variable_sources(const HashSet<String> &p_names, String &r_defaults, String &r_overrides) const;
 	void _on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme);
@@ -758,8 +760,9 @@ private:
 	String _document_path() const;
 
 	void _clear_interaction_state();
-	void _update(bool p_force);
-	void _update_once(bool p_force);
+	void _update(bool p_force, bool p_measure_only = false);
+	void _update_once(bool p_force, bool p_measure_only = false);
+	void _measure_min_size_only();
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
 	// content-visibility: auto (view/html_view_content_visibility.cpp)

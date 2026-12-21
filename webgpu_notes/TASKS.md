@@ -9822,6 +9822,19 @@ shader written as C++ text should get the same check (through a `Shader` resourc
   art. A web "it looks blurry" report: read `canvas.width` against `innerWidth * devicePixelRatio` first. Test fixtures that said
   `canvas_resize_policy=2` had in fact run as Project, so they now say 1, keeping their measured sizes.
 
+154. **`set_size()` on a new `HtmlView` ran a full update outside the tree, and the first frame did it all again** (2026-12-22, task 534).
+  `Control::set_size()` asks `get_combined_minimum_size()`, and `HtmlView::get_minimum_size()` made a forced `_update(true)` the first
+  time (sheets, fonts, style, layout, paint) at 0x0 and out of the tree; `NOTIFICATION_ENTER_TREE` then set `sheets_dirty`,
+  `style_full` and `paint_forced`, so the first frame redid all of it: AGY's probe of Tuckr's flying ghost counted about three updates
+  per new view, ~1 ms of the main thread in the frame that made it. The first call now runs only sheets, fonts and style and measures
+  the content in the scratch layout (`_measure_min_size_only()`; no layout, display list or paint, no `update_serial`), leaving the
+  layout and paint to the update of the frame; the enter-tree sheet collection happens only when the style variables' sources
+  differ from the ones the sheets were made with (`--theme-*` pages still always do). A page that sets a size, a model and a
+  binding in `_init()` is one update at its first frame (`tests/test_html_ui_new_view.h`, the `[NewView]` cases; the hidden ones
+  time the creation and a count changing in an inventory bar). A forced `update_now()` of a view that is already laid out and
+  clean costs 3-5 us; do not read a per-frame cost off a test where the font is not shared (`FontDisplay::add` shares a face through
+  `ResourceCache`; a fixture that loads a fresh font per view measures the font, ~10 ms).
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
