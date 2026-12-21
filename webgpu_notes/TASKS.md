@@ -13969,7 +13969,7 @@ would do it but recompiles everything with `-g`); `Profiler.start` from the `__b
 `HtmlView::_update_once` gives the table above. The V8 trace line is `Compiled function ...#N using Liftoff, took T us and B bytes`,
 N is the function index, so the wasm's name section gives each one a name.
 
-### 4.156 Canvas group runs: the plan and the hoist kept from frame to frame (December 2026) *(board task 549, subtask of 172)*
+### 4.157 Canvas group runs: the plan and the hoist kept from frame to frame (December 2026) *(board task 549, subtask of 172)*
 
 `_plan_canvas_group_run()` and `_hoist_canvas_group_run()` (task 533's group runs) ran for every run of every frame: 17.6 + 26.0 us on
 the cookbook screen and 13.1 + 4.7 us on the cafe (SIGPROF sampler on CHI, lavapipe, `RendererCanvasRenderRD::_plan_canvas_group_run`
