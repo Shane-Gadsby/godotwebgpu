@@ -8423,6 +8423,79 @@ web export.
 10. Not planned for the first release: filters and `backdrop-filter`, 3D transforms, `:has()`, `@layer`, scroll snapping,
     vertical writing modes (the support page lists them).
 
+### 2.93 2D lighting: the gaps in Godot's 2D lights and a design to fill them `PHASES 0 AND 1 BUILT 2026-12-22` *(user request; board task 537, workers 538 (this entry), 539 (phase 4, §4.152))*
+
+The design is `webgpu_site/LIGHTING_2D_DESIGN.md` (gaps, phases 0 to 7, the owner's four decisions). Phases 0 and 1 are in; the
+rest are open.
+
+**Phase 0, the safety net (`webgpu_tests/lighting_2d/`, board task 538):**
+
+- 21 runs of one fixture project (point lights, shadows, normal maps, the blend modes in two creation orders, a directional light, more
+  lights than an item can draw, Lighten), each captured with `get_image_awaitable()` and compared pixel for pixel with
+  `refs/<renderer>/`. The references of every run of an *existing* scene were rendered by an engine **without** this work (the main tree's
+  editor at 4a388120b), so a pass proves old scenes still render the same: Forward+, Mobile and Compatibility are bit-identical (max
+  difference 0; Compatibility `shadows` differs from Forward+ by up to 107, so the references are per renderer). `run_native.sh` runs
+  the three natively under Xvfb (~1 min), `run_web.sh` exports the fixture and runs it in real-GPU Chrome against the Forward+ references
+  (max difference 0 on the 4080 with a template built from this tree).
+- Each check proves it can fail: `MUTATE=1` corrupts one thing per check (a reference, creation order, the cap, the directional mask,
+  Lighten, the stats, the single Mix light) and passes only if the check named for it fails; and the unchanged engine through the same
+  checker fails 12 (native Forward+) and 12 (web): every new-feature reference and relation, the dropped count and the warning.
+- **Dropped lights are visible:** `RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME` (12), the per-viewport
+  `VIEWPORT_RENDER_INFO_LIGHTS_DROPPED_IN_FRAME` and the Performance monitor `RENDER_CANVAS_LIGHTS_DROPPED_IN_FRAME`
+  (`raster/canvas_lights_dropped`) count the lights an item could not draw plus lights past the render's 256; one `WARN_PRINT` each for
+  the two cases, naming the item's rect. (On the web `WARN_PRINT` is `console.warn`, which `run_web.mjs` checks arrives once.)
+
+**Phase 1, one code path for the RD (Forward+, Mobile, web) and GLES3 (Compatibility) canvas renderers**
+(`servers/rendering/canvas_lighting_2d.{h,cpp}`: the selection, the settings and the counts; both `canvas.glsl` carry the blend):
+
+- **Light selection** (`rendering/2d/lighting/light_selection`): an item that more than 15 lights reach keeps the 15 with the highest
+  `|energy| * max(color) * max(overlap area, 1) / (distance to the item's rect + 1)`; ties go to the earlier light, the kept lights stay in list
+  order. **The default is Importance**, not List Order: an item with 15 lights or fewer is untouched, so only a scene that already dropped
+  lights changes, and it now drops the weakest. A project that needs the old pick sets List Order. (A reading of the design's "default is
+  today's behaviour": flagged to the lead.)
+- **Order independent blend** (`rendering/2d/lighting/order_independent_blend`, off): Add and Subtract apply inline (they commute),
+  Lighten accumulates a per-channel `max`, Mix accumulates `vec4(rgb * a, a)` and resolves as `mix(color, sum_rgb / sum_a, min(sum_a, 1))`
+  after the loops. A single Mix light listed last equals the legacy result. The flag is a bit of the canvas state buffer
+  (`CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT`; in GLES3 the old `pad1` is now `flags`).
+- **`Light2D.BLEND_MODE_LIGHTEN`** (value 3 of the blend mask): `max(color, light.rgb * light.a)` inline, or accumulated under the setting.
+- **DirectionalLight2D honours `range_item_cull_mask`** (`rendering/2d/lighting/directional_lights_use_item_mask`, off; godot#48757):
+  the exclusion is the top byte of `InstanceData.lights[3]` (the 15th light's fourth byte is unused), stored **inverted** so a zeroed
+  instance keeps today's behaviour; at most 8 directional lights are checked.
+- Settings are project-wide, not per-light properties, so existing scenes and the unmodified shader paths stay as they are. The three
+  settings are read each frame, so a test can change them at run time.
+- Unit tests `[CanvasLighting2D]` (8 cases, 106 assertions) cover the selection, the caps, the shadow mask, the directional bits and the
+  counts. `converter_smoke` (326 modules, 0 invalid) and `bake_key` (reference refreshed: `canvas.glsl` is in the toolchain) pass.
+
+**Cost** (`webgpu_tests/lighting_2d/bench/run_media.sh`, GTX 1080 media server, base against new, interleaved):
+
+Median of 3 interleaved repetitions per row, 360 frames each, 1920x1080 under Xvfb on a GTX 1080 (load 0.6 before, idle GPU; 510 sprites,
+`gpu_med` is the viewport's measured GPU time, `cpu_med` its CPU time, both in ms). "base" is the main tree's editor (4a388120b), "new"
+this tree's with the settings at their defaults except where the row says otherwise. **Forward+'s GPU times jump between two
+values 0.2 to 1.3 ms apart from run to run (the timestamp quantisation of this card), so read Compatibility's column for the GPU cost
+and Forward+'s for the CPU cost; a Forward+ GPU difference under about 0.3 ms is noise.**
+
+| Row | Compat GPU base / new | Compat CPU base / new | Forward+ GPU base / new | Forward+ CPU base / new |
+|---|---|---|---|---|
+| 0 lights | 7.20 / 7.16 | 0.72 / 0.71 | 0.08 / 0.08 | 0.12 / 0.13 |
+| 8 lights | 10.34 / 10.29 | 1.18 / 1.21 | 0.15 / 0.17 | 0.15 / 0.16 |
+| 15 lights, normal maps | 15.37 / 14.34 | 2.57 / 1.57 (3 reps 1.48 to 2.60 base) | 0.53 / 0.28 | 0.19 / 0.18 |
+| 15 lights, normal maps, order independent blend on | 14.37 / 14.36 | 1.45 / 1.45 | 0.53 / 0.28 | 0.21 / 0.18 |
+| 15 shadow lights, 60 occluders | 23.68 / 23.53 | 9.08 / 9.13 | 0.70 / 0.40 | 0.25 / 0.24 |
+| 40 shadow lights, normal maps, 60 occluders | 48.37 / 47.97 | 17.72 / 17.71 | 1.30 / 1.43 | 0.42 / 0.41 |
+| 40 lights over every sprite (over the cap), **List Order** | 93.55 / 95.03 (+1.6 %) | 0.79 / 0.86 | 2.34 / 2.57 | 0.20 / 0.25 |
+| the same, **Importance** (the new default) | 93.78 / 98.82 (+5.4 %) | 0.80 / 1.62 | 3.59 / 4.18 | 0.21 / 0.98 |
+
+What it says: with no item over the cap the new code costs nothing measurable, in the shader (the extra branches are on a flag the
+whole canvas shares) or on the CPU, and the order independent blend adds nothing on 15 Add lights. The cost is the selection itself on
+an item that more than 15 lights reach: List Order +0.05 ms of CPU a frame for 510 items and 40 lights each, Importance +0.8 ms
+(it scores every candidate and keeps the top 15), which is 0.8 ms of CPU on a worst case where every light reaches every item.
+Importance's 5 % of extra Compatibility GPU time is not explained by the code (both draw 15 lights an item); it probably comes from the lights it picks lighting more pixels, which was not checked. The worst case is the wasteful one to ship: a game that
+keeps a light over a whole tile map quadrant should split the quadrant, which the dropped-lights count now shows. Forward+ GPU rows
+within the noise of this card are not claimed as differences either way.
+
+**Open:** phases 2 and 3 (light shapes, soft shadows, emission) and 5 to 7 of the design; a Lighten and a mask property per light if the
+owner wants them (they are project-wide now); the web export of the importance pick is covered by the web tier only at 24 lights.
+
 ## 3. Traps and lessons: read before debugging
 
 - **Profiling a phone over USB (2026-10-17):** `adb reverse` + a localhost server gives WebGPU a secure
