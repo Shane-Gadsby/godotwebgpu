@@ -1181,6 +1181,10 @@ Painted canvas items name an MSDF twin's glyph pages by RID and are not redrawn 
 
 A hidden `bind:if` element is out of the tree (its parent is `INVALID_NODE`) and a comment placeholder stands in its place (`IfState::anchor`). `_apply_for()` keeps an old row only if every node it recorded is still under the list's parent, so a row whose root `bind:if` was false looked dead: it was destroyed and made again at every flush (Tuckr's cookbook: 16 rows a money change, 47 a page turn). `ViewBindings::_placed()` now names the placeholder for such a node, and the alive check, the end-of-list reference, the moves and the insert reference use it, so the placeholder moves with its row and the row is kept. Tests: `[HtmlUI][Binding]` "a bind:if on the root of a bind:for row keeps its row while hidden".
 
+## A dirty node outside the document does not make the layout a full one (task 525)
+
+A row made with a hidden `bind:if` inside it (Tuckr's cookbook: a page turn makes 12 meal rows, each with `bind:if` spans and `<img>`s) leaves those elements out of the tree with their dirty bits set. `layout_incremental()` walked each dirty node up to the nearest box owner, found `INVALID_NODE` as the parent of the detached element, and gave up, so every such change was a full layout (520 us of 1.2 ms for a page turn, 173 blocks). Nodes the document does not reach (`in_document()`: the chain of parents does not end at node 0) are now skipped in both dirty loops: they have no box, and a node taken out of the tree has its old boxes found through its former parent's `DIRTY_CHILD_LIST`. A page turn is now one region layout (57 blocks, 228 us). Test: `[HtmlUI][Binding]` "new rows with a hidden bind:if inside do not make the next layout a full one" (fails without the skip: 4 full layouts, 0 incremental).
+
 ## A hidden view does no update of its own (task 506)
 
 `HtmlView::_frame()` runs from `NOTIFICATION_INTERNAL_PROCESS` whether or not the view is shown, and its `_update(false)` starts with `bindings.flush()`. A view that is in the tree but not `is_visible_in_tree()` (Tuckr's closed cookbook, kept in the scene and hidden) therefore flushed its bindings, rebuilt rows and laid out at every `gm.changed`, although nothing of it was drawn. Now `_frame()` skips `bindings.tick()` and `_update(false)` for such a view; the dirtiness stays (the DOM version, `update_queued`, binding marks), and `NOTIFICATION_VISIBILITY_CHANGED` (which forces a paint and queues an update) makes the first visible frame catch up. `update_now()` and `_update_if_pending()` are not gated, so a script that asks gets the current page. The animation clock (`anim_time`) keeps advancing so a CSS animation is where it should be when the view is shown; only `style_engine.animate()` waits. Media, fonts, image polling, forms, pointers and the other small ticks still run. A view outside the tree (tests, `process_frame_for_test()`) is never "hidden". Tests: `[HtmlUI][Binding][SceneTree]` "a view in the tree that is hidden flushes no bindings".
@@ -2539,9 +2543,19 @@ export compiled each from GLSL in wasm (a stutter, and on WebGPU a synchronous p
   `shader_create_from_code`, HtmlView3D's as `Shader` resources) and `_export_end()` frees them. The baker's "all-versions sweep"
   (`ShaderBakerExportPlugin::_begin_customize_resources()`, on for a platform with target capability overrides: WebGPU) bakes every
   version of every `ShaderRD` it has met, which now includes these. The cache key of a baked shader is its code (`ShaderRD`'s
-  version sha1) and `GODOT_SHADER_TOOLCHAIN_ID`, the code being the one the exported game asks for, so **templates need no rebuild**
-  and the toolchain id does not change (nothing under `editor/export/shader_baker` or the other inputs of `shader_toolchain.py` was
-  touched). Only a web export with `shader_baker/enabled` makes any; native platforms bake what the project's resources reach.
+  version sha1) and `GODOT_SHADER_TOOLCHAIN_ID`, the code being the one the exported game asks for, so **templates needed no rebuild**
+  then (nothing under `editor/export/shader_baker` or the other inputs of `shader_toolchain.py` was touched; the compile results
+  below changed that). Only a web export with `shader_baker/enabled` makes any; native platforms bake what the project's resources reach.
+- **Compile results** (task 522): a baked canvas shader still ran `ShaderLanguage` and `ShaderCompiler` at its first use (about 6 ms of
+  the painter's two, most of it the browser compiling that code's WebAssembly on its first call), because only `ShaderRD`'s variants
+  were baked. While the plugin makes the canvas shaders for the bake it records each compile (`ShaderCompileCache`,
+  `servers/rendering/shader_compile_cache.h`: `GeneratedCode`, the uniform table and the blend mode and usage flags
+  `CanvasShaderData::set_code()` keeps) and adds them to the pack as `res://.godot/shader_compile_cache.bin`, keyed by the sha256 of
+  the shader text and stamped with `GODOT_SHADER_TOOLCHAIN_ID`. `set_code()` takes a hit instead of compiling; the text it then hands
+  `ShaderRD` is the compile's own, so the variants baked from the editor's compile are the ones found. The toolchain id now covers
+  `shader_language`, `shader_compiler`, `shader_types`, the cache and `renderer_canvas_render_rd.cpp`, so templates built before this
+  change need rebuilding with their editor, and one from a commit where those files differ loads no results (it compiles, as
+  before). Shaders with `#include`s or global parameters are never recorded. Test: `[Servers][ShaderCompileCache]`.
 - **Setting** `html_ui/export/bake_shaders`: Automatic (0, default), Always (1), Never (2). Automatic scans the editor's file system
   once: a `.html`, `.htm` or `.css` file, or a `.gd`, `.gdb`, `.cs`, `.tscn` or `.tres` (up to 4 MB) that names `Html`,
   `StyleBoxCss` or `ThemeStylesheet`, makes the canvas shaders; naming `HtmlView3D` also makes the four spatial ones (the scene
