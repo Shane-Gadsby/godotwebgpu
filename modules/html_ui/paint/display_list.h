@@ -100,6 +100,7 @@ struct PaintOp {
 	int resource_index = -1; // PAINT_STYLEBOX: into DisplayList::styleboxes. PAINT_PUSH_LAYER: into DisplayList::materials, or -1 for a plain layer.
 	bool clip_uv = false; // PAINT_IMAGE: no sample is taken outside src_rect (an AtlasTexture's filter_clip)
 	bool nearest = false; // PAINT_IMAGE: sample with nearest filtering (image-rendering: pixelated | crisp-edges)
+	bool silhouette = false; // PAINT_IMAGE: draw the picture's alpha in `color` (rgb and alpha), the picture's own colours left out: one drop-shadow of an <img> (task 548)
 	int text_fragment = -1; // PAINT_TEXT: index into the box's text_fragments
 	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
 	Color stroke_color; // PAINT_TEXT

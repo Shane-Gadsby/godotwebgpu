@@ -51,6 +51,7 @@
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
+#include "core/os/os.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "scene/resources/atlas_texture.h"
@@ -1233,6 +1234,10 @@ class Builder {
 		op.texture = p_img.rid;
 		op.src_rect = Rect2(p_img.region.position + (vis.position - painted.position), vis.size);
 		op.color = Color(1, 1, 1, 1);
+		if (img_silhouette_on) {
+			op.color = img_silhouette_color;
+			op.silhouette = true;
+		}
 		op.nearest = p_nearest;
 		// Only a piece that reaches the region's edge can show what is beside it in the atlas.
 		op.clip_uv = p_img.clip_region && !painted.grow(-0.5f).encloses(vis);
@@ -2334,14 +2339,142 @@ class Builder {
 		Vector2 ds, dp;
 		fit_object(p_style, c, p_natural, ds, dp);
 		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
-		if (overflows || p_content.is_rounded()) {
+		// A replaced element's picture is put on whole pixels, as Blink does with its snapped destination rectangle.
+		const Rect2 dest = snap_box_rect(Rect2(dp, ds));
+		const bool clipped = overflows || p_content.is_rounded();
+		if (p_id == img_shadow_box) {
+			// The drop-shadows of the element (plan_img_shadows()), bottom one first, each a silhouette of the picture moved by its offset
+			// (and clipped by the clip moved with it), then the picture itself.
+			for (const ImgShadowLayer &layer : img_shadows) {
+				RoundedRect moved = p_content;
+				moved.rect.position += layer.shift;
+				if (clipped) {
+					push_clip(moved, p_id);
+				}
+				img_silhouette_on = true;
+				img_silhouette_color = layer.color;
+				emit_image(p_img, Rect2(dest.position + layer.shift, dest.size), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+				img_silhouette_on = false;
+				if (clipped) {
+					emit_simple(PAINT_POP_CLIP);
+				}
+			}
+		}
+		if (clipped) {
 			push_clip(p_content, p_id);
 		}
-		// A replaced element's picture is put on whole pixels, as Blink does with its snapped destination rectangle.
-		emit_image(p_img, snap_box_rect(Rect2(dp, ds)), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
-		if (overflows || p_content.is_rounded()) {
+		emit_image(p_img, dest, Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+		if (clipped) {
 			emit_simple(PAINT_POP_CLIP);
 		}
+	}
+
+	// ---- A filtered <img> without a canvas group (task 548) ----
+	// A `filter` that is a chain of drop-shadows with no blur (Tuckr's one-pixel outline round an icon, four of them) is a canvas group
+	// drawn through the filter shader, 16 taps of the group's picture per pixel. The same picture is the image drawn again in the shadow's
+	// colour, moved, under the image itself: no group, and the draws are one batch with the image's own. Drop-shadow() is Chrome's chain:
+	// a shadow is cast by everything before it, so with C(k) the picture with the first k shadows, shadow k is C(k-1) moved by its
+	// offset, in its colour, and C(k) is C(k-1) over it. A shadow's alpha is its colour's alpha times that of C(k-1), which the draws
+	// reproduce only when the colour is opaque (a union of layers is not scaled by an alpha); a shadow after the first with a
+	// translucent colour keeps the group. The result is the group's, up to the places the picture is sampled at: both take the picture
+	// at the offset (the group's picture is read bilinearly at fractional device pixels, an image draw is resampled there), and so they
+	// agree on whole device pixels and differ in the edge pixels at fractions.
+	struct ImgShadowLayer {
+		Vector2 shift;
+		Color color; // the shadow's rgb, and the alpha of this layer
+	};
+	Vector<ImgShadowLayer> img_shadows; // the layers of the box img_shadow_box, the bottom one first
+	BoxId img_shadow_box = INVALID_BOX;
+	bool img_silhouette_on = false; // emit_image() makes a silhouette of img_silhouette_color
+	Color img_silhouette_color;
+
+	// GODOT_HTML_UI_IMG_SHADOW: `0` keeps every filter a group (what the pixel tests compare against), `force` takes the shortcut on elements
+	// that must keep their group too (a blur, a fade, a translucent later shadow), which is how a test proves it can fail.
+	static int img_shadow_mode() {
+		static int mode = -1;
+		if (mode < 0) {
+			const String v = OS::get_singleton()->get_environment("GODOT_HTML_UI_IMG_SHADOW");
+			mode = v == "0" ? 0 : (v == "force" ? 2 : 1);
+		}
+		return mode;
+	}
+
+	// Whether p_id's filter can be drawn as shifted silhouettes; fills r_layers (bottom first) when it can. The element must be a plain
+	// <img> with a raster image that loaded, and nothing else may filter, group or paint it: no blur, fade, mask, clip, blend, border,
+	// background, box-shadow or outline.
+	bool plan_img_shadows(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, Vector<ImgShadowLayer> &r_layers, const Transform2D &p_xf) {
+		const int mode = img_shadow_mode();
+		// Only where the picture is moved by a translation: under a scale or a rotation the group's picture is read back at fractions of a
+		// device pixel in the layer's own space, and the shortcut resamples the texture across the shifts, measurably further from Chrome.
+		const Transform2D t = layer_transform * p_xf;
+		if (mode == 0 || p_style.filter.is_empty() || !Math::is_equal_approx(t.columns[0].x, 1.0f, 0.0001f) || Math::abs(t.columns[0].y) > 0.0001f || Math::abs(t.columns[1].x) > 0.0001f || !Math::is_equal_approx(t.columns[1].y, 1.0f, 0.0001f) || p_style.filter.size() > FilterSpec::MAX_SHADOWS) {
+			return false;
+		}
+		for (const FilterFunction &f : p_style.filter) {
+			if (f.kind != FilterFunction::DROP_SHADOW || (f.amount > 0.0f && mode != 2)) {
+				return false;
+			}
+		}
+		if (p_box.type != BOX_REPLACED || p_box.anonymous || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.content_image || p_box.block_fragments.size() >= 2 || p_box.contents_skipped || p_id == root_box) {
+			return false;
+		}
+		if (!dom || p_box.node == INVALID_NODE || !dom->is_alive(p_box.node) || dom->get(p_box.node).tag != SNAME("img")) {
+			return false;
+		}
+		const ComputedStyle &st = p_style;
+		if ((st.opacity < 1.0f && mode != 2) || st.has_mask() || st.clip_path.kind != ClipPath::NONE || !st.godot_material.is_empty() || st.mix_blend_mode != BLEND_NORMAL || st.isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]) || !st.backdrop_filter.is_empty() || !st.box_reflect.none) {
+			return false;
+		}
+		if (st.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || !st.box_shadow.is_empty() || st.background_color.a > 0.0f || !st.background_layers.is_empty() || st.edge_color.a > 0.0f || !st.generated_image_url.is_empty() || st.generated_gradient.image_kind != BackgroundLayer::IMAGE_NONE) {
+			return false;
+		}
+		if (p_box.border.top > 0.0f || p_box.border.right > 0.0f || p_box.border.bottom > 0.0f || p_box.border.left > 0.0f || st.border_image_source.image_kind != BackgroundLayer::IMAGE_NONE || (st.outline_style != BORDER_NONE && st.outline_width > 0.0f)) {
+			return false;
+		}
+		if (make_border_shape(p_box, st).is_rounded()) { // (an <img>'s own overflow clips nothing but what it contains)
+			return false;
+		}
+		// The picture: a raster image that loaded (an SVG, a Lottie or a failed load takes other paths).
+		const String src = select_image_source(*dom, p_box.node, ctx.media_env).url;
+		if (src.is_empty() || svg_is_svg_path(src) || media_is_lottie_path(src)) {
+			return false;
+		}
+		ImageState image_state = IMAGE_FAILED;
+		if (!html_ui_resolve_image(html_ui_load_image(src, ctx.base_path, ctx.gate, &image_state, true)).is_valid()) {
+			return false;
+		}
+		// The layers: C(0) is the picture, shadow k is C(k-1) moved by offset k.
+		struct Layer {
+			Vector2 shift;
+			float weight;
+		};
+		Vector<Layer> picture; // C(k-1)
+		picture.push_back({ Vector2(), 1.0f });
+		Vector<Vector<Layer>> shadows;
+		for (int k = 0; k < p_style.filter.size(); k++) {
+			const FilterFunction &f = p_style.filter[k];
+			if (k > 0 && f.color.a < 1.0f && mode != 2) {
+				return false;
+			}
+			Vector<Layer> shadow;
+			for (const Layer &l : picture) {
+				shadow.push_back({ l.shift + Vector2(f.offset_x, f.offset_y), l.weight * f.color.a });
+			}
+			for (const Layer &l : shadow) {
+				picture.push_back(l);
+			}
+			shadows.push_back(shadow);
+		}
+		r_layers.clear();
+		for (int k = shadows.size() - 1; k >= 0; k--) {
+			const Color &c = p_style.filter[k].color;
+			for (const Layer &l : shadows[k]) {
+				if (l.weight > 0.0f) {
+					r_layers.push_back({ l.shift, Color(c.r, c.g, c.b, l.weight) });
+				}
+			}
+		}
+		return true;
 	}
 
 	// The broken image icon (a small picture with a crack across it), 16 by 16 from p_at.
@@ -3519,7 +3652,10 @@ class Builder {
 						res.nesting = true;
 						res.overlap = true;
 					}
-					if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
+					Vector<ImgShadowLayer> shadow_layers;
+					if (!st->filter.is_empty() && plan_img_shadows(id, bx, *st, shadow_layers, Transform2D())) {
+						res.overlap = true; // an <img> drawn as its shadows and itself: they overlap, so a fade over it is one group's (task 548)
+					} else if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
 						res.nesting = true;
 					} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
 						res.nesting = true;
@@ -5136,7 +5272,10 @@ class Builder {
 		const bool plain_box = st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous;
 		const bool path_group = has_path_clip && (path_clip.kind == ResolvedClip::POLYGON || path_clip.shape.is_rounded());
 		const bool no_blend = plain_box && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]);
-		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || !st->filter.is_empty() || !st->godot_material.is_empty());
+		// A chain of blur-free drop-shadows on an <img> is drawn as shifted silhouettes of the picture, with no canvas group (task 548).
+		Vector<ImgShadowLayer> shadow_plan;
+		const bool img_shadow = plain_box && !wants_mask && !has_path_clip && !st->filter.is_empty() && plan_img_shadows(p_id, b, *st, shadow_plan, has_xf2d ? xf2d : Transform2D());
+		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || (!st->filter.is_empty() && !img_shadow) || !st->godot_material.is_empty());
 		const bool eff0 = real_depth == 0 || wrap;
 		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
 		Vector<ViewportStage> chain_stages;
@@ -5150,7 +5289,7 @@ class Builder {
 			own_clip = inset_shape(make_border_shape(b, *st), b.border);
 		}
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
-		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
+		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty() && !img_shadow) ? add_filter(p_id, *st, &own_clip) : -1;
 		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && wants_mask && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr, clip_ref ? &st->clip_path.url : nullptr) : -1;
 		const bool mask_folds_clip = has_path_clip && mask_index >= 0;
 		int outer_mask = -1;
@@ -5337,7 +5476,13 @@ class Builder {
 		} else if (has_path_clip) {
 			path_clip_group = push_path_clip(path_clip, p_id);
 		}
+		if (img_shadow) {
+			img_shadows = shadow_plan;
+			img_shadow_box = p_id;
+		}
 		emit_own(p_id);
+		img_shadow_box = INVALID_BOX;
+		img_shadows.clear();
 		const int own_outline_end = outline_ops.size(); // the box's own outline is the first of the list
 
 		Lists lists;

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Filter groups draw in canvas group runs (task 508, 528). The pixel harness's filter and opacity fixtures are rendered four ways: with the
+# Filter groups draw in canvas group runs (task 508, 528). (Its icons are <img>s with drop-shadows, which draw without a group since task 548:
+# the shots here set GODOT_HTML_UI_IMG_SHADOW=0 to keep them groups, and tests/img_shadow_run is the check on the shortcut.) The pixel harness's filter and opacity fixtures are rendered four ways: with the
 # runs (as shipped), with groups that overlap kept out of the run's back buffer pass instead of drawn elsewhere in the buffer
 # (GODOT_NO_CANVAS_GROUP_SHIFT=1), with groups only run when they stand next to each other (also GODOT_NO_CANVAS_GROUP_HOIST=1) and with no
 # runs at all (GODOT_NO_CANVAS_GROUP_RUNS=1), and with the run's children drawn after the items waiting on the target instead of before
@@ -21,7 +22,7 @@ trap 'rm -rf "$work" "$cfg"' EXIT
 shot() { # <out> <env...>
 	local out=$1
 	shift
-	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent env "$@" \
+	XDG_CONFIG_HOME="$cfg/c" XDG_DATA_HOME="$cfg/d" XDG_CACHE_HOME="$cfg/k" PULSE_SINK=claude_silent GODOT_HTML_UI_IMG_SHADOW=0 env "$@" \
 		xvfb-run -a -s "-screen 0 1024x768x24" timeout 300 "$binary" --path "$root/modules/html_ui/tests/pixel" --rendering-driver vulkan \
 		--rendering-method forward_plus --resolution 400x300 --disable-vsync --verbose -s res://shot.gd -- "${fixtures[@]}" --out "$out" 2>&1 |
 		grep -E "^  |^shot:|^Canvas group runs|SHADER ERROR|^ERROR" | grep -v leaked
