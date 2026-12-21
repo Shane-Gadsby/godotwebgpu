@@ -2392,13 +2392,13 @@ class Builder {
 	Vector2 text_shadow_shift;
 	Color text_shadow_color;
 
-	// GODOT_HTML_UI_IMG_SHADOW (an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `force` takes the shortcut on elements
+	// GODOT_HTML_UI_IMG_SHADOW (an <img> and, since task 560, text): `0` keeps every filter a group (what the pixel tests compare against), `img` leaves text boxes their group (the <img> shortcut only, as before task 560), `force` takes the shortcut on elements
 	// that must keep their group too (a blur, a fade, a translucent later shadow), which is how a test proves it can fail.
 	static int img_shadow_mode() {
 		static int mode = -1;
 		if (mode < 0) {
 			const String v = OS::get_singleton()->get_environment("GODOT_HTML_UI_IMG_SHADOW");
-			mode = v == "0" ? 0 : (v == "force" ? 2 : 1);
+			mode = v == "0" ? 0 : (v == "force" ? 2 : (v == "img" ? 3 : 1));
 		}
 		return mode;
 	}
@@ -2452,6 +2452,9 @@ class Builder {
 			}
 		}
 		const bool text_box = p_box.type == BOX_BLOCK_CONTAINER;
+		if (text_box && mode == 3) {
+			return false;
+		}
 		if ((p_box.type != BOX_REPLACED && !text_box) || p_box.anonymous || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.content_image || p_box.block_fragments.size() >= 2 || p_box.contents_skipped || p_id == root_box) {
 			return false;
 		}
