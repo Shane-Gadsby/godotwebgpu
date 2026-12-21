@@ -33,8 +33,12 @@
 #include "core/config/engine.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/2d/light_occluder_2d.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/bit_map.h"
 #include "servers/display/accessibility_server.h"
+
+#include <thirdparty/clipper2/include/clipper2/clipper.h>
 
 #ifdef DEBUG_ENABLED
 Dictionary Sprite2D::_edit_get_state() const {
@@ -521,6 +525,122 @@ bool Sprite2D::_pointer_has_point_default(const Point2 &p_point) const {
 	return pointer_pixel_perfect ? is_pixel_opaque(p_point) : Node2D::_pointer_has_point_default(p_point);
 }
 
+// Grows an outline by p_epsilon and clips it back into p_rect, so that a simplified outline still covers the opaque pixels.
+static Vector<Vector2> _expand_alpha_outline(const Vector<Vector2> &p_points, const Rect2i &p_rect, float p_epsilon) {
+	// Clipper2's fixed point precision, in decimals, for the offset and the clip.
+	constexpr int PRECISION = 1;
+
+	int size = p_points.size();
+	ERR_FAIL_COND_V(size < 2, Vector<Vector2>());
+
+	Clipper2Lib::PathD subj(p_points.size());
+	for (int i = 0; i < p_points.size(); i++) {
+		subj[i] = Clipper2Lib::PointD(p_points[i].x, p_points[i].y);
+	}
+
+	Clipper2Lib::PathsD solution = Clipper2Lib::InflatePaths({ subj }, p_epsilon, Clipper2Lib::JoinType::Miter, Clipper2Lib::EndType::Polygon, 2.0, PRECISION, 0.0);
+	// Here the miter_limit = 2.0 and arc_tolerance = 0.0 are Clipper2 defaults,
+	// and PRECISION is used to scale points up internally, to attain the desired precision.
+
+	ERR_FAIL_COND_V(solution.size() == 0, p_points);
+
+	// Clamp into the specified rect.
+	Clipper2Lib::RectD clamp(p_rect.position.x,
+			p_rect.position.y,
+			p_rect.position.x + p_rect.size.width,
+			p_rect.position.y + p_rect.size.height);
+	Clipper2Lib::PathsD out = Clipper2Lib::RectClip(clamp, solution[0], PRECISION);
+
+	ERR_FAIL_COND_V(out.size() == 0, p_points);
+
+	const Clipper2Lib::PathD &p2 = out[0];
+
+	Vector<Vector2> out_points;
+
+	int lasti = p2.size() - 1;
+	Vector2 prev = Vector2(p2[lasti].x, p2[lasti].y);
+	for (uint64_t i = 0; i < p2.size(); i++) {
+		Vector2 cur = Vector2(p2[i].x, p2[i].y);
+		if (cur.distance_to(prev) > 0.5f) {
+			out_points.push_back(cur);
+			prev = cur;
+		}
+	}
+	return out_points;
+}
+
+Vector<Vector<Vector2>> Sprite2D::trace_alpha_outlines(const Ref<Image> &p_image, const Rect2i &p_rect, int p_grow, int p_shrink, float p_epsilon) {
+	ERR_FAIL_COND_V(p_image.is_null(), Vector<Vector<Vector2>>());
+
+	Ref<BitMap> bm;
+	bm.instantiate();
+	bm->create_from_image_alpha(p_image);
+
+	if (p_shrink > 0) {
+		bm->shrink_mask(p_shrink, p_rect);
+	}
+	if (p_grow > 0) {
+		bm->grow_mask(p_grow, p_rect);
+	}
+
+	Vector<Vector<Vector2>> lines = bm->clip_opaque_to_polygons(p_rect, p_epsilon);
+	// The traced points are relative to the rect (which is what a frame or a region further along an atlas needs to
+	// be clipped by, not its place in the texture).
+	const Rect2i clip_rect(Point2i(), p_rect.size);
+	for (int i = 0; i < lines.size(); i++) {
+		lines.write[i] = _expand_alpha_outline(lines[i], clip_rect, p_epsilon);
+	}
+	return lines;
+}
+
+TypedArray<LightOccluder2D> Sprite2D::create_light_occluder_from_alpha(float p_epsilon, int p_grow, int p_shrink) const {
+	TypedArray<LightOccluder2D> occluders;
+	ERR_FAIL_COND_V_MSG(texture.is_null(), occluders, "Can't create a light occluder from alpha: the Sprite2D has no texture.");
+	Ref<Image> image = texture->get_image();
+	ERR_FAIL_COND_V_MSG(image.is_null() || image->is_empty(), occluders, "Can't create a light occluder from alpha: the texture has no image data to read (on the web, a texture's pixels cannot be read back synchronously).");
+	if (image->is_compressed()) {
+		image->decompress();
+	}
+
+	// The frame being shown, in pixels.
+	Rect2 rect = region_enabled ? region_rect : Rect2(Point2(), image->get_size());
+	rect.size /= Vector2(hframes, vframes);
+	rect.position += get_frame_coords() * rect.size;
+
+	const Vector<Vector<Vector2>> lines = trace_alpha_outlines(image, rect, p_grow, p_shrink, p_epsilon);
+	for (const Vector<Vector2> &line : lines) {
+		if (line.size() < 3) {
+			continue;
+		}
+		// From pixels of the frame to the Sprite2D's local space, as the sprite draws them.
+		PackedVector2Array points;
+		points.resize(line.size());
+		Vector2 *w = points.ptrw();
+		for (int i = 0; i < line.size(); i++) {
+			Vector2 vtx = line[i];
+			if (hflip) {
+				vtx.x = rect.size.x - vtx.x;
+			}
+			if (vflip) {
+				vtx.y = rect.size.y - vtx.y;
+			}
+			vtx += offset;
+			if (centered) {
+				vtx -= rect.size / 2.0;
+			}
+			w[i] = vtx;
+		}
+
+		Ref<OccluderPolygon2D> polygon;
+		polygon.instantiate();
+		polygon->set_polygon(points);
+		LightOccluder2D *occluder = memnew(LightOccluder2D);
+		occluder->set_occluder_polygon(polygon);
+		occluders.push_back(occluder);
+	}
+	return occluders;
+}
+
 void Sprite2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_pointer_pixel_perfect", "enabled"), &Sprite2D::set_pointer_pixel_perfect);
 	ClassDB::bind_method(D_METHOD("is_pointer_pixel_perfect"), &Sprite2D::is_pointer_pixel_perfect);
@@ -564,6 +684,7 @@ void Sprite2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_hframes"), &Sprite2D::get_hframes);
 
 	ClassDB::bind_method(D_METHOD("get_rect"), &Sprite2D::get_rect);
+	ClassDB::bind_method(D_METHOD("create_light_occluder_from_alpha", "epsilon", "grow", "shrink"), &Sprite2D::create_light_occluder_from_alpha, DEFVAL(2.0), DEFVAL(2), DEFVAL(0));
 
 	ADD_SIGNAL(MethodInfo("frame_changed"));
 	ADD_SIGNAL(MethodInfo("texture_changed"));

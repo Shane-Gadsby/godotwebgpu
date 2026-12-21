@@ -134,6 +134,12 @@
 				Returns the neighboring cell to the one at coordinates [param coords], identified by the [param neighbor] direction. This method takes into account the different layouts a TileMap can take.
 			</description>
 		</method>
+		<method name="get_occluder_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many light occluders this layer currently has in the rendering server: one for each tile occluder polygon, or, with [member occlusion_merge], one for each merged outline. Useful to see what merging saves.
+			</description>
+		</method>
 		<method name="get_pattern">
 			<return type="TileMapPattern" />
 			<param index="0" name="coords_array" type="Vector2i[]" />
@@ -312,9 +318,14 @@
 		<member name="occlusion_enabled" type="bool" setter="set_occlusion_enabled" getter="is_occlusion_enabled" default="true">
 			Enable or disable light occlusion.
 		</member>
+		<member name="occlusion_merge" type="bool" setter="set_occlusion_merge" getter="is_occlusion_merge" default="false">
+			If [code]true[/code], the occluder polygons of the tiles are merged: within each physics quadrant (see [member physics_quadrant_size]) and for each occlusion layer, the closed occluder polygons that share a [member OccluderPolygon2D.cull_mode] are unioned into one outline, with a separate outline for each hole. The edges between neighboring tiles disappear, so they no longer cast shadows of their own (the seams that show with a [member OccluderPolygon2D.cull_mode] other than [constant OccluderPolygon2D.CULL_DISABLED]), and the light's shadow pass draws far fewer occluders. The shadow outline of the whole is the same as without merging.
+			Open polygons ([member OccluderPolygon2D.closed] set to [code]false[/code]) are not merged. Neighboring quadrants are merged separately, so a seam remains on a quadrant's border, and a change to a tile rebuilds its whole quadrant. Raise [member physics_quadrant_size] to merge over larger areas of a map that does not change at runtime. [method get_occluder_count] tells how many occluders this results in.
+		</member>
 		<member name="physics_quadrant_size" type="int" setter="set_physics_quadrant_size" getter="get_physics_quadrant_size" default="16">
 			The [TileMapLayer]'s physics quadrant size. Within a physics quadrant, cells with similar physics properties are grouped together and their collision shapes get merged. [member physics_quadrant_size] defines the length of a square's side, in the map's coordinate system, that forms the quadrant. Thus, the default quadrant size groups together [code]16 * 16 = 256[/code] tiles.
 			[b]Note:[/b] As quadrants are created according to the map's coordinate system, the quadrant's "square shape" might not look like square in the [TileMapLayer]'s local coordinate system.
+			[b]Note:[/b] The physics quadrant is also the area that [member occlusion_merge] merges light occluders over.
 			[b]Note:[/b] This impacts the value returned by [method get_coords_for_body_rid]. Higher values will make that function less precise. To get the exact cell coordinates, you need to set [member physics_quadrant_size] to [code]1[/code], which disables physics chunking.
 		</member>
 		<member name="rendering_quadrant_size" type="int" setter="set_rendering_quadrant_size" getter="get_rendering_quadrant_size" default="16">
