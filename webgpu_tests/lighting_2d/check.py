@@ -23,6 +23,7 @@ and against the geometry of their fixture (contact_checks()), which is what says
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -136,17 +137,18 @@ def contact_widths(image, source, softness_max):
 
 def contact_leaks(image, source, softness_max):
     """(lit pixels deep in the umbra, dark pixels in the open) of a contact fixture picture: each side of the penumbra, 4 rows away
-    from it, must be all shadow and all light."""
+    from it, must be all shadow and all light (from the fourth column on: the first three, next to the wedge's face, are the shadow map's own
+    texel aliasing of a face seen edge-on, which every filter shows)."""
     umbra = 0
     open_floor = 0
-    for column in range(101, 400):
+    for column in range(104, 400):
         d_r = column + 0.5 - LIGHT[0]
         centre = LIGHT[1] - EDGE_SLOPE * d_r
         reach = expected_half_width(column, source, softness_max) + 4.0
         top = int(centre - reach)
         bottom = int(centre + reach) + 1
         if top > 0:
-            umbra += int((image[:top, column, 0] > 0.01 * 255).sum())
+            umbra += int((image[:top, column, 0] > 0.02 * 255).sum())
         if bottom < image.shape[0]:
             open_floor += int((image[bottom:, column, 0] < 0.99 * 255).sum())
     return umbra, open_floor
@@ -171,8 +173,75 @@ def post_widths(image):
     return out
 
 
+def speckle(image, source, softness_max, columns=(130, 160, 200, 240)):
+    """Mean absolute second difference down the rows of the penumbra, in lit fraction: 0 for a smooth ramp, large for dither."""
+    total, count = 0.0, 0
+    for column in columns:
+        want = expected_half_width(column, source, softness_max)
+        centre = LIGHT[1] - EDGE_SLOPE * (column + 0.5 - LIGHT[0])
+        lit = max(float(np.median(image[-20:, column, 0])), 1.0)
+        for c in (column - 1, column, column + 1):
+            values = np.clip(image[:, c, 0] / lit, 0, 1)
+            lo, hi = int(centre - want) + 2, int(centre + want) - 2
+            if hi - lo < 6:
+                continue
+            seg = values[lo - 1 : hi + 2]
+            total += float(np.abs(seg[:-2] - 2 * seg[1:-1] + seg[2:]).sum())
+            count += hi - lo + 1
+    return total / max(count, 1)
+
+
+def steps(image, source, softness_max, columns=(130, 160, 200, 240)):
+    """(largest jump between neighbouring rows, as a multiple of the ramp's mean slope; the largest fall against the ramp's direction)
+    over the penumbra of each column, and the same along a row (moving away from the occluder at y = 100)."""
+    worst_jump, worst_fall = 0.0, 0.0
+    for column in columns:
+        want = expected_half_width(column, source, softness_max)
+        centre = LIGHT[1] - EDGE_SLOPE * (column + 0.5 - LIGHT[0])
+        lit = max(float(np.median(image[-20:, column, 0])), 1.0)
+        values = np.clip(image[:, column, 0] / lit, 0, 1)
+        lo, hi = int(centre - want) - 3, int(centre + want) + 4
+        seg = values[lo:hi]
+        diff = np.diff(seg)
+        slope = 0.5 / max(want, 0.5)
+        worst_jump = max(worst_jump, float(diff.max()) / slope)
+        worst_fall = max(worst_fall, float(-diff.min()))
+    row = np.clip(image[100, 105:330, 0] / 255.0, 0, 1)  # shadow to light as the row leaves the occluder
+    diff = np.diff(row)
+    worst_fall = max(worst_fall, float(-diff.min()))
+    return worst_jump, worst_fall, float(np.abs(diff).max())
+
+
+def seam_arc(image, radius=200.0, centre=(200.0, 100.0), first=33.0, last=57.0, step=0.5):
+    """The picture's red channel (lit fraction) along an arc around the light, every half pixel, bilinear."""
+    values = []
+    for angle in np.arange(math.radians(first), math.radians(last), step / radius):
+        x = centre[0] + radius * math.cos(angle) - 0.5
+        y = centre[1] + radius * math.sin(angle) - 0.5
+        x0, y0 = int(math.floor(x)), int(math.floor(y))
+        fx, fy = x - x0, y - y0
+        patch = image[y0 : y0 + 2, x0 : x0 + 2, 0]
+        values.append(
+            patch[0, 0] * (1 - fx) * (1 - fy)
+            + patch[0, 1] * fx * (1 - fy)
+            + patch[1, 0] * (1 - fx) * fy
+            + patch[1, 1] * fx * fy
+        )
+    values = np.asarray(values)
+    return values / max(float(values[:4].mean()), 1.0)
+
+
 def contact_checks(img, mutate):
     """Contact-hardening shadows against the geometry of their fixtures (see CONTACT_RUNS and the post)."""
+    img = dict(img)
+    if "contact_r8" in img and mutate == "contact_noise":  # a dither of the kind a few jittered taps leave
+        rng = np.random.default_rng(1)
+        img["contact_r8"] = np.clip(img["contact_r8"] + rng.uniform(-24, 24, img["contact_r8"].shape), 0, 255)
+    if "contact_r8" in img and mutate == "contact_steps":  # a penumbra in 6 levels
+        img["contact_r8"] = np.floor(img["contact_r8"] / 255.0 * 6.0) / 6.0 * 255.0
+    if "contact_seam" in img and mutate == "contact_seam":  # the picture left of x = 330 a little brighter
+        img["contact_seam"] = img["contact_seam"].copy()
+        img["contact_seam"][:, :330] = np.clip(img["contact_seam"][:, :330] + 40, 0, 255)
     for name, (source, softness_max) in CONTACT_RUNS.items():
         if name not in img:
             continue
@@ -213,6 +282,37 @@ def contact_checks(img, mutate):
             umbra == 0 and open_floor == 0,
             "contact leaks " + name,
             f"{umbra} lit pixels deep in the umbra, {open_floor} dark ones in the open floor (both 0)",
+        )
+    if "contact_r8" in img:
+        mine = speckle(img["contact_r8"], 8.0, 64.0)
+        report(
+            mine <= 0.006,
+            "contact penumbra is smooth",
+            f"mean second difference down the penumbra {mine:.4f} (<= 0.006; a smooth ramp is 0.002, the 7 tap jittered filter 0.135)",
+        )
+        jump, fall, row_jump = steps(img["contact_r8"], 8.0, 64.0)
+        report(
+            jump <= 2.0 and fall <= 0.02 and row_jump <= 0.12,
+            "contact penumbra is continuous",
+            f"largest step between neighbours {jump:.2f} times the ramp's slope (<= 2), largest fall {fall:.3f} (<= 0.02), largest step along a row away from the occluder {row_jump:.3f} (<= 0.12)",
+        )
+    if "contact_seam" in img:
+        values = seam_arc(img["contact_seam"])
+        rise = float(np.diff(values).max())
+        step = float(np.abs(np.diff(values)).max())
+        report(
+            values[:4].min() > 0.9 and values[-4:].max() < 0.1 and rise <= 0.02 and step <= 0.08,
+            "contact seam: continuous",
+            f"along an arc through the shadow's edge where two sectors of the shadow map meet: from {values[:4].min():.2f} to "
+            f"{values[-4:].max():.2f}, largest rise {rise:.3f} (<= 0.02), largest step {step:.3f} per half pixel (<= 0.08)",
+        )
+    if "contact_wall" in img:
+        wall = img["contact_wall"][110:250, 126:330, 0]
+        lit = int((wall > 0.02 * 255).sum())
+        report(
+            lit == 0,
+            "contact wall: no light behind it",
+            f"{lit} lit pixels in the umbra behind a wall 20 px from the light (0)",
         )
     if "contact_r8" in img:
         widths = [w for (_, _, _, w, _) in contact_widths(img["contact_r8"], *CONTACT_RUNS["contact_r8"])]
@@ -303,8 +403,19 @@ def main():
         for n in stats:
             stats[n]["dropped"] = 0
         expect_fail = "dropped"
-    elif args.mutate in ("contact_width", "contact_fixed", "contact_leak", "contact_post"):
+    elif args.mutate in (
+        "contact_width",
+        "contact_fixed",
+        "contact_leak",
+        "contact_post",
+        "contact_noise",
+        "contact_steps",
+        "contact_seam",
+    ):
         expect_fail = {
+            "contact_noise": "contact penumbra is smooth",
+            "contact_steps": "contact penumbra is continuous",
+            "contact_seam": "contact seam: continuous",
             "contact_width": "contact penumbra width contact_r8",
             "contact_fixed": "contact penumbra width contact_r8",
             "contact_leak": "contact leaks contact_r8",

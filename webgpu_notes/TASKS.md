@@ -8501,22 +8501,35 @@ and a port in the GLES3 ones; `CanvasLighting2D::pack_contact_shadow_params()`):
   `source * (d_receiver - d_blocker) / d_blocker`, `d` the distance along the axis of the shadow map's sector (the atlas row holds exactly
   that distance), capped at `min(softness_max, 4 * source)`. In a box-projected sector the angle coordinate is lateral / axis distance,
   so a lateral width `w` is `0.125 * w / d_receiver` in atlas u: the whole thing is a blocker search and a filter in u, no extra pass.
-- **How.** 5 gathers (10 texels) across the widest penumbra, the middle one at the receiver, find the blocker; none in front of the
-  receiver is lit and returns at once (the common case in the open), all 10 blocked is umbra and returns 1; otherwise 7 bilinear taps, each
-  standing for a seventh of the penumbra's width, shifted by a fixed per-pixel pattern (interleaved gradient noise on `gl_FragCoord`, so it
-  does not crawl) once they are further apart than a texel; taps are clamped to the receiver's sector (the neighbouring sector holds
-  depths along another axis). At most 12 gathers, against PCF13's 13. A penumbra under half a texel takes one tap. Compatibility has no
-  `textureGather`: 5 single reads and 7 nearest taps, so a little more grain; the picture is otherwise the same.
+- **How.** The filter is a continuous function of the pixel: no noise, no seams (the first version was not, see the traps).
+  7 search positions (14 texels) across the widest penumbra, the middle one at the receiver, each weighed by a tent and by the
+  bilinear weight of its two texels, give a soft maximum of the blockers' depths (`sum w r^17 / sum w r^16`, `r` the blocker's share of
+  the receiver's distance: close to the nearest-to-receiver blocker, but continuous); nothing blocked returns lit, everything blocked
+  returns shadow. The window of half width W is then cut into 8 intervals and the shadow test (bilinear: a ramp one texel wide at an
+  edge) integrated over each: an interval with an edge in it (or the end of its ramp) is integrated as that ramp, its centre placed
+  from the end values or, for a plateau against a plateau, by 4 bisection steps, so the area follows the edge continuously. A window
+  with one edge gets its exact coverage however wide it is. Every position is a lateral offset of the receiver, so a tap past the 45
+  degree edge of a sector is looked up in the next sector's frame (turned a quarter: `contact_locate()`), with its blocker depth turned
+  back: the penumbra crosses the diagonals as a real one does. About 16 gathers in the penumbra (7 where the search ends it), against
+  PCF13's 13 everywhere. The half width is never under 2 texels (what PCF5 blurs). Compatibility has no `textureGather`: every read of 2 texels is
+  2 reads, a bilinear test is 2 reads.
 - **No new uniform slot.** The Light struct is unchanged: for a CONTACT light `shadow_pixel_size` (the PCF kernel spacing, unused by this
   filter) carries `packHalf2x16(source, softness_max)` as bits. A DirectionalLight2D has no distance to its source (one orthographic
   strip), so the contact filter draws PCF13 there. `canvas_light_set_shadow_source()` is the server call.
-- **Traps found** (each had a number on it, then a fix). The blocker depth is the **largest** depth in front of the receiver, not the mean:
-  a wall seen at an angle is nearer on one side, and the mean over a wide window took it for a blocker far in front and softened the
-  contact (1 to 2 of 7 taps lit in the umbra right behind a wall, steep sector, 37 px). The search needs the receiver's own ray (the
-  first version's four taps straddled it and missed the nearest blocker). Taps spaced half a window apart step over a post narrower than
-  that: the window is limited to `4 * source`, which is why the penumbra is. Seven taps spaced `w/3` over `[-w, w]` measure `7w/6` wide,
-  so they are `2w/7` apart (each a bin of the penumbra).
-- **Checks** (`webgpu_tests/lighting_2d`, 12 new runs `contact_*`): the geometry fixture (a light, a wedge whose tip is the only edge, flat
+- **Traps found** (each had a number on it, then a fix). **The user's first look found the first version speckled and glitched**:
+  it jittered 7 taps per pixel with interleaved gradient noise (a 14 % grain at 1x, which H.264 turns into worse), took a hard maximum of
+  10 texels for the blocker (a step in W wherever a texel entered the window), and clamped taps inside the receiver's sector (a seam on
+  every diagonal: the penumbra on the two sides of it had different widths). The checks below measure each (the old filter: 0.135 mean
+  second difference down the penumbra against 0.002, a step of 0.246 per half pixel across the seam against 0.06). Then: a stepped
+  ramp with a period of one interval came from integrating an interval as a trapezoid when the one texel ramp sits at its end (an
+  emulator of the filter on a CPU shows it; the ramp model removes it). `r^16` on a far plane read is infinite and `0 * inf` is NaN:
+  clamp `r`. A soft "is a blocker" ramp wider than a unit lets the blockers right at the contact weigh too little and the penumbra
+  there too wide (12 % light a pixel behind a face), and a ramp that starts a unit in front of the receiver disagrees with the shadow test
+  itself: pixels on an occluder's face flip between lit and dark per row (single pixel specks along every wall in the user's video, which
+  the stills at 1x did not show: look at a 4x crop of a face). The indicator is `clamp((d_receiver - d_blocker) * 4, 0, 1)` and the
+  filter never narrows under 2 texels. The three columns next to the test wedge's face, seen edge-on, still alias (20 % light in rows
+  of the shadow map that a face crosses at a grazing angle, as every filter does) and are outside the leak check.
+- **Checks** (`webgpu_tests/lighting_2d`, 14 new runs `contact_*`): the geometry fixture (a light, a wedge whose tip is the only edge, flat
   white floor, so a pixel is the lit fraction) measures the penumbra from an aligned multi-column profile (`3 * integral of p(1-p)` is the
   half width of a ramp) against the formula at 7 distances (0.17 to 4.7 of the blocker's distance), for 4 sizes and a capped light: within
   the larger of `0.5 + d/256` px (a texel of the atlas) and 8 % (measured 0 to 0.2 px off, 1.0 px at the foot, which is texel limited);
@@ -8525,10 +8538,11 @@ and a port in the GLES3 ones; `CanvasLighting2D::pack_contact_shadow_params()`):
   distance to the *light*, not to the occluder; a 16 px post (no light behind it, its shadow's edge width against the formula); a
   directional light draws what PCF13 draws. All of it passes on Forward+, Mobile and Compatibility, which agree within a few levels of
   grain (Mobile is bit-identical to Forward+), plus pixel references of every run. **The older filters are untouched:** every pre-phase-3
-  reference (None, PCF5, PCF13 in `shadows`, the directional runs and the rest) still passes with max difference 0. `MUTATE=1` proves five
+  reference (None, PCF5, PCF13 in `shadows`, the directional runs and the rest) still passes with max difference 0. `MUTATE=1` proves eight
   more checks can fail (a formula 1.5 times off, a fixed width kernel standing in for the picture, a lit patch in the umbra, a gap behind
-  the post, a directional light that draws something else) on Forward+ and Compatibility.
-- **Web:** `run_web.sh` (real-GPU Chrome, template and editor built from this tree) passes all 33 images and every geometry check; the
+  the post, a directional light that draws something else, noise added to the penumbra, the penumbra in 6 levels, a jump across the
+  seam) on Forward+ and Compatibility, and the first, jittered version of the shader fails the smooth, continuous and seam checks.
+- **Web:** `run_web.sh` (real-GPU Chrome, template and editor built from this tree) passes all 35 images and every geometry check; the
   web render of the contact runs is bit-identical to native Forward+ (max difference 0). `converter_smoke` 326 modules 0 invalid;
   `bake_key` refreshed (canvas.glsl is in the toolchain).
 - **Not done:** `shadow_pixel_snap` (the design's nearest-neighbour shading option) and the area light default for `shadow_source_size`

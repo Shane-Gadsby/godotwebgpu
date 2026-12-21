@@ -49,6 +49,8 @@ var runs := [
 	["contact_pcf13", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_PCF13, 0.0, 64.0]],
 	["contact_none", "scene_contact", DEFAULT, [Light2D.SHADOW_FILTER_NONE, 0.0, 64.0]],
 	["contact_post", "scene_contact_post", DEFAULT, 8.0],
+	["contact_wall", "scene_contact_wall", DEFAULT, 12.0],
+	["contact_seam", "scene_contact_seam", DEFAULT, 8.0],
 	["contact_scene", "scene_contact_looks", DEFAULT, Light2D.SHADOW_FILTER_CONTACT],
 	["contact_scene_pcf13", "scene_contact_looks", DEFAULT, Light2D.SHADOW_FILTER_PCF13],
 	["contact_directional", "scene_contact_directional", DEFAULT, Light2D.SHADOW_FILTER_CONTACT],
@@ -390,6 +392,24 @@ func scene_contact_post(arg) -> void:
 	ambient(Color(0, 0, 0))
 	occluder(Vector2(200, 180), Vector2(8, 8))
 	flat_light(Vector2(60, 180), 1000.0, Light2D.SHADOW_FILTER_CONTACT, arg, 64.0)
+
+
+# A tall wall (front face at x = 120) right next to a light of size arg at (100, 180): everything behind it is umbra, up to the wall's
+# face; a sliver of light there is the leak at contact.
+func scene_contact_wall(arg) -> void:
+	white_floor()
+	ambient(Color(0, 0, 0))
+	occluder(Vector2(122, 180), Vector2(2, 140))
+	flat_light(Vector2(100, 180), 1000.0, Light2D.SHADOW_FILTER_CONTACT, arg, 64.0)
+
+
+# A wall whose end lies on the light's 45 degree diagonal (the end at (260, 160), the light at (200, 100)): the edge of its shadow runs
+# along the line where one sector of the shadow map hands over to the next, so the penumbra has to cross it without a seam.
+func scene_contact_seam(arg) -> void:
+	white_floor()
+	ambient(Color(0, 0, 0))
+	occluder(Vector2(260, 260), Vector2(1, 100))
+	flat_light(Vector2(200, 100), 1000.0, Light2D.SHADOW_FILTER_CONTACT, arg, 64.0)
 
 
 # Looks: a room of walls and posts under two lights, the second one dim and warm. arg: the filter.

@@ -89,7 +89,7 @@
 			Percentage closer filtering (13 samples) applies to the shadow map. This is the slowest shadow filtering mode, and should be used sparingly. See [member shadow_filter].
 		</constant>
 		<constant name="SHADOW_FILTER_CONTACT" value="3" enum="ShadowFilter">
-			Contact-hardening soft shadows: the penumbra grows with the distance between the occluder and the lit surface, from [member shadow_source_size], and is limited by [member shadow_softness_max]. A search for the occluder takes 5 texture reads, the filter 7 more. [DirectionalLight2D] has no distance to its source and draws [constant SHADOW_FILTER_PCF13] instead. See [member shadow_filter].
+			Contact-hardening soft shadows: the penumbra grows with the distance between the occluder and the lit surface, from [member shadow_source_size], and is limited by [member shadow_softness_max]. The penumbra is smooth (no grain, no steps); a search for the occluder takes 7 texture reads and the filter about 9 more. [DirectionalLight2D] has no distance to its source and draws [constant SHADOW_FILTER_PCF13] instead. See [member shadow_filter].
 		</constant>
 		<constant name="BLEND_MODE_ADD" value="0" enum="BlendMode">
 			Adds the value of pixels corresponding to the Light2D to the values of pixels under it. This is the common behavior of a light.
