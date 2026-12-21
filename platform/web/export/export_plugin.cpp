@@ -52,6 +52,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/scene_feature_textures.h"
 #include "servers/rendering/renderer_rd/shader_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_server_enums.h"
 
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
@@ -1613,6 +1614,16 @@ Error EditorExportPlatformWeb::export_project(const Ref<EditorExportPreset> &p_p
 				DirAccess::remove_absolute(base_path + suffix);
 			}
 		}
+	}
+
+	// WebGPU fork: the shader baker needs the editor's own RenderingDevice renderer (ShaderBakerExportPlugin::_is_active()).
+	// An export from `--headless` has none, so nothing is baked and nothing fails: the pck is small, there is no
+	// shaders.pck, and the game translates every shader on the player's machine at load (about 5 s against 1.6 s on the
+	// Tuckr fixture, board task 511). Say so in the export log, where a command-line export prints it too. A warning,
+	// not an error: a headless CI export that does not want baking must still work (turn shader_baker/enabled off to
+	// silence it).
+	if (renderer_plan.webgpu_shader_files && bool(p_preset->get("shader_baker/enabled")) && (RendererSceneRenderRD::get_singleton() == nullptr || RendererRD::MaterialStorage::get_singleton() == nullptr)) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), TTR("shader_baker/enabled is on, but this editor has no RenderingDevice renderer (it was started with --headless, or runs Compatibility), so NO shaders are baked: there will be no .shaders.pck, and the exported game translates every shader at load, a start-up several seconds slower. Export from a window, or under xvfb-run with --rendering-driver vulkan (a software Vulkan device such as lavapipe is enough). To export without baking on purpose, turn \"shader_baker/enabled\" off."));
 	}
 
 	// WebGPU fork: the same check as has_valid_export_configuration(), in the export log too, which is all a
