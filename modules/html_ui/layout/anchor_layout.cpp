@@ -672,6 +672,12 @@ struct FlipCtx {
 	uint8_t side_map[4] = { 0, 1, 2, 3 }; // flip-start: where each physical side (top, right, bottom, left) goes (the keywords')
 	bool prop_mirror_vertical = true; // the same two, for the insets and margins
 	uint8_t prop_side_map[4] = { 0, 1, 2, 3 };
+	// flip-start together with another tactic (Blink's canonical transform, applied in one go): the keywords' new sides over the whole
+	// transform in the containing block's mode, whether the horizontal and the vertical properties' start and end swap, and flip-start.
+	bool combined = false;
+	uint8_t combined_map[4] = { 0, 1, 2, 3 };
+	bool combined_flip_h = false;
+	bool combined_flip_v = false;
 };
 
 // The sides flip-start trades for a writing mode: block-start with inline-start, and the ends (top, right, bottom, left).
@@ -690,6 +696,42 @@ void flip_start_map(const WritingDir &p_w, uint8_t r_map[4]) {
 // The side and size keywords of an anchor() or anchor-size() after a flip tactic (CSS Anchor Positioning 1, 5.2.1).
 uint8_t flipped_side(uint8_t p_side, const FlipCtx &p_flip, bool p_vertical_property) {
 	using N = CalcNode;
+	if (p_flip.combined) {
+		static const uint8_t sides[4] = { N::ANCHOR_TOP, N::ANCHOR_RIGHT, N::ANCHOR_BOTTOM, N::ANCHOR_LEFT };
+		const bool swap_ends = p_vertical_property ? p_flip.combined_flip_v : p_flip.combined_flip_h;
+		switch (p_side) {
+			case N::ANCHOR_TOP:
+				return sides[p_flip.combined_map[0]];
+			case N::ANCHOR_RIGHT:
+				return sides[p_flip.combined_map[1]];
+			case N::ANCHOR_BOTTOM:
+				return sides[p_flip.combined_map[2]];
+			case N::ANCHOR_LEFT:
+				return sides[p_flip.combined_map[3]];
+			case N::ANCHOR_START:
+				return swap_ends ? N::ANCHOR_END : p_side;
+			case N::ANCHOR_END:
+				return swap_ends ? N::ANCHOR_START : p_side;
+			case N::ANCHOR_SELF_START:
+				return swap_ends ? N::ANCHOR_SELF_END : p_side;
+			case N::ANCHOR_SELF_END:
+				return swap_ends ? N::ANCHOR_SELF_START : p_side;
+			case N::ANCHOR_SIZE_WIDTH:
+				return N::ANCHOR_SIZE_HEIGHT;
+			case N::ANCHOR_SIZE_HEIGHT:
+				return N::ANCHOR_SIZE_WIDTH;
+			case N::ANCHOR_SIZE_BLOCK:
+				return N::ANCHOR_SIZE_INLINE;
+			case N::ANCHOR_SIZE_INLINE:
+				return N::ANCHOR_SIZE_BLOCK;
+			case N::ANCHOR_SIZE_SELF_BLOCK:
+				return N::ANCHOR_SIZE_SELF_INLINE;
+			case N::ANCHOR_SIZE_SELF_INLINE:
+				return N::ANCHOR_SIZE_SELF_BLOCK;
+			default:
+				return p_side;
+		}
+	}
 	if (p_flip.tactic == PositionTryOption::FLIP_BLOCK || p_flip.tactic == PositionTryOption::FLIP_INLINE) {
 		if (!(p_vertical_property ? p_flip.keywords_vertical : p_flip.keywords_horizontal)) {
 			return p_side; // the other axis keeps its sides
@@ -761,7 +803,9 @@ Ref<CalcNode> flip_calc(const CalcNode *p_node, const FlipCtx &p_flip, bool p_ve
 	n->anchor_percent = p_node->anchor_percent;
 	if (p_node->op == CalcNode::OP_ANCHOR) {
 		n->anchor_side = flipped_side(p_node->anchor_side, p_flip, p_vertical_property);
-		if (p_node->anchor_side == CalcNode::ANCHOR_PERCENT && p_flip.tactic != PositionTryOption::FLIP_START && (p_vertical_property ? p_flip.keywords_vertical : p_flip.keywords_horizontal)) {
+		if (p_node->anchor_side == CalcNode::ANCHOR_PERCENT && p_flip.combined && (p_vertical_property ? p_flip.combined_flip_v : p_flip.combined_flip_h)) {
+			n->anchor_percent = 100.0f - p_node->anchor_percent;
+		} else if (p_node->anchor_side == CalcNode::ANCHOR_PERCENT && !p_flip.combined && p_flip.tactic != PositionTryOption::FLIP_START && (p_vertical_property ? p_flip.keywords_vertical : p_flip.keywords_horizontal)) {
 			n->anchor_percent = 100.0f - p_node->anchor_percent;
 		}
 	} else if (p_node->op == CalcNode::OP_ANCHOR_SIZE) {
@@ -892,6 +936,71 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 	}
 }
 
+// The physical side (top 0, right 1, bottom 2, left 3) of a logical one (inline-start 0, inline-end 1, block-start 2, block-end 3).
+int logical_to_side(const WritingDir &p_w, int p_slot) {
+	const int is = !p_w.vertical ? (p_w.inline_start_hi ? 1 : 3) : (p_w.inline_start_hi ? 2 : 0);
+	const int bs = !p_w.vertical ? (p_w.block_start_hi ? 2 : 0) : (p_w.block_start_hi ? 1 : 3);
+	switch (p_slot) {
+		case 0:
+			return is;
+		case 1:
+			return (is + 2) % 4;
+		case 2:
+			return bs;
+		default:
+			return (bs + 2) % 4;
+	}
+}
+
+// Blink's TryTacticTransform::Transform(): flip-start swaps block with inline sides, then flip-block and flip-inline swap the ends.
+void transform_slots(bool p_block, bool p_inline, bool p_start, int r_slots[4]) {
+	if (p_start) {
+		SWAP(r_slots[2], r_slots[0]);
+		SWAP(r_slots[3], r_slots[1]);
+	}
+	if (p_block) {
+		SWAP(r_slots[2], r_slots[3]);
+	}
+	if (p_inline) {
+		SWAP(r_slots[0], r_slots[1]);
+	}
+}
+
+// flip-start with flip-block and/or flip-inline, the way Blink does it (try_value_flips.cc, try_tactic_transform.h): the insets, margins and
+// sizes are reverted from the properties the inverse transform names, resolved in the box's own writing mode, and the sides of the anchor()
+// and anchor-size() in them are transformed in the containing block's.
+void flip_style_combined(ComputedStyle &s, const ComputedStyle &old, bool p_block, bool p_inline, const WritingDir &p_cb, const WritingDir &p_self) {
+	FlipCtx fc;
+	fc.combined = true;
+	{
+		int slots[4] = { 0, 1, 2, 3 };
+		transform_slots(p_block, p_inline, true, slots);
+		for (int slot = 0; slot < 4; slot++) {
+			// The keyword at the side of a logical slot becomes the one the transform moved there.
+			fc.combined_map[logical_to_side(p_cb, slot)] = logical_to_side(p_cb, slots[slot]);
+		}
+	}
+	fc.combined_flip_h = !p_cb.vertical ? p_inline : p_block;
+	fc.combined_flip_v = !p_cb.vertical ? p_block : p_inline;
+	// flip-block and flip-inline inverse as flip-start's: block-start is inline-start's, and the other way.
+	const bool rev_block = p_inline;
+	const bool rev_inline = p_block;
+	int revert[4] = { 0, 1, 2, 3 };
+	transform_slots(rev_block, rev_inline, true, revert);
+	for (int slot = 0; slot < 4; slot++) {
+		const int to = logical_to_side(p_self, slot);
+		const int from = logical_to_side(p_self, revert[slot]);
+		s.inset[to] = flip_length(old.inset[from], fc, from % 2 == 0);
+		s.margin[to] = old.margin[from];
+	}
+	s.width = flip_length(old.height, fc, true);
+	s.height = flip_length(old.width, fc, false);
+	s.min_width = flip_length(old.min_height, fc, true);
+	s.min_height = flip_length(old.min_width, fc, false);
+	s.max_width = flip_length(old.max_height, fc, true);
+	s.max_height = flip_length(old.max_width, fc, false);
+}
+
 bool allowed_in_position_try(CssProp p_prop) {
 	return (p_prop >= CSS_PROP_TOP && p_prop <= CSS_PROP_LEFT) || p_prop == CSS_PROP_WIDTH || p_prop == CSS_PROP_HEIGHT || p_prop == CSS_PROP_MIN_WIDTH || p_prop == CSS_PROP_MIN_HEIGHT || p_prop == CSS_PROP_MAX_WIDTH || p_prop == CSS_PROP_MAX_HEIGHT || (p_prop >= CSS_PROP_MARGIN_TOP && p_prop <= CSS_PROP_MARGIN_LEFT) || p_prop == CSS_PROP_ALIGN_SELF || p_prop == CSS_PROP_JUSTIFY_SELF || p_prop == CSS_PROP_POSITION_ANCHOR || p_prop == CSS_PROP_POSITION_AREA;
 }
@@ -941,15 +1050,55 @@ bool make_option_style(const StyleResult &p_styles, const ComputedStyle &p_base,
 			}
 		}
 	}
+	// Blink reduces the tactics to a canonical order, block, inline, then start (try_tactic_transform.h): a flip after a flip-start
+	// acts on the other axis, since the sides have traded places, so `start block` is `inline start` and `inline start block` is `start`.
+	int tactics[3];
+	int tactic_count = 0;
+	{
+		bool flip_block = false, flip_inline = false, flip_start = false;
+		for (int i = 0; i < p_option.tactic_count; i++) {
+			switch (p_option.tactics[i]) {
+				case PositionTryOption::FLIP_BLOCK:
+					(flip_start ? flip_inline : flip_block) = !(flip_start ? flip_inline : flip_block);
+					break;
+				case PositionTryOption::FLIP_INLINE:
+					(flip_start ? flip_block : flip_inline) = !(flip_start ? flip_block : flip_inline);
+					break;
+				case PositionTryOption::FLIP_START:
+					flip_start = !flip_start;
+					break;
+				default:
+					break;
+			}
+		}
+		if (flip_block) {
+			tactics[tactic_count++] = PositionTryOption::FLIP_BLOCK;
+		}
+		if (flip_inline) {
+			tactics[tactic_count++] = PositionTryOption::FLIP_INLINE;
+		}
+		if (flip_start) {
+			tactics[tactic_count++] = PositionTryOption::FLIP_START;
+		}
+	}
 	int keyword_axes = 0;
-	for (int i = 0; i < p_option.tactic_count; i++) {
-		if (p_option.tactics[i] == PositionTryOption::FLIP_BLOCK || p_option.tactics[i] == PositionTryOption::FLIP_INLINE) {
-			const bool block = p_option.tactics[i] == PositionTryOption::FLIP_BLOCK;
+	for (int i = 0; i < tactic_count; i++) {
+		if (tactics[i] == PositionTryOption::FLIP_BLOCK || tactics[i] == PositionTryOption::FLIP_INLINE) {
+			const bool block = tactics[i] == PositionTryOption::FLIP_BLOCK;
 			keyword_axes ^= (block == !p_cb_writing.vertical) ? 1 : 2;
 		}
 	}
-	for (int i = 0; i < p_option.tactic_count; i++) {
-		flip_style(r_out, p_option.tactics[i], p_cb_writing, WritingDir::of(&r_out), keyword_axes);
+	const ComputedStyle before = r_out;
+	for (int i = 0; i < tactic_count; i++) {
+		flip_style(r_out, tactics[i], p_cb_writing, WritingDir::of(&r_out), keyword_axes);
+	}
+	if (tactic_count > 1 && tactics[tactic_count - 1] == PositionTryOption::FLIP_START) {
+		bool has_block = false, has_inline = false;
+		for (int i = 0; i < tactic_count - 1; i++) {
+			has_block = has_block || tactics[i] == PositionTryOption::FLIP_BLOCK;
+			has_inline = has_inline || tactics[i] == PositionTryOption::FLIP_INLINE;
+		}
+		flip_style_combined(r_out, before, has_block, has_inline, p_cb_writing, WritingDir::of(&r_out));
 	}
 	return true;
 }
