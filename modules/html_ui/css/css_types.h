@@ -362,6 +362,8 @@ void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet, co
 void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations); // style="" attribute.
 bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list); // css/selectors.cpp
 bool css_parse_selector_list(const String &p_text, SelectorList &r_list);
+bool css_parse_selector_list_cached(const String &p_text, SelectorList &r_list); // the same, for selectors a script asks again and again (view/html_element.cpp)
+void css_selector_cache_clear();
 // While one of these lives, selectors with more than p_max simple selectors (arguments of :is() and the like counted in) fail to
 // parse on this thread, so their rule is dropped. 0 or less: no limit. css_parse_stylesheet() sets it from the project settings.
 struct CssSelectorLimitScope {

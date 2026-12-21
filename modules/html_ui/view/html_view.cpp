@@ -1887,7 +1887,7 @@ Ref<HtmlElement> HtmlView::get_element_by_id(const String &p_id) {
 
 Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
 			return get_element_handle(n);
@@ -1899,7 +1899,7 @@ Ref<HtmlElement> HtmlView::query_selector(const String &p_selectors) {
 TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) {
 	TypedArray<HtmlElement> result;
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		if (dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, dom, n)) {
 			result.push_back(get_element_handle(n));

@@ -520,7 +520,7 @@ static NodeId subtree_first(const Dom &p_dom, NodeId p_root) {
 Ref<HtmlElement> HtmlElement::query_selector(const String &p_selectors) const {
 	ELEMENT_VIEW(Ref<HtmlElement>());
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
 		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
 			return _wrap(n);
@@ -533,7 +533,7 @@ TypedArray<HtmlElement> HtmlElement::query_selector_all(const String &p_selector
 	TypedArray<HtmlElement> result;
 	ELEMENT_VIEW(result);
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selectors, list), result, vformat("'%s' is not a valid selector.", p_selectors));
 	for (NodeId n = subtree_first(view->dom, node); n != INVALID_NODE; n = view->dom.next_in_tree_order(n, node)) {
 		if (view->dom.get(n).type == NODE_ELEMENT && css_selector_list_matches(list, view->dom, n, node)) {
 			result.push_back(_wrap(n));
@@ -545,7 +545,7 @@ TypedArray<HtmlElement> HtmlElement::query_selector_all(const String &p_selector
 bool HtmlElement::matches(const String &p_selector) const {
 	ELEMENT_VIEW(false);
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selector, list), false, vformat("'%s' is not a valid selector.", p_selector));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selector, list), false, vformat("'%s' is not a valid selector.", p_selector));
 	return css_selector_list_matches(list, view->dom, node, node);
 }
 
@@ -579,7 +579,7 @@ Variant HtmlElement::get_binding_variable(const String &p_name) const {
 Ref<HtmlElement> HtmlElement::closest(const String &p_selector) const {
 	ELEMENT_VIEW(Ref<HtmlElement>());
 	SelectorList list;
-	ERR_FAIL_COND_V_MSG(!css_parse_selector_list(p_selector, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selector));
+	ERR_FAIL_COND_V_MSG(!css_parse_selector_list_cached(p_selector, list), Ref<HtmlElement>(), vformat("'%s' is not a valid selector.", p_selector));
 	for (NodeId n = node; n != INVALID_NODE && view->dom.get(n).type == NODE_ELEMENT; n = view->dom.get(n).parent) {
 		if (css_selector_list_matches(list, view->dom, n, node)) {
 			return _wrap(n);
