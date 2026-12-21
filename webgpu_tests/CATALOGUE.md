@@ -79,6 +79,15 @@ modules/html_ui/tests/live_pixels/run.sh
 # in fewer passes (Vulkan under Xvfb; MUTATE=1 proves the picture check, GODOT_NO_CANVAS_GROUP_HOIST=1 the pass count):
 modules/html_ui/tests/filter_group_run/run.sh
 
+# The plan and hoist of those runs are kept from frame to frame: one input of the page changed at a time (an item moved, a filter off,
+# a z, a material, a shader, a copy of the back buffer...) must make a new plan on the next frame and none after it, with the same
+# pictures as the cache off (MUTATE=all leaves each field out of the key and checks the test catches it; ~10 s each; TASKS.md 4.157):
+modules/html_ui/tests/group_run_cache/run.sh
+
+# An <img> filtered only by blur-free drop-shadows draws as shifted silhouettes with no canvas group, within bounds of the group
+# path, and filters that must keep their group do (FORCE=1 / MUTATE=1 must fail; Vulkan under Xvfb, ~20 s; TASKS.md 4.158):
+modules/html_ui/tests/img_shadow_run/run.sh
+
 # HtmlView3D natively and in real-GPU Chrome: panels near and far (the mip chain), curved and lit, one behind the camera that
 # must not draw, a click through the window's input; console errors fail it (~1 min; SHOTS=<dir>, BROWSER=firefox):
 webgpu_tests/html_view_3d/run.sh
@@ -109,6 +118,16 @@ tests/editor_class_cache/run.sh
 # dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
 # as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
 webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
+
+# 2D lighting phase 4: TileMapLayer.occlusion_merge draws the union's outline with no seams, and merging off is pixel identical to a
+# build without it (BASELINE=<binary>; Vulkan under Xvfb, ~1 min; TASKS.md 4.152). Phase 2: every PointLight2D.shape footprint against
+# its formula on Forward+, Mobile (MOBILE=1) and OpenGL (COMPAT=1), `identical` against BASELINE; the shape gizmos by real drags with
+# undo, redo and cancel (TASKS.md 4.155):
+webgpu_tests/lighting_2d_occluders/run.sh && webgpu_tests/lighting_2d_shapes/run.sh && tests/light_2d_gizmos/run.sh
+
+# HtmlView's first update in a baked web export in real-GPU Chrome, against the Control port: compile trace, CPU profile, rounds
+# (README.md there; TASKS.md 4.156):
+webgpu_tests/html_web_first_update/
 bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*CanvasLighting2D*"
 
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
