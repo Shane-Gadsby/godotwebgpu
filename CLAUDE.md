@@ -253,6 +253,10 @@ webgpu_tests/shader_rd_group_failure/run.sh
 # no buffer off it), native Vulkan windowed under Xvfb (~15 s, TASKS.md 4.131):
 webgpu_tests/render_thread_tick/run.sh
 
+# Glyph atlas uploads are batched once per frame, so adding many glyphs in one frame does not grow the upload staging blocks
+# (sixty labels in one frame; windowed Vulkan under Xvfb on a real GPU, board task 536):
+webgpu_tests/text_atlas_staging/run.sh
+
 # Threaded loads with sub-threads load each sub-resource once (headless, ~20 s, TASKS.md 4.125):
 webgpu_tests/resource_subthreads/run.sh
 

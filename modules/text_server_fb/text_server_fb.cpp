@@ -2585,13 +2585,11 @@ void TextServerFallback::_ensure_atlas_texture(FontForSizeFallback *p_ffsd, int3
 		return;
 	}
 
-#ifdef WEBGPU_ENABLED
 	if (_defer_atlas_upload()) {
 		tex.upload_pending = true;
 		atlas_uploads_pending = true;
 		return;
 	}
-#endif
 
 	Ref<Image> img = tex.image;
 	if (p_mipmaps && !img->has_mipmaps()) {
@@ -2601,7 +2599,6 @@ void TextServerFallback::_ensure_atlas_texture(FontForSizeFallback *p_ffsd, int3
 	tex.texture->update(img);
 }
 
-#ifdef WEBGPU_ENABLED
 // Deferral is only safe if something will actually run the flush. `RenderingServer`
 // is what does, so without it -- a tool or test context with no rendering server --
 // this returns false and the caller uploads inline, rather than queueing an upload
@@ -2614,6 +2611,14 @@ bool TextServerFallback::_defer_atlas_upload() const {
 	if (rs == nullptr) {
 		return false;
 	}
+#ifndef WEBGPU_ENABLED
+	// Only where this call is on the thread that draws: that is the main thread unless the renderer has a thread of its
+	// own, and a worker thread uploads inline. (With a separate render thread the flush would run on that thread while
+	// the main thread may hold this server's lock waiting for the command queue.)
+	if (!rs->is_on_render_thread()) {
+		return false;
+	}
+#endif
 	// const_cast because the four call sites that can find an atlas dirty are all
 	// const query/draw methods; the connection is set up once, lazily, because at
 	// construction time the rendering server does not exist yet.
@@ -2659,7 +2664,6 @@ void TextServerFallback::_flush_dirty_font_atlases() {
 		}
 	}
 }
-#endif // WEBGPU_ENABLED
 
 RID TextServerFallback::_font_get_glyph_texture_rid(const RID &p_font_rid, const Vector2i &p_size, int64_t p_glyph) const {
 	FontFallback *fd = _get_font_data(p_font_rid);

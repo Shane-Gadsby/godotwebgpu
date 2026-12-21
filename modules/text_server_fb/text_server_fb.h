@@ -466,15 +466,14 @@ class TextServerFallback : public TextServerExtension {
 	// Glyph-atlas uploads. A glyph atlas is re-uploaded in full whenever any glyph
 	// is added to it, and on WebGPU each of those becomes one queue.writeTexture of
 	// the entire atlas -- 20 MB+ during a single startup frame in a UI-heavy scene
-	// (Task 14 subtask 2). On that backend the upload is deferred to one flush per
-	// frame instead; everywhere else it happens inline exactly as before.
+	// (Task 14 subtask 2). The upload is deferred to one flush per frame instead, on
+	// every backend except under a separate render thread (task 536: each inline update
+	// of a burst of new glyphs took a staging block of its own, which the device keeps).
 	void _ensure_atlas_texture(FontForSizeFallback *p_ffsd, int32_t p_texture_index, bool p_fix_edge, bool p_mipmaps) const;
-#ifdef WEBGPU_ENABLED
 	mutable bool atlas_uploads_pending = false;
 	mutable bool atlas_flush_connected = false;
 	bool _defer_atlas_upload() const;
 	void _flush_dirty_font_atlases();
-#endif
 
 	mutable RID_PtrOwner<FontFallbackLinkedVariation> font_var_owner;
 	mutable RID_PtrOwner<FontFallback> font_owner;

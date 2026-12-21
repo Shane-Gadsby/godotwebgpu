@@ -9828,6 +9828,15 @@ shader written as C++ text should get the same check (through a `Shader` resourc
   call it through a wrapper that runs it from the repo with the real `HOME` config. A script rewritten while a bash is still
   reading it runs garbage from the middle of the old text: write a new file name for each version.
 
+154. **Video memory the texture and buffer counters do not show is upload staging, and it never shrinks** (2026-12-22, task 536). The
+Tuckr cafe held 5 MB more `RENDER_VIDEO_MEM_USED` than its Control port while `RENDER_TEXTURE_MEM_USED` and `RENDER_BUFFER_MEM_USED`
+differed by only the 4.8 MB back buffer: `video - texture - buffer` was 10.0 against 5.25 MB. The difference was the upload staging
+buffer's blocks (256 KB each, 2 grown to 22 in one frame, never freed): a text server that uploads a glyph atlas inline on every new
+glyph took blocks of its own for each of 66 uploads in that frame. When the three counters disagree, list the textures and buffers (a
+temporary dump of `texture_owner` and the buffer owners from `RenderingDevice::_begin_frame()`) and print the staging block count
+before suspecting a texture; `webgpu_tests/text_atlas_staging/run.sh` reads that difference. VmRSS did not move with it (the blocks
+are driver memory, not the process heap), so an RSS comparison alone would not have shown it.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
@@ -13748,6 +13757,50 @@ profiles) because the timing runs queue for the shared GPU box:
   `_hoist_canvas_group_run` alone is 45 us a frame on the cookbook screen and is the next target.
 - Not done: a direct-draw path for a filtered image (one pass per icon, as the port's `icon_stroke` shader does), which would remove
   the groups the stroke needs. It changes pixels at the edge and needs a look hand-off first.
+### 4.154 HtmlView memory against the Control port: what is left, and the staging blocks that were not HtmlUI's (December 2026) *(board task 536)*
+
+Row 4 of the HTML UI performance hand-over, measured natively (release templates, Vulkan Forward+, 1200x720 in a 200x120 window under
+Xvfb, CHI under load 15 to 50, so only the interleaved ratios count; memory itself does not move with load). Tuckr (`code` at 1944ce7)
+against its Control port on the same engine, `probe_memory2.gd` (menu, cafe, cookbook after six page turns), medians of 5 rounds with a
+warm pipeline cache copy, then the whole bench, 2 rounds. The media server could not be used: `media-gpu` was held for hours by
+other benches.
+
+| Cookbook open (native) | HtmlView before | HtmlView now | Port |
+| --- | --- | --- | --- |
+| VmRSS | 670 MB | 670 MB | 664 MB |
+| RssAnon / RssFile | 251 / 313 | 250 / 313 | 250 / 308 |
+| `RENDER_TEXTURE_MEM_USED` | 41.3 MB | 41.3 MB | 36.3 MB |
+| `RENDER_VIDEO_MEM_USED` | 73.2 MB | 68.9 MB | 63.4 MB |
+| End of the bench, VmRSS (2 rounds) | 671, 679 | 678, 682 | 687, 665 (666, 665 on the new template) |
+
+- **The texture gap (5.0 MB) is one texture.** A temporary dump of `RenderingDevice`'s textures at the cookbook mark, fork against port,
+  differs by one 1200x720 RGBA8 texture with 10 mipmaps, 4.81 MB: the render target's canvas-group back buffer (`Render Target Back
+  Buffer`). The painter's filter and opacity groups need it, the port draws no groups and never makes one. It goes when the café draws
+  without canvas groups (board task 533, the passes row), and not before. Making the mip chain lazy (1.3 MB of it) was tried and
+  dropped: Tuckr's blur filters ask for the chain at once, so it saved nothing there.
+- **The video gap beyond the texture (4.8 MB of the 9.8) was the upload staging buffer, and it was the text server's.** The upload
+  blocks went from 2 to 22 (256 KB each) in the first cafe frame, a burst of 66 glyph-atlas uploads (the Control port: 6 over the whole
+  run), because on native Vulkan each new glyph re-uploaded its whole atlas on the spot. `TextServerAdvanced` and `TextServerFallback`
+  now defer the upload to one per atlas per frame, as the WebGPU build did since task 14, on every backend except under a separate
+  render thread and from worker threads (inline, as before). `d25e8a26463`. Video memory 73.2 to 68.9 MB (5 blocks left). Text is pixel
+  identical (a scene of 48 labels with new glyphs over several frames, before and after: the two screenshots compare equal), `[HtmlUI]`
+  2297/2297, `[TextServer]`, `[Font]`, `[Label]` 429/429, `live_pixels` PASS. `webgpu_tests/text_atlas_staging/run.sh` adds sixty labels
+  of different sizes in one frame: 46 MB of staging growth before, 1.5 MB now (limit 5). It does not move RSS (driver memory), so the
+  win is video memory and about 17 MB of upload copies for the café's first frame.
+- **The process heap is about level.** RssAnon is within 1 MB at the menu, cafe and cookbook (the earlier 745 against 686 MB and the
+  heap gap of 42 MB went with task 526). Heap in use (mallinfo, sampled by `mprof.c`) is still about 11 MB above the port's at the
+  cookbook mark, but the port's profile also carries a 14 MB driver allocation (an mmapped block, outside mallinfo's in-use figure) that HtmlView's run does not, and the gap is the
+  features' own data: the shared UA stylesheet parsed once (1.2 MB), layout boxes of ten views (2 MB, a box is about 1 KB), the
+  painter's simple and filter shader variants (2.3 MB), the system fallback font a `sans-serif` family loads (1.2 MB), style structures
+  (about 2 MB). RssFile is 5 MB higher (the module's code). Nothing here was changed: each is one to two MB, and none is a leak (120
+  ghosts: heap flat, `views_freed` returns 8 MB).
+- **Web (WebGL 2, the shipped renderer).** `RENDER_TEXTURE_MEM_USED` 52.5 against 48.2 MB at the cookbook (the same back buffer); the
+  wasm memory is 95.8 MB in both and does not grow during the run (the initial size covers it), JS heap equal (26.5 MB). Staging
+  blocks do not exist on WebGL, and the web text servers already deferred. `HtmlView.get_malloc_memory_usage()` reads 0 on the web, so
+  the web heap in use cannot be read this way; the allocator's high-water mark is not exported.
+- Tools: scratch `w536/tools` (`mprof.c` the sampling malloc profiler from task 526, `texagg.py` per-shape texture diff, `bt.py`
+  and `stk.py` stack lookup against an unstripped relink), the texture dump patch (`texdump.patch`: a SIGUSR1 handler in
+  `RenderingDevice::_begin_frame()` printing every texture, buffer, transfer worker and staging block; not committed).
 
 ## 5. References: retired docs
 
