@@ -536,6 +536,36 @@ TEST_CASE("[HtmlUI][Filter] a rounded clip inside a filter layer takes the eleme
 	memdelete(plain);
 }
 
+TEST_CASE("[HtmlUI][Filter] layers with the same filter and size share one material, so the engine draws their groups in one batch (task 523)") {
+	// A row of icons with one outline: every layer's own draw was a batch of its own because each had a material of its own.
+	String icons;
+	for (int i = 0; i < 8; i++) {
+		icons += vformat("<img id=i%d class=icon style='position:absolute;left:%dpx;top:10px;width:30px;height:30px'>", i, 10 + i * 40);
+	}
+	HtmlView *view = make_view("<style>.icon{filter:drop-shadow(2px 0 #000) drop-shadow(-2px 0 #000)}</style>" + icons);
+	REQUIRE(view->get_display_list().filters.size() >= 1);
+	CHECK(view->get_painter().count_filter_materials() == 1);
+	// One icon changes its filter: it takes a material of its own and the others keep theirs.
+	Ref<HtmlElement> odd = view->get_element_by_id("i3");
+	odd->set_style("filter", "drop-shadow(0 2px #f00)");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 2);
+	// A size of its own is a uniform of its own too (rect_size).
+	Ref<HtmlElement> big = view->get_element_by_id("i5");
+	big->set_style("width", "34px");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 3);
+	// Back to the common one: the material nothing holds any more is freed.
+	odd->set_style("filter", "drop-shadow(2px 0 #000) drop-shadow(-2px 0 #000)");
+	big->set_style("width", "30px");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 1);
+	view->load_html_string("<body></body>");
+	view->update_now();
+	CHECK(view->get_painter().count_filter_materials() == 0);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Filter] a lone url() filter is a material layer (fork extension)") {
 	HtmlView *view = make_view("<div id=a style='margin:20px;width:100px;height:60px;filter:url(res://does_not_exist.tres)'></div>");
 	// The resource does not load, so there is no layer, and the element still paints.
