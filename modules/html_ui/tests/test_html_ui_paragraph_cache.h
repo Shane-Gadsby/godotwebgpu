@@ -183,6 +183,41 @@ static RID shaped_with(const Ref<Font> &p_font) {
 	return para;
 }
 
+TEST_CASE("[HtmlUI][ParagraphCache] a font's key follows every byte of its data, whatever the length of the file") {
+	// The key hashes the file in 16 byte steps and then a tail of single bytes: a byte changed in the first block, the middle, the last
+	// whole block or the tail must each change it, and the same bytes must not.
+	const PackedByteArray data = load_inter()->get_data();
+	REQUIRE(data.size() > 64);
+	Ref<FontFile> reference;
+	reference.instantiate();
+	reference->set_data(data);
+	const uint64_t key = paragraph_font_key(reference);
+	const int64_t size = data.size();
+	LocalVector<int64_t> positions;
+	positions.push_back(0);
+	positions.push_back(size / 2);
+	positions.push_back(size - 1); // the last byte, in the tail unless the size is a multiple of 16
+	positions.push_back(size - (size % 16) - 1); // the last byte of the last whole block
+	for (const int64_t at : positions) {
+		Ref<FontFile> copy;
+		copy.instantiate();
+		copy->set_data(data);
+		CHECK(paragraph_font_key(copy) == key);
+		PackedByteArray changed = data;
+		changed.write[at] = changed[at] ^ 0x01;
+		Ref<FontFile> other;
+		other.instantiate();
+		other->set_data(changed);
+		CHECK_MESSAGE(paragraph_font_key(other) != key, "a byte changed at ", at, " of ", size);
+	}
+	// Two files of different lengths with the same start (a file and its own prefix) are different fonts.
+	Ref<FontFile> prefix;
+	prefix.instantiate();
+	prefix->set_data(data.slice(0, size - 3));
+	CHECK(paragraph_font_key(prefix) != key);
+	paragraph_cache_clear();
+}
+
 TEST_CASE("[HtmlUI][ParagraphCache] fonts are told apart by what they are, and an entry is shared by count") {
 	Ref<FontFile> a = load_inter();
 	Ref<FontFile> b = load_inter();

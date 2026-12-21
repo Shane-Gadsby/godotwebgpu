@@ -1859,9 +1859,9 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 	if (p_ctx.quirks && sh != CSS_PROP_MARGIN && sh != CSS_PROP_PADDING && sh != CSS_PROP_BORDER_WIDTH && sh != CSS_PROP_BORDER_COLOR) {
 		StyleContext plain = p_ctx;
 		plain.quirks = false;
+		ComputedStyle s2; // (one for all the parts: what a part is checked against does not depend on what another left in it)
+		plain.style = &s2;
 		for (const LonghandValue &lv : r_out) {
-			ComputedStyle s2;
-			plain.style = &s2;
 			// A part left at `initial` (what the shorthand resets) needs no check.
 			const bool wide = lv.value.size() == 1 && lv.value[0].type == CSS_TOKEN_IDENT && css_ascii_eq(lv.value[0].value, "initial");
 			if (!wide && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), plain)) {
@@ -1882,12 +1882,29 @@ bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleC
 	if (v.is_empty()) {
 		return false;
 	}
-	Scratch sc(p_ctx);
+	// The shorthands that never ask what a value is (a scratch ComputedStyle is some 6 KB to set up and tear down: it was the same cost as
+	// expanding `margin: 8px` itself, and a quarter of the user-agent sheet's shorthands are these).
 	switch ((CssShorthandKind)info.shorthand_kind) {
 		case CSS_SHORTHAND_BOX4:
 			return expand_box4(info, sh, v, r_out);
 		case CSS_SHORTHAND_BOX2:
 			return expand_box2(info, v, r_out);
+		case CSS_SHORTHAND_RADIUS:
+			return expand_radius(info, v, r_out);
+		case CSS_SHORTHAND_FLEX:
+			return expand_flex(v, r_out);
+		case CSS_SHORTHAND_GAP:
+		case CSS_SHORTHAND_PLACE:
+			return expand_gap(info, v, r_out);
+		case CSS_SHORTHAND_OVERFLOW:
+			return expand_overflow(v, r_out);
+		case CSS_SHORTHAND_WHITESPACE:
+			return expand_whitespace(v, r_out);
+		default:
+			break;
+	}
+	Scratch sc(p_ctx);
+	switch ((CssShorthandKind)info.shorthand_kind) {
 		case CSS_SHORTHAND_BORDER: {
 			// Longhands come in (width, style, color) triples per side, or grouped by kind for the logical forms.
 			String name = info.name;
@@ -1913,8 +1930,6 @@ bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleC
 			}
 			return expand_border_like(info, v, sc, r_out, CSS_PROP_BORDER_TOP_WIDTH, CSS_PROP_BORDER_TOP_STYLE, CSS_PROP_BORDER_TOP_COLOR);
 		}
-		case CSS_SHORTHAND_RADIUS:
-			return expand_radius(info, v, r_out);
 		case CSS_SHORTHAND_OUTLINE:
 			return expand_border_like(info, v, sc, r_out, CSS_PROP_OUTLINE_WIDTH, CSS_PROP_OUTLINE_STYLE, CSS_PROP_OUTLINE_COLOR);
 		case CSS_SHORTHAND_COLUMNS:
@@ -1933,18 +1948,10 @@ bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleC
 			return expand_bgpos(v, sc, r_out);
 		case CSS_SHORTHAND_FONT:
 			return expand_font(v, sc, r_out);
-		case CSS_SHORTHAND_FLEX:
-			return expand_flex(v, r_out);
 		case CSS_SHORTHAND_FLEXFLOW:
 			return expand_two_any_order(v, sc, CSS_PROP_FLEX_DIRECTION, CSS_PROP_FLEX_WRAP, r_out);
 		case CSS_SHORTHAND_TEXTEMPHASIS:
 			return expand_textemphasis(v, sc, r_out);
-		case CSS_SHORTHAND_GAP:
-			return expand_gap(info, v, r_out);
-		case CSS_SHORTHAND_PLACE:
-			return expand_gap(info, v, r_out);
-		case CSS_SHORTHAND_OVERFLOW:
-			return expand_overflow(v, r_out);
 		case CSS_SHORTHAND_CONTAINER:
 			return expand_container(v, r_out);
 		case CSS_SHORTHAND_CONTAININTRINSIC:
@@ -1959,8 +1966,6 @@ bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleC
 			return expand_animation(info, v, r_out);
 		case CSS_SHORTHAND_LISTSTYLE:
 			return expand_liststyle(v, sc, r_out);
-		case CSS_SHORTHAND_WHITESPACE:
-			return expand_whitespace(v, r_out);
 		case CSS_SHORTHAND_BORDERIMAGE:
 			return expand_borderimage(v, sc, r_out);
 		case CSS_SHORTHAND_MASKBORDER:

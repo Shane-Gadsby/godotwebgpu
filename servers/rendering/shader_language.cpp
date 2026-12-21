@@ -920,22 +920,25 @@ ShaderLanguage::Token ShaderLanguage::_get_token() {
 
 				if (is_ascii_identifier_char(GETCHAR(0))) {
 					// parse identifier
-					String str;
+					const int ident_start = char_idx;
 
 					while (is_ascii_identifier_char(GETCHAR(0))) {
-						str += char32_t(GETCHAR(0));
 						char_idx++;
 					}
+					String str = code.substr(ident_start, char_idx - ident_start);
 
-					//see if keyword
-					//should be converted to a static map
-					int idx = 0;
-
-					while (keyword_list[idx].text) {
-						if (str == keyword_list[idx].text) {
-							return _make_token(keyword_list[idx].token);
+					// See if it is a keyword: one lookup, not a comparison with every keyword in the list.
+					static const HashMap<String, int> keyword_index = [] {
+						HashMap<String, int> built;
+						for (int i = 0; keyword_list[i].text; i++) {
+							if (!built.has(keyword_list[i].text)) {
+								built[keyword_list[i].text] = i;
+							}
 						}
-						idx++;
+						return built;
+					}();
+					if (const int *keyword = keyword_index.getptr(str)) {
+						return _make_token(keyword_list[*keyword].token);
 					}
 
 					str = str.replace("dus_", "_");
@@ -3643,6 +3646,19 @@ const ShaderLanguage::BuiltinEntry ShaderLanguage::builtin_vectorized_constructo
 
 bool ShaderLanguage::is_const_suffix_lut_initialized = false;
 
+// The indices into builtin_func_defs of each built-in function name, in table order. _validate_function_call() looks at every call in
+// a shader: walking the whole table and comparing the name of each entry made it a fifth of compiling a big canvas shader.
+const LocalVector<int> *ShaderLanguage::builtin_func_candidates(const StringName &p_name) {
+	static const HashMap<StringName, LocalVector<int>> index = [] {
+		HashMap<StringName, LocalVector<int>> built;
+		for (int i = 0; builtin_func_defs[i].name; i++) {
+			built[StringName(builtin_func_defs[i].name)].push_back(i);
+		}
+		return built;
+	}();
+	return index.getptr(p_name);
+}
+
 bool ShaderLanguage::_validate_function_call(BlockNode *p_block, const FunctionInfo &p_function_info, OperatorNode *p_func, DataType *r_ret_type, StringName *r_ret_type_str, bool *r_is_custom_function) {
 	ERR_FAIL_COND_V(p_func->op != OP_CALL && p_func->op != OP_CONSTRUCT, false);
 
@@ -3697,17 +3713,21 @@ bool ShaderLanguage::_validate_function_call(BlockNode *p_block, const FunctionI
 	int builtin_idx = 0;
 
 	if (argcount <= 4) {
-		// Test builtins.
+		// Test builtins. Only the entries of this name are looked at, in table order (the table is searched by name, not walked whole for
+		// every call in a shader: see builtin_func_candidates()).
 		int idx = 0;
 		int full_match_index = 0;
+		static const LocalVector<int> no_candidates;
+		const LocalVector<int> *candidates_ptr = builtin_func_candidates(name);
+		const LocalVector<int> &candidates = candidates_ptr ? *candidates_ptr : no_candidates;
 
-		while (builtin_func_defs[idx].name) {
+		for (const int candidate : candidates) {
+			idx = candidate;
 			if (completion_class != builtin_func_defs[idx].tag) {
-				idx++;
 				continue;
 			}
 
-			if (name == builtin_func_defs[idx].name) {
+			{
 				bool fail = false;
 
 				for (int i = 0; i < argcount; i++) {
@@ -3723,18 +3743,18 @@ bool ShaderLanguage::_validate_function_call(BlockNode *p_block, const FunctionI
 					break;
 				}
 			}
-
-			idx++;
 		}
-		idx = full_match_index;
 
-		while (builtin_func_defs[idx].name) {
+		for (const int candidate : candidates) {
+			idx = candidate;
+			if (idx < full_match_index) {
+				continue;
+			}
 			if (completion_class != builtin_func_defs[idx].tag) {
-				idx++;
 				continue;
 			}
 
-			if (name == builtin_func_defs[idx].name) {
+			{
 				failed_builtin = true;
 				bool fail = false;
 				for (int i = 0; i < argcount; i++) {
@@ -3934,8 +3954,6 @@ bool ShaderLanguage::_validate_function_call(BlockNode *p_block, const FunctionI
 					return true;
 				}
 			}
-
-			idx++;
 		}
 	}
 

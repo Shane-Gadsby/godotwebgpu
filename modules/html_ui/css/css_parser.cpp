@@ -205,7 +205,17 @@ class Tokenizer {
 
 	// 4.3.11
 	String consume_name() {
-		String result;
+		// The plain run of name code points in one piece (appending them one at a time grew the string by one each: the tokenizer's
+		// biggest cost on a style sheet of ordinary names), then the slow loop for what follows it (an escape, a NUL).
+		const int start = pos;
+		while (true) {
+			const int32_t c = peek();
+			if (c == 0 || !_is_name(c)) {
+				break;
+			}
+			pos++;
+		}
+		String result = String::utf32(Span(s + start, pos - start));
 		while (true) {
 			const int32_t c = peek();
 			if (_is_name(c)) {
