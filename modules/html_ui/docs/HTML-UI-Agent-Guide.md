@@ -452,10 +452,13 @@ not the numbers.
     style uses one, and a copy of a font nothing has drawn with opens no face. On a build without worker threads (a web export without thread
     support) the first layout of a view also waits for its `@font-face` files, which load on the main thread there anyway, so a page is laid
     out once in its own font instead of in the fallback first. Where there are threads the first frame still goes on without a face, and the
-    text that wants it is laid out again when it arrives. What is left of that first update on the web (about 85 to 90 ms for Tuckr's menu)
-    is mostly code running for the first time (the browser compiles each WebAssembly function on its first call, a few ms per large one:
-    the style cascade, the layout and the paint each pay it once), the user-agent style sheet's parse and index (one per process), and
-    the painter's two shaders (`painter_full` and `painter_simple`, about 14 ms together, whatever the page).
+    text that wants it is laid out again when it arrives. What is left of that first update on the web (about 60 ms for Tuckr's menu, from
+    about 85) is mostly code running for the first time: the browser compiles each WebAssembly function whole on its first call, about
+    3.5 ms per 100 KB, so a function that is big pays for all of it however little of it runs. The web templates are linked with
+    `--one-caller-inline-max-function-size=500` (`platform/web/detect.py`), because Binaryen used to fold every function with one caller
+    into it: `HtmlView::_update_once` was 100 KB of wasm, the property switch behind every declaration 93 KB. That is worth about 20 ms of
+    the first update (layout 26 to 16 ms, style 22 to 16). The rest is the user-agent style sheet's parse and index (one per
+    process) and the painter's two shaders (`painter_full` and `painter_simple`, about 14 ms together, whatever the page).
 
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update
