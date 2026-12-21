@@ -2910,7 +2910,8 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
 		return;
 	}
-	const Vector2 origin(frag.rect.position.x + frag.inset, frag.baseline);
+	// A drop-shadow of a filtered text box (PaintOp::text_part 3, task 560) is the glyphs again, moved.
+	const Vector2 origin = Vector2(frag.rect.position.x + frag.inset, frag.baseline) + (p_op.text_part == 3 ? p_op.text_shift : Vector2());
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
 		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
@@ -2989,7 +2990,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	// A translucent stroke is drawn on its own, in a group (PaintOp::text_part).
 	const bool do_stroke = p_op.text_part != 2;
 	const bool do_rest = p_op.text_part != 1;
-	if (style && do_rest) {
+	if (style && do_rest && p_op.text_part != 3) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
 		GlyphFxDraw shadow_fx;
 		if (fx_states) {
@@ -3079,7 +3080,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	if (scaled) {
 		rs_text->canvas_item_add_set_transform(run, Transform2D());
 	}
-	if (!do_rest) {
+	if (!do_rest || p_op.text_part == 3) {
 		return;
 	}
 	_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
@@ -3217,6 +3218,9 @@ uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 		case PAINT_TEXT: {
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.text_msdf ? 1 : 0);
+			if (p_op.text_part == 3) {
+				h = hfloat(hfloat(hmix(h, 0x7E55AD03ULL), p_op.text_shift.x), p_op.text_shift.y);
+			}
 			if (p_op.fx_begin >= 0 && list && p_op.fx_count > 0 && p_op.fx_begin + p_op.fx_count <= _glyph_fx().size()) {
 				// What a typewriter or text effects made of each glyph: a run is recorded again only when one of them changed.
 				h = hmix(h, 0xF7C0DE00ULL + (uint64_t)p_op.fx_count);
@@ -3735,7 +3739,7 @@ bool CanvasPainter::_ink_bounds(const PaintOp &p_op, Rect2 &r_bounds) const {
 			if (frag.flow != FRAME_H || !style || !style->text_shadow.is_empty()) {
 				return false;
 			}
-			r_bounds = frag.rect.grow(2.0f); // a glyph can reach a little past its line box
+			r_bounds = frag.rect.grow(2.0f + MAX(Math::abs(p_op.text_shift.x), Math::abs(p_op.text_shift.y))); // a glyph can reach a little past its line box (and a shadow's copy is moved)
 			return true;
 		}
 		default:
@@ -4905,7 +4909,7 @@ void CanvasPainter::_find_square_clips() {
 						const ComputedStyle *style = frag.style ? frag.style : box.style;
 						ok = frag.flow == FRAME_H && style && style->text_shadow.is_empty();
 						if (ok) {
-							add(frag.rect.grow(2.0f)); // a glyph can reach a little past its line box
+							add(frag.rect.grow(2.0f + MAX(Math::abs(op.text_shift.x), Math::abs(op.text_shift.y)))); // a glyph can reach a little past its line box
 						}
 					}
 				}
