@@ -1903,7 +1903,7 @@ bool DisplayServerWeb::get_swap_cancel_ok() {
 void DisplayServerWeb::swap_buffers() {
 #ifdef GLES3_ENABLED
 	if (webgl_ctx) {
-		emscripten_webgl_commit_frame();
+		godot_webgl2_commit_frame(GLStateCache::scissor_test());
 	}
 #endif
 }

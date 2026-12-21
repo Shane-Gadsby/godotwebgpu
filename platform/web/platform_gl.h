@@ -39,3 +39,6 @@
 #define eglGetProcAddress(n) static_assert(false, "Usage of eglGetProcessAddress() on the web is a bug.")
 
 #include "platform/web/godot_webgl2.h" // IWYU pragma: export.
+
+// Binds the renderer sets over and over are dropped when nothing changed (see the header).
+#include "drivers/gles3/gl_state_cache.h" // IWYU pragma: export.

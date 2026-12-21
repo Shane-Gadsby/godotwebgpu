@@ -101,6 +101,9 @@ int RasterizerGLES3::screen_y_offset = 0;
 #endif
 
 void RasterizerGLES3::begin_frame(double frame_step) {
+#ifdef WEB_ENABLED
+	GLStateCache::invalidate(); // Whatever ran since the last frame (Emscripten's blit, a WebXR session) may have rebound things.
+#endif
 	frame++;
 	delta = frame_step;
 
@@ -129,6 +132,9 @@ void RasterizerGLES3::gl_end_frame(bool p_swap_buffers) {
 	} else {
 		glFinish();
 	}
+#ifdef WEB_ENABLED
+	GLStateCache::invalidate(); // The swap blits the frame with its own bindings.
+#endif
 }
 
 #ifdef GL_DEBUG_CALLBACK
