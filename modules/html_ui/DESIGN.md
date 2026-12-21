@@ -2311,10 +2311,16 @@ native menu): the picker has `writing-mode: horizontal-tb`, the options of a dro
 - Parity: `multicol_band_items` (from task 387), `multicol_band_after` (what follows a band: a forced break inside an item, uneven items, a grid, `align-items:
   flex-start`, orphans/widows 3, two bands in a row, balanced), `multicol_band_more` (edges and margins, a wrapping flex, grid rows, widows 4 over two
   paragraphs, `break-after` inside an item). Units: `[Multicol]` "cut each on its own", "keep their own widows", and an incremental soak.
-- Not done: **Chrome grows balanced columns to avoid a widows violation** when the violating cut is the one that leaves a column exactly `orphans` lines
-  (5 lines, 3 columns, widows 3: Chrome 2+3 at 60px, here 2+2+1 at 40px; 5 lines widows 2 stays 2+2+1). The rule is not understood: `mc_balance()` accepts a
-  widows violation. Chrome's results for 360 combinations are in the task 392 scratch (`pkgQ/scan.json`). Also not done: the stray cut at the end of a
-  last child that ends at its box's bottom edge.
+- **Balanced columns grow when a column cannot hold the lines Blink asks of it** (task 394; `block_layout_algorithm.cc` `BreakBeforeChildIfNeeded()`, `column_layout_algorithm.cc`
+  balancing loop). When a paragraph runs out of room in a column, Blink takes the lines that fit and counts the cut a violation if they are fewer than `orphans` (and, for a
+  column that follows a cut, fewer than `max(orphans, widows)`: what the previous cut saw as widows is orphans here). A violating cut stretches balanced columns by the least space
+  shortage and tries again, a tail shorter than `widows` that is left over by a cut that could not be moved is not a violation (the cut goes to `max(R - widows, orphans)`
+  lines, which `mc_line_kind()` already ranks best). `mc_decide()` now knows how many of a paragraph's lines the column holds (`cached_fit_lines`, `cached_overflows`) and gives all of
+  its cuts the orphans appeal when that is under the minimum. Chrome 159 measured over 576 single-paragraph combinations (2, 3 and 4 columns, 1 to 12 lines, orphans and widows 1 to 4: all
+  match) and 648 two-paragraph ones. Fixture `multicol_widows_balanced`.
+- Not done: seven of 324 two-paragraph combinations in 3 columns still differ (a second paragraph of fewer than `orphans + widows` lines that is split, or that starts a column,
+  where Chrome stretches the columns one more step; for instance 1 + 3 lines with orphans 2, widows 3: Chrome 60 px, here 40 px). The rule in Blink is not understood; the single-paragraph rule
+  above does not explain it. Also not done: the stray cut at the end of a last child that ends at its box's bottom edge.
 
 ## Final optimisation pass: as fast as the Control UI (task 203)
 

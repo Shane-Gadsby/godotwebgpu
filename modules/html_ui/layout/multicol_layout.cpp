@@ -222,6 +222,8 @@ void mc_decide(const LocalVector<McCandidate> &p_cands, uint32_t &r_ci, float p_
 	float cont_at = NAN; // a break inside a free region
 	const Vector<LineBox> *cached_lines = nullptr;
 	int cached_first = 0;
+	bool cached_overflows = false;
+	int cached_fit_lines = 0;
 	float nonfit = INFINITY;
 	McBandEval band_eval;
 	McBandEval best_band;
@@ -266,11 +268,38 @@ void mc_decide(const LocalVector<McCandidate> &p_cands, uint32_t &r_ci, float p_
 				while (cached_first < k.lines->size() && (*k.lines)[cached_first].rect.position.y < s - MC_EPS) {
 					cached_first++;
 				}
+				// How many of the paragraph's lines this column holds, when the paragraph runs out of room in it.
+				cached_overflows = false;
+				cached_fit_lines = 0;
+				uint32_t last_j = i;
+				for (uint32_t j = i; j < p_cands.size() && p_cands[j].lines == k.lines; j++) {
+					if (p_cands[j].prev_end + p_cands[j].res_bottom > limit + MC_EPS) {
+						cached_overflows = true;
+						break;
+					}
+					cached_fit_lines = p_cands[j].line_idx - cached_first;
+					last_j = j;
+				}
+				if (!cached_overflows && k.lines->size() > 0) {
+					// Every cut fits: the paragraph still overflows when its last line does not.
+					const LineBox &last = (*k.lines)[k.lines->size() - 1];
+					if (last.rect.position.y + last.rect.size.y + p_cands[last_j].res_bottom > limit + MC_EPS && last.rect.position.y >= s - MC_EPS) {
+						cached_overflows = true;
+					}
+				}
 			}
 			// Side by side paragraphs (a band) are cut together at one place; Chrome cuts each on its own, so one that would be left
 			// with too few lines for the next column gives up some of its own, which this cannot say: widows are left out there.
 			const bool shared = k.more_lines.size() > 0;
 			kind = mc_line_kind(kind, k.lines->size(), k.line_idx - cached_first, k.line_idx, k.orphans, shared ? 0 : k.widows);
+			if (cached_overflows && !shared) {
+				// A column that cannot hold the lines Blink asks of it (orphans, and for a column that follows a cut also widows: block_layout_algorithm.cc
+				// BreakBeforeChildIfNeeded()) takes what fits and counts it a violation, which stretches balanced columns.
+				const int min_lines = cached_first == 0 ? k.orphans : MAX(k.orphans, k.widows);
+				if (cached_fit_lines < min_lines) {
+					kind = MIN(kind, (int)MC_ORPHANS);
+				}
+			}
 			for (int q = 0; q < k.more_lines.size(); q++) {
 				const McLineRef &ref = k.more_lines[q];
 				int first = 0;
