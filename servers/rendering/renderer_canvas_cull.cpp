@@ -2087,6 +2087,15 @@ void RendererCanvasCull::canvas_item_set_canvas_group_mode(RID p_item, RSE::Canv
 		canvas_item->canvas_group->fit_margin = p_fit_margin;
 		canvas_item->canvas_group->blur_mipmaps = p_blur_mipmaps;
 		canvas_item->canvas_group->clear_margin = p_clear_margin;
+		canvas_item->canvas_group->sample_reach = -1.0f;
+	}
+}
+
+void RendererCanvasCull::canvas_item_set_canvas_group_sample_reach(RID p_item, float p_reach) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+	if (canvas_item->canvas_group != nullptr) {
+		canvas_item->canvas_group->sample_reach = p_reach;
 	}
 }
 

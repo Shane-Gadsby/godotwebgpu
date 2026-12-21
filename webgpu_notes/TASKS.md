@@ -13550,3 +13550,10 @@ adapter lacks are named and skipped.
   by the clock); the malloc counting test cannot see ASan's malloc (skipped under ASan). Leaks: fontconfig's caches and one Lottie layer
   name in thorvg are suppressed in `misc/error_suppressions/lsan.txt`; the Lottie one is not explained yet. The GCC sanitizer job's
   `MAX_TRACE_THREADS` clash was already fixed on webgpu-4.8.
+- **Filtered icons draw in one pass, not one each** (508, found in Tuckr): a `filter` was a canvas group with the filter shader as its own
+  material, which never joined a canvas group run, so Tuckr's 1 px icon outline (four zero-blur `drop-shadow()`s on every inventory icon) cost
+  a back buffer clear and two passes per icon, 80% of that UI's GPU time. `CanvasPainter::_apply_filter()` now tells the engine how far a
+  blur-free filter reads past its group (`canvas_item_set_canvas_group_sample_reach()`, unbound), and the run planner takes such groups in; a
+  hoisting step (`_hoist_canvas_group_run()`) moves groups together past the items between them when their pictures meet none of those (an
+  inventory bar is icon, count over it, icon, count). Pictures are the same pixel for pixel. `tests/filter_group_run/run.sh` (three
+  modes, `MUTATE=1`, `GODOT_NO_CANVAS_GROUP_HOIST=1` prove it can fail). Numbers: DESIGN.md "Filter groups in runs".

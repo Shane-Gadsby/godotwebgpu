@@ -332,6 +332,11 @@ public:
 			float fit_margin;
 			bool blur_mipmaps;
 			float clear_margin;
+			// How far past the group's content (the children and the owner's own rectangle, in the owner's local units) the
+			// group's material reads the group's picture, or negative when it can read anywhere. A group of a known reach may
+			// share a canvas group run with its neighbours (_plan_canvas_group_run) whatever its material is. Reset by
+			// canvas_item_set_canvas_group_mode().
+			float sample_reach = -1.0f;
 		};
 
 		CanvasGroup *canvas_group = nullptr;

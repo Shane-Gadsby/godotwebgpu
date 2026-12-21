@@ -508,12 +508,65 @@ RID RendererCanvasRenderRD::_get_pipeline_specialization_or_ubershader(CanvasSha
 	return RID();
 }
 
-int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear) {
+// Every pixel the rectangle touches.
+static Rect2i _canvas_group_run_whole(const Rect2 &p_rect) {
+	const float limit = 1e8f; // a huge rectangle (a background past the screen) must not overflow
+	const Vector2i begin = Vector2i(CLAMP(Math::floor(p_rect.position.x), -limit, limit), CLAMP(Math::floor(p_rect.position.y), -limit, limit));
+	const Vector2i end = Vector2i(CLAMP(Math::ceil(p_rect.position.x + p_rect.size.x), -limit, limit), CLAMP(Math::ceil(p_rect.position.y + p_rect.size.y), -limit, limit));
+	return Rect2i(begin, end - begin);
+}
+
+// Whether an item may be drawn in a canvas group run at all. Anything that reads or copies the back buffer, needs the engine's
+// per-item bookkeeping, or is drawn elsewhere may not.
+bool RendererCanvasRenderRD::_canvas_group_run_item_ok(Item *p_item) {
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	if (p_item->copy_back_buffer || p_item->skeleton.is_valid() || p_item->vp_render || p_item->repeat_source || p_item->repeat_source_item) {
+		return false;
+	}
+	const RID material = p_item->material_owner == nullptr ? p_item->material : p_item->material_owner->material;
+	if (material.is_valid()) {
+		// The owner of a group of a known sample reach (a filter of the HTML UI) reads the group's picture through its own material:
+		// that is the group's own back buffer, not a copy of the screen, and it stays within the reach.
+		const bool reach_owner = p_item->canvas_group != nullptr && p_item->canvas_group->sample_reach >= 0.0f && p_item->canvas_group->mode == RSE::CANVAS_GROUP_MODE_TRANSPARENT && !p_item->canvas_group->blur_mipmaps && p_item->material_owner == nullptr;
+		CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
+		if (md && md->shader_data->is_valid() && ((md->shader_data->uses_screen_texture && !reach_owner) || md->shader_data->uses_sdf || md->shader_data->uses_time)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether the group of this owner may be drawn in a run, and the rectangles it takes. Whole pixels, as the single group's clear; a
+// neighbour's picture is never read from this group's strip. A group with a material of its own (a filter) also reads past what it
+// draws, up to its sample reach (scaled to global units, and by the diagonal when it is turned): that strip must be cleared, and it
+// must not meet another group's picture, but it may lie over another group's own strip of reading, which holds nothing but zeros.
+// So a group has the rectangle of its picture (r_own) and the one it reads (r_reach), and it is apart from the groups before it
+// when each one's reach misses the other's picture.
+bool RendererCanvasRenderRD::_canvas_group_run_rects(Item *p_owner, Rect2i &r_own, Rect2i &r_reach) {
+	if (p_owner->canvas_group == nullptr || p_owner->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT || (p_owner->material.is_valid() && p_owner->canvas_group->sample_reach < 0.0f) || p_owner->material_owner != nullptr || p_owner->canvas_group->blur_mipmaps || p_owner->global_rect_cache.size.x <= 0 || p_owner->global_rect_cache.size.y <= 0) {
+		return false;
+	}
+	r_own = Rect2i(p_owner->global_rect_cache).grow(1);
+	r_reach = r_own;
+	if (p_owner->canvas_group->sample_reach >= 0.0f) {
+		const Transform2D &xf = p_owner->final_transform;
+		float scale = MAX(xf.columns[0].length(), xf.columns[1].length());
+		if (Math::abs(xf.columns[0].y) > 1e-4f * scale || Math::abs(xf.columns[1].x) > 1e-4f * scale) {
+			scale *= Math::SQRT2;
+		}
+		const Rect2 picture = Rect2(p_owner->global_rect_cache).grow(-p_owner->canvas_group->clear_margin);
+		r_own = _canvas_group_run_whole(picture).grow(1);
+		r_reach = _canvas_group_run_whole(picture.grow(p_owner->canvas_group->sample_reach * scale)).grow(1);
+	}
+	return true;
+}
+
+int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear) {
 	r_children.clear();
 	r_screen.clear();
 	r_last = nullptr;
-	LocalVector<Rect2i> rects;
+	LocalVector<Rect2i> rects; // what each group of the run clears and reads
+	LocalVector<Rect2i> owns; // what each draws
 	Item *owner = nullptr;
 	uint32_t children_mark = 0;
 	uint32_t screen_mark = 0;
@@ -522,16 +575,8 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 	const uint32_t limit = MAX_RENDER_ITEMS - 2;
 	bool open = false; // a group has begun and its owner is not reached yet
 	for (Item *c = p_first; c; c = c->next) {
-		// Anything that reads or copies the back buffer, needs the engine's per-item bookkeeping, or is drawn elsewhere ends the run.
-		if (c->copy_back_buffer || c->skeleton.is_valid() || c->vp_render || c->repeat_source || c->repeat_source_item) {
+		if (!_canvas_group_run_item_ok(c)) {
 			break;
-		}
-		const RID material = c->material_owner == nullptr ? c->material : c->material_owner->material;
-		if (material.is_valid()) {
-			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
-			if (md && md->shader_data->is_valid() && (md->shader_data->uses_screen_texture || md->shader_data->uses_sdf || md->shader_data->uses_time)) {
-				break;
-			}
 		}
 		if (r_children.size() >= limit || r_screen.size() >= limit) {
 			break;
@@ -539,15 +584,14 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 		if (!open) {
 			Item *o = c->canvas_group_owner;
 			if (o != nullptr) {
-				if (o->canvas_group == nullptr || o->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT || o->material.is_valid() || o->material_owner != nullptr || o->canvas_group->blur_mipmaps || o->global_rect_cache.size.x <= 0 || o->global_rect_cache.size.y <= 0) {
+				Rect2i own;
+				Rect2i reach;
+				if (!_canvas_group_run_rects(o, own, reach)) {
 					break;
 				}
-				// Whole pixels, as the single group's clear; a neighbour's picture is never read from this group's strip.
-				const Rect2i rect = Rect2i(o->global_rect_cache).grow(1);
-				const Rect2i apart = rect.grow(1);
 				bool overlaps = false;
-				for (const Rect2i &r : rects) {
-					if (apart.intersects(r)) {
+				for (uint32_t k = 0; k < rects.size(); k++) {
+					if (reach.grow(1).intersects(owns[k]) || own.grow(1).intersects(rects[k])) {
 						overlaps = true;
 						break;
 					}
@@ -559,7 +603,8 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 				open = true;
 				children_mark = r_children.size();
 				screen_mark = r_screen.size();
-				rects.push_back(rect);
+				rects.push_back(reach);
+				owns.push_back(own);
 			} else if (c->canvas_group != nullptr) {
 				break; // an owner outside its group: the main loop skips it
 			} else {
@@ -588,6 +633,128 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 	}
 	r_last = last_good;
 	return r_last ? groups : 0;
+}
+
+// Groups that are drawn one after the other with other items between them (an icon, its count, the next icon, its count, with the
+// counts over the icons) cannot form a run where they stand. When a later group could as well be drawn before the items in between
+// (its picture meets none of them: the order of things that do not overlap makes no difference to the picture), the items are
+// moved behind it in the list, so the groups come together and _plan_canvas_group_run() finds them. p_first begins a group and
+// p_planned is how many groups a run from there has already; true when the list was changed to make a longer one.
+bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planned) {
+	struct Segment {
+		Item *first; // a group (its children up to its owner) or a single item
+		Item *last;
+		bool taken;
+	};
+	const int max_steps = 192; // items looked at, from p_first
+	const uint32_t max_skipped = 48;
+	LocalVector<Segment> segments;
+	LocalVector<Rect2i> skipped; // what the segments left behind draw
+	LocalVector<Rect2i> owns; // of the groups taken: what they draw, and what they clear and read
+	LocalVector<Rect2i> reaches;
+	int steps = 0;
+	int taken_count = 0;
+	int last_taken = -1;
+	int first_skipped = -1;
+	Item *c = p_first;
+	while (c && steps < max_steps && skipped.size() < max_skipped && group_hoist_budget > 0) {
+		group_hoist_budget--;
+		Segment seg;
+		seg.first = c;
+		seg.last = c;
+		seg.taken = false;
+		Rect2i rect;
+		Rect2i own;
+		Rect2i reach;
+		bool group = false;
+		bool joinable = false;
+		if (c->canvas_group_owner != nullptr) {
+			// A group: its children and then its owner. One with a group inside it, or an item that cannot be in a run, ends the search.
+			Item *o = c->canvas_group_owner;
+			Item *k = c;
+			bool whole = true;
+			while (true) {
+				steps++;
+				if (!_canvas_group_run_item_ok(k) || (k != c && k->canvas_group_owner != nullptr) || (k != o && k->canvas_group != nullptr)) {
+					whole = false;
+					break;
+				}
+				if (k == o) {
+					break;
+				}
+				k = k->next;
+				if (k == nullptr || steps > max_steps) {
+					whole = false;
+					break;
+				}
+			}
+			if (!whole) {
+				break;
+			}
+			seg.last = o;
+			group = true;
+			joinable = _canvas_group_run_rects(o, own, reach);
+			rect = _canvas_group_run_whole(o->global_rect_cache).grow(1);
+		} else if (c->canvas_group != nullptr || !_canvas_group_run_item_ok(c)) {
+			break;
+		} else {
+			steps++;
+			rect = _canvas_group_run_whole(c->global_rect_cache).grow(1);
+		}
+		if (segments.is_empty() && !joinable) {
+			return false; // the first group must be one that can be in a run
+		}
+		if (group && joinable) {
+			bool fits = true;
+			// It must be apart from the groups taken (as in a run) and from what lies between them and it, which it would now be drawn under.
+			group_hoist_budget -= int(owns.size() + skipped.size()) + 1;
+			for (uint32_t k = 0; k < owns.size() && fits; k++) {
+				fits = !reach.grow(1).intersects(owns[k]) && !own.grow(1).intersects(reaches[k]);
+			}
+			for (uint32_t k = 0; k < skipped.size() && fits; k++) {
+				fits = !own.grow(1).intersects(skipped[k]);
+			}
+			if (fits) {
+				seg.taken = true;
+				owns.push_back(own);
+				reaches.push_back(reach);
+				taken_count++;
+				last_taken = int(segments.size());
+			}
+		}
+		if (!seg.taken) {
+			skipped.push_back(rect);
+			if (first_skipped < 0) {
+				first_skipped = int(segments.size());
+			}
+		}
+		segments.push_back(seg);
+		c = seg.last->next;
+	}
+	if (taken_count < 2 || taken_count <= p_planned || first_skipped < 0 || first_skipped > last_taken) {
+		return false; // no run, or the groups are together already
+	}
+	// The groups taken first, then what was left behind up to the last of them, then the rest of the list as it was.
+	Item *rest = segments[last_taken].last->next;
+	Item *tail = nullptr;
+	auto append = [&](const Segment &p_seg) {
+		if (tail != nullptr) {
+			tail->next = p_seg.first;
+		}
+		tail = p_seg.last;
+	};
+	for (int i = 0; i <= last_taken; i++) {
+		if (segments[i].taken) {
+			append(segments[i]);
+		}
+	}
+	for (int i = 0; i <= last_taken; i++) {
+		if (!segments[i].taken) {
+			append(segments[i]);
+		}
+	}
+	tail->next = rest;
+	return true;
 }
 
 void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
@@ -840,6 +1007,12 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	bool backbuffer_cleared = false;
 	// GODOT_NO_CANVAS_GROUP_RUNS=1 draws every group on its own again (A/B measurements, bisecting).
 	static const bool group_runs = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_RUNS").is_empty();
+	// GODOT_NO_CANVAS_GROUP_HOIST=1 only draws groups that are next to each other in a run, as before task 508.
+	static const bool group_hoists = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_HOIST").is_empty();
+	group_hoist_budget = 40000;
+	int runs_drawn = 0; // for the verbose log: runs, the groups in them, and the groups drawn alone
+	int run_groups_drawn = 0;
+	int groups_alone = 0;
 
 	RenderTarget to_render_target;
 	to_render_target.render_target = p_to_render_target;
@@ -851,8 +1024,13 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			// target in one pass, instead of three passes each (a page of opacity groups, HTML UI, task 388).
 			Item *run_last = nullptr;
 			Rect2i run_clear;
-			const int run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear);
+			int run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear);
+			if (group_hoists && _hoist_canvas_group_run(ci, run_groups)) {
+				run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear);
+			}
 			if (run_groups >= 2) {
+				runs_drawn++;
+				run_groups_drawn += run_groups;
 				_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
 				item_count = 0;
 				texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
@@ -929,6 +1107,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 		if (ci->canvas_group_owner != nullptr) {
 			if (canvas_group_owner == nullptr) {
+				groups_alone++;
 				// Canvas group begins here, render until before this item
 				if (update_skeletons) {
 					mesh_storage->update_mesh_instances();
@@ -1038,6 +1217,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 	if (time_used) {
 		RenderingServerDefault::redraw_request();
+	}
+
+	if (groups_alone + run_groups_drawn > 0 && OS::get_singleton()->is_stdout_verbose()) {
+		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone", runs_drawn, run_groups_drawn, groups_alone));
 	}
 
 	texture_info_map.clear();
