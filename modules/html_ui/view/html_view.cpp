@@ -1142,12 +1142,18 @@ void HtmlView::_frame(double p_delta) {
 			touch.velocity = Vector2();
 		}
 	}
+	// A view in the tree that is not shown draws nothing: it keeps its clocks, but flushes no bindings and runs no style, layout or
+	// paint until it is shown again (NOTIFICATION_VISIBILITY_CHANGED queues the update that catches up), and update_now() still
+	// brings it up to date when a script asks (task 506). A view outside the tree is advanced by its caller, hidden or not.
+	const bool hidden = is_inside_tree() && !is_visible_in_tree();
 	if (animating) {
 		anim_time += p_delta * animation_time_scale;
-		animating = style_engine.animate(dom, style_result, anim_time);
-		queue_update();
+		if (!hidden) {
+			animating = style_engine.animate(dom, style_result, anim_time);
+			queue_update();
+		}
 		timelines_dirty = false;
-	} else if (timelines_dirty) {
+	} else if (timelines_dirty && !hidden) {
 		timelines_dirty = false;
 		if (style_engine.has_timeline_animations()) {
 			style_engine.animate(dom, style_result, anim_time); // the scroll positions moved: scroll-driven animations follow
@@ -1170,8 +1176,10 @@ void HtmlView::_frame(double p_delta) {
 	_tick_virtual_cursor(p_delta);
 	bindings.step_lists(*this, p_delta); // binding: rows on their way (bind:move, bind:leave)
 	bindings.step_rolls(*this, p_delta); // binding: numbers on their way (bind:roll)
-	bindings.tick(*this); // binding: poll mode compares every binding
-	_update(false);
+	if (!hidden) {
+		bindings.tick(*this); // binding: poll mode compares every binding
+		_update(false);
+	}
 	text_fx.flush_events(*this);
 	view_transitions.tick(*this);
 	_tooling_tick(p_delta);

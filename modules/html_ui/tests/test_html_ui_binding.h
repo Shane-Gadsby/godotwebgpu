@@ -539,6 +539,53 @@ TEST_CASE("[HtmlUI][Binding] a bind:if on the root of a bind:for row keeps its r
 	}
 }
 
+TEST_CASE("[HtmlUI][Binding][SceneTree] a view in the tree that is hidden flushes no bindings and runs no update until it is shown or asked (task 506)") {
+	Array items;
+	items.push_back(item(1, "A"));
+	items.push_back(item(2, "B"));
+	Dictionary model = dict({ { "n", 1 }, { "items", items } });
+	HtmlView *view = make_view("<body><p id='n' bind:text='n'></p><ul><template bind:for='item in items' bind:key='item.id'><li class='row' bind:text='item.name'></li></template></ul></body>", model);
+	view->set_manual_clock(true);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "1");
+	const int64_t evaluations = stat(view, "evaluations");
+	const int64_t rows = stat(view, "rows_created");
+	const int64_t updates = view->get_paint_stats()["updates"];
+
+	// Hidden: model changes only mark. Nothing is evaluated, built, laid out or painted, however many frames pass.
+	view->hide();
+	for (int i = 0; i < 4; i++) {
+		model["n"] = 2 + i;
+		items.push_back(item(10 + i, "C"));
+		view->notify_changed("n");
+		view->notify_changed("items");
+		view->process_frame_for_test(0.016);
+	}
+	CHECK(stat(view, "evaluations") == evaluations);
+	CHECK(stat(view, "rows_created") == rows);
+	CHECK((int64_t)view->get_paint_stats()["updates"] == updates);
+	CHECK(text_of(view, "n") == "1");
+
+	// A script that asks gets the current page, still hidden.
+	view->update_now();
+	CHECK(text_of(view, "n") == "5");
+	CHECK(row_texts(view).size() == 6);
+
+	// Shown: the next frame catches up with what changed since.
+	model["n"] = 9;
+	view->notify_changed("n");
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "5");
+	view->show();
+	view->process_frame_for_test(0.016);
+	CHECK(text_of(view, "n") == "9");
+	CHECK((int64_t)view->get_paint_stats()["updates"] > updates);
+
+	SceneTree::get_singleton()->get_root()->remove_child(view);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] a reorder keeps focus, form state and sits where the list was") {
 	Array items;
 	items.push_back(item(1, "a"));
