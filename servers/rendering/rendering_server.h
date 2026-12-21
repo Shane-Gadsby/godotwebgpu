@@ -1027,6 +1027,11 @@ public:
 	virtual void canvas_item_set_visibility_notifier(RID p_item, bool p_enable, const Rect2 &p_area, const Callable &p_enter_callbable, const Callable &p_exit_callable) = 0;
 
 	virtual void canvas_item_set_canvas_group_mode(RID p_item, RSE::CanvasGroupMode p_mode, float p_clear_margin = 5.0, bool p_fit_empty = false, float p_fit_margin = 0.0, bool p_blur_mipmaps = false) = 0;
+	// Not bound to scripts. Promises that the group's own material reads the group's picture (screen texture) no further than
+	// p_reach (the owner's local units) past what the group draws (its children and the owner's own rectangle), and nothing of
+	// what the material draws outside that: a row of such groups then draws in one pass, as plain groups do. Negative: it can read
+	// anywhere, the default. Call it after canvas_item_set_canvas_group_mode(), which resets it.
+	virtual void canvas_item_set_canvas_group_sample_reach(RID p_item, float p_reach) = 0;
 
 	virtual void canvas_item_set_debug_redraw(bool p_enabled) = 0;
 	virtual bool canvas_item_get_debug_redraw() const = 0;

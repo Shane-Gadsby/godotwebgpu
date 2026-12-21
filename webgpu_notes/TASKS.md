@@ -13594,3 +13594,11 @@ cookbook cost about 2 ms of every money change, and the inventory bar kept about
   `_apply_for()` found the row "dead"; `ViewBindings::_placed()` now stands the comment placeholder in for it. 32 rows, half hidden: 1,952
   rows created and 1,920 removed over 120 changes before, 32 and 0 after; 0.30 ms a change before, 0.01 after. Test: `[HtmlUI][Binding]` (task 507).
 - Not measured on the game itself (Tuckr's own frame times and RSS): the lead or the investigation session reruns `tuckr-bench` with a template built from this branch.
+- **Filtered icons draw in one pass, not one each** (508, found in Tuckr): a `filter` was a canvas group with the filter shader as its own
+  material, which never joined a canvas group run, so Tuckr's 1 px icon outline (four zero-blur `drop-shadow()`s on every inventory icon) cost
+  a back buffer clear and two passes per icon, 80% of that UI's GPU time. `CanvasPainter::_apply_filter()` now tells the engine how far a
+  blur-free filter reads past its group (`canvas_item_set_canvas_group_sample_reach()`, unbound), and the run planner takes such groups in; a
+  hoisting step (`_hoist_canvas_group_run()`) moves groups together past the items between them when their pictures meet none of those (an
+  inventory bar is icon, count over it, icon, count). Pictures are the same pixel for pixel. `tests/filter_group_run/run.sh` (three
+  modes, `MUTATE=1`, `GODOT_NO_CANVAS_GROUP_HOIST=1` prove it can fail). Café GPU 0.80 -> 0.32 ms (PC busy, noisy), draws 90 -> 68,
+  cookbook open 1.41 -> 0.56 ms; DESIGN.md "Filter groups in runs" has the set-up.

@@ -2110,6 +2110,21 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	const RID target = p_spec.backdrop ? p_node->extra_item : p_node->item;
 	rs->canvas_item_clear(target);
 	rs->canvas_item_add_rect(target, p_spec.rect, Color(1, 1, 1, 1));
+	if (!p_spec.backdrop) {
+		// A filter group without a blur reads the picture only at the pixel itself and at its drop-shadows' offsets (one tap each, a
+		// shadow of a shadow at the sum of both), so the engine can draw a row of them in one pass, as it does plain opacity groups
+		// (canvas group runs): the reach says how far past the group's content that is. A blur has a kernel of its own (and mip
+		// levels) and keeps its group to itself. One more pixel for the linear filter.
+		float total2 = p_spec.sigma * p_spec.sigma;
+		float dx = 0.0f;
+		float dy = 0.0f;
+		for (int i = 0; i < p_spec.shadow_count; i++) {
+			total2 += p_spec.shadow_params[i][2] * p_spec.shadow_params[i][2];
+			dx += Math::abs(p_spec.shadow_params[i][0]);
+			dy += Math::abs(p_spec.shadow_params[i][1]);
+		}
+		rs->canvas_item_set_canvas_group_sample_reach(p_node->item, total2 <= 0.0f && !p_spec.mipmaps ? MAX(dx, dy) + 1.0f : -1.0f);
+	}
 	p_node->material_hash = p_spec.hash;
 }
 

@@ -679,6 +679,10 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	// children are drawn into the back buffer together and their pictures put on the target together, so each further group costs no
 	// extra clear and render pass (see the main loop in canvas_render()). Returns the number of groups; fewer than two means none.
 	int _plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear);
+	bool _hoist_canvas_group_run(Item *p_first, int p_planned);
+	bool _canvas_group_run_item_ok(Item *p_item);
+	bool _canvas_group_run_rects(Item *p_owner, Rect2i &r_own, Rect2i &r_reach);
+	int group_hoist_budget = 0; // steps and rectangle tests _hoist_canvas_group_run() may still make in this frame
 	void _render_batch_items(RenderTarget p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer = false, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void _record_item_commands(const Item *p_item, RenderTarget p_render_target, const Transform2D &p_base_transform, Item *&r_current_clip, Light *p_lights, bool &r_batch_broken, bool &r_sdf_used, Batch *&r_current_batch);
 	void _render_batch(RD::DrawListID p_draw_list, CanvasShaderData *p_shader_data, RenderingDevice::FramebufferFormatID p_framebuffer_format, Light *p_lights, const Batch *p_batch, RenderingServerTypes::RenderInfo *r_render_info = nullptr);

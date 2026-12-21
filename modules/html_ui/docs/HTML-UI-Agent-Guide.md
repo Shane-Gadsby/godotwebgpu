@@ -430,6 +430,10 @@ not the numbers.
 7. Long lists: fixed-height rows with `content-visibility: auto` and `contain-intrinsic-size`.
 8. Keep handles in variables rather than query each frame; change things on a signal, not in `_process()`.
 9. `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, 3D transforms and group `opacity` cost extra GPU passes. A few, not one per row.
+   A row of elements with a `filter` that has no blur (colour functions, `drop-shadow()` at blur 0: a 1 px icon outline) draws in about one
+   pass when their pictures keep a few pixels apart, even with other elements between them in paint order (an icon, its count over it, the next
+   icon...), so an outline on every icon of a bar is cheap. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask`, 3D and a
+   `filter` on elements that overlap each other keep a pass each.
 10. `display: none` costs nearly nothing, so keep hidden panels in the page.
 11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
     unicode-range and font object, in the same order) keeps every font the other views resolved. A two-element page made 100 times costs

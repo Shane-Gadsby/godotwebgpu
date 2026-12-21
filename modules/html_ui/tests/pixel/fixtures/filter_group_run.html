@@ -1,0 +1,59 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.bg{position:absolute;inset:0;background:repeating-linear-gradient(90deg,#fff 0 20px,#bde 20px 40px)}
+.a{position:absolute}
+.i{position:absolute;width:24px;height:24px;image-rendering:pixelated}
+.o{filter:drop-shadow(1px 0 #000) drop-shadow(-1px 0 #000) drop-shadow(0 1px #000) drop-shadow(0 -1px #000)}
+.p{position:absolute;width:12px;height:12px;background:#2a4}
+</style></head><body><div class=bg></div>
+<!-- Tuckr's icon outline: a row of icons with the same 1px outline filter, plain boxes between some of them: one run -->
+<img class="i o" src="../art/icon8.png" style="left:8px;top:8px">
+<img class="i o" src="../art/icon8.png" style="left:42px;top:8px">
+<img class="i o" src="../art/icon8.png" style="left:76px;top:8px">
+<div class=p style="left:102px;top:14px"></div>
+<img class="i o" src="../art/icon8.png" style="left:110px;top:8px">
+<img class="i o" src="../art/icon8.png" style="left:144px;top:8px">
+<img class="i o" src="../art/icon8.png" style="left:178px;top:8px">
+<div class=p style="left:204px;top:14px"></div>
+<img class="i o" src="../art/icon8.png" style="left:212px;top:8px">
+<img class="i o" src="../art/icon8.png" style="left:246px;top:8px">
+<img class="i o" src="../art/icon8.png" style="left:280px;top:8px">
+<div class=p style="left:306px;top:14px"></div>
+<!-- the same icons packed closer than the outline reaches, and touching: not batched where the pictures would meet, still right -->
+<img class="i o" src="../art/icon8.png" style="left:8px;top:60px">
+<img class="i o" src="../art/icon8.png" style="left:33px;top:60px">
+<img class="i o" src="../art/icon8.png" style="left:58px;top:60px">
+<img class="i o" src="../art/icon8.png" style="left:83px;top:60px">
+<img class="i o" src="../art/icon8.png" style="left:110px;top:60px">
+<img class="i o" src="../art/icon8.png" style="left:137px;top:60px">
+<img class="i o" src="../art/icon8.png" style="left:164px;top:60px">
+<img class="i o" src="../art/icon8.png" style="left:191px;top:60px">
+<!-- a big offset (the reach is the whole offset), a shadow of a shadow, a colour filter and an opacity beside them -->
+<img class="i" src="../art/icon8.png" style="left:8px;top:110px;filter:drop-shadow(10px 6px 0 #c00)">
+<img class="i" src="../art/icon8.png" style="left:60px;top:110px;filter:drop-shadow(10px 6px 0 #c00)">
+<img class="i" src="../art/icon8.png" style="left:112px;top:110px;filter:drop-shadow(-8px 0 0 #06c) drop-shadow(0 8px 0 #0a0)">
+<img class="i" src="../art/icon8.png" style="left:170px;top:110px;filter:brightness(1.6)">
+<img class="i" src="../art/icon8.png" style="left:210px;top:110px;filter:brightness(.5) drop-shadow(0 0 0 #000)">
+<img class="i" src="../art/icon8.png" style="left:250px;top:110px;filter:sepia(1) drop-shadow(2px 2px 0 #000)">
+<img class="i" src="../art/icon8.png" style="left:300px;top:110px;filter:drop-shadow(1px 1px 0 #000);opacity:.7">
+<!-- a blur keeps its own group; a rounded box with an overflow clip; text -->
+<img class="i" src="../art/icon8.png" style="left:8px;top:170px;filter:blur(2px) drop-shadow(1px 1px 0 #000)">
+<div class=a style="left:60px;top:164px;width:50px;height:36px;border-radius:10px;overflow:hidden;background:#fdd;filter:drop-shadow(1px 0 #000) drop-shadow(-1px 0 #000) drop-shadow(0 1px #000) drop-shadow(0 -1px #000)"><img class=i src="../art/icon8.png" style="left:10px;top:6px"></div>
+<div class=a style="left:130px;top:166px;width:70px;height:30px;background:#cfc;font:16px sans-serif;line-height:30px;text-align:center;filter:drop-shadow(1px 0 #000) drop-shadow(-1px 0 #000) drop-shadow(0 1px #000) drop-shadow(0 -1px #000)">text</div>
+<img class="i o" src="../art/icon8.png" style="left:220px;top:170px">
+<img class="i o" src="../art/icon8.png" style="left:264px;top:170px">
+<div class=p style="left:300px;top:176px"></div>
+<img class="i o" src="../art/icon8.png" style="left:320px;top:170px">
+<!-- icons in a clipped box and one behind another element -->
+<div class=a style="left:8px;top:220px;width:150px;height:50px;overflow:hidden;background:#eee"><img class="i o" src="../art/icon8.png" style="left:8px;top:10px"><img class="i o" src="../art/icon8.png" style="left:44px;top:18px"><img class="i o" src="../art/icon8.png" style="left:80px;top:10px"><img class="i o" src="../art/icon8.png" style="left:116px;top:18px"></div>
+<img class="i o" src="../art/icon8.png" style="left:180px;top:230px"><div class=p style="left:188px;top:238px;opacity:.5"></div>
+<img class="i o" src="../art/icon8.png" style="left:230px;top:230px"><img class="i o" src="../art/icon8.png" style="left:290px;top:230px;transform:rotate(20deg) scale(1.5)">
+<!-- an inventory bar: each icon is followed by its count, which overlaps it, and the counts are apart from the next icon: the icons draw together, then the counts -->
+<img class="i o" src="../art/icon8.png" style="left:8px;top:273px"><span class="a" style="left:25px;top:283px;font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)">1</span>
+<img class="i o" src="../art/icon8.png" style="left:54px;top:273px"><span class="a" style="left:71px;top:283px;font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)">2</span>
+<img class="i o" src="../art/icon8.png" style="left:100px;top:273px"><span class="a" style="left:117px;top:283px;font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)">3</span>
+<img class="i o" src="../art/icon8.png" style="left:146px;top:273px"><span class="a" style="left:163px;top:283px;font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)">4</span>
+<img class="i o" src="../art/icon8.png" style="left:192px;top:273px"><span class="a" style="left:209px;top:283px;font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)">5</span>
+<img class="i o" src="../art/icon8.png" style="left:238px;top:273px"><span class="a" style="left:255px;top:283px;font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)">6</span>
+<img class="i o" src="../art/icon8.png" style="left:284px;top:273px"><span class="a" style="left:301px;top:283px;font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)">7</span>
+</body></html>
