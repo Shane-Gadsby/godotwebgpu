@@ -1227,7 +1227,9 @@ struct InlineBuilder {
 				// A line may break before and after an atomic inline (ICU gives none between two object characters), but not between it
 				// and a space that follows it (UAX 14 LB7): that space hangs at the end of the atomic's line, so it does not start the next.
 				ifc.brk[it.start] = 1;
-				ifc.brk[it.end] = (it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09)) ? ifc.brk[it.end] : 1;
+				// (white-space: break-spaces keeps its spaces and may break before them: the space after an atomic goes to the next line.)
+				const bool keep_with_space = it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09) && !(it.box != INVALID_BOX && ctx.b(it.box).parent != INVALID_BOX && ctx.st(ctx.b(it.box).parent).white_space_collapse == WS_BREAK_SPACES);
+				ifc.brk[it.end] = keep_with_space ? ifc.brk[it.end] : 1;
 			} else if (it.kind == ITEM_BREAK || it.kind == ITEM_BIDI) {
 				ifc.adv[it.start] = 0.0f;
 			}
@@ -2006,6 +2008,7 @@ struct Piece {
 	float oh_start = 0.0f; // a ruby column: how far its annotation reaches over the text before it and after it (ruby-overhang)
 	float oh_end = 0.0f;
 	bool last_line = false; // TEXT on the last line of the paragraph
+	bool tail_only = false; // TEXT with no characters of its own on the line, only the preserved spaces that hang after an atomic inline
 	bool hidden = false; // text-overflow: ellipsis cut the line before this piece: it keeps its natural place beyond the ellipsis, takes no room on the line and is never drawn
 	int cut_lo = 0; // TEXT cut by an ellipsis: where the piece began and ended before the cut
 	int cut_hi = 0;
@@ -2871,6 +2874,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						for (int i = lo; i < hi; i++) {
 							p.w += ifc.adv[i];
 						}
+						pieces.push_back(p);
+					} else if (hi == lo && lo == ce && lo < e && lo > s && (ifc.flags[lo] & F_HANG) && !(ifc.flags[lo] & F_NL)) {
+						// Preserved spaces that hang after an atomic inline (nothing of this text comes before them on the line): Chrome reports them as a
+						// rectangle of their own, which only this piece, empty but for its tail, can emit.
+						p.kind = PK_TEXT;
+						p.lo = p.hi = lo;
+						p.last_line = is_last_line;
+						p.tail_hi = MIN(it.end, e);
+						p.tail_only = true;
 						pieces.push_back(p);
 					}
 					if (it.end > e) {
@@ -3961,7 +3973,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					int main_lo = p.lo;
 					float main_x = p.x;
 					float main_w = p.w - p.hyphen_w;
-					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style)) {
+					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style) && (tb.style->white_space_collapse == WS_PRESERVE || li == 0)) {
 						int a = p.lo;
 						while (a < p.hi && ifc.text[a] == 0x20) {
 							a++;
@@ -3977,8 +3989,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					int main_hi = p.hi;
 					int tail_from = p.hi;
 					float tail_x = p.x + p.w;
-					if (!p.ellipsis && p.tail_hi > p.hi && p.last_line) {
-						// The last line's trailing preserved spaces do not hang: they belong to the text fragment.
+					if (!p.ellipsis && p.tail_hi > p.hi && (p.last_line || p.tail_hi == it.end)) {
+						// The last line's trailing preserved spaces do not hang: they belong to the text fragment. Neither do those that end their
+						// text node (Chrome: `Lead ` in its own node is one rectangle, wherever the line breaks after it).
 						int h = p.hi;
 						while (h < p.tail_hi && (ifc.flags[h] & F_HANG) && !(ifc.flags[h] & F_NL)) {
 							h++;
@@ -3989,7 +4002,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							tail_x += sum_adv(p.hi, h);
 						}
 					}
-					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					if (!p.tail_only || main_hi > main_lo) {
+						emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					}
 					if (p.hyphen_w > 0.0f && !p.ellipsis) {
 						// The hyphen of a line that ends at a soft hyphen: its own fragment after the text.
 						const FontMetricsPx hfm = font_metrics(it.style ? *it.style : st(p.box));

@@ -462,9 +462,9 @@
   }
  ],
  "fixture": "vert_valign",
- "tolerance": 1.1,
+ "tolerance": 0,
  "generator": {
   "browser": "chrome (system)",
-  "version": "159.0.8154.58"
+  "version": "159.0.8154.112"
  }
 }

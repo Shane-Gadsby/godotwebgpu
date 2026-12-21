@@ -1431,7 +1431,7 @@ Inline source: `HtmlUIEditor::inline_path` (`<scene dir>/inline.html`) is the pa
 
 ## Upright Latin advance and vertical-lr leading (task 342)
 
-`upright_glyph_advance()` falls back to round(ascent) + round(descent), measured at 1000 and scaled (unhinted metrics are linear). In vertical-lr, `leaded_extents` always gives the half-leading's floor to the over side (the frame's bottom), including central-baseline lines. Open: form controls in vertical modes (task 360).
+`upright_glyph_advance()` falls back to round(ascent) + round(descent), measured at 1000 and scaled (unhinted metrics are linear). In vertical-lr, `leaded_extents` always gives the half-leading's floor to the over side (the frame's bottom), including central-baseline lines. Open: form controls in vertical modes (task 360). `vert_valign` (vertical-lr sup/sub) matches Chrome exactly now and no longer carries a tolerance (task 394).
 
 ## Forms, containment, find and paint-order leftovers (tasks 355, 356, 357 and 348 fixes)
 
@@ -2190,7 +2190,9 @@ Pixel fixture `vert_upright_big`; the vertical pixel fixtures' mean tolerances c
 
 **A space after an atomic inline.** `layout/inline_layout.cpp`: the break opportunity after an atomic inline is not set when a space or tab follows it
 (UAX 14 LB7), so a collapsible space after an atomic wider than its line hangs at the end of that line instead of starting the next. Fixture
-`inline_space_after_overflow_atomic` (not covered: a pre-wrap hanging space on a line holding only the atomic is not reported as its own text rect, which Chrome does).
+`inline_space_after_overflow_atomic`. A pre-wrap space that hangs after an atomic is a text rectangle of its own, as Chrome reports it (a piece with no characters on the line but its tail, `Piece::tail_only`); preserved
+spaces that end their text node belong to its rectangle wherever the line breaks after them (`Lead ` in its own span is one rectangle); `white-space: break-spaces` may break between an atomic and the space
+after it, and only the first line's leading spaces are rectangles of their own there (task 394).
 
 **Ellipsis on left-to-right lines with bidi text, and clamped lines.** A left-to-right line with right-to-left runs is cut *after* `reorder_pieces`, at the
 right of what is on screen: a left-to-right run keeps the start of its text, a right-to-left one the end (its visual left). Pieces past the cut are kept
