@@ -266,7 +266,7 @@ const GodotDisplayCursor = {
 mergeInto(LibraryManager.library, GodotDisplayCursor);
 
 const GodotDisplayScreen = {
-	$GodotDisplayScreen__deps: ['$GodotConfig', '$GodotOS', '$GodotRuntime', '$GodotEventListeners', '$GL', 'emscripten_webgl_get_current_context'],
+	$GodotDisplayScreen__deps: ['$GodotConfig', '$GodotOS', '$GodotRuntime', '$GodotEventListeners', '$GL', 'emscripten_webgl_get_current_context', '$GodotDisplayVK'],
 	$GodotDisplayScreen: {
 		desired_size: [0, 0],
 		// Pixel size of a canvas whose control was transferred to an OffscreenCanvas (the web render
@@ -289,7 +289,7 @@ const GodotDisplayScreen = {
 			const elem = document.fullscreenElement || document.mozFullscreenElement
 				|| document.webkitFullscreenElement || document.msFullscreenElement;
 			if (elem) {
-				return elem === GodotConfig.canvas;
+				return elem === GodotConfig.canvas || elem.contains(GodotConfig.canvas);
 			}
 			if (GodotDisplayScreen.embedHoldsFullscreen()) {
 				return true;
@@ -302,11 +302,21 @@ const GodotDisplayScreen = {
 			return document.fullscreenEnabled || document.mozFullScreenEnabled
 				|| document.webkitFullscreenEnabled;
 		},
+		// What goes fullscreen: the canvas, unless the on-screen keyboard is in use. Its text field is an element beside the
+		// canvas, and nothing outside the fullscreen element can take focus, so with the canvas fullscreen the keyboard never
+		// opened. Then the canvas's parent, which holds both, goes fullscreen instead; updateSize() fills the screen either way.
+		fullscreenTarget: function () {
+			const canvas = GodotConfig.canvas;
+			if (GodotDisplayVK.available() && canvas.parentElement) {
+				return canvas.parentElement;
+			}
+			return canvas;
+		},
 		requestFullscreen: function () {
 			if (!GodotDisplayScreen.hasFullscreen()) {
 				return 1;
 			}
-			const canvas = GodotConfig.canvas;
+			const canvas = GodotDisplayScreen.fullscreenTarget();
 			try {
 				const promise = (canvas.requestFullscreen || canvas.msRequestFullscreen
 					|| canvas.mozRequestFullScreen || canvas.mozRequestFullscreen
