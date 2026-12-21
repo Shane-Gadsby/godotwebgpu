@@ -13556,4 +13556,5 @@ adapter lacks are named and skipped.
   blur-free filter reads past its group (`canvas_item_set_canvas_group_sample_reach()`, unbound), and the run planner takes such groups in; a
   hoisting step (`_hoist_canvas_group_run()`) moves groups together past the items between them when their pictures meet none of those (an
   inventory bar is icon, count over it, icon, count). Pictures are the same pixel for pixel. `tests/filter_group_run/run.sh` (three
-  modes, `MUTATE=1`, `GODOT_NO_CANVAS_GROUP_HOIST=1` prove it can fail). Numbers: DESIGN.md "Filter groups in runs".
+  modes, `MUTATE=1`, `GODOT_NO_CANVAS_GROUP_HOIST=1` prove it can fail). Café GPU 0.80 -> 0.32 ms (PC busy, noisy), draws 90 -> 68,
+  cookbook open 1.41 -> 0.56 ms; DESIGN.md "Filter groups in runs" has the set-up.

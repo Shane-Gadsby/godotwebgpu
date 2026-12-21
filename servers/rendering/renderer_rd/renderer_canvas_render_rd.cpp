@@ -635,8 +635,8 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 	return r_last ? groups : 0;
 }
 
-// Groups that are drawn one after the other with other items between them (an icon, its count, the next icon, its count, with the
-// counts over the icons) cannot form a run where they stand. When a later group could as well be drawn before the items in between
+// Groups of a known sample reach (the filters of the HTML UI) that are drawn one after the other with other items between them (an
+// icon, its count, the next icon, its count, with the counts over the icons) cannot form a run where they stand. When a later group could as well be drawn before the items in between
 // (its picture meets none of them: the order of things that do not overlap makes no difference to the picture), the items are
 // moved behind it in the list, so the groups come together and _plan_canvas_group_run() finds them. p_first begins a group and
 // p_planned is how many groups a run from there has already; true when the list was changed to make a longer one.
@@ -693,8 +693,14 @@ bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planne
 			}
 			seg.last = o;
 			group = true;
-			joinable = _canvas_group_run_rects(o, own, reach);
-			rect = _canvas_group_run_whole(o->global_rect_cache).grow(1);
+			if (o->canvas_group != nullptr && o->material.is_valid() && o->canvas_group->sample_reach < 0.0f) {
+				break; // a group with a material of its own that may draw anywhere: leave it where it is, and what comes after it
+			}
+			// Only the groups of a known reach are moved: what a canvas item draws beyond its rectangle is not known to the engine,
+			// and these (the filters of the HTML UI) are the ones that draw inside it.
+			joinable = o->canvas_group != nullptr && o->canvas_group->sample_reach >= 0.0f && _canvas_group_run_rects(o, own, reach);
+			// What a group put on the target is inside its picture (its children and the owner's own rectangle), not the margin round it.
+			rect = _canvas_group_run_whole(o->canvas_group != nullptr ? Rect2(o->global_rect_cache).grow(-o->canvas_group->clear_margin) : o->global_rect_cache).grow(1);
 		} else if (c->canvas_group != nullptr || !_canvas_group_run_item_ok(c)) {
 			break;
 		} else {
@@ -712,7 +718,7 @@ bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planne
 				fits = !reach.grow(1).intersects(owns[k]) && !own.grow(1).intersects(reaches[k]);
 			}
 			for (uint32_t k = 0; k < skipped.size() && fits; k++) {
-				fits = !own.grow(1).intersects(skipped[k]);
+				fits = !own.intersects(skipped[k]);
 			}
 			if (fits) {
 				seg.taken = true;
