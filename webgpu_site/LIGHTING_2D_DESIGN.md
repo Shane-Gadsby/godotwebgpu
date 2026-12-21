@@ -500,6 +500,10 @@ cost in §7 is an estimate from tap counts and published numbers.
 | 2026-12-22 | Procedural light shapes generate textures in the node, not new shader paths. |
 | 2026-12-22 | GI traces a capture target, not the engine SDF; fragment passes only. |
 | 2026-12-22 | GI is gated by a probe (phase 7) and off by default on mobile adapters. |
+| 2026-12-22 | Project owner: build GI, behind the phase 7 probe (board task 544; GI itself is 545). |
+| 2026-12-22 | Project owner: scene-wide settings live in a `LightingEnvironment2D` node, not in `Environment`. |
+| 2026-12-22 | Project owner: light shapes are a `PointLight2D.shape` property, not separate node classes. |
+| 2026-12-22 | Project owner: Compatibility gets phases 0 to 6; GI and tiled lights warn and do nothing there; GI is off by default on mobile until the probe shows it fits. |
 
 ## 14. References
 
