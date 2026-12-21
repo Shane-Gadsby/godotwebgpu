@@ -30,8 +30,11 @@
 
 #pragma once
 
+#include "core/variant/typed_array.h"
 #include "scene/2d/node_2d.h"
 #include "scene/resources/texture.h"
+
+class LightOccluder2D;
 
 class Sprite2D : public Node2D {
 	GDCLASS(Sprite2D, Node2D);
@@ -138,6 +141,11 @@ public:
 
 	Rect2 get_rect() const;
 	virtual Rect2 get_anchorable_rect() const override;
+
+	// The outlines of the opaque parts of p_image inside p_rect (pixels, relative to the rect), as the editor's
+	// "Create LightOccluder2D Sibling" and create_light_occluder_from_alpha() trace them.
+	static Vector<Vector<Vector2>> trace_alpha_outlines(const Ref<Image> &p_image, const Rect2i &p_rect, int p_grow, int p_shrink, float p_epsilon);
+	TypedArray<LightOccluder2D> create_light_occluder_from_alpha(float p_epsilon = 2.0, int p_grow = 2, int p_shrink = 0) const;
 
 	Sprite2D();
 };

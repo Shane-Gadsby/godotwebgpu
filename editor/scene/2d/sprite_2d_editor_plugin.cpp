@@ -49,59 +49,13 @@
 #include "scene/gui/panel.h"
 #include "scene/gui/view_panner.h"
 #include "scene/main/scene_tree.h"
-#include "scene/resources/bit_map.h"
 #include "scene/resources/mesh.h"
-
-#include <thirdparty/clipper2/include/clipper2/clipper.h>
-
-#define PRECISION 1
 
 void Sprite2DEditor::_node_removed(Node *p_node) {
 	if (p_node == node) {
 		node = nullptr;
 		options->hide();
 	}
-}
-
-Vector<Vector2> expand(const Vector<Vector2> &points, const Rect2i &rect, float epsilon = 2.0) {
-	int size = points.size();
-	ERR_FAIL_COND_V(size < 2, Vector<Vector2>());
-
-	Clipper2Lib::PathD subj(points.size());
-	for (int i = 0; i < points.size(); i++) {
-		subj[i] = Clipper2Lib::PointD(points[i].x, points[i].y);
-	}
-
-	Clipper2Lib::PathsD solution = Clipper2Lib::InflatePaths({ subj }, epsilon, Clipper2Lib::JoinType::Miter, Clipper2Lib::EndType::Polygon, 2.0, PRECISION, 0.0);
-	// Here the miter_limit = 2.0 and arc_tolerance = 0.0 are Clipper2 defaults,
-	// and PRECISION is used to scale points up internally, to attain the desired precision.
-
-	ERR_FAIL_COND_V(solution.size() == 0, points);
-
-	// Clamp into the specified rect.
-	Clipper2Lib::RectD clamp(rect.position.x,
-			rect.position.y,
-			rect.position.x + rect.size.width,
-			rect.position.y + rect.size.height);
-	Clipper2Lib::PathsD out = Clipper2Lib::RectClip(clamp, solution[0], PRECISION);
-	// Here PRECISION is used to scale points up internally, to attain the desired precision.
-
-	ERR_FAIL_COND_V(out.size() == 0, points);
-
-	const Clipper2Lib::PathD &p2 = out[0];
-
-	Vector<Vector2> outPoints;
-
-	int lasti = p2.size() - 1;
-	Vector2 prev = Vector2(p2[lasti].x, p2[lasti].y);
-	for (uint64_t i = 0; i < p2.size(); i++) {
-		Vector2 cur = Vector2(p2[i].x, p2[i].y);
-		if (cur.distance_to(prev) > 0.5f) {
-			outPoints.push_back(cur);
-			prev = cur;
-		}
-	}
-	return outPoints;
 }
 
 void Sprite2DEditor::_menu_option(int p_option) {
@@ -182,23 +136,8 @@ void Sprite2DEditor::_update_mesh_data() {
 	rect.size /= Vector2(node->get_hframes(), node->get_vframes());
 	rect.position += node->get_frame_coords() * rect.size;
 
-	Ref<BitMap> bm;
-	bm.instantiate();
-	bm->create_from_image_alpha(image);
-
-	int shrink = shrink_pixels->get_value();
-	if (shrink > 0) {
-		bm->shrink_mask(shrink, rect);
-	}
-
-	int grow = grow_pixels->get_value();
-	if (grow > 0) {
-		bm->grow_mask(grow, rect);
-	}
-
-	float epsilon = simplification->get_value();
-
-	Vector<Vector<Vector2>> lines = bm->clip_opaque_to_polygons(rect, epsilon);
+	// The same trace as Sprite2D.create_light_occluder_from_alpha().
+	Vector<Vector<Vector2>> lines = Sprite2D::trace_alpha_outlines(image, rect, grow_pixels->get_value(), shrink_pixels->get_value(), simplification->get_value());
 
 	uv_lines.clear();
 
@@ -207,9 +146,6 @@ void Sprite2DEditor::_update_mesh_data() {
 	computed_indices.clear();
 
 	Size2 img_size = image->get_size();
-	for (int i = 0; i < lines.size(); i++) {
-		lines.write[i] = expand(lines[i], rect, epsilon);
-	}
 
 	if (selected_menu_item == MENU_OPTION_CONVERT_TO_MESH_2D) {
 		for (int j = 0; j < lines.size(); j++) {
