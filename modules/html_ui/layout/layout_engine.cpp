@@ -1908,6 +1908,16 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	if (r_tree.dead_boxes > 512 && r_tree.dead_boxes * 2 > r_tree.boxes.size()) {
 		return false; // Compact with a full layout.
 	}
+	// A node the document does not reach (a bind:if element that is false, a row that was taken out) has no box to lay out: whatever dirty
+	// bits it carries concern nothing on the page. Its old boxes, when it had any, go with its former parent's DIRTY_CHILD_LIST.
+	auto in_document = [&p_dom](NodeId p_node) {
+		for (NodeId a = p_node; a != INVALID_NODE; a = p_dom.get(a).parent) {
+			if (a == 0) {
+				return true;
+			}
+		}
+		return false;
+	};
 	// 0. Texts whose line measures the same with the new text: the glyphs are swapped in place, and nothing around them can tell.
 	// That holds whatever else the page has, so it comes before what rules a partial layout out.
 	LocalVector<NodeId> patched;
@@ -1921,7 +1931,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		LocalVector<BoxId> transformed; // a transform came or went, and no box below is placed by it
 		for (const NodeId id : p_dom.get_dirty_nodes()) {
 			const Node &n = p_dom.get(id);
-			if (id == 0 || n.type == NODE_FREE || !(n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
+			if (id == 0 || n.type == NODE_FREE || !(n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) || !in_document(id)) {
 				continue;
 			}
 			if (n.type == NODE_ELEMENT && n.layout_width_only && widths) {
@@ -2014,7 +2024,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	LocalVector<NodeId> changed;
 	for (const NodeId id : p_dom.get_dirty_nodes()) {
 		const Node &n = p_dom.get(id);
-		if (id != 0 && n.type != NODE_FREE && (n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) && !patched.has(id)) {
+		if (id != 0 && n.type != NODE_FREE && (n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST)) && !patched.has(id) && in_document(id)) {
 			changed.push_back(id);
 		}
 	}
