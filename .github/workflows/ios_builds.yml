@@ -44,7 +44,7 @@ jobs:
       - name: Compilation (arm64, release)
         uses: ./.github/actions/godot-build
         with:
-          scons-flags: ${{ env.SCONS_FLAGS }} debug_symbols=no accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
+          scons-flags: ${{ env.SCONS_FLAGS }} debug_symbols=no lto=thin accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
           platform: ios
           target: template_release
 
@@ -81,7 +81,7 @@ jobs:
       - name: Generate Xcode template bundle
         uses: ./.github/actions/godot-build
         with:
-          scons-flags: ${{ env.SCONS_FLAGS }} debug_symbols=no generate_bundle=yes accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
+          scons-flags: ${{ env.SCONS_FLAGS }} debug_symbols=no lto=thin generate_bundle=yes accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
           platform: ios
           target: template_release
 

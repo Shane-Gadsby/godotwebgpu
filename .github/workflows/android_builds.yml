@@ -133,7 +133,7 @@ jobs:
         if: matrix.target == 'template'
         uses: ./.github/actions/godot-build
         with:
-          scons-flags: ${{ env.SCONS_FLAGS }} arch=arm32
+          scons-flags: ${{ env.SCONS_FLAGS }} arch=arm32 lto=thin
           platform: android
           target: template_release
 
@@ -141,7 +141,7 @@ jobs:
         if: matrix.target == 'template'
         uses: ./.github/actions/godot-build
         with:
-          scons-flags: ${{ env.SCONS_FLAGS }} arch=arm64
+          scons-flags: ${{ env.SCONS_FLAGS }} arch=arm64 lto=thin
           platform: android
           target: template_release
 

@@ -82,6 +82,12 @@
 #     unchanged. Opting out, and back in, is therefore free. Only the first run
 #     after ccache became the default pays the one-time recompile.
 #     To throw the cache away rather than bypass it, run `ccache -C`.
+#   - every RELEASE template, native and web, is built with link-time optimisation (production=yes: LTO, no debug
+#     symbols, static libstdc++), as upstream's own release templates are (board task 529: the Linux template is
+#     15% smaller, a game uses 10 MB less memory and its frames cost a few percent less CPU; a web template grows
+#     about 3% and runs the same). Debug templates and the editor are not. LTO costs build time, so a
+#     release template's first build is slower than a plain one and an incremental relink takes minutes, not seconds;
+#     --no-lto opts out while iterating. Objects built with and without it are different ccache entries.
 #   - --skip-native-templates and --web-targets/--web-threads/--web-dlink narrow
 #     what gets built while iterating. The full matrix is still the default; a
 #     narrowed run leaves builds/ a mix of this run's templates and an older
@@ -153,6 +159,7 @@ SKIP_EDITOR_PLUGINS=0
 PLUGINS_ONLY=0
 GDSCRIPT_BRACES="yes"
 WEB_RAYCAST="yes"
+RELEASE_LTO="yes"
 USE_DLSS="auto"
 USE_CCACHE="${USE_CCACHE:-yes}"
 LINKER="${LINKER:-auto}"
@@ -203,6 +210,11 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
                             (Embree: occlusion culling), module_raycast_enabled=no,
                             as upstream (GH-70621). On by default (TASKS.md 2.45);
                             --web-raycast is accepted and does nothing.
+  --no-lto                  Build the release templates (native and web) without
+                            link-time optimisation. They are built with it
+                            (production=yes) by default, as upstream's are: native
+                            templates get smaller and use less memory, web ones
+                            grow about 3%, and the link is much slower.
   --skip-editor-plugins     Don't build the Rider plugin or the VS Code .vsix.
   --no-template-link        Don't point the editor's export templates folder at
                             builds/<version>/templates (LINK_EDITOR_TEMPLATES).
@@ -270,6 +282,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--no-web-raycast)
 			WEB_RAYCAST="no"
+			shift
+			;;
+		--no-lto)
+			RELEASE_LTO="no"
 			shift
 			;;
 		--skip-editor-plugins)
@@ -790,6 +806,11 @@ fi
 # mold/lld just link the editor's ~3,400 objects in a fraction of ld.bfd's time
 # (measured: ~6s -> ~2s with debug_symbols=no; the gap is a minute or more for a
 # dev_build editor). Web builds are unaffected (wasm-ld).
+# Release templates only (production=yes: LTO, no debug symbols, static libstdc++): see the header. On web it turns on
+# ThinLTO (platform/web/detect.py), on Linux GCC's full LTO. Both web families, dlink or not, take it: upstream's own
+# release templates are production builds in every variant.
+RELEASE_LTO_ARGS=()
+[[ "$RELEASE_LTO" == "yes" ]] && RELEASE_LTO_ARGS=(production=yes)
 NATIVE_LINKER_ARGS=()
 NATIVE_CCACHE_ARGS=("$GODOT_CCACHE_SCONS_ARG")
 if [[ "$LINKER" == "auto" ]]; then
@@ -1027,7 +1048,9 @@ build_web_template() {
 	fi
 
 	step "Building web/${renderer} export template ($debug_label, dlink=$dlink, threads=$threads)..."
-	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" \
+	local lto_args=()
+	[[ "$target" == "template_release" ]] && lto_args=("${RELEASE_LTO_ARGS[@]}")
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" "${lto_args[@]}" \
 		threads="$threads" gdscript_braces="$GDSCRIPT_BRACES" module_raycast_enabled="$WEB_RAYCAST" -j"$JOBS"
 
 	local scons_zip="bin/godot.web.${target}.wasm32"
@@ -1092,9 +1115,9 @@ if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_debug accesskit="$ACCESSKIT_ENABLED" \
 		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
-	step "Building Linux export template (release)..."
+	step "Building Linux export template (release${RELEASE_LTO_ARGS:+, LTO})..."
 	env PATH="$NATIVE_PATH" scons platform=linuxbsd target=template_release accesskit="$ACCESSKIT_ENABLED" \
-		gdscript_braces="$GDSCRIPT_BRACES" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
+		gdscript_braces="$GDSCRIPT_BRACES" "${RELEASE_LTO_ARGS[@]}" "${NATIVE_LINKER_ARGS[@]}" "${NATIVE_CCACHE_ARGS[@]}" -j"$JOBS"
 
 	dest="$OUT_DIR/templates"
 	mkdir -p "$dest"
