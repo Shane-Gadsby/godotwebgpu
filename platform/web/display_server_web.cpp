@@ -38,8 +38,10 @@
 #include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/io/dir_access.h"
+#include "core/object/callable_mp.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
+#include "scene/resources/texture.h"
 #include "servers/display/native_menu.h"
 #include "servers/rendering/dummy/rasterizer_dummy.h"
 #include "servers/rendering/rendering_device.h"
@@ -561,6 +563,30 @@ DisplayServerEnums::CursorShape DisplayServerWeb::cursor_get_shape() const {
 
 void DisplayServerWeb::cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape, const Vector2 &p_hotspot) {
 	ERR_FAIL_INDEX(p_shape, DisplayServerEnums::CURSOR_MAX);
+	cursor_custom_serial[p_shape]++;
+
+	// A texture's pixels are not always there to read at once: an ImageTexture's are on the GPU, and a read-back from there
+	// arrives some frames later on WebGPU (a synchronous Texture2D.get_image() returns null until then, so a game that makes
+	// its cursors from an imported texture at start-up got none). The texture is asked for its image the way a game would
+	// wait for it, and the cursor is set when it arrives, unless another cursor was set for the shape in the meantime.
+	// Textures with their pixels on the CPU (an imported one is read from its file) answer on the next message loop.
+	Ref<Texture2D> texture = p_cursor;
+	if (texture.is_valid()) {
+		texture->get_image_async(callable_mp(this, &DisplayServerWeb::_cursor_image_ready).bind(p_cursor, (int)p_shape, p_hotspot, cursor_custom_serial[p_shape]));
+		return;
+	}
+	_cursor_set_custom_image_now(p_cursor, p_shape, p_hotspot);
+}
+
+void DisplayServerWeb::_cursor_image_ready(const Ref<Image> &p_image, const Ref<Resource> & /* keeps the texture alive until its pixels arrive */, int p_shape, const Vector2 &p_hotspot, uint32_t p_serial) {
+	if (p_serial != cursor_custom_serial[p_shape]) {
+		return; // Replaced or cleared since.
+	}
+	ERR_FAIL_COND_MSG(p_image.is_null(), "Can't read the image of the custom mouse cursor texture, so the cursor is not set.");
+	_cursor_set_custom_image_now(p_image, (DisplayServerEnums::CursorShape)p_shape, p_hotspot);
+}
+
+void DisplayServerWeb::_cursor_set_custom_image_now(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape, const Vector2 &p_hotspot) {
 	if (p_cursor.is_valid()) {
 		Ref<Image> image = _get_cursor_image_from_resource(p_cursor, p_hotspot);
 		ERR_FAIL_COND(image.is_null());
