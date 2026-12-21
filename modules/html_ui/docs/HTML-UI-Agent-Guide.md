@@ -452,7 +452,10 @@ not the numbers.
     style uses one, and a copy of a font nothing has drawn with opens no face. On a build without worker threads (a web export without thread
     support) the first layout of a view also waits for its `@font-face` files, which load on the main thread there anyway, so a page is laid
     out once in its own font instead of in the fallback first. Where there are threads the first frame still goes on without a face, and the
-    text that wants it is laid out again when it arrives.
+    text that wants it is laid out again when it arrives. What is left of that first update on the web (about 85 to 90 ms for Tuckr's menu)
+    is mostly code running for the first time (the browser compiles each WebAssembly function on its first call, a few ms per large one:
+    the style cascade, the layout and the paint each pay it once), the user-agent style sheet's parse and index (one per process), and
+    the painter's two shaders (`painter_full` and `painter_simple`, about 14 ms together, whatever the page).
 
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update

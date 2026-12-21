@@ -29,7 +29,7 @@ const server = createServer((req, res) => {
 	res.writeHead(200, { 'Content-Type': MIME[extname(f)] || 'application/octet-stream', 'Content-Length': statSync(f).size }); res.end(readFileSync(f));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const ctx = await launcher.launchChrome({ mode: 'real', headless: false, userDataDir: true, args: ['--gpu-no-context-lost', '--disable-gpu-shader-disk-cache'], launchOptions: { viewport: { width: 1280, height: 720 } } });
+const ctx = await launcher.launchChrome({ mode: 'real', headless: false, userDataDir: true, args: ['--gpu-no-context-lost', '--disable-gpu-shader-disk-cache', ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : [])], launchOptions: { viewport: { width: 1280, height: 720 } } });
 const page = await ctx.newPage(); const cdp = await ctx.newCDPSession(page);
 await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 250 }); await cdp.send('Profiler.start');
 await page.addInitScript(() => { window.__ff = false; window.addEventListener('godot-webgpu-first-frame', () => { window.__ff = true; }); });

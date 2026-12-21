@@ -70,10 +70,34 @@ void font_changed(uint64_t p_font_id) {
 	}
 }
 
+// A font file's bytes, in one pass of two independent 64 bit chains (a font is up to megabytes, and the key is made again for every font
+// of every chain the first time a page is laid out: two murmur3 passes over the same bytes cost more than the layout of a small page).
 uint64_t hash_bytes(const PackedByteArray &p_data) {
-	const uint64_t a = hash_murmur3_buffer(p_data.ptr(), p_data.size(), 0x1234);
-	const uint64_t b = hash_murmur3_buffer(p_data.ptr(), p_data.size(), 0xABCD);
-	return (a << 32) | b;
+	const uint8_t *p = p_data.ptr();
+	const size_t n = (size_t)p_data.size();
+	uint64_t h1 = 0x9E3779B97F4A7C15ull ^ n;
+	uint64_t h2 = 0xC2B2AE3D27D4EB4Full + n;
+	size_t i = 0;
+	for (; i + 16 <= n; i += 16) {
+		uint64_t a, b;
+		memcpy(&a, p + i, 8);
+		memcpy(&b, p + i + 8, 8);
+		h1 = (h1 ^ a) * 0xFF51AFD7ED558CCDull;
+		h1 ^= h1 >> 32;
+		h2 = (h2 ^ b) * 0xC4CEB9FE1A85EC53ull;
+		h2 ^= h2 >> 29;
+	}
+	for (; i < n; i++) {
+		h1 = (h1 ^ p[i]) * 0x100000001B3ull;
+		h2 = (h2 + p[i]) * 0x9E3779B97F4A7C15ull;
+	}
+	h1 ^= h1 >> 33;
+	h1 *= 0xFF51AFD7ED558CCDull;
+	h1 ^= h1 >> 33;
+	h2 ^= h2 >> 31;
+	h2 *= 0xC4CEB9FE1A85EC53ull;
+	h2 ^= h2 >> 31;
+	return h1 ^ ((h2 << 32) | (h2 >> 32));
 }
 
 uint64_t hash_variant(const Variant &p_v) {
