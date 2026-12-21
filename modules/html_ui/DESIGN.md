@@ -2594,6 +2594,17 @@ walk's (it is a set; the content-visibility pass hashes it in order and at worst
 `boxes[0].scroll_min` come from box 0's stored ink (`settle_document_overflow()`). `LayoutTree::regional_overflow = false` makes
 every layout take the full walk.
 
+**Inks relative to the box, and the subtrees the cache kept (board task 413).** `Box::overflow_ink` and `Box::hit_ink` are kept relative to
+`border_rect.position` (`ink_rect()` and `hit_rect()` give them in view space), so a subtree that only moved still holds them. The
+incremental layout of the page (`layout_incremental()` step 5) then has `compute_overflow()` leave alone a box that the cache answered for
+in this pass (`hit_pass == cache_pass`, not laid out again) instead of walking its subtree: a grid track that grew moves a thousand cells,
+and the walk of every box under them was a third of the layout. Not when the box is or holds a scroll container (`Box::scroll_below`: the
+list wants them), when it is a multicol container (its columns cut what is in it), when its border box has another size than when its inks
+were settled (`Box::ink_size`: a flex or grid parent stretched it after the cache answered), or on a page with vertical flows or
+anchored boxes. `LayoutTree::overflow_boxes` says how many boxes the last layout worked out. `LayoutDamage` takes more than 256 marked
+boxes in such a layout (a fifth of the boxes, `LayoutDamage::limit`), and answers `mark_*()` from a per-box byte rather than a walk of its
+lists, so the display list rebuilds the chunks of the cells that moved and keeps the rest.
+
 **The scroll range after a transform (board task 495).** A change between two transforms lays nothing out, but it moves what the
 element adds to the scrollable overflow above it. `css_diff_styles()` says so with `STYLE_DIFF_MOVED`, the style pass lists the element
 (`Dom::mark_transform_moved()`), and `LayoutEngine::refresh_moved_overflow()` runs `overflow_of_box()` from it upwards until a box stays

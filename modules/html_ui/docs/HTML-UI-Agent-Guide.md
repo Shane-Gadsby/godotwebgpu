@@ -404,7 +404,7 @@ not the numbers.
 | Class that changes only paint (colour, background) | 0.025 ms | 0.025 ms |
 | `transform` or `scale` of one cell that already has one | 0.055 ms | 0.055 ms |
 | Class that adds or removes a `transform` | 0.46 ms | 0.47 ms |
-| Width of one cell | 1.5 ms | 2.2 ms |
+| Width of one cell | 1.3 ms | 2.0 ms |
 | Text of all 1,000 cells | 10 ms | 13 ms |
 | Writing the value that is already there | 0.003 ms | 0.003 ms |
 | Padding of ten cells, reading each back as it is written | 19 ms | |
