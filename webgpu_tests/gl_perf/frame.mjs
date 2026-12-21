@@ -12,6 +12,9 @@ const c0 = threadCpu(b.browser);
 const f0 = await b.page.evaluate(() => window.__frames); const m0 = await metrics();
 await sleep(+arg('measure', 6000));
 const c1 = threadCpu(b.browser); const m1 = await metrics(); const f1 = await b.page.evaluate(() => window.__frames);
+// The main thread may run ahead of the GPU process (commands queue); a gl.finish() after the window says how far: the frame time
+// is only a throughput when the drain is small next to the window.
+const drain_ms = await b.page.evaluate(() => { const gl = document.querySelector('canvas').getContext('webgl2'); if (!gl) return -1; const t = performance.now(); gl.finish(); return performance.now() - t; });
 const wall = m1.Timestamp - m0.Timestamp, f = Math.max(f1 - f0, 1);
-console.log(JSON.stringify({ frame_ms: +(1000 * wall / f).toFixed(3), busy: +(100 * (m1.TaskDuration - m0.TaskDuration) / wall).toFixed(1), frames: f1 - f0, gpu_total: +(1000 * sumType(c0, c1, 'gpu-process') / f).toFixed(2), renderer_total: +(1000 * sumType(c0, c1, 'renderer') / f).toFixed(2), cpu_ms_per_frame: Object.fromEntries(cpuDelta(c0, c1, 4).map(([k, v]) => [k, +(1000 * v / f).toFixed(2)])) }));
+console.log(JSON.stringify({ drain_ms: +drain_ms.toFixed(1), frame_ms: +(1000 * wall / f).toFixed(3), busy: +(100 * (m1.TaskDuration - m0.TaskDuration) / wall).toFixed(1), frames: f1 - f0, gpu_total: +(1000 * sumType(c0, c1, 'gpu-process') / f).toFixed(2), renderer_total: +(1000 * sumType(c0, c1, 'renderer') / f).toFixed(2), cpu_ms_per_frame: Object.fromEntries(cpuDelta(c0, c1, 4).map(([k, v]) => [k, +(1000 * v / f).toFixed(2)])) }));
 await b.close();
