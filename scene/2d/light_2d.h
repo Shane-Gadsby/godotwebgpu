@@ -34,6 +34,8 @@
 #include "scene/2d/node_2d.h"
 #include "scene/resources/curve.h"
 
+class LightBeam2D;
+
 class Light2D : public Node2D {
 	GDCLASS(Light2D, Node2D);
 
@@ -190,6 +192,11 @@ private:
 	void _release_shape_texture();
 	void _apply_offset();
 	Rect2 _get_texture_rect() const;
+	// The volumetric beam (LightingEnvironment2D, board task 543): made while the intensity is above 0 and there is a texture.
+	real_t volumetric_intensity = 0.0;
+	LightBeam2D *beam = nullptr;
+	void _update_beam();
+	void _update_beam_group(bool p_member);
 
 protected:
 	void _notification(int p_what);
@@ -264,6 +271,8 @@ public:
 	Light2DShapeTexture::Params get_shape_params() const;
 	// The rectangle the light covers, in the node's local space, with the offset applied.
 	Rect2 get_light_rect() const;
+	void set_volumetric_intensity(real_t p_intensity);
+	real_t get_volumetric_intensity() const;
 
 	PackedStringArray get_configuration_warnings() const override;
 

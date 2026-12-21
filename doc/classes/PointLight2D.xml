@@ -75,6 +75,10 @@
 		<member name="width" type="float" setter="set_width" getter="get_width" default="32.0">
 			With [constant SHAPE_LINE]: how wide the light is across, in pixels, which is how far it reaches from the line it grows around.
 		</member>
+		<member name="volumetric_intensity" type="float" setter="set_volumetric_intensity" getter="get_volumetric_intensity" default="0.0">
+			If above [code]0[/code] and the viewport has a [LightingEnvironment2D] with [member LightingEnvironment2D.volumetric_enabled], the light's own picture is also drawn over the scene as a beam: the light's [member texture] (with its [member Light2D.color] and [member Light2D.energy]) added to the image, cut by occluders when [member Light2D.shadow_enabled] is on, and dimmed by the environment's dust. This value multiplies the beam's brightness.
+			The beam is an item drawn where the light node is drawn: it follows the light's [member CanvasItem.z_index] and its place in the tree, so put the light after what the beam should shine on (or give it a higher z index). Cost is one lit quad the size of the light's texture; without an environment that enables volumetric lighting the beam is not drawn at all.
+		</member>
 	</members>
 	<constants>
 		<constant name="SHAPE_TEXTURE" value="0" enum="Shape">

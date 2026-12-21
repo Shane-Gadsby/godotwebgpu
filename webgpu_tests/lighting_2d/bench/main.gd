@@ -1,6 +1,8 @@
 extends Node2D
 # Light bench (webgpu_tests/lighting_2d/bench, board tasks 538 and 537): N PointLight2D over a field of 510 sprites.
-# Args after "--": n_lights shadow(0/1) occluders normal(0/1) [texture_scale [selection(0 importance, 1 list) [order_independent(0/1)]]]
+# Args after "--": n_lights shadow(0/1) occluders normal(0/1) [texture_scale [selection(0 importance, 1 list) [order_independent(0/1) [environment]]]]
+# environment (phase 6, board task 543): none (no node), off (a LightingEnvironment2D with both effects off), offv (off, lights with a volumetric intensity: the beams are culled), ao, beam, dust (beams with a
+# scrolling dust texture), both (ao and beams). Lights get a volumetric intensity of 1 for beam, dust and both.
 # A texture_scale of 6 makes every light reach every sprite, so with more than 15 lights every item is over the per-item limit.
 var n := 0
 var shadow := false
@@ -9,6 +11,7 @@ var use_normal := false
 var light_scale := 1.0
 var selection := 1
 var oi := false
+var env := "none"
 var frames := 0
 var cpu: Array = []
 var gpu: Array = []
@@ -20,6 +23,7 @@ func _ready() -> void:
 	if a.size() > 4: light_scale = float(a[4])
 	if a.size() > 5: selection = int(a[5])
 	if a.size() > 6: oi = a[6] == "1"
+	if a.size() > 7: env = a[7]
 	# Settings of the fork's 2D lighting work; an engine without it ignores them (and behaves as selection 1, oi 0).
 	ProjectSettings.set_setting("rendering/2d/lighting/light_selection", selection)
 	ProjectSettings.set_setting("rendering/2d/lighting/order_independent_blend", oi)
@@ -71,6 +75,8 @@ func _ready() -> void:
 		l.shadow_enabled = shadow
 		l.shadow_filter = Light2D.SHADOW_FILTER_PCF5
 		l.height = 40.0
+		if env in ["beam", "dust", "both", "offv"]:
+			l.set("volumetric_intensity", 1.0) # An engine without phase 6 has no such property and ignores it.
 		add_child(l)
 	for i in n_occ:
 		var o := LightOccluder2D.new()
@@ -79,6 +85,24 @@ func _ready() -> void:
 		o.occluder = p
 		o.position = Vector2(rng.randf_range(0, 1920), rng.randf_range(0, 1080))
 		add_child(o)
+	if env != "none" and ClassDB.class_exists("LightingEnvironment2D"):
+		var e: Node = ClassDB.instantiate("LightingEnvironment2D")
+		e.set("ambient_occlusion_enabled", env in ["ao", "both"])
+		e.set("ambient_occlusion_radius", 48.0)
+		e.set("volumetric_enabled", env in ["beam", "dust", "both"])
+		if env == "dust":
+			var noise := NoiseTexture2D.new()
+			noise.noise = FastNoiseLite.new()
+			noise.seamless = true
+			noise.width = 256
+			noise.height = 256
+			e.set("volumetric_dust_texture", noise)
+		add_child(e)
+	if env != "none" or a.size() > 7:
+		# Ambient only matters to AO: a CanvasModulate so there is an ambient term to darken (also in the "none" rows, for a fair compare).
+		var cm := CanvasModulate.new()
+		cm.color = Color(0.6, 0.6, 0.6)
+		add_child(cm)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	t0 = Time.get_ticks_usec()
 
@@ -91,5 +115,5 @@ func _process(_d: float) -> void:
 	if frames == 360:
 		var dt := (Time.get_ticks_usec() - t0) / 1000.0
 		cpu.sort(); gpu.sort()
-		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
+		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
 		get_tree().quit()

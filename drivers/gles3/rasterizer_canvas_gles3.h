@@ -177,6 +177,8 @@ public:
 		float tex_to_sdf;
 		uint32_t flags; // CanvasLighting2D::STATE_FLAG_*
 		uint32_t pad2;
+
+		float ambient_occlusion[4]; // Radius, intensity and power of LightingEnvironment2D's ambient occlusion.
 	};
 
 	static_assert(sizeof(StateBuffer) % 16 == 0, "2D state UBO size must be a multiple of 16 bytes");

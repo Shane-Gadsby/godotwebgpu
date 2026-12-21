@@ -11,6 +11,7 @@ USE_NINEPATCH = false
 USE_PRIMITIVE = false
 USE_ATTRIBUTES = false
 USE_INSTANCING = false
+USE_AMBIENT_OCCLUSION = false
 
 #[vertex]
 
@@ -593,6 +594,20 @@ float map_ninepatch_axis(float pixel, float draw_size, float tex_pixel_size, flo
 
 #endif
 
+#ifdef USE_AMBIENT_OCCLUSION
+// LightingEnvironment2D's ambient occlusion (board task 543), as in the Forward+ canvas shader: how much of the ambient
+// term (CanvasModulate) is left at a screen position, from the distance to the nearest occluder in the canvas SDF. Inside
+// an occluder nothing is occluded. At distance d outside: mix(1, pow(smoothstep(0, radius, d), power), intensity).
+float ambient_occlusion_factor(vec2 p_screen_pos) {
+	float d = texture_sdf(screen_uv_to_sdf(p_screen_pos * screen_pixel_size));
+	if (d < 0.0) {
+		return 1.0;
+	}
+	float t = smoothstep(0.0, max(ambient_occlusion.x, 0.0001), d);
+	return mix(1.0, pow(t, ambient_occlusion.z), ambient_occlusion.y);
+}
+#endif
+
 float msdf_median(float r, float g, float b) {
 	return max(min(r, g), min(max(r, g), b));
 }
@@ -748,6 +763,9 @@ void main() {
 	float light_only_alpha = 0.0;
 #elif !defined(MODE_UNSHADED)
 	color *= canvas_modulation;
+#ifdef USE_AMBIENT_OCCLUSION
+	color.rgb *= ambient_occlusion_factor(vertex);
+#endif
 #endif
 
 #if !defined(DISABLE_LIGHTING) && !defined(MODE_UNSHADED)

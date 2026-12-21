@@ -123,6 +123,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 				uint32_t use_lighting : 1;
 				uint32_t use_msdf : 1;
 				uint32_t use_lcd : 1;
+				uint32_t use_ambient_occlusion : 1;
 			};
 		};
 	};
@@ -604,6 +605,8 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 			float tex_to_sdf;
 			float shadow_pixel_size;
 			uint32_t flags;
+
+			float ambient_occlusion[4]; // Radius, intensity and power of LightingEnvironment2D's ambient occlusion.
 		};
 
 		LocalVector<Batch> canvas_instance_batches;
@@ -661,6 +664,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	bool items_shifted = false;
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
 	CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
+	bool lighting_ambient_occlusion = false; // the viewport's LightingEnvironment2D asks for ambient occlusion in this canvas_render_items() (task 543)
 
 	TextureInfo default_texture_info;
 

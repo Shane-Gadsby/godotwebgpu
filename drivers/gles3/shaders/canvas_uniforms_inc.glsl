@@ -50,6 +50,8 @@ layout(std140) uniform CanvasData { //ubo:0
 	float tex_to_sdf;
 	uint canvas_flags;
 	uint pad2;
+
+	vec4 ambient_occlusion; // radius (canvas units), intensity, power. Read only with USE_AMBIENT_OCCLUSION (board task 543).
 };
 
 #ifndef DISABLE_LIGHTING

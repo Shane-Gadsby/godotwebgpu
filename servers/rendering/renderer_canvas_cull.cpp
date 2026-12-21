@@ -312,6 +312,18 @@ void RendererCanvasCull::_cull_canvas_item(Item *p_canvas_item, const Transform2
 		return;
 	}
 
+	if (ci->beam_light_rid.is_valid()) {
+		// A volumetric beam of a light (board task 543): only drawn where the viewport's LightingEnvironment2D enables them,
+		// and lit by its light alone (select_item_lights() reads the pointer).
+		if (!RSG::canvas_render->get_lighting_environment().volumetric) {
+			return;
+		}
+		ci->beam_light = canvas_light_owner.get_or_null(ci->beam_light_rid);
+		if (!ci->beam_light) {
+			return;
+		}
+	}
+
 	if (ci->children_order_dirty) {
 		ci->child_items.sort_custom<ItemIndexSort>();
 		ci->children_order_dirty = false;
@@ -631,6 +643,16 @@ void RendererCanvasCull::canvas_item_set_light_mask(RID p_item, int p_mask) {
 	ERR_FAIL_NULL(canvas_item);
 
 	canvas_item->light_mask = p_mask;
+}
+
+void RendererCanvasCull::canvas_item_set_light_beam(RID p_item, RID p_light) {
+	Item *canvas_item = canvas_item_owner.get_or_null(p_item);
+	ERR_FAIL_NULL(canvas_item);
+
+	canvas_item->beam_light_rid = p_light;
+	if (p_light.is_null()) {
+		canvas_item->beam_light = nullptr;
+	}
 }
 
 void RendererCanvasCull::canvas_item_set_transform(RID p_item, const Transform2D &p_transform) {
