@@ -397,10 +397,10 @@ TEST_CASE("[HtmlUI][ParagraphCache] texts nobody uses are kept by what they weig
 }
 
 TEST_CASE("[SceneTree][HtmlUI][Layout] A single plain word has no opportunity to break a line, in any language") {
-	for (const char *word : { "Score", "0", "1,234", "1,234,567.89", "12:34:56", "50/100", "75%", "x2", "Level9", "" }) {
+	for (const char *word : { "Score", "0", "1,234", "1,234,567.89", "12:34:56", "50/100", "75%", "x2", "Level9", "", "$5", "$1043", "$1,234.50" }) {
 		CHECK_MESSAGE(is_single_plain_word(word), word);
 	}
-	for (const char *other : { "a b", " a", "a ", "a-b", "-5", "a/b", "a,b", "1,", ",1", "1,,2", "5% a", "50%1", "$5", "a\tb", "1\n2" }) {
+	for (const char *other : { "a b", " a", "a ", "a-b", "-5", "a/b", "a,b", "1,", ",1", "1,,2", "5% a", "50%1", "$", "$a", "5$", "$-5", "$$5", "a\tb", "1\n2" }) {
 		CHECK_FALSE_MESSAGE(is_single_plain_word(other), other);
 	}
 	CHECK_FALSE(is_single_plain_word(String::utf8("\u6f22\u5b57")));
@@ -409,7 +409,7 @@ TEST_CASE("[SceneTree][HtmlUI][Layout] A single plain word has no opportunity to
 	// Whatever it accepts, the TextServer finds nothing in.
 	Ref<Font> font = ThemeDB::get_singleton()->get_fallback_font();
 	REQUIRE(font.is_valid());
-	const String alphabet = "aZeb0123456789,.:/%- ";
+	const String alphabet = "aZeb0123456789,.:/%-$ ";
 	RandomNumberGenerator rng;
 	rng.set_seed(203);
 	int accepted = 0;
@@ -448,15 +448,15 @@ TEST_CASE("[SceneTree][HtmlUI][Layout] A single plain word has no opportunity to
 }
 
 TEST_CASE("[SceneTree][HtmlUI][Layout] Plain words break a line after each space and nowhere else, in any language") {
-	for (const char *text : { "Wave 12", "Find 3/12 herbs", "Time 12:34", "Hull 75% ok", "Quest: go home.", "a b c" }) {
+	for (const char *text : { "Wave 12", "Find 3/12 herbs", "Time 12:34", "Hull 75% ok", "Quest: go home.", "a b c", "Cost $5", "$5 x", "$5 or $10", "Price: $1,234.50 now" }) {
 		CHECK_MESSAGE(is_plain_words(text), text);
 	}
-	for (const char *other : { " a", "a ", "a  b", "a - b", "a-b c", "(a) b", "a 'b'", "a\tb", "a\nb", "$5 x", "x %5", "a.. b", "a/b c" }) {
+	for (const char *other : { " a", "a ", "a  b", "a - b", "a-b c", "(a) b", "a 'b'", "a\tb", "a\nb", "x %5", "a.. b", "a/b c", "a$5", "$ 5", "$a", "5 $", "$$5 x" }) {
 		CHECK_FALSE_MESSAGE(is_plain_words(other), other);
 	}
 	Ref<Font> font = ThemeDB::get_singleton()->get_fallback_font();
 	REQUIRE(font.is_valid());
-	const String alphabet = "aZeb0123  456789,.:/%-!?(";
+	const String alphabet = "aZeb0123  456789,.:/%-!?($";
 	RandomNumberGenerator rng;
 	rng.set_seed(2033);
 	int accepted = 0, with_space = 0, wrong = 0, other_breaks = 0;

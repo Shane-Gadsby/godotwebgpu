@@ -278,6 +278,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::StyleEngine::release_shared_sheets();
 	HtmlUI::paragraph_cache_clear();
+	HtmlUI::css_selector_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlView3D::free_shared_shaders();
 	HtmlUI::html_ui_clear_image_cache();

@@ -653,6 +653,8 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	LocalVector<Vector2i> group_run_children_shift; // where each of those is drawn in the back buffer, relative to where it stands (task 528)
 	LocalVector<Vector2i> group_run_screen_shift;
 	bool group_run_shift_ok = false; // groups of a run may be drawn elsewhere in the back buffer (no lights), for this canvas_render_items()
+	bool batch_clear_back_buffer = false; // the next _render_batch_items() into the back buffer clears it as its pass begins
+	LocalVector<Item *> group_run_pending; // the items waiting on the target while a run draws its children first
 	LocalVector<Vector2i> items_shift; // parallel to items[]: for a run's items, the shift of their group; all zero outside a _render_batch_items() call
 	bool items_shifted = false;
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)

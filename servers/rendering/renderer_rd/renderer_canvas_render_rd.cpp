@@ -1139,6 +1139,10 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	static const bool group_runs = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_RUNS").is_empty();
 	// GODOT_NO_CANVAS_GROUP_HOIST=1 only draws groups that are next to each other in a run, as before task 508.
 	static const bool group_hoists = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_HOIST").is_empty();
+	// GODOT_NO_CANVAS_GROUP_PREPASS=1 draws the items before a run first again, then the run's children (task 533: A/B).
+	static const bool group_prepass = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_PREPASS").is_empty();
+	// GODOT_NO_CANVAS_GROUP_PASSCLEAR=1 clears the back buffer in a compute pass of its own before a run's children again (task 533: A/B).
+	static const bool group_pass_clear = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_PASSCLEAR").is_empty();
 	// GODOT_NO_CANVAS_GROUP_SHIFT=1 never draws a group elsewhere in the back buffer (task 528: A/B, read for every frame so a test can switch it).
 	// Groups drawn elsewhere need the screen position of every item to be the target's, so lights keep it off.
 	group_run_shift_ok = p_light_list == nullptr && p_directional_light_list == nullptr && OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_SHIFT").is_empty();
@@ -1148,6 +1152,8 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	int run_groups_drawn = 0;
 	int run_groups_shifted = 0;
 	int groups_alone = 0;
+	int runs_first = 0; // runs whose children were drawn before the items waiting on the target
+	int runs_cleared = 0; // runs whose children's pass cleared the back buffer itself
 
 	RenderTarget to_render_target;
 	to_render_target.render_target = p_to_render_target;
@@ -1171,9 +1177,30 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 				runs_drawn++;
 				run_groups_drawn += run_groups;
 				run_groups_shifted += run_shifted;
-				_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
+				// The children's pass writes the back buffer only, and nothing pending reads it, so it runs before the items waiting on the
+				// target: those, the run's pictures and what follows then share one pass on the target instead of two (task 533). Not when
+				// the back buffer was copied for a screen texture, or an item waiting is a group's picture, which reads it.
+				bool pending_first = group_prepass && item_count > 0 && !material_screen_texture_cached && !update_skeletons;
+				for (int i = 0; pending_first && i < item_count; i++) {
+					pending_first = items[i]->canvas_group == nullptr;
+				}
+				int pending_count = 0;
+				if (pending_first) {
+					runs_first++;
+					pending_count = item_count;
+					group_run_pending.resize(pending_count);
+					memcpy(group_run_pending.ptr(), items, sizeof(Item *) * pending_count);
+				} else {
+					_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
+				}
 				item_count = 0;
-				texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
+				// The children's pass clears the back buffer as it begins, not a compute pass of its own beforehand. Everything of the back
+				// buffer goes, so not when an earlier copy of the screen is still to be read from it.
+				const bool clear_in_pass = group_pass_clear && !material_screen_texture_cached;
+				runs_cleared += clear_in_pass ? 1 : 0;
+				if (!clear_in_pass) {
+					texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
+				}
 				for (uint32_t i = 0; i < group_run_children.size(); i++) {
 					Item *c = group_run_children[i];
 					c->canvas_group_owner = nullptr; // must be cleared
@@ -1181,7 +1208,17 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 					items[i] = c;
 					_set_item_shift(i, group_run_children_shift[i]);
 				}
+				batch_clear_back_buffer = clear_in_pass;
 				_render_batch_items(to_render_target, group_run_children.size(), canvas_transform_inverse, p_light_list, r_sdf_used, true, r_render_info);
+				if (batch_clear_back_buffer) {
+					// Nothing was drawn, so nothing cleared the buffer.
+					batch_clear_back_buffer = false;
+					texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
+				}
+				if (pending_count > 0) {
+					memcpy(items, group_run_pending.ptr(), sizeof(Item *) * pending_count);
+					item_count = pending_count;
+				}
 				for (uint32_t i = 0; i < group_run_screen.size(); i++) {
 					Item *s = group_run_screen[i];
 					s->canvas_group_owner = nullptr;
@@ -1363,7 +1400,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	}
 
 	if (groups_alone + run_groups_drawn > 0 && OS::get_singleton()->is_stdout_verbose()) {
-		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted));
+		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer, %d runs drawn before the items waiting, %d runs cleared in their pass", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted, runs_first, runs_cleared));
 	}
 
 	texture_info_map.clear();
@@ -2804,6 +2841,12 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 	}
 
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(framebuffer);
+
+	if (p_to_backbuffer && batch_clear_back_buffer) {
+		batch_clear_back_buffer = false;
+		clear = true;
+		clear_color = Color(0, 0, 0, 0);
+	}
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(framebuffer, clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_color, 1.0f, 0, Rect2(), RDD::BreadcrumbMarker::UI_PASS);
 
