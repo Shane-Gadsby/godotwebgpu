@@ -58,6 +58,11 @@ bool is_single_plain_word(const String &p_text) {
 		if (is_ascii_alphanumeric_char(c[i])) {
 			continue;
 		}
+		// $5: the line breaker keeps a currency sign with the number after it (a money counter changes every frame; shaping it was
+		// finding its breaks every time).
+		if (i == 0 && c[i] == '$' && i + 1 < n && is_digit(c[i + 1])) {
+			continue;
+		}
 		// 1,234.5 and 12:34 and 50/100 and 75%.
 		const bool after_digit = i > 0 && is_digit(c[i - 1]);
 		if (after_digit && c[i] == '%' && i + 1 == n) {
@@ -78,12 +83,15 @@ bool is_plain_words(const String &p_text) {
 		if (is_ascii_alphanumeric_char(c[i])) {
 			continue;
 		}
+		if (c[i] == '$' && (i == 0 || c[i - 1] == ' ') && i + 1 < n && is_digit(c[i + 1])) {
+			continue; // $5 at the start of a word
+		}
 		if (i == 0) {
 			return false;
 		}
 		const bool ends_word = i + 1 == n || c[i + 1] == ' ';
 		if (c[i] == ' ') {
-			if (c[i - 1] == ' ' || i + 1 == n || !is_ascii_alphanumeric_char(c[i + 1])) {
+			if (c[i - 1] == ' ' || i + 1 == n || !(is_ascii_alphanumeric_char(c[i + 1]) || (c[i + 1] == '$' && i + 2 < n && is_digit(c[i + 2])))) {
 				return false;
 			}
 			continue;
