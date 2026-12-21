@@ -125,4 +125,44 @@ TEST_CASE("[FontFile] Create font file and check data") {
 #endif
 }
 
+TEST_CASE("[FontFile] Load Dynamic Font - the same file loaded again shares its bytes while another holds them") {
+	const String path = "thirdparty/fonts/Inter_Regular.woff2";
+	Ref<FontFile> a;
+	a.instantiate();
+	REQUIRE(a->load_dynamic_font(path) == OK);
+	const PackedByteArray first = a->get_data();
+	REQUIRE(first.size() > 0);
+
+	Ref<FontFile> b;
+	b.instantiate();
+	REQUIRE(b->load_dynamic_font(path) == OK);
+	CHECK_MESSAGE(b->get_data().ptr() == first.ptr(), "the second load shares the first's bytes");
+	CHECK(b->get_data().size() == first.size());
+
+	// A font whose bytes were replaced is not what the next load shares.
+	Ref<FontFile> c;
+	c.instantiate();
+	c->set_data(PackedByteArray(first));
+	PackedByteArray other = first.duplicate();
+	other.write[0] = other[0] ^ 0xFF;
+	a->set_data(other);
+	Ref<FontFile> d;
+	d.instantiate();
+	REQUIRE(d->load_dynamic_font(path) == OK);
+	CHECK_MESSAGE(d->get_data().ptr() != other.ptr(), "bytes changed after the load are not handed to the next one");
+	CHECK(d->get_data().size() == first.size());
+	CHECK(d->get_data()[0] == first[0]);
+
+	// The bytes go with their last holder: a font loaded after every other is gone reads the file again.
+	a.unref();
+	b.unref();
+	c.unref();
+	d.unref();
+	Ref<FontFile> e;
+	e.instantiate();
+	REQUIRE(e->load_dynamic_font(path) == OK);
+	CHECK(e->get_data().size() == first.size());
+	CHECK(e->get_data()[0] == first[0]);
+}
+
 } // namespace TestFontFile

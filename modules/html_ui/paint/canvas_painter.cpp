@@ -1033,6 +1033,14 @@ static RID get_shared_mask_shader() {
 	return get_shared_shader_rid(PS_MASK);
 }
 
+bool CanvasPainter::is_full_shader_made() {
+	return shared_shaders[PS_FULL].is_valid();
+}
+
+bool CanvasPainter::is_simple_shader_made() {
+	return shared_shaders[PS_SIMPLE].is_valid();
+}
+
 void CanvasPainter::free_shared_shader() {
 	for (RID &shader : shared_shaders) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
@@ -1049,7 +1057,22 @@ void CanvasPainter::get_shader_codes(Vector<Pair<String, String>> &r_codes) {
 }
 
 bool CanvasPainter::is_available() const {
-	return RenderingServer::get_singleton() && get_shared_shader().is_valid();
+	// The shaders are made when the first run that needs one is drawn (_full_material(), _setup_run()): each is six canvas
+	// variants in the driver, a few MB of heap (task 526), and a page may never draw with the full one.
+	return RenderingServer::get_singleton() != nullptr;
+}
+
+// The material of the full painter shader, made with the first run or item that takes it.
+RID CanvasPainter::_full_material() {
+	if (!material.is_valid()) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		material = rs->material_create();
+		rs->material_set_shader(material, get_shared_shader());
+		if (ops_texture.is_valid()) {
+			rs->material_set_param(material, "ops", ops_texture);
+		}
+	}
+	return material;
 }
 
 void CanvasPainter::free_resources() {
@@ -1176,7 +1199,7 @@ RID CanvasPainter::_run() {
 	}
 	if (!lv.run.is_valid()) {
 		lv.run = _new_item(lv.item);
-		RenderingServer::get_singleton()->canvas_item_set_material(lv.run, material);
+		RenderingServer::get_singleton()->canvas_item_set_material(lv.run, _full_material());
 	}
 	return lv.run;
 }
@@ -1210,11 +1233,9 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	Ref<Image> img = Image::create_from_data(width, tex_rows, false, Image::FORMAT_RGBA8, ops_bytes);
 	ops_texture = rs->texture_2d_create(img);
 	dirty_rows.clear();
-	if (!material.is_valid()) {
-		material = rs->material_create();
-		rs->material_set_shader(material, get_shared_shader());
+	if (material.is_valid()) {
+		rs->material_set_param(material, "ops", ops_texture);
 	}
-	rs->material_set_param(material, "ops", ops_texture);
 	if (mask_material.is_valid()) {
 		rs->material_set_param(mask_material, "ops", ops_texture);
 	}
@@ -4416,7 +4437,7 @@ void CanvasPainter::_setup_run(Node *p_node, const Spec &p_spec) {
 			want = simple_material;
 			stats.simple_runs++;
 		} else {
-			want = material;
+			want = _full_material();
 		}
 	}
 	if (p_node->run_material != want) {

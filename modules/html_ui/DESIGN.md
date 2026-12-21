@@ -1088,7 +1088,7 @@ A button's text is centred on the font's line box (ascent plus descent), in Chro
 ## 223 and 296 leftovers
 
 - **Image headers:** `dom/html_image_header.*` reads PNG, JPEG, WebP, BMP, DDS and TGA headers; `ResourceGate::image_data_header_ok` / `image_file_header_ok` refuse an image over `max_image_dimension` before decoding (data: URLs and files, in `html_ui_load_image`; an SVG's root width/height in `svg_load_file`). Refusals are remembered by declared size. No pixel-count limit.
-- **Paragraph cache:** paragraphs are held by count (many views share one); entries keep their fonts alive; `paragraph_font_key()` is a content key (font bytes plus TextServer face settings, memoised, reset on the font's `changed`); `FontResolver::unicode_range_key` is in the signature; an entry whose font key or RIDs changed is dropped, never handed out. `paragraph_cache_stats` / `paragraph_cache_set_enabled` for measurement.
+- **Paragraph cache:** paragraphs are held by estimated size (`entry_cost()`: a fixed part and a part per character, 2 MiB of room for those nobody holds, task 526; many views share one); entries keep their fonts alive; `paragraph_font_key()` is a content key (font bytes plus TextServer face settings, memoised, reset on the font's `changed`); `FontResolver::unicode_range_key` is in the signature; an entry whose font key or RIDs changed is dropped, never handed out. `paragraph_cache_stats` / `paragraph_cache_set_enabled` for measurement.
 - **Interaction clock:** `HtmlView::interaction_msec()` (the tester's manual clock, else the wall clock) drives the 600 ms click count, typing undo runs, select type-ahead and the validation bubble timeout.
 - **Tester capture:** `HtmlUITester::capture_pixel_rect` maps through the viewport's final transform and the view's canvas transform (letterbox safe).
 - **@import placement and grammar** (Chrome 159): url, then one layer, one supports(), then media, in that order; an invalid layer name drops the rule; imports only before any rule other than @charset and @layer statements, and an @layer statement after an @import ends the place for imports (`imports_allowed` / `imports_seen` in the parser).
@@ -1885,8 +1885,8 @@ step and checks the scene is open and the inspector shows no `HtmlDocument`; wit
   stores `retained_viewport` after an incremental pass. A page in a vertical writing mode (`has_flows`) or with content-visibility boxes
   (`has_skipped`, `has_cv_auto`) is laid out in full as before. A restyle the resize causes (vw units, media queries) marks nodes dirty as ever and
   they are owners of the pass. Measured (`[LayoutPrereq]`, median): game UI 7.6 -> 2.3 ms, 2,000 row list 92-120 -> 2.6 ms.
-- **Paragraph cache holds what a big page needs.** `Cache::max_available()` is the larger of 4096 and twice the most paragraphs held since the cache was last
-  emptied (`held_peak`, capped at 262,144). Before, a page with more than 4,096 paragraphs emptied the whole cache every full layout, so every resize
+- **Paragraph cache holds what a big page needs.** `Cache::max_available()` is the larger of 2 MiB of estimated cost and twice the most held since the cache was last
+  emptied (`held_peak`, capped at 256 MiB; it was a count of 4096, capped at 262,144, until task 526 made it a size, see below). Before, a page with more than 4,096 paragraphs emptied the whole cache every full layout, so every resize
   shaped all its text again.
 - **`paragraph_font_key()` forgets dead fonts.** Over 4096 entries it erases the entries of fonts that are gone (an object id is never reused) and sets the next sweep at twice the size.
   It used to mark every entry invalid and never erase, so after about 4,100 fonts had been made in one process each lookup hashed the font's bytes again: the full `[HtmlUI]` suite ran the
@@ -2895,7 +2895,13 @@ A list whose structure changed (a tooltip opened) is grouped again whole, but a 
 
 ### The paragraph cache frees a little at a time (task 203)
 
-Shaped texts nobody holds are kept in the order they were let go of. Past the limit (4,096, or twice the most that were held) each release frees the two oldest, where it used to empty the whole cache: a HUD that shows new numbers every frame freed thousands of texts in one frame. `held_peak` goes down by one for each text freed, so the room a large page needed is given back.
+Shaped texts nobody holds are kept in the order they were let go of. Past the limit (2 MiB of estimated cost, or twice the most that were held) each release frees the two oldest, where it used to empty the whole cache: a HUD that shows new numbers every frame freed thousands of texts in one frame. `held_peak` goes down by the cost of each text freed, so the room a large page needed is given back.
+
+The limit is a size, not a count (task 526). A shaped text keeps its HarfBuzz buffer, bidi and break data and glyph vectors in the text server, 2.9 KB for a counter of four digits, and the count it was first limited by (4,096) left 12 MB of them behind in Tuckr, whose money counter makes a new text every frame. `entry_cost()` estimates one as 1,536 bytes plus 128 per character (`shaped_text_get_range()`); `held`, `held_peak` and `available` are sums of it.
+
+### Shaders and the style engine are made when needed (task 526)
+
+`painter_full` is made by the first run that takes it (`CanvasPainter::_full_material()`), not by `is_available()`: it is six canvas variants of a big fragment program, about 11 MB of heap in the Vulkan driver (the SPIR-V of each stage is kept for specialisation, and the driver holds its own copy), and a page of plain boxes and text draws everything with `painter_simple`. `is_full_shader_made()` and `is_simple_shader_made()` tell the tests. `StyleEngine::Impl` made its two rarely used `CascadeResult`s (`rollback_cascade`, for `revert-layer`, and `starting_cascade`, for @starting-style) with every view, 17 KB each: they are made with the first use. `FontFile::load_dynamic_font()` hands a second load of the same path the bytes the first still holds (weak, by `ObjectID`, checked against the file's time and the bytes' address), so the SystemFont copies a page makes (weights, MSDF twins, the emoji copy) hold one copy of a system font file between them.
 
 ### An empty element's box is made new in place (task 203)
 

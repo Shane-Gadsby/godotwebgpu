@@ -266,7 +266,7 @@ private:
 	void _note_lone_change(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_text_still);
 
 	RID ops_texture;
-	RID material;
+	RID material; // the full shader's, made on first use: _full_material()
 	RID simple_material; // the same data texture, the simple variant of the shader (made with the first run that takes it)
 	RID mask_material; // rounded clips only: see mask_shader_code()
 	int tex_pages = 0;
@@ -362,6 +362,7 @@ private:
 
 	RID _new_item(RID p_parent);
 	RID _run();
+	RID _full_material();
 	float *_alloc_rows(int p_count, int &r_row);
 	void _ensure_capacity(int p_rows);
 	void _upload();
@@ -529,6 +530,10 @@ public:
 	}
 
 	static void free_shared_shader();
+	// Whether the full and the simple painter shaders exist now: each is made by the first run that takes it, not with the first painter
+	// (six canvas variants in the driver, a few MB of heap each). For tests.
+	static bool is_full_shader_made();
+	static bool is_simple_shader_made();
 
 	// The name and GLSL-like code of every shader the painter can create (full, simple, mask, mask layer, blend, picture, the two
 	// projections and the two filters), exactly the text each is made from. The export baker bakes these (task 203): a shader built

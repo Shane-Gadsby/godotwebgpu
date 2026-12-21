@@ -3058,11 +3058,12 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 							rolled_back = *cur;
 							revert_cap_prop = (int)p;
 							revert_cap_key = layer_key(rolled_back.rank);
-							rollback_cascade.clear();
-							collect_matches(p_dom, p_node, p_pseudo, nullptr, rollback_cascade, p_parent, cr.starting);
+							CascadeResult &rollback = rollback_cascade();
+							rollback.clear();
+							collect_matches(p_dom, p_node, p_pseudo, nullptr, rollback, p_parent, cr.starting);
 							revert_cap_prop = -1;
-							if (rollback_cascade.winners[p].decl) {
-								rolled_back = rollback_cascade.winners[p];
+							if (rollback.winners[p].decl) {
+								rolled_back = rollback.winners[p];
 								cur = &rolled_back;
 								depth++;
 								continue;
@@ -4040,10 +4041,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					}
 					from_starting = (first && !had_old) || (had_old && r_result.styles[slot].display == DISPLAY_NONE && ns.display != DISPLAY_NONE);
 					if (from_starting && ns.display != DISPLAY_NONE) {
-						I.starting_cascade.clear();
-						I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.starting_cascade, parent_style, true);
+						CascadeResult &starting_cascade = I.starting_cascade();
+						starting_cascade.clear();
+						I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, starting_cascade, parent_style, true);
 						int starting_kw = kw;
-						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, I.starting_cascade, starting_style, starting_kw);
+						I.compute_style(p_dom, child, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, starting_cascade, starting_style, starting_kw);
 						if (ElementAnim *running = I.anims.getptr(child)) {
 							running->base = starting_style;
 						}

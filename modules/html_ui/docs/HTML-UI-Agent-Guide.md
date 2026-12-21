@@ -464,11 +464,21 @@ not the numbers.
     text that wants it is laid out again when it arrives. What is left of that first update on the web (about 85 to 90 ms for Tuckr's menu)
     is mostly code running for the first time (the browser compiles each WebAssembly function on its first call, a few ms per large one:
     the style cascade, the layout and the paint each pay it once), the user-agent style sheet's parse and index (one per process), and
-    the painter's two shaders (`painter_full` and `painter_simple`, whatever the page). A baked web export (`shader_baker/enabled`) skips
+    the painter's shaders (`painter_simple` for plain boxes and text; `painter_full` is made by the first run with a shadow, a gradient or a dashed
+    border, see rule 14). A baked web export (`shader_baker/enabled`) skips
     their parse and GLSL generation: the pack holds the compile's results (`res://.godot/shader_compile_cache.bin`, found by the shader's
     text and the shader toolchain id, so a template whose compiler differs from the editor's compiles as before), which took the first
     update's shaders from about 14 ms to 7 ms on Tuckr's menu (the whole first update 88 to 76 ms, median of eight) (what is left is creating the WebGPU shader: the WGSL text scans and
     `createBindGroupLayout`). An unbaked export, a template older than its editor and the desktop still compile the text.
+
+14. Memory (task 526, native Vulkan, Tuckr's café with ten views, then the bench's flying ghosts and twelve customers: live heap 262 MB
+    against 220 MB for the same game as Controls; 238 MB now). The process pays once for each painter shader: six canvas variants of a long
+    fragment program in the driver, about 11 MB of heap for `painter_full`, about 2 MB each for `painter_simple` and the filter shader. Each
+    is made by the first run that needs it, so a page of plain boxes and text never pays for `painter_full`, and the first frame with a
+    shadow, a gradient or a dashed border pays its compile (the filter shader already worked that way). A view costs about 60 KB for its
+    style engine and what its boxes and text shaped to; shaped paragraphs nobody shows any more are kept for the
+    next layout by an estimated size (2 MiB, or twice what the views held at the most), not by count: a counter that changes every frame
+    used to leave 4,096 shaped texts behind, 12 MB. Several fonts that name the same system font share its bytes.
 
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.
 If `full_layout` is true on a small edit, look for rule 1 or 6. `update_budget_ms` (1000) freezes the page at its last frame when one update

@@ -217,6 +217,7 @@ struct Entry {
 	RID rid;
 	uint64_t signature = 0;
 	int32_t holders = 0;
+	int32_t cost = 0; // what it holds in the text server, estimated: see entry_cost()
 	Vector<FontSnapshot> fonts;
 	// The entries with no holder, in the order they were let go of (a map's elements stay where they are in memory).
 	Entry *older = nullptr;
@@ -226,35 +227,36 @@ struct Entry {
 struct Cache {
 	HashMap<uint64_t, Entry> by_paragraph; // RID id -> entry: every paragraph the cache knows, held or not
 	HashMap<uint64_t, uint64_t> by_signature; // signature -> RID id: the ones that may be handed out
-	int32_t available = 0; // entries with no holder
+	int64_t available = 0; // the cost of the entries with no holder
 	Entry *oldest = nullptr; // of those
 	Entry *newest = nullptr;
-	int32_t held = 0; // entries with a holder
-	int32_t held_peak = 0; // the most of them, forgotten bit by bit once entries have to go: a layout that lets go of all its paragraphs and asks for them again must find them
+	int64_t held = 0; // the cost of the entries with a holder
+	int64_t held_peak = 0; // the most of them, forgotten bit by bit once entries have to go: a layout that lets go of all its paragraphs and asks for them again must find them
 	ParagraphCacheStats stats;
 	bool enabled = true;
-	static constexpr int32_t MAX_AVAILABLE = 4096;
-	static constexpr int32_t MAX_AVAILABLE_CEILING = 262144;
-	// How many may wait with no holder: 4096, or twice what was held at the most (a page of 8,000 paragraphs gives them all back at
-	// the start of each full layout, a resize for one, and takes them again; emptying the cache at 4,097 made every one of those shape all
-	// its text afresh). Past that the ones let go of longest ago are freed, a few at a time: a page that shows new numbers every frame never
-	// frees thousands of texts in one of them.
+	static constexpr int64_t MAX_AVAILABLE = 2 * 1024 * 1024;
+	static constexpr int64_t MAX_AVAILABLE_CEILING = 256 * 1024 * 1024;
+	// How much may wait with no holder: 2 MiB of estimated cost (about 800 short texts, a few dozen long paragraphs), or twice what was held
+	// at the most (a page of 8,000 paragraphs gives them all back at the start of each full layout, a resize for one, and takes them again;
+	// emptying the cache over the limit made every one of those shape all its text afresh). Past that the ones let go of longest ago are
+	// freed, a few at a time: a page that shows new numbers every frame never frees thousands of texts in one of them. It was a count of
+	// 4,096 texts, which a counter that changes every frame filled with 12 MB of shaped digits nobody asked for again (task 526).
 	static constexpr int32_t MAX_FREED_AT_ONCE = 2;
 	void let_go(Entry &r_entry) {
 		r_entry.older = newest;
 		r_entry.newer = nullptr;
 		(newest ? newest->newer : oldest) = &r_entry;
 		newest = &r_entry;
-		available++;
+		available += r_entry.cost;
 	}
 	void take(Entry &r_entry) {
 		(r_entry.older ? r_entry.older->newer : oldest) = r_entry.newer;
 		(r_entry.newer ? r_entry.newer->older : newest) = r_entry.older;
 		r_entry.older = nullptr;
 		r_entry.newer = nullptr;
-		available--;
+		available -= r_entry.cost;
 	}
-	int32_t max_available() const { return CLAMP(held_peak * 2, MAX_AVAILABLE, MAX_AVAILABLE_CEILING); }
+	int64_t max_available() const { return CLAMP(held_peak * 2, MAX_AVAILABLE, MAX_AVAILABLE_CEILING); }
 };
 
 Cache &cache() {
@@ -269,6 +271,19 @@ bool snapshot_current(const Entry &p_entry) {
 		}
 	}
 	return true;
+}
+
+// What a shaped paragraph holds in the text server, about: a fixed part (the HarfBuzz buffer it keeps, the bidi and break data, the glyph
+// vectors: measured at 2.9 KB for a counter of a few digits) and a part per character (a buffer entry, a glyph, its break and bidi data).
+// The cache keeps paragraphs nobody holds by the sum of this, not by their number: a page of long paragraphs would otherwise keep
+// thousands of them at tens of KB each.
+int32_t entry_cost(const RID &p_paragraph) {
+	int32_t chars = 0;
+	if (TextServer *ts = text_server()) {
+		const Vector2i range = ts->shaped_text_get_range(p_paragraph);
+		chars = MAX(range.y - range.x, 0);
+	}
+	return 1536 + (int32_t)MIN((int64_t)chars, (int64_t)1 << 20) * 128;
 }
 
 // Frees an entry nobody holds (and forgets it was ever handed out by signature, if it still was).
@@ -353,7 +368,7 @@ RID paragraph_cache_acquire(uint64_t p_signature) {
 	}
 	if (e->holders == 0) {
 		c.take(*e);
-		c.held++;
+		c.held += e->cost;
 		c.held_peak = MAX(c.held_peak, c.held);
 	} else {
 		c.stats.shared_hits++;
@@ -372,6 +387,7 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 	e.rid = p_paragraph;
 	e.signature = p_signature;
 	e.holders = 1;
+	e.cost = entry_cost(p_paragraph);
 	for (const Ref<Font> &f : p_fonts) {
 		if (f.is_null()) {
 			continue;
@@ -399,7 +415,7 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 	}
 	c.by_signature[p_signature] = p_paragraph.get_id();
 	c.by_paragraph[p_paragraph.get_id()] = e;
-	c.held++;
+	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
 }
 
@@ -422,8 +438,9 @@ RID paragraph_cache_with_digits(RID p_paragraph, const String &p_text) {
 	e.rid = made;
 	e.holders = 1;
 	e.fonts = from->fonts;
+	e.cost = entry_cost(made);
 	c.by_paragraph[made.get_id()] = e; // (in no signature's name: it is freed when its last holder lets go)
-	c.held++;
+	c.held += e.cost;
 	c.held_peak = MAX(c.held_peak, c.held);
 	c.stats.digit_copies++;
 	return made;
@@ -454,7 +471,7 @@ void paragraph_cache_release(RID p_paragraph) {
 	if (--e.holders > 0) {
 		return;
 	}
-	c.held--;
+	c.held -= e.cost;
 	const uint64_t id = p_paragraph.get_id();
 	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(e.signature);
 	if (!sig || sig->value != id) {
@@ -464,9 +481,10 @@ void paragraph_cache_release(RID p_paragraph) {
 	c.let_go(e);
 	for (int32_t i = 0; i < Cache::MAX_FREED_AT_ONCE && c.available > c.max_available(); i++) {
 		Entry &old = *c.oldest;
+		const int64_t cost = old.cost;
 		c.take(old);
 		free_entry(old.rid.get_id());
-		c.held_peak = MAX(c.held, c.held_peak - 1);
+		c.held_peak = MAX(c.held, c.held_peak - cost);
 	}
 }
 

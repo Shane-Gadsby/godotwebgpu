@@ -341,8 +341,9 @@ TEST_CASE("[HtmlUI][ParagraphCache] texts nobody uses go a few at a time, the on
 		}
 	}
 	CHECK_MESSAGE(largest_drop <= 2, "freed at once: ", largest_drop);
-	CHECK_MESSAGE(most - before <= 4097, "kept: ", most);
-	CHECK(most - before >= 4090);
+	// Room for 2 MiB of estimated cost, 1,536 B for a paragraph with no text: 1,365 of these (task 526: it was 4,096 texts, whatever they weighed).
+	CHECK_MESSAGE(most - before <= 1366, "kept: ", most);
+	CHECK(most - before >= 1360);
 	CHECK(forgotten == 0);
 	CHECK(show(BASE + 9000)); // the newest is there
 	CHECK_FALSE(show(BASE + 1)); // the oldest is not
@@ -361,10 +362,36 @@ TEST_CASE("[HtmlUI][ParagraphCache] texts nobody uses go a few at a time, the on
 		found += show(BASE + 100000 + i) ? 1 : 0;
 	}
 	CHECK_MESSAGE(found == 5000, "found again: ", found);
-	for (int i = 0; i < 12000; i++) {
+	for (int i = 0; i < 20000; i++) {
 		show(BASE + 200000 + i);
 	}
-	CHECK_MESSAGE(paragraph_cache_stats().entries - before <= 4097, "room given back: ", paragraph_cache_stats().entries);
+	CHECK_MESSAGE(paragraph_cache_stats().entries - before <= 1366, "room given back: ", paragraph_cache_stats().entries);
+	paragraph_cache_clear();
+	CHECK(paragraph_cache_stats().entries == before);
+}
+
+TEST_CASE("[HtmlUI][ParagraphCache] texts nobody uses are kept by what they weigh, a long one counting for many short ones") {
+	Ref<TextServer> ts = TS;
+	const Ref<Font> font = load_inter();
+	paragraph_cache_clear();
+	const int32_t before = paragraph_cache_stats().entries;
+	Vector<Ref<Font>> fonts;
+	fonts.push_back(font);
+	const String text = String("x").repeat(2000); // about 256 KB by the cache's estimate
+	const uint64_t BASE = 0x7E58000000000000ull;
+	for (int i = 0; i < 100; i++) {
+		RID p = ts->create_shaped_text();
+		ts->shaped_text_add_string(p, text, font->get_rids(), 16);
+		paragraph_cache_register(p, BASE + i, fonts);
+		paragraph_cache_release(p);
+	}
+	// 100 texts nobody holds, 25 MB of them by the estimate: the room is 2 MiB, so a few stay (and never none: the newest is there).
+	const int32_t kept = paragraph_cache_stats().entries - before;
+	CHECK_MESSAGE(kept <= 12, "kept: ", kept);
+	CHECK(kept >= 1);
+	const RID newest = paragraph_cache_acquire(BASE + 99);
+	CHECK(newest.is_valid());
+	paragraph_cache_release(newest);
 	paragraph_cache_clear();
 	CHECK(paragraph_cache_stats().entries == before);
 }

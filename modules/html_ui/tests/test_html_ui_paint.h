@@ -703,6 +703,22 @@ TEST_CASE("[HtmlUI][Paint] runs of plain boxes and text take the simple shader, 
 	CHECK(dotted_none.simple == dotted_none.created - 1);
 }
 
+// The full shader is six canvas variants of a long fragment program, about 11 MB of the driver's heap, and a page of plain boxes and text never
+// draws with it: it is made with the first run that needs it, not with the first painter (task 526).
+TEST_CASE("[HtmlUI][Paint] the full shader is made when a run first needs it") {
+	CanvasPainter::free_shared_shader();
+	HtmlView *plain = make_digest_view("<div style='width:60px;height:20px;background:#246;border:1px solid #fff'>x</div><p>text</p>");
+	CHECK(CanvasPainter::is_simple_shader_made());
+	CHECK_FALSE(CanvasPainter::is_full_shader_made());
+	HtmlView *shadow = make_digest_view("<div style='width:60px;height:20px;box-shadow:2px 2px 4px #000'></div>");
+	CHECK(CanvasPainter::is_full_shader_made());
+	String error;
+	CHECK_MESSAGE(plain->get_painter().check_integrity(error), error);
+	CHECK_MESSAGE(shadow->get_painter().check_integrity(error), error);
+	memdelete(shadow);
+	memdelete(plain);
+}
+
 TEST_CASE("[HtmlUI][Paint] a run follows its element from the simple shader to the full one and back") {
 	const String a = "<div id='b' style='width:60px;height:20px;background:#246'></div><p>x</p>";
 	HtmlView *view = make_digest_view(a);

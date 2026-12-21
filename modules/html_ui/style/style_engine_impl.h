@@ -340,6 +340,17 @@ struct ElementAnim {
 };
 
 struct StyleEngine::Impl {
+	Impl() = default;
+	Impl(const Impl &) = delete;
+	Impl &operator=(const Impl &) = delete;
+	~Impl() {
+		if (rollback_cascade_ptr) {
+			memdelete(rollback_cascade_ptr);
+		}
+		if (starting_cascade_ptr) {
+			memdelete(starting_cascade_ptr);
+		}
+	}
 	bool ua_enabled = true;
 	Vector<StyleSheetEntry> sheets;
 	MediaEnvironment env;
@@ -665,10 +676,24 @@ struct StyleEngine::Impl {
 
 	// Scratch.
 	CascadeResult cascade;
-	CascadeResult rollback_cascade; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
+	// Two more cascades, 17 KB each (the winners of every longhand, twice), that a page seldom needs: made with the first `revert-layer` or
+	// @starting-style element, not with every view (task 526).
+	CascadeResult *rollback_cascade_ptr = nullptr; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
+	CascadeResult &rollback_cascade() {
+		if (!rollback_cascade_ptr) {
+			rollback_cascade_ptr = memnew(CascadeResult);
+		}
+		return *rollback_cascade_ptr;
+	}
 	int revert_cap_prop = -1; // while it is collected: the property, and the layer key from which declarations are left out
 	uint32_t revert_cap_key = 0;
-	CascadeResult starting_cascade; // The cascade with @starting-style rules, for the style an element is first shown with.
+	CascadeResult *starting_cascade_ptr = nullptr; // The cascade with @starting-style rules, for the style an element is first shown with.
+	CascadeResult &starting_cascade() {
+		if (!starting_cascade_ptr) {
+			starting_cascade_ptr = memnew(CascadeResult);
+		}
+		return *starting_cascade_ptr;
+	}
 	AncestorFilter filter;
 
 	// ---- index (style_engine.cpp) ----
