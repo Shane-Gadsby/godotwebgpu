@@ -32,6 +32,7 @@
 
 #if defined(UNIX_ENABLED)
 
+#include "core/io/file_access_miss_cache.h"
 #include "core/string/ustring.h"
 
 #include <fcntl.h>
@@ -89,9 +90,28 @@ Error FileAccessUnix::open_internal(const String &p_path, int p_mode_flags) {
 	/* pretty much every implementation that uses fopen as primary
 	   backend (unix-compatible mostly) supports utf8 encoding */
 
+	// Writing can create the file a cached miss names. Cleared on the way out, after the file system has changed, so a
+	// lookup racing this one is dropped rather than recorded (FileAccessMissCache::invalidate()).
+	FileAccessMissCache::InvalidateOnExit miss_cache_invalidate;
+	miss_cache_invalidate.active = p_mode_flags != READ;
+
+	// A read of a `res://` file that the file system already said is not there (web export with a pack mounted).
+	const bool track_miss = p_mode_flags == READ && get_access_type() == ACCESS_RESOURCES && FileAccessMissCache::is_enabled() && FileAccessMissCache::is_cacheable_path(p_path);
+	uint64_t miss_generation = 0;
+	if (track_miss && FileAccessMissCache::has_miss(p_path, miss_generation)) {
+		last_error = ERR_FILE_NOT_FOUND;
+		return last_error;
+	}
+
 	//printf("opening %s as %s\n", p_path.utf8().get_data(), path.utf8().get_data());
 	struct stat st = {};
 	int err = stat(path.utf8().get_data(), &st);
+	if (err && track_miss && errno == ENOENT) {
+		// fopen() would only walk the same path again to say the same thing.
+		FileAccessMissCache::add_miss(p_path, miss_generation);
+		last_error = ERR_FILE_NOT_FOUND;
+		return last_error;
+	}
 	if (!err) {
 		switch (st.st_mode & S_IFMT) {
 			case S_IFLNK:
@@ -212,6 +232,10 @@ void FileAccessUnix::_close() {
 
 	if (!save_path.is_empty()) {
 		int rename_error = rename(path.utf8().get_data(), save_path.utf8().get_data());
+		if (FileAccessMissCache::is_enabled()) {
+			// A safe save makes the file appear here, not when it was opened.
+			FileAccessMissCache::invalidate();
+		}
 
 		if (rename_error && close_fail_notify) {
 			close_fail_notify(save_path);
@@ -355,8 +379,17 @@ bool FileAccessUnix::file_exists(const String &p_path) {
 	struct stat st = {};
 	const CharString filename_utf8 = fix_path(p_path).utf8();
 
+	const bool track_miss = get_access_type() == ACCESS_RESOURCES && FileAccessMissCache::is_enabled() && FileAccessMissCache::is_cacheable_path(p_path);
+	uint64_t miss_generation = 0;
+	if (track_miss && FileAccessMissCache::has_miss(p_path, miss_generation)) {
+		return false;
+	}
+
 	// Does the name exist at all?
 	if (stat(filename_utf8.get_data(), &st)) {
+		if (track_miss && errno == ENOENT) {
+			FileAccessMissCache::add_miss(p_path, miss_generation);
+		}
 		return false;
 	}
 

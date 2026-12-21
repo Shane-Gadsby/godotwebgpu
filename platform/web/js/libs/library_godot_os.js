@@ -144,6 +144,14 @@ const GodotFS = {
 		_idbfs: false,
 		_syncing: false,
 		_mount_points: [],
+		// Address of an int32 in the heap that the engine's `res://` miss cache watches (see FileAccessMissCache).
+		_change_counter: 0,
+
+		note_change: function () {
+			if (GodotFS._change_counter) {
+				GodotRuntime.setHeapValue(GodotFS._change_counter, GodotRuntime.getHeapValue(GodotFS._change_counter, 'i32') + 1, 'i32');
+			}
+		},
 
 		is_persistent: function () {
 			return GodotFS._idbfs ? 1 : 0;
@@ -245,6 +253,7 @@ const GodotFS = {
 				FS.mkdirTree(dir);
 			}
 			FS.writeFile(path, new Uint8Array(buffer));
+			GodotFS.note_change();
 		},
 	},
 };
@@ -348,6 +357,12 @@ const GodotOS = {
 	godot_js_os_fs_is_persistent__sig: 'i',
 	godot_js_os_fs_is_persistent: function () {
 		return GodotFS.is_persistent();
+	},
+
+	godot_js_os_fs_set_change_counter__proxy: 'sync',
+	godot_js_os_fs_set_change_counter__sig: 'vi',
+	godot_js_os_fs_set_change_counter: function (p_counter) {
+		GodotFS._change_counter = p_counter;
 	},
 
 	godot_js_os_fs_sync__proxy: 'sync',
