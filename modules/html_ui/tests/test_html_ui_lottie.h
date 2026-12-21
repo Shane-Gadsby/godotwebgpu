@@ -842,6 +842,53 @@ TEST_CASE("[HtmlUI][Lottie] a glyph that holds more than paths is drawn without 
 	CHECK(p.get_image()->get_pixel(16, 30).a > 0.9f); // the paths are still drawn
 }
 
+// Task 503 and 512: two malformed files that ThorVG mishandled (thirdparty/thorvg/patches/0006 and 0007). A leak or a read past an object
+// shows only under a sanitizer, so these also run in tests/lottie/asan/run.sh (a build of the loader under ASan and LSan, which fails
+// without the patches) and in the clang sanitizer editor job, whose leak suppression for this is gone.
+static float max_alpha(const Ref<Image> &p_image) {
+	REQUIRE(p_image.is_valid());
+	float most = 0.0f;
+	for (int y = 0; y < p_image->get_height(); y++) {
+		for (int x = 0; x < p_image->get_width(); x++) {
+			most = MAX(most, p_image->get_pixel(x, y).a);
+		}
+	}
+	return most;
+}
+
+TEST_CASE("[HtmlUI][Lottie] a garbled easing key does not put the parser out of step") {
+	SKIP_WITHOUT_LOTTIE();
+	// loader.json with the "x" of one easing key spelt "#": ThorVG left the key's value unread, read a layer name twice and leaked the first.
+	LottiePlayer good;
+	REQUIRE(load_sample(good, "loader"));
+	LottiePlayer p;
+	ERR_PRINT_OFF;
+	const bool loaded = load_sample(p, "bad_easing");
+	ERR_PRINT_ON;
+	REQUIRE(loaded);
+	CHECK(p.get_frame_count() == good.get_frame_count());
+	for (const float frame : { 0.0f, 20.0f, 45.0f }) {
+		p.set_frame(frame);
+		REQUIRE(p.get_texture(Vector2i(64, 64)).is_valid());
+		CHECK(max_alpha(p.get_image()) > 0.9f); // the arc is still drawn
+	}
+}
+
+TEST_CASE("[HtmlUI][Lottie] a precomp layer that holds shapes is drawn without reading them as layers") {
+	SKIP_WITHOUT_LOTTIE();
+	// circle.json with its layer's type 0 (a precomp, with no asset) and its shapes kept: ThorVG cast each shape to a layer.
+	LottiePlayer p;
+	ERR_PRINT_OFF;
+	const bool loaded = load_sample(p, "bad_precomp_shapes");
+	ERR_PRINT_ON;
+	REQUIRE(loaded);
+	for (const float frame : { 0.0f, 30.0f, 59.0f }) {
+		p.set_frame(frame);
+		REQUIRE(p.get_texture(Vector2i(64, 64)).is_valid());
+		CHECK(max_alpha(p.get_image()) < 0.01f); // a precomp with nothing to show is empty
+	}
+}
+
 // Task 258: dotLottie (.lottie) files, the zip the LottieFiles tools export.
 #define SKIP_WITHOUT_DOTLOTTIE() \
 	SKIP_WITHOUT_LOTTIE(); \

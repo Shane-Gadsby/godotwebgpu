@@ -976,6 +976,7 @@ void LottieBuilder::updatePrecomp(LottieComposition* comp, LottieLayer* precomp,
     frameNo = precomp->remap(comp, frameNo, exps);
 
     ARRAY_REVERSE_FOREACH(c, precomp->children) {
+        if ((*c)->type != LottieObject::Layer) continue;  //a precomp that has no asset keeps its own shapes: a malformed file
         auto child = static_cast<LottieLayer*>(*c);
         if (!child->matteSrc) updateLayer(comp, precomp->scene, child, frameNo);
     }
@@ -1659,6 +1660,7 @@ static void _buildReference(LottieComposition* comp, LottieLayer* layer)
     ARRAY_FOREACH(p, comp->assets) {
         if (layer->rid != (*p)->id) continue;
         if (layer->type == LottieLayer::Precomp) {
+            if ((*p)->type != LottieObject::Composition) break;  //the id names an image or an audio asset
             auto asset = static_cast<LottieRootLayer*>(*p);
             if (_buildComposition(comp, asset)) {
                 layer->children = asset->children;
