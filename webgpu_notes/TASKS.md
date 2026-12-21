@@ -14050,6 +14050,38 @@ whose filter is only zero-blur drop-shadows draws as silhouettes of its picture,
   Canvas groups: cafe 33 to 17, cookbook 61 to 31; draw lists stay 2 (port 1), because the 17 left are the text counts with the same
   outline (`.inventory-count`, a `filter` on a `<span>`): board task 560.
 - Not done: the text counts (560); a translucent later shadow or a blur, which keep the group.
+### 4.159 One ccache folder per project, a pool of six worktrees, shared baseline builds (December 2026) *(board task 552, parent 547)*
+
+The development-loop evaluation found a worker's first build in a fresh worktree averaging 223 s against 69 s for later ones
+(19.4 of 60 build hours), and ccache full at 30 GB. Three things, none of them live until the user's switch (§4.143 stays true
+until then):
+
+- **`misc/scripts/worktree_pool.sh`**: `take <task>` locks a free slot of `wt-1`..`wt-6`, creates it on first use, switches it to
+  `w<task>` (a new branch from `webgpu-4.8`, or the existing one) and prints its path; `give` frees it (refuses a dirty tree,
+  detaches HEAD where it is, keeps the branch). Nothing ever cleans the tree, so objects, `.sconsign5.dblite` and `bin/` stay and
+  SCons rebuilds only what the branch changed. `take --seed <built tree>` copies the ignored build files of a built tree into
+  a slot that has none; a seeded copy at another path showed 0 targets to build in `scons -n` (editor, `gen/` and all).
+  `baseline publish` copies the editor, `wgsl_convert_cli` and the templates of a clean tree into
+  `/mnt/109313D2109313D2/temp/artefacts/<commit>/` and keeps the newest five; `baseline path` prints the newest.
+- **`misc/scripts/ccache_per_project/`**: a 800 KB static `ccache` front end (`ccache_project.c`) that picks
+  `CCACHE_DIR=/mnt/slow-storage-2/ccaches/<project>` from the git common directory (so worktrees share), sets `CCACHE_BASEDIR`
+  to the folder holding the main tree, makes the folder with its own `ccache.conf` on first use (`_defaults.conf`, 10 GB;
+  godotwebgpu 100 GB) and execs `/usr/bin/ccache` with the same argv. It sits in the masquerade folder and on `PATH` as
+  `ccache`, so SCons builds, Emscripten's C wrapper and other projects (ESPHome calls `ccache` from `PATH`) all get it, with no
+  environment variable that SCons would drop. A build that already sets `CCACHE_DIR` or `CCACHE_CONFIGPATH` keeps its own.
+  Outside git: `<root>/default`. Cost: 0.23 ms a compile (median over 3,000 runs, 1.57 against 1.80 ms for `ccache --version`).
+  `switch.sh on|off|sync|status|trim` installs it under `/mnt/109313D2109313D2/applications/ccache-per-project/`.
+- **Measured, 3,688-step editor rebuild (`accesskit=yes webgpu=yes dlss=yes`, objects deleted, 99.9% hits, `-j6`, load 13-38 on
+  24 threads from other workers):** the SSD cache 40 s and 65 s; the same cache copied to the spinning drive 217 s with its
+  page cache dropped, 188 s straight after, 181 s dropped again. A warm hit is 4 ms on either drive; a cold one on the
+  spinning drive averaged 367 ms (p90 1.35 s) while that drive was also serving another job's writes. So the spinning drive is
+  3 to 4.5 times slower for a full warm rebuild and the user decides. `--hot-tier <dir>` is the middle road, tested on 60
+  files: the working cache stays on the SSD and the spinning drive holds ccache's secondary storage (stores go to both, a
+  primary miss found there is copied up, one more hit is then local). ccache never cleans a secondary, so `switch.sh trim`
+  deletes entries not hit for N days.
+- **The switch costs one rebuild per existing tree.** SCons records the compiler file it finds on `PATH`, and the wrapper is
+  another file than `/usr/bin/ccache`: after retargeting the masquerade links `scons -n` wants all 3,689 targets again, all
+  hits. Seed standing worktrees from a tree built after the switch. Copying the 28 GB cache to the spinning drive took 624 s.
 
 ## 5. References: retired docs
 
