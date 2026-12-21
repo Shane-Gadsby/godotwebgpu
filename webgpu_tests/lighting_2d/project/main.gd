@@ -1,0 +1,310 @@
+extends Node
+# 2D lighting test fixture (webgpu_tests/lighting_2d, board tasks 538 and 537). Builds each run's scene in code, renders a few
+# frames, saves the viewport as a PNG and records the "lights dropped" count. Natively it writes <out>/<run>.png and
+# <out>/stats.json (arguments after "--": --out <dir> [--only run,run]); on the web it hands them to the page
+# (window.__lighting2d[run] = base64 PNG, window.__lighting2d_stats = JSON, window.__lighting2d_done = true).
+
+const W := 640
+const H := 360
+const FRAMES := 6
+
+# Which of the fork's project settings a run uses. "legacy" is Godot's behavior before the fork's 2D lighting work (so the
+# stored references of those runs were rendered by an engine that predates it); "default" leaves every setting at the
+# engine's default.
+const LEGACY := { "light_selection": 1, "order_independent_blend": false, "directional_lights_use_item_mask": false }
+const DEFAULT := { "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": false }
+const ORDER_INDEPENDENT := { "light_selection": 0, "order_independent_blend": true, "directional_lights_use_item_mask": false }
+const DIRECTIONAL_MASK := { "light_selection": 0, "order_independent_blend": false, "directional_lights_use_item_mask": true }
+
+# [run name, scene function, settings, argument for the scene function]
+var runs := [
+	["lights12", "scene_lights12", LEGACY, null],
+	["lights12_default", "scene_lights12", DEFAULT, null],
+	["shadows", "scene_shadows", LEGACY, null],
+	["shadows_default", "scene_shadows", DEFAULT, null],
+	["normal", "scene_normal", LEGACY, null],
+	["normal_default", "scene_normal", DEFAULT, null],
+	["blend_modes", "scene_blend_modes", LEGACY, false],
+	["blend_modes_default", "scene_blend_modes", DEFAULT, false],
+	["blend_modes_rev", "scene_blend_modes", LEGACY, true],
+	["blend_modes_oi", "scene_blend_modes", ORDER_INDEPENDENT, false],
+	["blend_modes_rev_oi", "scene_blend_modes", ORDER_INDEPENDENT, true],
+	["blend_single", "scene_blend_modes", LEGACY, "single"],
+	["blend_single_oi", "scene_blend_modes", ORDER_INDEPENDENT, "single"],
+	["directional", "scene_directional", LEGACY, null],
+	["directional_default", "scene_directional", DEFAULT, null],
+	["directional_mask", "scene_directional", DIRECTIONAL_MASK, null],
+	["over_cap_list", "scene_over_cap", LEGACY, null],
+	["over_cap", "scene_over_cap", DEFAULT, null],
+	["lighten_add", "scene_lighten", LEGACY, 0],
+	["lighten", "scene_lighten", LEGACY, 3],
+	["lighten_oi", "scene_lighten", ORDER_INDEPENDENT, 3],
+]
+
+var out_dir := ""
+var only: PackedStringArray = []
+var stats := {}
+var root: Node2D
+var is_web := OS.has_feature("web")
+var light_tex_cache := {}
+
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	var i := 0
+	while i < args.size():
+		if args[i] == "--out" and i + 1 < args.size():
+			out_dir = args[i + 1]
+			i += 1
+		elif args[i] == "--only" and i + 1 < args.size():
+			only = args[i + 1].split(",")
+			i += 1
+		i += 1
+	if is_web:
+		JavaScriptBridge.eval("window.__lighting2d = {}; window.__lighting2d_done = false;")
+	else:
+		DirAccess.make_dir_recursive_absolute(out_dir)
+	_run_all()
+
+
+func _run_all() -> void:
+	for r in runs:
+		if only.size() > 0 and not only.has(r[0]):
+			continue
+		for key in r[2]:
+			ProjectSettings.set_setting("rendering/2d/lighting/" + key, r[2][key])
+		root = Node2D.new()
+		add_child(root)
+		call(r[1], r[3])
+		for f in FRAMES:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var image: Image = await get_viewport().get_texture().get_image_awaitable()
+		# 12 is RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME (written as a number: engines before the fork's
+		# 2D lighting work, which rendered the legacy references, do not have the constant).
+		var dropped := int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))
+		stats[r[0]] = { "dropped": dropped }
+		if image == null:
+			push_error("%s: no image" % r[0])
+		else:
+			image.convert(Image.FORMAT_RGBA8)
+			_save(r[0], image)
+		root.queue_free()
+		await get_tree().process_frame
+	if is_web:
+		JavaScriptBridge.eval("window.__lighting2d_stats = %s; window.__lighting2d_done = true;" % JSON.stringify(stats))
+	else:
+		var file := FileAccess.open(out_dir.path_join("stats.json"), FileAccess.WRITE)
+		file.store_string(JSON.stringify(stats))
+		file.close()
+		get_tree().quit()
+
+
+func _save(run_name: String, image: Image) -> void:
+	if is_web:
+		var b64 := Marshalls.raw_to_base64(image.save_png_to_buffer())
+		JavaScriptBridge.eval("window.__lighting2d['%s'] = '%s';" % [run_name, b64])
+	else:
+		image.save_png(out_dir.path_join(run_name + ".png"))
+
+
+# ---------------------------------------------------------------- helpers
+
+# A falloff light texture: rgb = the falloff and alpha 1 (Add, Subtract, Lighten), or rgb 1 and alpha = the falloff (Mix).
+func light_texture(size: int, power: float, in_alpha: bool) -> ImageTexture:
+	var key := "%d_%s_%s" % [size, power, in_alpha]
+	if light_tex_cache.has(key):
+		return light_tex_cache[key]
+	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var half := size * 0.5
+	for y in size:
+		for x in size:
+			var d := Vector2(x + 0.5 - half, y + 0.5 - half).length() / half
+			var f := pow(clampf(1.0 - d, 0.0, 1.0), power)
+			image.set_pixel(x, y, Color(1, 1, 1, f) if in_alpha else Color(f, f, f, 1.0))
+	var texture := ImageTexture.create_from_image(image)
+	light_tex_cache[key] = texture
+	return texture
+
+
+func point_light(pos: Vector2, color: Color, energy: float, texture_scale := 1.0, size := 128, in_alpha := false) -> PointLight2D:
+	var light := PointLight2D.new()
+	light.texture = light_texture(size, 1.5, in_alpha)
+	light.texture_scale = texture_scale
+	light.color = color
+	light.energy = energy
+	light.position = pos
+	root.add_child(light)
+	return light
+
+
+# A 32 x 32 tile with a hue and a diagonal pattern, so light on it is easy to read.
+func tile_texture(hue: float) -> ImageTexture:
+	var image := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 32:
+			var v := 0.62 if ((x + y) / 4) % 2 == 0 else 0.5
+			var edge := 0.8 if (x == 0 or y == 0) else 1.0
+			image.set_pixel(x, y, Color.from_hsv(hue, 0.35, v * edge))
+	return ImageTexture.create_from_image(image)
+
+
+func floor_tiles(mask := 1, x_from := 0, x_to := 20) -> void:
+	var textures: Array[ImageTexture] = [tile_texture(0.08), tile_texture(0.35), tile_texture(0.6), tile_texture(0.85)]
+	for ty in 12:
+		for tx in range(x_from, x_to):
+			var sprite := Sprite2D.new()
+			sprite.texture = textures[(tx + ty * 3) % 4]
+			sprite.centered = false
+			sprite.position = Vector2(tx * 32, ty * 32)
+			sprite.light_mask = mask
+			root.add_child(sprite)
+
+
+func ambient(color: Color) -> void:
+	var modulate_node := CanvasModulate.new()
+	modulate_node.color = color
+	root.add_child(modulate_node)
+
+
+func occluder(pos: Vector2, half: Vector2) -> void:
+	var node := LightOccluder2D.new()
+	var polygon := OccluderPolygon2D.new()
+	polygon.polygon = PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
+	node.occluder = polygon
+	node.position = pos
+	root.add_child(node)
+
+
+# ---------------------------------------------------------------- scenes
+
+# Twelve point lights, no shadows, over a lit floor.
+func scene_lights12(_arg) -> void:
+	floor_tiles()
+	ambient(Color(0.25, 0.25, 0.32))
+	var colors := [Color(1, 0.3, 0.2), Color(0.3, 1, 0.3), Color(0.3, 0.4, 1), Color(1, 0.9, 0.3)]
+	for i in 12:
+		var pos := Vector2(80 + (i % 4) * 160, 60 + (i / 4) * 120)
+		point_light(pos, colors[i % 4], 0.7 + 0.1 * (i % 3), 1.0 + 0.25 * (i % 2))
+
+
+# Shadow casting lights with each filter, occluders of several sizes, a shadow color.
+func scene_shadows(_arg) -> void:
+	floor_tiles()
+	ambient(Color(0.2, 0.2, 0.25))
+	occluder(Vector2(120, 100), Vector2(14, 22))
+	occluder(Vector2(200, 160), Vector2(30, 10))
+	occluder(Vector2(430, 80), Vector2(18, 18))
+	occluder(Vector2(520, 150), Vector2(8, 34))
+	occluder(Vector2(300, 250), Vector2(40, 12))
+	occluder(Vector2(90, 270), Vector2(12, 12))
+	var filters := [Light2D.SHADOW_FILTER_PCF5, Light2D.SHADOW_FILTER_PCF13, Light2D.SHADOW_FILTER_NONE]
+	var positions := [Vector2(160, 130), Vector2(480, 110), Vector2(300, 200)]
+	var colors := [Color(1, 0.85, 0.6), Color(0.6, 0.8, 1), Color(0.8, 1, 0.7)]
+	for i in 3:
+		var light := point_light(positions[i], colors[i], 1.1, 3.2, 128)
+		light.shadow_enabled = true
+		light.shadow_filter = filters[i]
+		light.shadow_color = Color(0, 0, 0, 0.7)
+
+
+func normal_textures() -> CanvasTexture:
+	var diffuse := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	var normal := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	var specular := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			diffuse.set_pixel(x, y, Color(0.75, 0.7, 0.6) if ((x / 8) + (y / 8)) % 2 == 0 else Color(0.6, 0.65, 0.7))
+			var dx := (x % 16) - 8.0
+			var dy := (y % 16) - 8.0
+			var v := Vector3(dx, dy, 6.0).normalized()
+			normal.set_pixel(x, y, Color(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, v.z * 0.5 + 0.5))
+			specular.set_pixel(x, y, Color(0.9, 0.9, 0.9, 0.55))
+	var canvas_texture := CanvasTexture.new()
+	canvas_texture.diffuse_texture = ImageTexture.create_from_image(diffuse)
+	canvas_texture.normal_texture = ImageTexture.create_from_image(normal)
+	canvas_texture.specular_texture = ImageTexture.create_from_image(specular)
+	canvas_texture.specular_color = Color(1, 1, 1)
+	canvas_texture.specular_shininess = 0.6
+	return canvas_texture
+
+
+# Normal and specular mapped sprites under lights at different heights.
+func scene_normal(_arg) -> void:
+	var canvas_texture := normal_textures()
+	for ty in 6:
+		for tx in 10:
+			var sprite := Sprite2D.new()
+			sprite.texture = canvas_texture
+			sprite.centered = false
+			sprite.position = Vector2(tx * 64, ty * 64)
+			root.add_child(sprite)
+	ambient(Color(0.3, 0.3, 0.35))
+	var heights := [10.0, 40.0, 90.0]
+	var positions := [Vector2(110, 110), Vector2(320, 190), Vector2(520, 100)]
+	for i in 3:
+		var light := point_light(positions[i], Color(1, 0.95, 0.85), 1.0, 2.5, 128)
+		light.height = heights[i]
+
+
+# Add, Mix and Subtract lights overlapping each other: the result depends on the order they are listed in (godot#77889).
+func scene_blend_modes(reverse) -> void:
+	floor_tiles()
+	ambient(Color(0.5, 0.5, 0.5))
+	var specs := [
+		[Vector2(240, 170), Color(1, 0.4, 0.3), 1.2, Light2D.BLEND_MODE_ADD, false],
+		[Vector2(310, 190), Color(0.3, 1, 0.4), 1.0, Light2D.BLEND_MODE_MIX, true],
+		[Vector2(380, 170), Color(0.3, 0.5, 1), 0.8, Light2D.BLEND_MODE_SUB, false],
+		[Vector2(310, 130), Color(1, 0.9, 0.2), 1.0, Light2D.BLEND_MODE_MIX, true],
+		[Vector2(310, 230), Color(1, 0.5, 1), 1.0, Light2D.BLEND_MODE_ADD, false],
+	]
+	if reverse is String:
+		# One Mix light, listed after the others (what the order independent blend does with Mix), so both blends must agree.
+		specs = [specs[0], specs[2], specs[4], specs[1]]
+	elif reverse:
+		specs.reverse()
+	for spec in specs:
+		var light := point_light(spec[0], spec[1], spec[2], 2.6, 128, spec[4])
+		light.blend_mode = spec[3]
+
+
+# A directional light over items that answer to light layer 1 (left half) and to layer 2 only (right half).
+func scene_directional(_arg) -> void:
+	floor_tiles(1, 0, 10)
+	floor_tiles(2, 10, 20)
+	ambient(Color(0.3, 0.3, 0.4))
+	var sun := DirectionalLight2D.new()
+	sun.color = Color(1, 0.8, 0.5)
+	sun.energy = 0.8
+	sun.rotation = 0.5
+	sun.height = 0.3
+	sun.range_item_cull_mask = 1
+	root.add_child(sun)
+	point_light(Vector2(320, 180), Color(0.5, 0.7, 1), 0.8, 2.0)
+
+
+# 24 lights over one big item (one item draws 15): the weakest are first in the list, the strongest last.
+func scene_over_cap(_arg) -> void:
+	var image := Image.create(64, 36, false, Image.FORMAT_RGBA8)
+	for y in 36:
+		for x in 64:
+			image.set_pixel(x, y, Color(0.55 + 0.2 * float(x % 8 < 4), 0.6, 0.55 + 0.2 * float(y % 8 < 4)))
+	var sprite := Sprite2D.new()
+	sprite.texture = ImageTexture.create_from_image(image)
+	sprite.centered = false
+	sprite.scale = Vector2(10, 10)
+	root.add_child(sprite)
+	ambient(Color(0.1, 0.1, 0.12))
+	for i in 24:
+		var color := Color.from_hsv(float(i % 6) / 6.0, 0.5, 1.0)
+		point_light(Vector2(24 + i * 25.5, 150 + 60 * sin(i * 1.3)), color, 0.15 + i * 0.07, 1.5)
+
+
+# Lights over a floor that is already lit: Add (blend mode 0) or Lighten (blend mode 3), whose lights cannot add up.
+func scene_lighten(mode) -> void:
+	floor_tiles()
+	ambient(Color(0.45, 0.45, 0.5))
+	var positions := [Vector2(180, 120), Vector2(250, 150), Vector2(420, 220), Vector2(480, 190), Vector2(330, 280)]
+	for i in positions.size():
+		var light := point_light(positions[i], Color(1, 0.8, 0.5), 1.0, 2.2)
+		light.blend_mode = mode as Light2D.BlendMode

@@ -511,6 +511,40 @@ void light_blend_compute(uint light_base, vec4 light_color, inout vec3 color) {
 		color.rgb -= light_color.rgb * light_color.a;
 	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_MIX) {
 		color.rgb = mix(color.rgb, light_color.rgb, light_color.a);
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_LIGHTEN) {
+		color.rgb = max(color.rgb, light_color.rgb * light_color.a);
+	}
+}
+
+// With rendering/2d/lighting/order_independent_blend the lights are blended in an order that does not depend on how
+// they are listed: Add and Subtract at once (they commute), Lighten as the largest of its lights applied after them,
+// and Mix as the weighted average of its lights applied last (the same as a single Mix light). Without it, one light
+// after the other in list order, as before. (Same as the Forward+ canvas.glsl.)
+void light_blend_accumulate(uint light_base, vec4 light_color, inout vec3 color, inout vec3 lighten_acc, inout vec4 mix_acc) {
+	if ((canvas_flags & CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT) == 0u) {
+		light_blend_compute(light_base, light_color, color);
+		return;
+	}
+	uint blend_mode = light_array[light_base].flags & LIGHT_FLAGS_BLEND_MASK;
+
+	if (blend_mode == LIGHT_FLAGS_BLEND_MODE_ADD) {
+		color.rgb += light_color.rgb * light_color.a;
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_SUB) {
+		color.rgb -= light_color.rgb * light_color.a;
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_MIX) {
+		mix_acc += vec4(light_color.rgb * light_color.a, light_color.a);
+	} else if (blend_mode == LIGHT_FLAGS_BLEND_MODE_LIGHTEN) {
+		lighten_acc = max(lighten_acc, light_color.rgb * light_color.a);
+	}
+}
+
+void light_blend_resolve(inout vec3 color, vec3 lighten_acc, vec4 mix_acc) {
+	if ((canvas_flags & CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT) == 0u) {
+		return;
+	}
+	color.rgb = max(color.rgb, lighten_acc);
+	if (mix_acc.a > 0.0) {
+		color.rgb = mix(color.rgb, mix_acc.rgb / mix_acc.a, min(mix_acc.a, 1.0));
 	}
 }
 
@@ -718,9 +752,17 @@ void main() {
 
 #if !defined(DISABLE_LIGHTING) && !defined(MODE_UNSHADED)
 
+	vec3 lighten_acc = vec3(-65504.0);
+	vec4 mix_acc = vec4(0.0);
+
 	// Directional Lights
 
+	uint directional_exclude = read_draw_data_lights[3] >> INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT;
+
 	for (uint i = 0u; i < directional_light_count; i++) {
+		if ((directional_exclude & (1u << i)) != 0u) {
+			continue;
+		}
 		uint light_base = i;
 
 		vec2 direction = light_array[light_base].position;
@@ -753,7 +795,7 @@ void main() {
 			);
 		}
 
-		light_blend_compute(light_base, light_color, color.rgb);
+		light_blend_accumulate(light_base, light_color, color.rgb, lighten_acc, mix_acc);
 #ifdef MODE_LIGHT_ONLY
 		light_only_alpha += light_color.a;
 #endif
@@ -855,11 +897,13 @@ void main() {
 			);
 		}
 
-		light_blend_compute(light_base, light_color, color.rgb);
+		light_blend_accumulate(light_base, light_color, color.rgb, lighten_acc, mix_acc);
 #ifdef MODE_LIGHT_ONLY
 		light_only_alpha += light_color.a;
 #endif
 	}
+
+	light_blend_resolve(color.rgb, lighten_acc, mix_acc);
 #endif
 
 #ifdef MODE_LIGHT_ONLY

@@ -901,6 +901,8 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 
 	//setup directional lights if exist
 
+	lighting_2d.begin();
+
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;
 	{
@@ -910,6 +912,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		while (l) {
 			if (index == MAX_LIGHTS_PER_RENDER) {
 				l->render_index_cache = -1;
+				lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -962,6 +965,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		light_count = index;
 		directional_light_count = light_count;
 		using_directional_lights = directional_light_count > 0;
+		lighting_2d.set_directional_lights(p_directional_light_list);
 	}
 
 	//setup lights if exist
@@ -973,6 +977,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		while (l) {
 			if (index == MAX_LIGHTS_PER_RENDER) {
 				l->render_index_cache = -1;
+				lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -1109,6 +1114,9 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		state_buffer.shadow_pixel_size = 1.0f / (float)(state.shadow_texture_size);
 
 		state_buffer.flags = use_linear_colors ? CANVAS_FLAGS_CONVERT_ATTRIBUTES_TO_LINEAR : 0;
+		if (lighting_2d.settings.order_independent_blend) {
+			state_buffer.flags |= CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT;
+		}
 
 		RD::get_singleton()->buffer_update(state.canvas_state_buffer, 0, sizeof(State::Buffer), &state_buffer);
 	}
@@ -1402,6 +1410,8 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	if (groups_alone + run_groups_drawn > 0 && OS::get_singleton()->is_stdout_verbose()) {
 		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer, %d runs drawn before the items waiting, %d runs cleared in their pass", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted, runs_first, runs_cleared));
 	}
+
+	lighting_2d.end(r_render_info);
 
 	texture_info_map.clear();
 
@@ -2947,27 +2957,19 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 	uint16_t shadow_mask = 0;
 
 	{
-		Light *light = p_lights;
-
-		while (light) {
-			if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
-				uint32_t light_index = light->render_index_cache;
-				// TODO: consider making lights a per-batch property and then baking light operations in the shader for better performance.
-				template_instance.lights[light_count >> 2] |= light_index << ((light_count & 3) * 8);
-
-				if (p_item->light_mask & light->item_shadow_mask) {
-					shadow_mask |= 1 << light_count;
-				}
-
-				light_count++;
-
-				if (light_count == MAX_LIGHTS_PER_ITEM - 1) {
-					break;
-				}
-			}
-			light = light->next_ptr;
+		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
+		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
+		uint32_t candidates = 0;
+		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, lighting_2d.settings.light_selection, MAX_LIGHTS_PER_ITEM - 1, light_index, shadow_mask, candidates);
+		if (candidates > light_count) {
+			lighting_2d.note_dropped(p_item, candidates, light_count);
 		}
+		for (uint32_t i = 0; i < light_count; i++) {
+			template_instance.lights[i >> 2] |= uint32_t(light_index[i]) << ((i & 3) * 8);
+		}
+		// TODO: consider making lights a per-batch property and then baking light operations in the shader for better performance.
 
+		template_instance.lights[3] |= lighting_2d.directional_exclude_bits(p_item);
 		template_instance.flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		template_instance.flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
 	}

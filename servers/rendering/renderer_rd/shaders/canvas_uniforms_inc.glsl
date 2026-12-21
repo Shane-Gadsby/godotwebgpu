@@ -16,6 +16,9 @@
 #define INSTANCE_FLAGS_SHADOW_MASKED_SHIFT 13 // 16 bits.
 #define INSTANCE_FLAGS_SHADOW_MASKED (1 << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT)
 
+// The top 8 bits of lights.w (the 15th light never uses its 4th byte): directional lights this item does not answer to.
+#define INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT 24
+
 struct InstanceData {
 	vec2 world_x;
 	vec2 world_y;
@@ -112,6 +115,7 @@ bool sc_use_lcd() {
 /* SET0: Globals */
 
 #define CANVAS_FLAGS_CONVERT_ATTRIBUTES_TO_LINEAR (1 << 0)
+#define CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT (1 << 1)
 
 // The values passed per draw primitives are cached within it
 
@@ -139,6 +143,7 @@ canvas_data;
 #define LIGHT_FLAGS_BLEND_MODE_ADD (0 << 16)
 #define LIGHT_FLAGS_BLEND_MODE_SUB (1 << 16)
 #define LIGHT_FLAGS_BLEND_MODE_MIX (2 << 16)
+#define LIGHT_FLAGS_BLEND_MODE_LIGHTEN (3 << 16)
 #define LIGHT_FLAGS_BLEND_MODE_MASK (3 << 16)
 #define LIGHT_FLAGS_HAS_SHADOW (1 << 20)
 #define LIGHT_FLAGS_FILTER_SHIFT 22

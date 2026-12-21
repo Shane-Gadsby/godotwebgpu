@@ -7142,7 +7142,10 @@
 		<constant name="VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME" value="2" enum="ViewportRenderInfo">
 			Number of draw calls during this frame.
 		</constant>
-		<constant name="VIEWPORT_RENDER_INFO_MAX" value="3" enum="ViewportRenderInfo">
+		<constant name="VIEWPORT_RENDER_INFO_LIGHTS_DROPPED_IN_FRAME" value="3" enum="ViewportRenderInfo">
+			Only for [constant VIEWPORT_RENDER_INFO_TYPE_CANVAS]: the number of 2D lights that reached a canvas item and were not drawn on it during this frame, because one item draws at most 15 lights, plus the lights over the 256 a canvas render can hold. Which lights are dropped past the per-item limit is set by the project setting [member ProjectSettings.rendering/2d/lighting/light_selection].
+		</constant>
+		<constant name="VIEWPORT_RENDER_INFO_MAX" value="4" enum="ViewportRenderInfo">
 			Represents the size of the [enum ViewportRenderInfo] enum.
 		</constant>
 		<constant name="VIEWPORT_RENDER_INFO_TYPE_VISIBLE" value="0" enum="ViewportRenderInfoType">
@@ -7886,6 +7889,9 @@
 		<constant name="CANVAS_LIGHT_BLEND_MODE_MIX" value="2" enum="CanvasLightBlendMode">
 			The light adds color depending on transparency.
 		</constant>
+		<constant name="CANVAS_LIGHT_BLEND_MODE_LIGHTEN" value="3" enum="CanvasLightBlendMode">
+			Takes the larger of the light's contribution and the canvas, per color channel.
+		</constant>
 		<constant name="CANVAS_LIGHT_FILTER_NONE" value="0" enum="CanvasLightShadowFilter">
 			Do not apply a filter to canvas light shadows.
 		</constant>
@@ -8032,6 +8038,9 @@
 		</constant>
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING" value="11" enum="RenderingInfo">
 			Number of pipeline compilations queued on worker threads that have not finished. [method precompile_pipelines] and loading a scene start them; a frame that needs one of them before it is done waits for it.
+		</constant>
+		<constant name="RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME" value="12" enum="RenderingInfo">
+			Number of 2D lights that reached a canvas item and were not drawn on it in the last frame, summed over all viewports: a canvas item draws at most 15 lights, and a canvas render holds at most 256. A scene that shows no dropped lights is not limited by either. The first time a frame drops one, a warning names the first item it happened to. See [member ProjectSettings.rendering/2d/lighting/light_selection] for which lights are kept.
 		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.

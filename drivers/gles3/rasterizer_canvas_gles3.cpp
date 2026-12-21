@@ -143,6 +143,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 	//setup directional lights if exist
 
+	state.lighting_2d.begin();
+
 	uint32_t light_count = 0;
 	uint32_t directional_light_count = 0;
 	{
@@ -152,6 +154,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		while (l) {
 			if (index == data.max_lights_per_render) {
 				l->render_index_cache = -1;
+				state.lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -205,6 +208,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		light_count = index;
 		directional_light_count = light_count;
 		state.using_directional_lights = directional_light_count > 0;
+		state.lighting_2d.set_directional_lights(p_directional_light_list);
 	}
 
 	//setup lights if exist
@@ -216,6 +220,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		while (l) {
 			if (index == data.max_lights_per_render) {
 				l->render_index_cache = -1;
+				state.lighting_2d.note_render_limit(1);
 				l = l->next_ptr;
 				continue;
 			}
@@ -372,6 +377,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		state_buffer.sdf_to_tex[3] = -sdf_tex_rect.position.y / sdf_tex_rect.size.height;
 
 		state_buffer.tex_to_sdf = 1.0 / ((canvas_scale.x + canvas_scale.y) * 0.5);
+
+		state_buffer.flags = state.lighting_2d.settings.order_independent_blend ? CanvasLighting2D::STATE_FLAG_ORDER_INDEPENDENT_BLEND : 0;
 
 		glBindBufferBase(GL_UNIFORM_BUFFER, BASE_UNIFORM_LOCATION, state.canvas_instance_data_buffers[state.current_data_buffer_index].state_ubo);
 		glBufferData(GL_UNIFORM_BUFFER, sizeof(StateBuffer), &state_buffer, GL_STREAM_DRAW);
@@ -564,6 +571,8 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 	if (time_used) {
 		RenderingServerDefault::redraw_request();
 	}
+
+	state.lighting_2d.end(r_render_info);
 
 	state.canvas_instance_data_buffers[state.current_data_buffer_index].fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 
@@ -844,26 +853,18 @@ void RasterizerCanvasGLES3::_record_item_commands(const Item *p_item, RID p_rend
 	uint16_t shadow_mask = 0;
 
 	{
-		Light *light = p_lights;
-
-		while (light) {
-			if (light->render_index_cache >= 0 && p_item->light_mask & light->item_mask && p_item->z_final >= light->z_min && p_item->z_final <= light->z_max && p_item->global_rect_cache.intersects(light->rect_cache)) {
-				uint32_t light_index = light->render_index_cache;
-				lights[light_count >> 2] |= light_index << ((light_count & 3) * 8);
-
-				if (p_item->light_mask & light->item_shadow_mask) {
-					shadow_mask |= 1 << light_count;
-				}
-
-				light_count++;
-
-				if (light_count == data.max_lights_per_item - 1) {
-					break;
-				}
-			}
-			light = light->next_ptr;
+		// The lights this item answers to: the first 15 that reach it, or the 15 that matter most when more do (task 538).
+		uint8_t light_index[CanvasLighting2D::MAX_ITEM_LIGHTS];
+		uint32_t candidates = 0;
+		light_count = CanvasLighting2D::select_item_lights(p_item, p_lights, state.lighting_2d.settings.light_selection, data.max_lights_per_item - 1, light_index, shadow_mask, candidates);
+		if (candidates > light_count) {
+			state.lighting_2d.note_dropped(p_item, candidates, light_count);
+		}
+		for (uint32_t i = 0; i < light_count; i++) {
+			lights[i >> 2] |= uint32_t(light_index[i]) << ((i & 3) * 8);
 		}
 
+		lights[3] |= state.lighting_2d.directional_exclude_bits(p_item);
 		base_flags |= light_count << INSTANCE_FLAGS_LIGHT_COUNT_SHIFT;
 		base_flags |= shadow_mask << INSTANCE_FLAGS_SHADOW_MASKED_SHIFT;
 	}

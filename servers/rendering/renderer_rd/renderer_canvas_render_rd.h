@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/lru.h"
+#include "servers/rendering/canvas_lighting_2d.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_canvas_render.h"
 #include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
@@ -87,6 +88,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 
 	enum {
 		CANVAS_FLAGS_CONVERT_ATTRIBUTES_TO_LINEAR = (1 << 0),
+		CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT = (1 << 1), // CanvasLighting2D::STATE_FLAG_ORDER_INDEPENDENT_BLEND
 	};
 
 	enum {
@@ -658,6 +660,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	LocalVector<Vector2i> items_shift; // parallel to items[]: for a run's items, the shift of their group; all zero outside a _render_batch_items() call
 	bool items_shifted = false;
 	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
+	CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 
 	TextureInfo default_texture_info;
 
