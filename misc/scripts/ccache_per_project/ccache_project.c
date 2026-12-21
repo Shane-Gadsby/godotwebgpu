@@ -35,7 +35,7 @@
  * with the same argv. Worktrees of one repository share a cache because the project is named after the git common
  * directory, not after the worktree. Outside any git repository the cache is <root>/default.
  *
- *   root      $CCACHE_PROJECTS_ROOT, else /mnt/slow-storage-2/ccaches. Must exist, or this does nothing and the real
+ *   root      $CCACHE_PROJECTS_ROOT, else /mnt/109313D2109313D2/ccaches. Must exist, or this does nothing and the real
  *             ccache runs with its own config.
  *   hot root  $CCACHE_HOT_ROOT, or the one built in (switch.sh --hot-tier), optional. When it exists the project's primary
  *             cache is <hot root>/<project> (on a fast drive) and <root>/<project> becomes its ccache "secondary storage":
@@ -47,7 +47,8 @@
  *             objects. A cache folder's own ccache.conf can still set base_dir (an environment value wins over it).
  *
  * Left alone: a build that already sets CCACHE_DIR or CCACHE_CONFIGPATH (ESPHome does) keeps what it asked for.
- * A new cache folder gets <root>/_defaults.conf as its ccache.conf, or a built-in default of 10G.
+ * A new cache folder gets <root>/_defaults.conf as its ccache.conf, or a built-in default of 10G, and a project-path file naming
+ * the project's main work tree (for the build queue's clean-up of caches whose project is gone).
  * The real ccache is $CCACHE_REAL, else /usr/bin/ccache, else /usr/local/bin/ccache.
  *
  * Cost: one getcwd and a stat per folder level up to the repository root, about 20 microseconds.
@@ -67,7 +68,7 @@
 #pragma GCC diagnostic ignored "-Wformat-truncation"
 
 #ifndef DEFAULT_ROOT
-#define DEFAULT_ROOT "/mnt/slow-storage-2/ccaches"
+#define DEFAULT_ROOT "/mnt/109313D2109313D2/ccaches"
 #endif
 #ifndef DEFAULT_HOT_ROOT
 #define DEFAULT_HOT_ROOT "" /* set with -DDEFAULT_HOT_ROOT='"/path"' (switch.sh --hot-tier) for the two-tier layout */
@@ -188,6 +189,23 @@ static void write_conf(const char *folder, const char *root) {
 	close(fd);
 }
 
+/* <folder>/project-path holds the project's main work tree, one line, so the build queue's daily chore can drop the cache of a
+ * project that no longer exists. Written once (O_EXCL); a failed open costs one syscall per compile. */
+static void write_project_path(const char *folder, const char *top) {
+	char file[PATH_MAX + 32];
+	snprintf(file, sizeof file, "%s/project-path", folder);
+	int fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	if (fd < 0) {
+		return;
+	}
+	char line[PATH_MAX + 2];
+	int len = snprintf(line, sizeof line, "%s\n", top);
+	if (len > 0 && write(fd, line, (size_t)len) < 0) {
+		/* Nothing to do: the chore then waits for the entries to go unused. */
+	}
+	close(fd);
+}
+
 int main(int argc, char **argv) {
 	(void)argc;
 	const char *real = getenv("CCACHE_REAL");
@@ -200,7 +218,7 @@ int main(int argc, char **argv) {
 	}
 	struct stat st;
 	if (!getenv("CCACHE_DIR") && !getenv("CCACHE_CONFIGPATH") && stat(root, &st) == 0 && S_ISDIR(st.st_mode)) {
-		char name[NAME_MAX + 1] = "default", common[PATH_MAX], top[PATH_MAX], parent[PATH_MAX];
+		char name[NAME_MAX + 1] = "default", common[PATH_MAX], top[PATH_MAX] = "", parent[PATH_MAX];
 		const char *forced = getenv("CCACHE_PROJECT");
 		int have_top = 0;
 		if (find_common_dir(common, sizeof common) == 0) {
@@ -259,6 +277,9 @@ int main(int argc, char **argv) {
 			write_conf(folder, root);
 		} else if (errno != EEXIST) {
 			execv(real, argv); /* Cannot make the folder: use ccache's own config. */
+		}
+		if (*top && !(forced && *forced)) {
+			write_project_path(folder, top);
 		}
 		setenv("CCACHE_DIR", folder, 1);
 	}

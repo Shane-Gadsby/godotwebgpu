@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Moves this PC's ccache to one folder per project on the spinning drive (task 552), or back.
+# Moves this PC's ccache to one folder per project under /mnt/109313D2109313D2/ccaches (task 552), or back. The user chose the
+# fast drive over the spinning one (a warm rebuild was 3 to 4.5 times slower there); the build queue's daily chore keeps it bounded.
 #
 #   switch.sh status   what is installed, and each cache's size and hit rate
 #   switch.sh sync     copies the old SSD cache into <root>/godotwebgpu (additive; run it again just before "on")
@@ -7,7 +8,7 @@
 #                      builds and installs the wrapper, syncs, points the build symlinks and PATH at it. With --hot-tier
 #                      each project's working cache is <dir>/<project> (a fast drive) and <root>/<project> is its ccache
 #                      secondary storage: stores go to both, a primary miss found there is copied up, the primary may be
-#                      small. The old SSD cache is copied into <dir>/godotwebgpu instead of the spinning drive.
+#                      small. The old SSD cache is copied into <dir>/godotwebgpu instead of <root>.
 #   switch.sh trim [days]   two-tier only: deletes secondary entries not hit for N days (default 90); ccache never
 #                      cleans a secondary itself. Hits touch entries (update-mtime), so this drops what is really unused.
 #   switch.sh off      undoes "on"; the cache folders and the old SSD cache are left where they are
@@ -27,7 +28,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPS="${CCACHE_APPS_DIR:-/mnt/109313D2109313D2/applications/ccache-per-project}"
-ROOT="${CCACHE_PROJECTS_ROOT:-/mnt/slow-storage-2/ccaches}"
+ROOT="${CCACHE_PROJECTS_ROOT:-/mnt/109313D2109313D2/ccaches}"
 OLD_CACHE="${OLD_CCACHE_DIR:-/mnt/109313D2109313D2/temp/ccache}"
 LINK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/godotwebgpu-ccache-bin"
 ENV_D="${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/60-ccache-per-project.conf"

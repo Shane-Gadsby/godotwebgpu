@@ -8,7 +8,7 @@
 # and without ccache recompiles everything. Does nothing when ccache is not installed. USE_CCACHE=no bypasses the cache
 # but keeps the compiler path, so it costs no recompile.
 #
-# One cache per project, all under /mnt/slow-storage-2/ccaches/<project> (task 552): the "ccache" this puts on PATH is
+# One cache per project, all under /mnt/109313D2109313D2/ccaches/<project> (task 552): the "ccache" this puts on PATH is
 # the per-project wrapper (misc/scripts/ccache_per_project/, installed by its switch.sh), which names the project after
 # the git common directory, so every worktree of a repository shares one cache, and each cache folder has its own
 # ccache.conf (size, compression, base_dir). Without the installed wrapper, or without the cache root, this falls back to
@@ -19,7 +19,7 @@
 # two, and ccache then also skips the user's config file (base_dir, max_size).
 
 GODOT_CCACHE_WRAPPER="${GODOT_CCACHE_WRAPPER:-/mnt/109313D2109313D2/applications/ccache-per-project/ccache}"
-GODOT_CCACHE_ROOT="${CCACHE_PROJECTS_ROOT:-/mnt/slow-storage-2/ccaches}"
+GODOT_CCACHE_ROOT="${CCACHE_PROJECTS_ROOT:-/mnt/109313D2109313D2/ccaches}"
 
 _godot_ccache_setup() {
 	local ccache_bin name dir per_project=0
