@@ -353,6 +353,9 @@ public:
 
 	// ---- ruby_layout.cpp ----
 	BlockMargins layout_ruby_column(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+	// Puts a ruby column's base and annotation at the distance p_gap between their baselines (the line's level, p_gap < 0: the column's own) and
+	// returns how much taller the column is than at its own level, above and below.
+	void layout_ruby_level(BoxId p_box, float p_gap, float &r_top_extra, float &r_bottom_extra);
 
 	// ---- layout_frame.cpp (writing modes) ----
 	// Gives every box its frame, and the style it is seen with from the frame of the layout that places it (Box::style; the physical

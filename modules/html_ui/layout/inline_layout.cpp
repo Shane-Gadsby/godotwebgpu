@@ -1227,7 +1227,9 @@ struct InlineBuilder {
 				// A line may break before and after an atomic inline (ICU gives none between two object characters), but not between it
 				// and a space that follows it (UAX 14 LB7): that space hangs at the end of the atomic's line, so it does not start the next.
 				ifc.brk[it.start] = 1;
-				ifc.brk[it.end] = (it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09)) ? ifc.brk[it.end] : 1;
+				// (white-space: break-spaces keeps its spaces and may break before them: the space after an atomic goes to the next line.)
+				const bool keep_with_space = it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09) && !(it.box != INVALID_BOX && ctx.b(it.box).parent != INVALID_BOX && ctx.st(ctx.b(it.box).parent).white_space_collapse == WS_BREAK_SPACES);
+				ifc.brk[it.end] = keep_with_space ? ifc.brk[it.end] : 1;
 			} else if (it.kind == ITEM_BREAK || it.kind == ITEM_BIDI) {
 				ifc.adv[it.start] = 0.0f;
 			}
@@ -2006,6 +2008,7 @@ struct Piece {
 	float oh_start = 0.0f; // a ruby column: how far its annotation reaches over the text before it and after it (ruby-overhang)
 	float oh_end = 0.0f;
 	bool last_line = false; // TEXT on the last line of the paragraph
+	bool tail_only = false; // TEXT with no characters of its own on the line, only the preserved spaces that hang after an atomic inline
 	bool hidden = false; // text-overflow: ellipsis cut the line before this piece: it keeps its natural place beyond the ellipsis, takes no room on the line and is never drawn
 	int cut_lo = 0; // TEXT cut by an ellipsis: where the piece began and ended before the cut
 	int cut_hi = 0;
@@ -2872,6 +2875,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							p.w += ifc.adv[i];
 						}
 						pieces.push_back(p);
+					} else if (hi == lo && lo == ce && lo < e && lo > s && (ifc.flags[lo] & F_HANG) && !(ifc.flags[lo] & F_NL)) {
+						// Preserved spaces that hang after an atomic inline (nothing of this text comes before them on the line): Chrome reports them as a
+						// rectangle of their own, which only this piece, empty but for its tail, can emit.
+						p.kind = PK_TEXT;
+						p.lo = p.hi = lo;
+						p.last_line = is_last_line;
+						p.tail_hi = MIN(it.end, e);
+						p.tail_only = true;
+						pieces.push_back(p);
 					}
 					if (it.end > e) {
 						cut_done = true; // The item continues on the next line.
@@ -3557,6 +3569,34 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// Atomic placements need their own shift; keep per piece.
 		LocalVector<float> atomic_shift;
 		atomic_shift.resize(pieces.size());
+		// The annotations of a line are at one level: from the tallest em box among its ruby bases and the deepest among its annotations, on
+		// each side of the text (Blink, ruby_utils.cc). A column that gets a bigger gap than its own grows by the difference.
+		LocalVector<float> ruby_ex_top, ruby_ex_bot;
+		ruby_ex_top.resize(pieces.size());
+		ruby_ex_bot.resize(pieces.size());
+		for (uint32_t k = 0; k < pieces.size(); k++) {
+			ruby_ex_top[k] = ruby_ex_bot[k] = 0.0f;
+		}
+		{
+			float max_base[2] = { 0.0f, 0.0f }, max_ann[2] = { 0.0f, 0.0f };
+			bool any_ruby = false;
+			for (const Piece &p : pieces) {
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
+					const Box &col = b(p.box);
+					const int side = col.ruby_before ? 0 : 1;
+					max_base[side] = MAX(max_base[side], col.ruby_em_base);
+					max_ann[side] = MAX(max_ann[side], col.ruby_em_ann);
+					any_ruby = true;
+				}
+			}
+			for (int pi = 0; any_ruby && pi < (int)pieces.size(); pi++) {
+				const Piece &p = pieces[pi];
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
+					const int side = b(p.box).ruby_before ? 0 : 1;
+					layout_ruby_level(p.box, max_base[side] + max_ann[side], ruby_ex_top[pi], ruby_ex_bot[pi]);
+				}
+			}
+		}
 		for (int pi = 0; pi < (int)pieces.size(); pi++) {
 			atomic_shift[pi] = 0.0f;
 			Piece &p = pieces[pi];
@@ -3607,16 +3647,16 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					const Item &it = ifc.items[p.item];
 					const InlineMetrics &pm = get_metrics(b(p.box).parent, get_metrics);
 					const ComputedStyle &as = st(p.box);
-					float A = it.asc;
-					float D = it.h - it.asc;
+					float A = it.asc + ruby_ex_top[pi];
+					float D = it.h - it.asc + ruby_ex_bot[pi];
 					if (ab_ruby(p.box)) {
 						// A ruby annotation reaches past the base's line box. It only makes the line taller where nothing else is there for it: on the
 						// first line (less what the block's padding gives it) for the top, on the last for the bottom; between lines it overlaps the
 						// room the neighbouring line leaves (Chrome).
 						const Box &col = b(p.box);
 						const Box &rb0 = b(p_root);
-						A -= first_line ? MIN(col.ruby_top, rb0.padding.top + rb0.border.top) : col.ruby_top;
-						D -= is_last_line ? MIN(col.ruby_bottom, rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom;
+						A -= first_line ? MIN(col.ruby_top + ruby_ex_top[pi], rb0.padding.top + rb0.border.top) : col.ruby_top + ruby_ex_top[pi];
+						D -= is_last_line ? MIN(col.ruby_bottom + ruby_ex_bot[pi], rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom + ruby_ex_bot[pi];
 					}
 					const bool lr = ifc.frame == FRAME_LR; // (see get_metrics: the over side is the frame's bottom there)
 					const float over = lr ? D : A, under = lr ? A : D;
@@ -3664,7 +3704,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						top_rel = MIN(top_rel, sh - A);
 						bottom_rel = MAX(bottom_rel, sh + D);
 					} else {
-						aligned.push_back({ it.h, kind, p.box, pi });
+						aligned.push_back({ it.h + ruby_ex_top[pi] + ruby_ex_bot[pi], kind, p.box, pi });
 					}
 				} break;
 				case PK_OOF:
@@ -3933,7 +3973,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					int main_lo = p.lo;
 					float main_x = p.x;
 					float main_w = p.w - p.hyphen_w;
-					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style)) {
+					if (p.line_start && !p.ellipsis && p.extra <= 0.0f && ctx_pre_wrap(tb.style) && (tb.style->white_space_collapse == WS_PRESERVE || li == 0)) {
 						int a = p.lo;
 						while (a < p.hi && ifc.text[a] == 0x20) {
 							a++;
@@ -3949,8 +3989,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					int main_hi = p.hi;
 					int tail_from = p.hi;
 					float tail_x = p.x + p.w;
-					if (!p.ellipsis && p.tail_hi > p.hi && p.last_line) {
-						// The last line's trailing preserved spaces do not hang: they belong to the text fragment.
+					if (!p.ellipsis && p.tail_hi > p.hi && (p.last_line || p.tail_hi == it.end)) {
+						// The last line's trailing preserved spaces do not hang: they belong to the text fragment. Neither do those that end their
+						// text node (Chrome: `Lead ` in its own node is one rectangle, wherever the line breaks after it).
 						int h = p.hi;
 						while (h < p.tail_hi && (ifc.flags[h] & F_HANG) && !(ifc.flags[h] & F_NL)) {
 							h++;
@@ -3961,7 +4002,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							tail_x += sum_adv(p.hi, h);
 						}
 					}
-					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					if (!p.tail_only || main_hi > main_lo) {
+						emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
+					}
 					if (p.hyphen_w > 0.0f && !p.ellipsis) {
 						// The hyphen of a line that ends at a soft hyphen: its own fragment after the text.
 						const FontMetricsPx hfm = font_metrics(it.style ? *it.style : st(p.box));
@@ -4024,10 +4067,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					if (aligned_top) {
 						margin_top_y = line_top;
 					} else if (aligned_bottom) {
-						margin_top_y = line_bottom - it.h;
+						margin_top_y = line_bottom - (it.h + ruby_ex_top[pi] + ruby_ex_bot[pi]);
 					} else {
 						base_y = baseline_y + atomic_shift[pi];
-						margin_top_y = base_y - it.asc;
+						margin_top_y = base_y - (it.asc + ruby_ex_top[pi]);
 					}
 					float fx = phys_x(p.x, p.w);
 					Vector2 target(fx + ab.margin.left, margin_top_y + ab.margin.top);

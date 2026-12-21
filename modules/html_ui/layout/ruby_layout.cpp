@@ -275,9 +275,10 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 		align_line(ann, wa);
 	}
 	// 3. Over or under the base, along the block axis of the frame.
-	float base_y = 0.0f, ann_y = 0.0f, column_h = 0.0f, base_baseline = 0.0f;
+	float column_h = 0.0f, base_baseline = 0.0f;
 	b(p_box).ruby_top = 0.0f;
 	b(p_box).ruby_bottom = 0.0f;
+	b(p_box).ruby_two = false;
 	const LineInfo bi = base != INVALID_BOX ? info(base) : LineInfo();
 	if (ann == INVALID_BOX) {
 		column_h = bi.height;
@@ -298,33 +299,21 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 		const EmExtent be = ruby_em_extent(*this, base, central, flipped);
 		const EmExtent ae = ruby_em_extent(*this, ann, central, flipped);
 		// The line grows by the annotation's em box, not by its line box (the box may hang over the line's edge by what the em box leaves).
-		if (before) {
-			const float ann_baseline = bi.baseline - be.up - ae.down;
-			const float ann_block_y = ann_baseline - ai.baseline;
-			const float column_top = MIN(0.0f, ann_baseline - ae.up);
-			const float column_bottom = MAX(bi.height, ann_baseline + ae.down);
-			base_y = -column_top;
-			ann_y = ann_block_y - column_top;
-			column_h = column_bottom - column_top;
-			b(p_box).ruby_top = -column_top;
-			b(p_box).ruby_bottom = MAX(0.0f, column_bottom - bi.height);
-		} else {
-			const float ann_baseline = bi.baseline + be.down + ae.up;
-			const float ann_block_y = ann_baseline - ai.baseline;
-			const float column_bottom = MAX(bi.height, ann_baseline + ae.down);
-			base_y = 0.0f;
-			ann_y = ann_block_y;
-			column_h = column_bottom;
-			b(p_box).ruby_top = 0.0f;
-			b(p_box).ruby_bottom = MAX(0.0f, column_bottom - bi.height);
-		}
-		base_baseline = base_y + bi.baseline;
-	}
-	if (base != INVALID_BOX) {
-		eng.move_box(base, Vector2(0.0f, base_y));
-	}
-	if (ann != INVALID_BOX) {
-		eng.move_box(ann, Vector2(0.0f, ann_y));
+		Box &cb = b(p_box);
+		cb.ruby_before = before;
+		cb.ruby_two = true;
+		cb.ruby_em_base = before ? be.up : be.down;
+		cb.ruby_em_ann = before ? ae.down : ae.up;
+		cb.ruby_ann_reach = before ? ae.up : ae.down;
+		cb.ruby_base_bl = bi.baseline;
+		cb.ruby_base_h = bi.height;
+		cb.ruby_ann_bl = ai.baseline;
+		cb.ruby_cur_base_y = 0.0f;
+		cb.ruby_cur_ann_y = 0.0f;
+		float te = 0.0f, be2 = 0.0f;
+		layout_ruby_level(p_box, -1.0f, te, be2);
+		column_h = b(p_box).border_rect.size.y;
+		base_baseline = b(p_box).first_baseline;
 	}
 	Box &col = b(p_box);
 	col.border_rect = Rect2(0.0f, 0.0f, column_w + col.border.left + col.border.right + col.padding.left + col.padding.right, column_h);
@@ -335,6 +324,63 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 	out.bottom.add(col.margin.bottom);
 	eng.block_hit = false;
 	return out;
+}
+
+// A ruby column's base and annotation at the distance p_gap between their baselines; layout_ruby_column() puts them at the column's own
+// (p_gap < 0), the line at the level of its tallest column (Blink). The extra the column grows by is relative to its own level.
+void FlowCtx::layout_ruby_level(BoxId p_box, float p_gap, float &r_top_extra, float &r_bottom_extra) {
+	Box &col = b(p_box);
+	BoxId base = INVALID_BOX, ann = INVALID_BOX;
+	for (BoxId c = col.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+		if (b(c).ruby == 3) {
+			ann = c;
+		} else if (b(c).ruby == 2) {
+			base = c;
+		}
+	}
+	r_top_extra = r_bottom_extra = 0.0f;
+	if (base == INVALID_BOX || ann == INVALID_BOX) {
+		return;
+	}
+	const float own_gap = col.ruby_em_base + col.ruby_em_ann;
+	const bool own = p_gap < 0.0f;
+	const float gap = own ? own_gap : MAX(own_gap, p_gap);
+	float top = 0.0f, bottom = 0.0f, base_y, ann_y, column_h;
+	auto place = [&](float p_g, float &r_base_y, float &r_ann_y, float &r_h, float &r_top, float &r_bottom) {
+		if (col.ruby_before) {
+			const float ann_baseline = col.ruby_base_bl - p_g;
+			const float column_top = MIN(0.0f, ann_baseline - col.ruby_ann_reach);
+			const float column_bottom = MAX(col.ruby_base_h, ann_baseline + col.ruby_em_ann);
+			r_base_y = -column_top;
+			r_ann_y = ann_baseline - col.ruby_ann_bl - column_top;
+			r_h = column_bottom - column_top;
+			r_top = -column_top;
+			r_bottom = MAX(0.0f, column_bottom - col.ruby_base_h);
+		} else {
+			const float ann_baseline = col.ruby_base_bl + p_g;
+			const float column_bottom = MAX(col.ruby_base_h, ann_baseline + col.ruby_ann_reach);
+			r_base_y = 0.0f;
+			r_ann_y = ann_baseline - col.ruby_ann_bl;
+			r_h = column_bottom;
+			r_top = 0.0f;
+			r_bottom = MAX(0.0f, column_bottom - col.ruby_base_h);
+		}
+	};
+	float ob, oa, oh, ot, obt;
+	place(own_gap, ob, oa, oh, ot, obt);
+	place(gap, base_y, ann_y, column_h, top, bottom);
+	if (own) {
+		col.ruby_top = ot;
+		col.ruby_bottom = obt;
+	}
+	r_top_extra = top - ot;
+	r_bottom_extra = bottom - obt;
+	eng.move_box(base, Vector2(0.0f, base_y - col.ruby_cur_base_y));
+	eng.move_box(ann, Vector2(0.0f, ann_y - col.ruby_cur_ann_y));
+	col.ruby_cur_base_y = base_y;
+	col.ruby_cur_ann_y = ann_y;
+	col.border_rect.size.y = column_h;
+	col.first_baseline = col.last_baseline = base_y + col.ruby_base_bl;
 }
 
 } // namespace HtmlUI

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_vertical_upright_latin</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.w{padding:10px;margin-bottom:10px;position:absolute;writing-mode:vertical-rl;text-orientation:upright;width:330px;height:260px}
+.w>*{margin:0 6px 6px 0}
+</style>
+</head>
+<body>
+<div class="w" style="left:0;top:0"><input id="t1" placeholder="Placeholder text"><input id="t2" type="number" value="1234.5"><input id="t3" type="password" value="secret12"><select id="s1"><option>Alpha beta<option>Gamma</select><button id="b1">Submit form</button><input id="t4" type="text" size="12" value="wide"><textarea id="ta1" placeholder="Type here please">Wrap this text across several lines of the field with a long sentence and more words</textarea></div>
+<div class="w" style="left:350px;top:0;writing-mode:vertical-lr"><input id="u1" placeholder="Placeholder text"><input id="u2" type="number" value="1234.5"><select id="u3"><option>Alpha beta<option>Gamma</select><button id="u4">Submit form</button><textarea id="ua1" cols="8" rows="4">Wrap this text across several lines of the field with a long sentence WWWW iiii</textarea></div>
+<div class="w" style="left:0;top:290px;writing-mode:vertical-rl;text-orientation:mixed;letter-spacing:2px"><input id="v1" value="Spaced letters"><textarea id="va1" cols="8" rows="4">Wrap this text across several lines</textarea></div>
+</body>
+</html>

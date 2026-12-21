@@ -249,6 +249,20 @@ struct Box {
 	bool cross_valid = false;
 	float ruby_top = 0.0f; // a ruby column: how far its annotation reaches beyond the base block, towards the top of its frame (block start) and the bottom
 	float ruby_bottom = 0.0f;
+	// A ruby column's annotation level (Blink puts the annotations of a line at one level, by the tallest em box of the bases and the deepest of the
+	// annotations on it: layout_ruby_level()). The em reach of the base towards the annotation and of the annotation towards the base, how far the
+	// annotation reaches away from the base, where the base's and annotation's baselines are in their blocks, the base block's height, and where the
+	// two blocks are now (they move when the line gives the column another level). ruby_top and ruby_bottom are the column's own level's.
+	float ruby_em_base = 0.0f;
+	float ruby_em_ann = 0.0f;
+	float ruby_ann_reach = 0.0f;
+	float ruby_base_bl = 0.0f;
+	float ruby_base_h = 0.0f;
+	float ruby_ann_bl = 0.0f;
+	float ruby_cur_base_y = 0.0f;
+	float ruby_cur_ann_y = 0.0f;
+	bool ruby_before = true;
+	bool ruby_two = false; // both a base and an annotation: the column has a level
 	float ruby_base_w = 0.0f; // a ruby column: the natural widths of its base and its annotation, along the line (ruby-overhang reads them)
 	float ruby_ann_w = 0.0f;
 	float ruby_ann_size = 0.0f; // and the annotation's font size

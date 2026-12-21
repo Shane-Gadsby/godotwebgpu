@@ -1269,7 +1269,7 @@ A press and release inside one frame (a quick click, or a Playwright click) open
 
 ## Anchors: two writing modes and oversized boxes (task 333)
 
-Try tactics (flip-block, flip-inline, flip-start) read two writing modes, as Chrome 159 does. The box's own mode decides which insets and margins trade places. The containing block's mode decides which `anchor()` and `anchor-size()` keywords are mirrored (only when the property itself is flipped), how a position-area and the alignment flip, and flip-start's side map. A `self-*` area flips in the box's own mode. `AnchorSession::place()` aligns a box that is too big for its position-area cell like Chrome: the default alignment is unsafe against the cell, then the margin box is kept inside the containing block's padding box, its start winning when it is bigger; a scroll container, or the viewport, instead lets it overflow on the side it scrolls to (`cb_scrolls`). `unsafe` is where the alignment says. `safe` starts at the cell's start. A box with exactly one auto inset (`normal` only, inside a position-area) sits at the other inset, unclamped. `anchor-center` always aligns. The same rules apply to `justify-self` with both insets set and no area. The `self-block-*` and `self-inline-*` position-area keywords are parsed.
+Try tactics (flip-block, flip-inline, flip-start) read two writing modes, as Chrome 159 does. The box's own mode decides which insets and margins trade places. The containing block's mode decides which `anchor()` and `anchor-size()` keywords are mirrored (only when the property itself is flipped), how a position-area and the alignment flip, and flip-start's side map. A `self-*` area flips in the box's own mode. A flip-start with another flip is reduced to Blink's canonical order (block, inline, start: `start block` is `inline start`) and its insets, margins, sizes and `anchor()` sides are rewritten in one go (`flip_style_combined()`, `try_tactic_transform.h`: the inverse transform names which property a side reverts from, in the box's mode, and the transform moves the keywords in the containing block's); `pos_anchor_try_start_combo` holds 16 mode pairs (task 394). `AnchorSession::place()` aligns a box that is too big for its position-area cell like Chrome: the default alignment is unsafe against the cell, then the margin box is kept inside the containing block's padding box, its start winning when it is bigger; a scroll container, or the viewport, instead lets it overflow on the side it scrolls to (`cb_scrolls`). `unsafe` is where the alignment says. `safe` starts at the cell's start. A box with exactly one auto inset (`normal` only, inside a position-area) sits at the other inset, unclamped. `anchor-center` always aligns. The same rules apply to `justify-self` with both insets set and no area. The `self-block-*` and `self-inline-*` position-area keywords are parsed.
 
 ## Background lists and 1/64 px sizes (task 339)
 
@@ -1443,7 +1443,7 @@ Inline source: `HtmlUIEditor::inline_path` (`<scene dir>/inline.html`) is the pa
 
 ## Upright Latin advance and vertical-lr leading (task 342)
 
-`upright_glyph_advance()` falls back to round(ascent) + round(descent), measured at 1000 and scaled (unhinted metrics are linear). In vertical-lr, `leaded_extents` always gives the half-leading's floor to the over side (the frame's bottom), including central-baseline lines. Open: form controls in vertical modes (task 360).
+`upright_glyph_advance()` falls back to round(ascent) + round(descent), measured at 1000 and scaled (unhinted metrics are linear). In vertical-lr, `leaded_extents` always gives the half-leading's floor to the over side (the frame's bottom), including central-baseline lines. Open: form controls in vertical modes (task 360). `vert_valign` (vertical-lr sup/sub) matches Chrome exactly now and no longer carries a tolerance (task 394).
 
 ## Forms, containment, find and paint-order leftovers (tasks 355, 356, 357 and 348 fixes)
 
@@ -2180,8 +2180,15 @@ descent; at the central baseline (upright vertical text) it is the em box split 
 face RIDs, `font_em_split()` (layout/font_resolver.cpp) finds a face's ascender share (`FontVerticalMetrics::typo_ascender`/`typo_descender`; the face behind a RID
 is remembered when a font chain is resolved, `note_font_chain()`, because shaped text is shared between views and names faces of chains the style no longer resolves to).
 Ruby fixtures `ruby_basic`, `ruby_lines`, `ruby_overhang`, `ruby_rb_rtc`, `vert_ruby`, `vert_ruby_sideways` hold the Chrome 159 numbers with no tolerance.
-Not done: Blink puts all the annotations of a line at one level, by the tallest em boxes of the whole line; each column here goes by its own, which is the same unless the
-faces of its columns differ (fixture `ruby_mixed_line`, tolerance 2.1 px: a Latin base beside a Japanese one, or a fallback face in one column).
+**Annotations of a line are at one level** (task 394). Blink puts the annotations on each side of a line at one distance from the baseline: the tallest base em box and the deepest
+annotation em box among the columns of the line, so a Latin base beside a Japanese one, or a Latin annotation beside a kana one, move each other's annotations (the same line is 1 px taller
+than either column alone). `layout_ruby_column()` lays a column out at its own level and keeps what it needs in `Box::ruby_em_base`, `ruby_em_ann` and `ruby_ann_reach`; the line pass in
+`inline_layout.cpp` takes the maxima over its columns, and `FlowCtx::layout_ruby_level()` puts base and annotation at that gap again (idempotent, from the stored values, so a column laid out
+on another line is put back) and returns how much taller the column got; the line's top and bottom, the placement of the box and `aligned` boxes use it. Fixture `ruby_line_level` (every
+combination of Latin and Japanese base and annotation, alone and mixed, under, wrapped lines) and `ruby_mixed_line`, now at 0.5 px.
+Not done: an annotation on a line after the first reaches into the line above only as far as that line leaves room under its text (the line's bottom less the baseline and the deepest
+text em box: 2 px for 16 px Inter in a 24 px line, 4 px under Japanese text; Chrome 159 measured with line-height 20, 24, 30 and 40 over four kinds of line); here it always reaches as far
+as it needs, so such a line comes out up to 2 px shorter in tight leading (Chrome grows it by the rest). The fixture keeps wrapped lines in generous leading for that reason.
 
 **Emphasis marks.** Sesame is the silhouette of Noto Sans CJK's tadpole (U+FE45 filled, U+FE46 outlined; 32 points, in ems of the text), double-circle a ring of 0.175 em with a
 0.12 em dot or a 0.07 em inner ring, 0.03 em strokes (measured from Chrome's glyphs, pixel fixture `emphasis_marks_glyphs`); a sesame mark sits like the other large marks.
@@ -2195,7 +2202,9 @@ Pixel fixture `vert_upright_big`; the vertical pixel fixtures' mean tolerances c
 
 **A space after an atomic inline.** `layout/inline_layout.cpp`: the break opportunity after an atomic inline is not set when a space or tab follows it
 (UAX 14 LB7), so a collapsible space after an atomic wider than its line hangs at the end of that line instead of starting the next. Fixture
-`inline_space_after_overflow_atomic` (not covered: a pre-wrap hanging space on a line holding only the atomic is not reported as its own text rect, which Chrome does).
+`inline_space_after_overflow_atomic`. A pre-wrap space that hangs after an atomic is a text rectangle of its own, as Chrome reports it (a piece with no characters on the line but its tail, `Piece::tail_only`); preserved
+spaces that end their text node belong to its rectangle wherever the line breaks after them (`Lead ` in its own span is one rectangle); `white-space: break-spaces` may break between an atomic and the space
+after it, and only the first line's leading spaces are rectangles of their own there (task 394).
 
 **Ellipsis on left-to-right lines with bidi text, and clamped lines.** A left-to-right line with right-to-left runs is cut *after* `reorder_pieces`, at the
 right of what is on screen: a left-to-right run keeps the start of its text, a right-to-left one the end (its visual left). Pieces past the cut are kept
@@ -2316,10 +2325,16 @@ native menu): the picker has `writing-mode: horizontal-tb`, the options of a dro
 - Parity: `multicol_band_items` (from task 387), `multicol_band_after` (what follows a band: a forced break inside an item, uneven items, a grid, `align-items:
   flex-start`, orphans/widows 3, two bands in a row, balanced), `multicol_band_more` (edges and margins, a wrapping flex, grid rows, widows 4 over two
   paragraphs, `break-after` inside an item). Units: `[Multicol]` "cut each on its own", "keep their own widows", and an incremental soak.
-- Not done: **Chrome grows balanced columns to avoid a widows violation** when the violating cut is the one that leaves a column exactly `orphans` lines
-  (5 lines, 3 columns, widows 3: Chrome 2+3 at 60px, here 2+2+1 at 40px; 5 lines widows 2 stays 2+2+1). The rule is not understood: `mc_balance()` accepts a
-  widows violation. Chrome's results for 360 combinations are in the task 392 scratch (`pkgQ/scan.json`). Also not done: the stray cut at the end of a
-  last child that ends at its box's bottom edge.
+- **Balanced columns grow when a column cannot hold the lines Blink asks of it** (task 394; `block_layout_algorithm.cc` `BreakBeforeChildIfNeeded()`, `column_layout_algorithm.cc`
+  balancing loop). When a paragraph runs out of room in a column, Blink takes the lines that fit and counts the cut a violation if they are fewer than `orphans` (and, for a
+  column that follows a cut, fewer than `max(orphans, widows)`: what the previous cut saw as widows is orphans here). A violating cut stretches balanced columns by the least space
+  shortage and tries again, a tail shorter than `widows` that is left over by a cut that could not be moved is not a violation (the cut goes to `max(R - widows, orphans)`
+  lines, which `mc_line_kind()` already ranks best). `mc_decide()` now knows how many of a paragraph's lines the column holds (`cached_fit_lines`, `cached_overflows`) and gives all of
+  its cuts the orphans appeal when that is under the minimum. Chrome 159 measured over 576 single-paragraph combinations (2, 3 and 4 columns, 1 to 12 lines, orphans and widows 1 to 4: all
+  match) and 648 two-paragraph ones. Fixture `multicol_widows_balanced`.
+- Not done: seven of 324 two-paragraph combinations in 3 columns still differ (a second paragraph of fewer than `orphans + widows` lines that is split, or that starts a column,
+  where Chrome stretches the columns one more step; for instance 1 + 3 lines with orphans 2, widows 3: Chrome 60 px, here 40 px). The rule in Blink is not understood; the single-paragraph rule
+  above does not explain it. Also not done: the stray cut at the end of a last child that ends at its box's bottom edge.
 
 ## Final optimisation pass: as fast as the Control UI (task 203)
 
