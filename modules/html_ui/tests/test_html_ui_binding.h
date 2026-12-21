@@ -539,6 +539,46 @@ TEST_CASE("[HtmlUI][Binding] a bind:if on the root of a bind:for row keeps its r
 	}
 }
 
+TEST_CASE("[HtmlUI][Binding] new rows with a hidden bind:if inside do not make the next layout a full one (task 525)") {
+	// A page turn: every key is new, so every row is made, and the elements their bind:if hides are out of the tree with their dirty bits
+	// set. Those used to send the layout to the whole page; it must stay incremental, and place everything as a fresh view does.
+	auto items_of = [](int p_from) {
+		Array items;
+		for (int i = p_from; i < p_from + 3; i++) {
+			items.push_back(dict({ { "id", i }, { "name", String("n") + itos(i) }, { "show", i % 2 == 0 } }));
+		}
+		return items;
+	};
+	const String html = "<body style='margin:0'><div id='box' style='width:300px'><ul id='l' style='margin:0;padding:0'><template bind:for='item in items' bind:key='item.id'><li class='row' style='height:20px'><span class='mark' bind:if='item.show'>x</span><b bind:text='item.name'></b></li></template></ul><p id='tail'>end</p></div></body>";
+	Dictionary model = dict({ { "items", items_of(0) } });
+	HtmlView *view = make_view(html, model);
+	REQUIRE(view->query_selector_all(".row").size() == 3);
+	const uint32_t full = view->get_layout_tree().full_layouts;
+	const uint32_t incremental = view->get_layout_tree().incremental_layouts;
+	for (int turn = 1; turn <= 3; turn++) {
+		model["items"] = items_of(turn * 10);
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "xn" + itos(turn * 10), "n" + itos(turn * 10 + 1), "xn" + itos(turn * 10 + 2) }));
+	}
+	CHECK(stat(view, "rows_created") == 12);
+	CHECK(view->get_layout_tree().full_layouts == full);
+	CHECK(view->get_layout_tree().incremental_layouts == incremental + 3);
+
+	// The same boxes as a view that was made with these rows.
+	Dictionary fresh_model = dict({ { "items", items_of(30) } });
+	HtmlView *fresh = make_view(html, fresh_model);
+	for (const String &sel : Vector<String>({ ".row", ".mark", "#tail", "#box" })) {
+		TypedArray<HtmlElement> a = view->query_selector_all(sel), b = fresh->query_selector_all(sel);
+		REQUIRE(a.size() == b.size());
+		for (int i = 0; i < a.size(); i++) {
+			CHECK(Ref<HtmlElement>(a[i])->get_bounding_rect() == Ref<HtmlElement>(b[i])->get_bounding_rect());
+		}
+	}
+	memdelete(fresh);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding][SceneTree] a view in the tree that is hidden flushes no bindings and runs no update until it is shown or asked (task 506)") {
 	Array items;
 	items.push_back(item(1, "A"));
