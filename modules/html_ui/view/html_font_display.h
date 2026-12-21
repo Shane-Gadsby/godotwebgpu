@@ -129,6 +129,12 @@ private:
 public:
 	void set_load_delay(float p_seconds) { load_delay = p_seconds; }
 	float get_load_delay() const;
+	// Whether a view's first layout waits for its faces (they are local files: the wait is a read). Where loads run on the main thread
+	// anyway (a build with no worker threads: a web export without thread support loads each face inside add()) the wait costs nothing
+	// and the page is laid out once, in its own font; elsewhere the first frame goes on in the fallback, and the text that wants a face is
+	// laid out again when it arrives (task 298). set_first_layout_waits() forces the first answer, for a test that has threads.
+	static bool first_layout_waits();
+	static void set_first_layout_waits(bool p_forced);
 	// A new set of faces: what was waiting is forgotten, and the families it blocked are free.
 	void begin();
 	// One face of the page: registered at once when its file was loaded before, else loaded off the main thread.

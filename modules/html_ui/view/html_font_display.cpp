@@ -86,6 +86,20 @@ float FontDisplay::get_load_delay() const {
 	return ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/debug/font_load_delay") ? (float)(double)GLOBAL_GET("html_ui/debug/font_load_delay") : 0.0f;
 }
 
+static bool first_layout_waits_forced = false;
+
+bool FontDisplay::first_layout_waits() {
+	if (first_layout_waits_forced) {
+		return true;
+	}
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	return !pool || pool->get_thread_count() == 0 || OS::get_singleton()->get_processor_count() < 2;
+}
+
+void FontDisplay::set_first_layout_waits(bool p_forced) {
+	first_layout_waits_forced = p_forced;
+}
+
 void FontDisplay::_release(Pending &p) {
 	if (p.job) {
 		if (p.task >= 0) {

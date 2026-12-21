@@ -87,7 +87,7 @@ float ComputedStyle::computed_line_height() const {
 		case LineHeight::NUMBER:
 			return line_height.value * font_size;
 		default: {
-			FontMetrics m = css_get_font_metrics(*this);
+			FontMetrics m = css_get_font_metrics(*this, 0);
 			return m.ascent + m.descent + m.line_gap;
 		}
 	}

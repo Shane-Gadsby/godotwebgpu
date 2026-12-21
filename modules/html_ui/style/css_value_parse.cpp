@@ -181,9 +181,9 @@ void css_set_font_metrics_provider(FontMetricsProvider p_provider) {
 	font_metrics_provider = p_provider;
 }
 
-FontMetrics css_get_font_metrics(const ComputedStyle &p_style) {
+FontMetrics css_get_font_metrics(const ComputedStyle &p_style, uint32_t p_fields) {
 	FontMetrics m;
-	if (font_metrics_provider && font_metrics_provider(p_style, m)) {
+	if (font_metrics_provider && font_metrics_provider(p_style, m, p_fields)) {
 		return m;
 	}
 	float s = p_style.font_size;
@@ -854,13 +854,13 @@ bool css_length_unit_to_px(const String &p_unit, double p_value, const StyleCont
 	} else if (u == "rem") {
 		r_px = (float)(v * p_ctx.root_font_size);
 	} else if (u == "ex") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis()).x_height);
+		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_X_HEIGHT).x_height);
 	} else if (u == "ch") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis()).zero_advance);
+		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_ZERO_ADVANCE).zero_advance);
 	} else if (u == "cap") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis()).cap_height);
+		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), FONT_METRIC_CAP_HEIGHT).cap_height);
 	} else if (u == "ic") {
-		r_px = (float)(v * css_get_font_metrics(p_ctx.basis()).ideograph_advance);
+		r_px = (float)(v * css_get_font_metrics(p_ctx.basis(), 0).ideograph_advance);
 	} else if (u == "lh") {
 		r_px = (float)(v * p_ctx.basis().computed_line_height());
 	} else if (u == "rlh") {

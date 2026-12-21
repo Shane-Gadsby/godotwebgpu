@@ -99,9 +99,6 @@ struct FontMetricsPx {
 	float ascent = 0.0f;
 	float descent = 0.0f;
 	float ascent_exact = 0.0f; // before rounding
-	float x_height = 0.0f;
-	float cap_height = 0.0f;
-	float zero_advance = 0.0f;
 	float line_gap = 0.0f; // the font's hhea line gap at this size, rounded: what `line-height: normal` adds to the rounded ascent and descent
 	int size = 16; // The integer size handed to the TextServer.
 	Ref<Font> font;
@@ -117,6 +114,11 @@ bool is_plain_words(const String &p_text);
 // Measures the font a style resolves to (cached per family/weight/style/size). Shared by layout and the style engine's
 // font metrics provider (ex, ch, cap, lh and line-height: normal).
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
+// The measurements that load a glyph at the measuring size (task 514), made when a style asks: ex, cap and ch units and
+// vertical-align: middle, not with every font's first line of text.
+float measure_x_height(const ComputedStyle &p_style);
+float measure_cap_height(const ComputedStyle &p_style);
+float measure_zero_advance(const ComputedStyle &p_style);
 void clear_font_metrics_cache();
 // Blink's em height of a face (SimpleFontData::NormalizedTypoAscentAndDescent): the share of the em above the baseline, from the font's OS/2
 // typographic ascender and descender (the hhea ones without), for a text server font RID of p_font or its fallbacks. False when unknown.

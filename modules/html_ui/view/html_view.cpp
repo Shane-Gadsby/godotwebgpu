@@ -826,12 +826,21 @@ void HtmlView::_update_once(bool p_force) {
 			fonts_dirty = false;
 			_register_font_faces();
 			layout_forced = true;
-			if (p_force && font_display.is_loading()) {
+			// The view's first layout waits for the faces too where that is free (no worker threads: the loads ran on this thread inside
+			// _register_font_faces() already; not a delayed load that a test or the debug setting asks for), where a layout in the
+			// fallback font measures and shapes the page for nothing, then does it again when the face arrives (task 514: 25 ms of
+			// Tuckr's menu on the web).
+			const bool first_layout = laid_out_size.x < 0.0f;
+			if ((p_force || (first_layout && font_display.get_load_delay() <= 0.0f && FontDisplay::first_layout_waits())) && font_display.is_loading()) {
 				// A synchronous update waits for the faces here, before the first layout, so the text is shaped once in its own
 				// font, not once in the fallback and again when the face arrives (a page with web fonts used to shape twice).
 				font_display.wait_all();
 				font_display.tick(0.0, nullptr);
 				_console_font_failures();
+				if (first_layout) {
+					// The block periods this ended hid nothing of this view: it has not been laid out yet, so there is no text to draw again.
+					font_release_seen = FontResolver::get_release_serial();
+				}
 			}
 		}
 	}
