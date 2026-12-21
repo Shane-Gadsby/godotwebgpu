@@ -77,7 +77,8 @@ everything is merged: one `werror` build, the full suites and the full benchmark
 in every worker brief from the start.
 
 - Find the tier for your change in `webgpu_tests/CATALOGUE.md`: `grep -n -i "<feature or folder>" webgpu_tests/CATALOGUE.md`.
-- Engine unit tests: `bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*[HtmlUI]*"` (needs `tests=yes`). Tag editor-tool
+- Engine unit tests: `bin/godot.linuxbsd.editor.dev.x86_64 --headless --test --test-case="*[HtmlUI]*"` (build with `tests=yes`;
+  without `dev_build=yes` the name has no `.dev`). Tag editor-tool
   tests `[EditorTools]`, never `[Editor]`.
 - Anything that opens a window runs on a hidden display: `xvfb-run -a -s "-screen 0 1920x1080x24" <command>`. A `--headless` editor
   has a 2x2 viewport and cannot be driven through its UI.
