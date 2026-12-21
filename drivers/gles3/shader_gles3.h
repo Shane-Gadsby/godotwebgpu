@@ -93,6 +93,14 @@ public:
 			GLuint vert_id;
 			GLuint frag_id;
 			LocalVector<GLint> uniform_location;
+			// What `version_set_uniform()` last wrote to each uniform of this program (a program keeps its uniform values), so
+			// setting the value it already has costs no GL call. A uniform call is the most expensive per-draw call on WebGL:
+			// the browser re-uploads the program's whole default uniform block when one changes.
+			struct UniformShadow {
+				uint32_t value[4];
+				uint8_t count = 0; // Words held in `value`; 0 when nothing is known.
+			};
+			LocalVector<UniformShadow> uniform_shadow;
 			LocalVector<GLint> texture_uniform_locations;
 			bool build_queued = false;
 			bool ok = false;
@@ -248,9 +256,49 @@ protected:
 			return false;
 		}
 
-		glUseProgram(spec->id);
+		use_program(spec->id);
 		current_shader = spec;
 		return true;
+	}
+
+	// `glUseProgram()` for every program this class binds. Skips the call when the program is already current.
+	static GLuint current_program;
+
+public:
+	static _FORCE_INLINE_ void use_program(GLuint p_program) {
+		if (current_program != p_program) {
+			current_program = p_program;
+			glUseProgram(p_program);
+		}
+	}
+
+protected:
+	// The uniform's location, and the specialization that holds its shadow value. -1 if there is none.
+	_FORCE_INLINE_ int _version_get_uniform_shadowed(int p_which, RID p_version, int p_variant, uint64_t p_specialization, Version::Specialization *&r_spec) {
+		ERR_FAIL_INDEX_V(p_which, uniform_count, -1);
+		Version *version = version_owner.get_or_null(p_version);
+		ERR_FAIL_NULL_V(version, -1);
+		ERR_FAIL_INDEX_V(p_variant, int(version->variants.size()), -1);
+		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+		ERR_FAIL_NULL_V(spec, -1);
+		ERR_FAIL_INDEX_V(p_which, int(spec->uniform_location.size()), -1);
+		r_spec = spec;
+		return spec->uniform_location[p_which];
+	}
+
+	// True if the uniform already holds these words (nothing to send). Otherwise remembers them: the caller sends them.
+	// Only when the program is the current one, which is where `glUniform*()` writes.
+	static _FORCE_INLINE_ bool _uniform_unchanged(Version::Specialization *p_spec, int p_which, const uint32_t *p_words, int p_count) {
+		if (p_spec->id != current_program || p_which >= int(p_spec->uniform_shadow.size())) {
+			return false;
+		}
+		Version::Specialization::UniformShadow &shadow = p_spec->uniform_shadow[p_which];
+		if (shadow.count == p_count && memcmp(shadow.value, p_words, p_count * sizeof(uint32_t)) == 0) {
+			return true;
+		}
+		memcpy(shadow.value, p_words, p_count * sizeof(uint32_t));
+		shadow.count = p_count;
+		return false;
 	}
 
 	_FORCE_INLINE_ int _version_get_uniform(int p_which, RID p_version, int p_variant, uint64_t p_specialization) {

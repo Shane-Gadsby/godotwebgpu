@@ -309,91 +309,115 @@ public:
 	}}
 
 	/* clang-format off */
-#define TRY_GET_UNIFORM(var_name) int var_name = version_get_uniform(p_uniform, p_version, p_variant, p_specialization); if (var_name < 0) return
+#define TRY_GET_UNIFORM(var_name) Version::Specialization *uniform_spec = nullptr; int var_name = _version_get_uniform_shadowed(p_uniform, p_version, p_variant, p_specialization, uniform_spec); if (var_name < 0) return
+	// Returns from the setter when the uniform already holds these words (see ShaderGLES3::_uniform_unchanged()).
+#define SKIP_IF_UNCHANGED(...) {{ const uint32_t shadow_words[] = {{ __VA_ARGS__ }}; if (_uniform_unchanged(uniform_spec, p_uniform, shadow_words, int(sizeof(shadow_words) / sizeof(uint32_t)))) return; }}
 	/* clang-format on */
+
+	static _FORCE_INLINE_ uint32_t _float_bits(float p_value) {{
+		uint32_t bits;
+		memcpy(&bits, &p_value, sizeof(bits));
+		return bits;
+	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, float p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(float(p_value)));
 		glUniform1f(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, double p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(float(p_value)));
 		glUniform1f(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, uint8_t p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(uint32_t(p_value));
 		glUniform1ui(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, int8_t p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(uint32_t(p_value));
 		glUniform1i(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, uint16_t p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(uint32_t(p_value));
 		glUniform1ui(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, int16_t p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(uint32_t(p_value));
 		glUniform1i(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, uint32_t p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(uint32_t(p_value));
 		glUniform1ui(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, int32_t p_value, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(uint32_t(p_value));
 		glUniform1i(uniform_location, p_value);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, const Color &p_color, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(p_color.r), _float_bits(p_color.g), _float_bits(p_color.b), _float_bits(p_color.a));
 		GLfloat col[4] = {{ p_color.r, p_color.g, p_color.b, p_color.a }};
 		glUniform4fv(uniform_location, 1, col);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, const Vector2 &p_vec2, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(float(p_vec2.x)), _float_bits(float(p_vec2.y)));
 		GLfloat vec2[2] = {{ float(p_vec2.x), float(p_vec2.y) }};
 		glUniform2fv(uniform_location, 1, vec2);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, const Size2i &p_vec2, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(uint32_t(p_vec2.x), uint32_t(p_vec2.y));
 		GLint vec2[2] = {{ GLint(p_vec2.x), GLint(p_vec2.y) }};
 		glUniform2iv(uniform_location, 1, vec2);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, const Vector3 &p_vec3, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(float(p_vec3.x)), _float_bits(float(p_vec3.y)), _float_bits(float(p_vec3.z)));
 		GLfloat vec3[3] = {{ float(p_vec3.x), float(p_vec3.y), float(p_vec3.z) }};
 		glUniform3fv(uniform_location, 1, vec3);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, const Vector4 &p_vec4, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(float(p_vec4.x)), _float_bits(float(p_vec4.y)), _float_bits(float(p_vec4.z)), _float_bits(float(p_vec4.w)));
 		GLfloat vec4[4] = {{ float(p_vec4.x), float(p_vec4.y), float(p_vec4.z), float(p_vec4.w) }};
 		glUniform4fv(uniform_location, 1, vec4);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, float p_a, float p_b, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(p_a), _float_bits(p_b));
 		glUniform2f(uniform_location, p_a, p_b);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, float p_a, float p_b, float p_c, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(p_a), _float_bits(p_b), _float_bits(p_c));
 		glUniform3f(uniform_location, p_a, p_b, p_c);
 	}}
 
 	_FORCE_INLINE_ void version_set_uniform(Uniforms p_uniform, float p_a, float p_b, float p_c, float p_d, RID p_version, ShaderVariant p_variant{defvariant}, uint64_t p_specialization = {defspec}) {{
 		TRY_GET_UNIFORM(uniform_location);
+		SKIP_IF_UNCHANGED(_float_bits(p_a), _float_bits(p_b), _float_bits(p_c), _float_bits(p_d));
 		glUniform4f(uniform_location, p_a, p_b, p_c, p_d);
 	}}
 
@@ -462,6 +486,7 @@ public:
 		glUniformMatrix4fv(uniform_location, 1, false, matrix);
 	}}
 
+#undef SKIP_IF_UNCHANGED
 #undef TRY_GET_UNIFORM
 
 """)

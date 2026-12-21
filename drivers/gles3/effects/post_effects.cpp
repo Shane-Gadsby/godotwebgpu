@@ -199,7 +199,7 @@ void PostEffects::post_copy(
 	glDisable(GL_BLEND);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
-	glUseProgram(0);
+	ShaderGLES3::use_program(0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
 }
 

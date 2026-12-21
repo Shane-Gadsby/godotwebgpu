@@ -3119,7 +3119,7 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	// Reset stuff that may trip up the next process.
 	scene_state.reset_gl_state();
-	glUseProgram(0);
+	ShaderGLES3::use_program(0);
 
 	if (!is_reflection_probe) {
 		_render_post_processing(&render_data);
