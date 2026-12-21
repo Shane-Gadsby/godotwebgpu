@@ -150,6 +150,7 @@ public:
 		SHAPE_SPOT,
 		SHAPE_RECT,
 		SHAPE_LINE,
+		SHAPE_POLYGON,
 	};
 
 	enum TextureSize {
@@ -173,6 +174,7 @@ private:
 	real_t falloff_distance = 32;
 	real_t length = 256;
 	real_t width = 32;
+	Vector<Vector2> polygon = { Vector2(64, 0), Vector2(32, 56), Vector2(-32, 56), Vector2(-64, 0), Vector2(-32, -56), Vector2(32, -56) };
 	Ref<Curve> falloff;
 	TextureSize texture_size = TEXTURE_SIZE_MEDIUM;
 
@@ -253,6 +255,9 @@ public:
 
 	void set_width(real_t p_width);
 	real_t get_width() const;
+
+	void set_polygon(const Vector<Vector2> &p_polygon);
+	Vector<Vector2> get_polygon() const;
 
 	void set_falloff(const Ref<Curve> &p_curve);
 	Ref<Curve> get_falloff() const;

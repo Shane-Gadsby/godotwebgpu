@@ -37,7 +37,10 @@ case "$MODE" in
 		args=("shots=$OUT")
 		[[ "$MODE" == looks ]] && args+=("looks=$OUT")
 		run "$GODOT" "${args[@]}" | grep -E "\[SHAPES\]|SCRIPT ERROR|SHADER ERROR|ERROR:" | tee "$OUT/log.txt"
-		exit "${PIPESTATUS[0]}"
+		status="${PIPESTATUS[0]}"
+		# A script error stops a case half way without failing the run: it is a failure.
+		if grep -qE "SCRIPT ERROR|SHADER ERROR" "$OUT/log.txt"; then echo "[SHAPES] FAIL the log holds a script or shader error"; status=1; fi
+		exit "$status"
 		;;
 	identical)
 		: "${BASELINE:?set BASELINE to the editor built from the unchanged tree}"

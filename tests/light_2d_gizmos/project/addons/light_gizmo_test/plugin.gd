@@ -101,6 +101,8 @@ func _drag_checks(label: String, light: Node2D, props: Array, from: Vector2, to:
 		detail[p] = value
 		if typeof(value) == TYPE_VECTOR2:
 			ok = ok and value.distance_to(expected[p]) <= 1.5
+		elif typeof(value) == TYPE_PACKED_VECTOR2_ARRAY:
+			ok = ok and value == expected[p]
 		else:
 			ok = ok and absf(value - expected[p]) <= 0.6
 	_check("%s: dragging the handle sets %s" % [label, ", ".join(expected.keys())], ok, detail)
@@ -125,6 +127,46 @@ func _drag_checks(label: String, light: Node2D, props: Array, from: Vector2, to:
 	_history().undo()
 
 
+# The polygon's handles: a point, the middle of an edge (adds a point), a right click (removes one).
+func _polygon_checks(root: Node) -> void:
+	var polygon: PointLight2D = root.get_node("Polygon")
+	var hexagon := polygon.polygon
+	_check("the polygon light starts as a hexagon", polygon.shape == PointLight2D.SHAPE_POLYGON and hexagon.size() == 6)
+	var moved := hexagon.duplicate()
+	moved[0] = Vector2(100, 20)
+	await _drag_checks("Polygon point", polygon, ["polygon"], hexagon[0], Vector2(100, 20), { "polygon": moved })
+	var added := hexagon.duplicate()
+	added.insert(1, Vector2(80, 60))
+	await _drag_checks("Polygon new point", polygon, ["polygon"], (hexagon[0] + hexagon[1]) / 2, Vector2(80, 60), { "polygon": added })
+	await _drag_checks("Polygon last edge", polygon, ["polygon"], (hexagon[5] + hexagon[0]) / 2, Vector2(70, -90), { "polygon": hexagon + PackedVector2Array([Vector2(70, -90)]) })
+
+	# Right click on a point removes it, in one action that undo brings back.
+	await _select(polygon)
+	var history_count := _history().get_history_count()
+	# (The count cannot say an action was added: the redo left by the drag checks above is dropped by it.)
+	await _mouse(_screen(polygon, hexagon[3]), MOUSE_BUTTON_RIGHT, true, MOUSE_BUTTON_MASK_RIGHT)
+	await _mouse(_screen(polygon, hexagon[3]), MOUSE_BUTTON_RIGHT, false)
+	var without := hexagon.duplicate()
+	without.remove_at(3)
+	_check("a right click removes a polygon point", polygon.polygon == without, polygon.polygon.size())
+	await _shot("polygon_point_removed")
+	_history().undo()
+	_check("undo brings the removed point back", polygon.polygon == hexagon)
+	# A polygon never goes below three points by the gizmo.
+	polygon.polygon = PackedVector2Array([Vector2(-50, 40), Vector2(50, 40), Vector2(0, -50)])
+	await _frames(5)
+	history_count = _history().get_history_count()
+	await _mouse(_screen(polygon, Vector2(0, -50)), MOUSE_BUTTON_RIGHT, true, MOUSE_BUTTON_MASK_RIGHT)
+	await _mouse(_screen(polygon, Vector2(0, -50)), MOUSE_BUTTON_RIGHT, false)
+	_check("a triangle keeps its three points", polygon.polygon.size() == 3 and _history().get_history_count() == history_count)
+	# A right click while dragging cancels, also for a point that was being added.
+	polygon.polygon = hexagon
+	await _frames(5)
+	history_count = _history().get_history_count()
+	await _drag(polygon, (hexagon[0] + hexagon[1]) / 2, Vector2(90, 70), true)
+	_check("a right click cancels the drag of a new polygon point", polygon.polygon == hexagon and _history().get_history_count() == history_count, polygon.polygon.size())
+
+
 func _run() -> void:
 	await _frames(30)
 	get_tree().root.gui_embed_subwindows = true
@@ -141,6 +183,11 @@ func _run() -> void:
 	var rect: PointLight2D = root.get_node("Rect")
 	var line: PointLight2D = root.get_node("Line")
 	var textured: PointLight2D = root.get_node("Textured")
+	if OS.get_environment("GIZMO_ONLY") == "polygon": # The short video of the polygon light's handles.
+		await _polygon_checks(root)
+		print("[GIZMO-TEST] failures %d" % failures)
+		get_tree().quit(failures)
+		return
 	_check("the scene has shaped lights", radial.shape == PointLight2D.SHAPE_RADIAL and line.shape == PointLight2D.SHAPE_LINE)
 
 	await _drag_checks("Radial radius", radial, ["radius", "inner_radius"], Vector2(100, 0), Vector2(160, 0), { "radius": 160.0 })
@@ -160,6 +207,8 @@ func _run() -> void:
 
 	await _drag_checks("Line length", line, ["length", "width"], Vector2(100, 0), Vector2(150, 0), { "length": 300.0 })
 	await _drag_checks("Line width", line, ["length", "width"], Vector2(0, 20), Vector2(0, 35), { "width": 70.0 })
+
+	await _polygon_checks(root)
 
 	# A right click cancels a drag and records nothing.
 	await _select(radial)

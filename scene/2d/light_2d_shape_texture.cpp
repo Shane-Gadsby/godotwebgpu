@@ -85,7 +85,7 @@ _FORCE_INLINE_ real_t smooth(real_t p_x) {
 
 bool Light2DShapeTexture::Spec::operator==(const Spec &p_other) const {
 	return kind == p_other.kind && width == p_other.width && height == p_other.height && origin == p_other.origin &&
-			a == p_other.a && b == p_other.b && c == p_other.c && d == p_other.d && lut == p_other.lut;
+			a == p_other.a && b == p_other.b && c == p_other.c && d == p_other.d && lut == p_other.lut && points == p_other.points;
 }
 
 uint32_t Light2DShapeTexture::Spec::hash() const {
@@ -100,6 +100,10 @@ uint32_t Light2DShapeTexture::Spec::hash() const {
 	h = hash_murmur3_one_float(d, h);
 	if (!lut.is_empty()) {
 		h = hash_murmur3_buffer(lut.ptr(), lut.size() * sizeof(uint16_t), h);
+	}
+	for (const Vector2 &point : points) {
+		h = hash_murmur3_one_float(point.x, h);
+		h = hash_murmur3_one_float(point.y, h);
 	}
 	return hash_fmix32(h);
 }
@@ -123,6 +127,7 @@ Light2DShapeTexture::Layout Light2DShapeTexture::compute_layout(const Params &p_
 
 	const int cap = CLAMP(p_params.max_texels, (int)MIN_TEXELS, 2048);
 	real_t scale = 1;
+	Vector2 polygon_shift; // Where the texture's centre falls, in pixels from the light's position.
 
 	switch (p_params.kind) {
 		case KIND_RADIAL: {
@@ -170,10 +175,39 @@ Light2DShapeTexture::Layout Light2DShapeTexture::compute_layout(const Params &p_
 			spec.a = (l - w) / 2 / scale;
 			spec.b = w / 2 / scale;
 		} break;
+		case KIND_POLYGON: {
+			Vector<Vector2> outline;
+			for (const Vector2 &point : p_params.polygon) {
+				if (Math::is_finite(point.x) && Math::is_finite(point.y)) {
+					outline.push_back(point);
+				}
+			}
+			spec.width = spec.height = 1; // Fewer than three points light nothing: one clear texel.
+			spec.origin = Vector2(0.5, 0.5);
+			if (outline.size() < 3) {
+				break;
+			}
+			Rect2 box(outline[0], Size2());
+			for (const Vector2 &point : outline) {
+				box.expand_to(point);
+			}
+			const real_t fade = MAX(p_params.falloff_distance, (real_t)0);
+			// Room for the fade, and for the antialiased edge of a hard outline: about one texel.
+			const real_t margin = MAX(fade, MAX(box.size.x, box.size.y) / MAX(cap - 2, 1));
+			box = box.grow(margin);
+			box_dimensions(box.size.max(Size2(0.01, 0.01)), cap, spec.width, spec.height, scale);
+			spec.origin = Vector2(spec.width / 2.0f, spec.height / 2.0f);
+			// Snapped to 1/64 of a texel, so copies of a polygon made by different arithmetic still share.
+			for (const Vector2 &point : outline) {
+				spec.points.push_back(((point - box.position) / scale * 64).round() / 64);
+			}
+			spec.d = fade / scale;
+			polygon_shift = box.position + Size2(spec.width, spec.height) * scale / 2;
+		} break;
 	}
 
 	layout.scale = scale;
-	layout.shift = (Vector2(spec.width / 2.0f, spec.height / 2.0f) - spec.origin) * scale;
+	layout.shift = p_params.kind == KIND_POLYGON ? polygon_shift : (Vector2(spec.width / 2.0f, spec.height / 2.0f) - spec.origin) * scale;
 	return layout;
 }
 
@@ -225,6 +259,35 @@ real_t Light2DShapeTexture::sample_shape(const Spec &p_spec, int p_x, int p_y) {
 			const real_t dist = (p - Vector2(CLAMP(p.x, -p_spec.a, p_spec.a), 0)).length();
 			if (dist < p_spec.b) {
 				value = sample_falloff(p_spec, dist / p_spec.b);
+			}
+		} break;
+		case KIND_POLYGON: {
+			const int n = p_spec.points.size();
+			if (n < 3) {
+				break;
+			}
+			const Vector2 q(p_x + 0.5f, p_y + 0.5f);
+			const Vector2 *pts = p_spec.points.ptr();
+			real_t best = Math::INF;
+			bool inside = false; // Even-odd: a self-crossing outline has holes.
+			for (int i = 0, j = n - 1; i < n; j = i++) {
+				const Vector2 &a = pts[j];
+				const Vector2 &b = pts[i];
+				if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) {
+					inside = !inside;
+				}
+				const Vector2 ab = b - a;
+				const real_t len2 = ab.length_squared();
+				const real_t t = len2 > 0 ? CLAMP((q - a).dot(ab) / len2, (real_t)0, (real_t)1) : 0;
+				best = MIN(best, (q - (a + ab * t)).length_squared());
+			}
+			const real_t dist = inside ? -Math::sqrt(best) : Math::sqrt(best); // Signed distance to the outline.
+			if (dist <= 0) {
+				value = p_spec.d > 0 ? 1 : CLAMP((real_t)0.5 - dist, (real_t)0, (real_t)1);
+			} else if (p_spec.d > 0) {
+				value = dist < p_spec.d ? sample_falloff(p_spec, dist / p_spec.d) : 0;
+			} else {
+				value = CLAMP((real_t)0.5 - dist, (real_t)0, (real_t)1);
 			}
 		} break;
 	}

@@ -37,10 +37,10 @@
 			With [constant SHAPE_RECT]: how much the corners of the bright rectangle are rounded, in pixels. At most half the smaller side of [member size].
 		</member>
 		<member name="falloff" type="Curve" setter="set_falloff" getter="get_falloff">
-			The curve of the light's falloff, or [code]null[/code] for the built in soft quadratic, [code]1 - t[/code] squared. Its [code]x[/code] is the distance across the fade, from [code]0[/code] where the light is brightest to [code]1[/code] where it ends: for [constant SHAPE_RADIAL] and [constant SHAPE_SPOT] from [member inner_radius] to [member radius], for [constant SHAPE_RECT] from the edge of [member size] to [member falloff_distance] beyond it, for [constant SHAPE_LINE] from the line to half the [member width]. Its [code]y[/code] is the brightness, [code]0[/code] to [code]1[/code]. The curve's own domain is stretched over that distance, and the curve is sampled 256 times, so a sharp feature narrower than a texel is lost. Changing the curve remakes the texture.
+			The curve of the light's falloff, or [code]null[/code] for the built in soft quadratic, [code]1 - t[/code] squared. Its [code]x[/code] is the distance across the fade, from [code]0[/code] where the light is brightest to [code]1[/code] where it ends: for [constant SHAPE_RADIAL] and [constant SHAPE_SPOT] from [member inner_radius] to [member radius], for [constant SHAPE_RECT] from the edge of [member size] to [member falloff_distance] beyond it, for [constant SHAPE_LINE] from the line to half the [member width], for [constant SHAPE_POLYGON] from the outline to [member falloff_distance] outside it. Its [code]y[/code] is the brightness, [code]0[/code] to [code]1[/code]. The curve's own domain is stretched over that distance, and the curve is sampled 256 times, so a sharp feature narrower than a texel is lost. Changing the curve remakes the texture.
 		</member>
 		<member name="falloff_distance" type="float" setter="set_falloff_distance" getter="get_falloff_distance" default="32.0">
-			With [constant SHAPE_RECT]: how far the light fades out beyond the edge of [member size], in pixels. [code]0[/code] makes a hard edged rectangle. The light covers [member size] plus this distance on every side.
+			With [constant SHAPE_RECT] and [constant SHAPE_POLYGON]: how far the light fades out beyond the edge of [member size] or of [member polygon], in pixels. [code]0[/code] makes a hard edged light. The light covers the shape plus this distance on every side.
 		</member>
 		<member name="height" type="float" setter="set_height" getter="get_height" default="0.0">
 			The height of the light. Used with 2D normal mapping. The units are in pixels, e.g. if the height is 100, then it will illuminate an object 100 pixels away at a 45° angle to the plane.
@@ -53,6 +53,9 @@
 		</member>
 		<member name="offset" type="Vector2" setter="set_texture_offset" getter="get_texture_offset" default="Vector2(0, 0)">
 			The offset of the light's texture, or of its shape, from the node's position. Shadows are still cast from the node's position.
+		</member>
+		<member name="polygon" type="PackedVector2Array" setter="set_polygon" getter="get_polygon" default="PackedVector2Array(64, 0, 32, 56, -32, 56, -64, 0, -32, -56, 32, -56)">
+			With [constant SHAPE_POLYGON]: the outline of the lit area, in pixels around the node's position (and [member offset]). It is fully bright inside, fades out over [member falloff_distance] outside it, and may be concave. An outline that crosses itself has holes where it overlaps (the even-odd rule). Fewer than three points light nothing, and the node shows a warning. In the 2D editor, drag a point to move it, drag the small handle in the middle of an edge to add a point, and right click a point to remove it. Shadows still start at the node's position, not at the polygon.
 		</member>
 		<member name="radius" type="float" setter="set_radius" getter="get_radius" default="128.0">
 			With [constant SHAPE_RADIAL] and [constant SHAPE_SPOT]: how far the light reaches, in pixels. Drag the handle in the 2D editor to change it.
@@ -91,6 +94,9 @@
 		</constant>
 		<constant name="SHAPE_LINE" value="4" enum="Shape">
 			A capsule of [member length] by [member width], brightest along its middle line: a neon tube or a laser.
+		</constant>
+		<constant name="SHAPE_POLYGON" value="5" enum="Shape">
+			A freeform area: the [member polygon] is fully bright, with a fade of [member falloff_distance] around it. Use it for a light shaped like a room, a window with a bay, or a flame.
 		</constant>
 		<constant name="TEXTURE_SIZE_LOW" value="0" enum="TextureSize">
 			At most 128 texels along the long side of the light's texture.
