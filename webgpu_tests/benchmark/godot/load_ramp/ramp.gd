@@ -17,6 +17,9 @@ extends Node3D
 ##   particles one GPUParticles3D emitter of 2048 small opaque billboard particles (0.5 s lifetime, simulated every
 ##             frame: fixed_fps = 0). Measures particle simulation + vertex cost.
 ##
+## `fixed_n=<N>` (with one ramp in `ramps`) skips the ramp and just draws N units forever: the profiling scripts under
+## webgpu_tests/gl_perf use it.
+##
 ## Settings: cmdline user args (`-- --ramps=draws,fill --target-fps=20 --max-s=180`), env (RAMP_RAMPS, RAMP_TARGET_FPS,
 ## RAMP_MAX_S), or on the web the page's query string (`?ramps=draws&target_fps=20&max_s=180`). Everything is placed
 ## with a fixed seed and the camera is fixed, so every leg draws the same frames.
@@ -85,6 +88,7 @@ var _status_text := ""
 var _vp_rid: RID
 var _measure_cpu := false
 var _shared := {}
+var _fixed_n := 0
 
 
 func _ready() -> void:
@@ -137,6 +141,8 @@ func _parse_settings() -> void:
 				var p: PackedStringArray = kv.split("=")
 				if p.size() == 2:
 					opts[p[0]] = p[1].uri_decode()
+	if opts.has("fixed_n"):
+		_fixed_n = maxi(0, int(opts["fixed_n"]))
 	if opts.has("target_fps"):
 		_target_fps = maxf(1.0, float(opts["target_fps"]))
 	if opts.has("mem_mb"):
@@ -177,6 +183,13 @@ func _run_all() -> void:
 	var t0 := _now()
 	while _now() - t0 < STARTUP_WARMUP_S:
 		await get_tree().process_frame
+	if _fixed_n > 0:
+		# Profiling mode (fixed_n=<N>, the first ramp only): build N units once and keep drawing them, so a profiler or a
+		# GL call counter sees the same steady frame for as long as it likes. Nothing is measured or ended here.
+		_setup(_ramps[0])
+		_apply(_ramps[0], _fixed_n)
+		print("[BENCHMARK] fixed ramp=%s n=%d" % [_ramps[0], _fixed_n])
+		return
 	for r in _ramps:
 		await _run_ramp(r)
 	print("[BENCHMARK] RAMP_ALL_DONE")
