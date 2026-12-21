@@ -13720,6 +13720,48 @@ real headset): `webgpu_tests/html_pointer_3d_xr/run.sh`. Nothing in the pointer 
   0.21 ms; city blocks 7224 -> 399, CPU 2.73 -> 0.42 ms, GPU 0.47 -> 0.27 ms. Building 22 -> 24 ms (cave) and 22 -> 28 ms (city);
   one edit 0.12 -> 0.37 ms and 0.12 -> 0.45 ms (a whole quadrant is rebuilt).
 
+### 4.154 2D lighting phase 2: `PointLight2D.shape` (December 2026) *(board task 540, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.2)*
+
+- **What**: `PointLight2D.shape` (`SHAPE_TEXTURE` default, `RADIAL`, `SPOT`, `RECT`, `LINE`) with `radius`, `inner_radius`, `cone_angle`,
+  `cone_inner_angle`, `size`, `corner_radius`, `falloff_distance`, `length`, `width`, a `falloff` `Curve` and `texture_size` (the
+  names follow the design's table; the lead's brief said Circle/Cone/Rectangle). The node draws the light texture itself and gives it
+  to the unchanged server path (`scene/2d/light_2d.*`, generator in `scene/2d/light_2d_shape_texture.*`): no renderer, shader or
+  server change, so it works the same on Forward+, Mobile, Compatibility and WebGPU, and costs one atlas tap like any textured light.
+  `SHAPE_TEXTURE` runs the old code paths only (`texture`, `texture_scale`, `offset` call the server as before). `POLYGON` (the stretch
+  goal) is not built. The 2D editor has handles (`editor/scene/2d/light_2d_editor_plugin.*`): radius, inner radius, cone edge, inner
+  cone, rectangle width, height, both, fade distance, line length, width; one undo action per drag, right click cancels.
+- **Texture**: `LA8`, white with the shape in alpha (what Add, Sub and Mix all need: Add multiplies by alpha, Mix blends by it, the
+  shadow colour is faded by it; an `L8` ramp in rgb would make Mix paint black). The generator works in texel units: a spec (kind,
+  texels, origin, parameters in texels, the falloff curve sampled 257 times as 16 bit) is the cache key, so lights of equal specs share
+  one `ImageTexture` (counted, freed with the last user) and a radial or spot spec holds no radius (radii past the cap with the same
+  inner/outer ratio share). A cone is cropped to its bounding box and shifts the light's texture offset by the difference (shadows
+  still start at the node, as for any offset). Made on `NOTIFICATION_ENTER_TREE` and once per frame after a change (deferred and
+  coalesced, so six property sets make one texture and a handle drag one per frame); a radius change of a radial light makes none.
+  The server's light texture is replaced before the old one is released (the other order printed "Parameter t is null" from the decal
+  atlas: found by the pixel run, not by the unit tests).
+- **Texture size and the decal atlas** (a measurement that changed the design): the renderer copies every light texture into one atlas
+  whose width is `nearest_power_of_2(width / 32 + 1) * 32` (border `1 << mipmaps`, mipmaps 5, minimum 256), so a 256 texel texture
+  makes a 512 wide atlas. `texture_size` Low/Medium/High is therefore 128, 224 and 480 texels, not 128, 256, 512: a medium radial
+  light added 1120 KiB of renderer texture memory at 256 texels and 80 KiB at 224. Long thin shapes get at least 8 texels across, up
+  to 8 x the cap (at most 4096) along.
+- **Numbers** (editor build, RTX 4080 SUPER host, measured by `[Light2D][Benchmark]` and `webgpu_tests/lighting_2d_shapes/run.sh`,
+  not on the media server: generation time and memory do not need a GPU queue): a radial texture takes 0.2 ms at Low, 0.4 at
+  Medium, 1.4 at High (512 square: 2.3 ms in the unit benchmark), spot, rect and line 0.1 to 0.9 ms; `LA8` sizes at the caps, radial
+  32, 98 and 450 KiB, rect 20, 62, 282 KiB, line 6.5, 20, 90 KiB; 100 radial lights of 100 radii added no texture memory.
+- **Checks**: `tests/scene/test_light_2d_shapes.cpp` (`[Light2D]`: radial, curve, cone angle and softness, rect extents, corner area,
+  capsule against formulas within 1 to 2 steps of 255; sizing; sharing, regeneration and freeing; one texture for a row of setters;
+  the default shape leaves existing lights alone). `webgpu_tests/lighting_2d_shapes/run.sh` (window under Xvfb, Vulkan Forward+,
+  `MOBILE=1`, `COMPAT=1`): every shape's footprint against a formula written in the test, rotated cone and line, offset, texture
+  sizes agreeing, a shadow, sharing, memory, 21 checks, all pass on all three; `identical` renders an old textured scene (Mix, Sub, shadow,
+  offset, scale, height) with `BASELINE=<editor from the unchanged tree>` and compares every pixel: identical on Vulkan and OpenGL.
+  `tests/light_2d_gizmos/run.sh` (editor under Xvfb, real pushed drags of every handle, undo, redo, cancel, no handles on a textured
+  light; `VIDEO=` records them). Mutants each fail their check: default falloff linear (unit 1, pixel 2), cone uses the full angle
+  (4 and 2), rect fade on one side (2 and 1), no texture sharing (21), line 10% short (3), gizmo drag without its undo (several),
+  old light's offset not applied (the identical check: found a bug in the first version of the check, Pillow's `getbbox()` on RGBA
+  looks at alpha only). The gizmo test caught that the radius handle did not record the inner radius it clamps. Full unit suite:
+  3943 cases pass. The web (WebGPU) run of the pixel fixture is not done: export `webgpu_tests/lighting_2d_shapes/project` with the
+  web template and compare with the native images.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
