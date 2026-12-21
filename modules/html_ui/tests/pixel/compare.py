@@ -6,7 +6,8 @@ A pixel is "off" when any channel differs by more than the fixture's `channel` t
 pixels is at most its `off` tolerance (a fraction of all pixels) and the mean absolute difference is at most its `mean`
 (of 255), and, when it has a `worst`, no pixel differs by more than that in any channel (for pictures that are a few flat pixels, where a
 wrong arrow colour must not hide in a mean); both pictures are blurred by its `blur` (a radius in px, for text) first when it has one.
-tolerances.json holds the numbers; a name ending in `*` is a prefix for every fixture that begins so; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
+tolerances/<fixture>.json holds a fixture's numbers, one file each so that two branches never conflict. tolerances.json holds the shared ones: a
+name ending in `*` is a prefix for every fixture that begins so; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
 and Godot (a bilinear sampler) differ by a few levels along edges, so the smooth fixtures carry the looser numbers and the
 nearest ones (pixelated, sprites) the strict ones. A difference image (off pixels in red over a faint copy of Chrome's) is
 written to --diff for every fixture. A tolerance entry may carry a "region" [x0, y0, x1, y1]: only that part of both pictures is judged (the form
@@ -27,6 +28,17 @@ def load(path):
     # Flatten onto white, as a browser screenshot is: the fixtures have an opaque background anyway.
     bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
     return np.asarray(Image.alpha_composite(bg, img).convert("RGB"), dtype=np.int16)
+
+
+def load_tolerances():
+    with open(os.path.join(HERE, "tolerances.json")) as f:
+        tol = json.load(f)
+    folder = os.path.join(HERE, "tolerances")
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".json"):
+            with open(os.path.join(folder, name)) as f:
+                tol[name[:-5]] = json.load(f)
+    return tol
 
 
 def blurred(a, radius):
@@ -59,8 +71,7 @@ def main(argv):
         else:
             names.append(a.removesuffix(".html").removesuffix(".png"))
         i += 1
-    with open(os.path.join(HERE, "tolerances.json")) as f:
-        tol = json.load(f)
+    tol = load_tolerances()
     if not names:
         names = sorted(n[:-5] for n in os.listdir(os.path.join(HERE, "fixtures")) if n.endswith(".html"))
     os.makedirs(diff_dir, exist_ok=True)
