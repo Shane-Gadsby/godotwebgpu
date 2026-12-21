@@ -1284,6 +1284,8 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 			touch.add_sample(t->get_position(), pointers.now());
 			NodeId node = _node_at(t->get_position());
 			touch.box = INVALID_BOX;
+			touch.choose = false;
+			touch.node = _ref(node);
 			if (node != INVALID_NODE) {
 				touch.box = _find_scroll_box(node, Vector2(1, 1)); // any direction: the scroll container under the finger
 				if (touch.box == INVALID_BOX) {
@@ -1295,6 +1297,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				if (!(allowed & (ComputedStyle::TOUCH_PAN_X | ComputedStyle::TOUCH_PAN_Y))) {
 					touch.box = INVALID_BOX; // touch-action: none, or a gesture or drag has it
 				}
+				touch.choose = touch.box != INVALID_BOX; // until the finger moves, the container under it (a lift snaps it)
 			}
 		} else if (touch.active && touch.index == t->get_index()) {
 			touch.active = false;
@@ -1308,7 +1311,11 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	} else if (d.is_valid() && touch.active && touch.index == d->get_index()) {
 		if (touch.box != INVALID_BOX) {
 			const Vector2 move = pointers.scroll_movement(*this, d->get_index(), d->get_relative(), allowed);
-			if (move != Vector2() && _scroll_box_by(touch.box, -move)) {
+			if (move != Vector2() && touch.choose) {
+				touch.choose = false;
+				touch.box = _alive(touch.node) ? _find_scroll_box(touch.node.id, -move) : INVALID_BOX;
+			}
+			if (move != Vector2() && touch.box != INVALID_BOX && _scroll_box_by(touch.box, -move)) {
 				pointers.scroll_started(*this, d->get_index()); // the page gets pointercancel
 			}
 			touch.velocity = d->get_velocity();

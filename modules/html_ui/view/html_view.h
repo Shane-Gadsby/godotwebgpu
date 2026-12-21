@@ -354,6 +354,10 @@ private:
 		bool active = false;
 		int index = -1;
 		HtmlUI::BoxId box = HtmlUI::INVALID_BOX;
+		// The container is chosen by the finger's first movement past the slop, as browsers do: one at its end in that direction
+		// hands the scroll to the one outside it, but a container at its right end still takes a finger moving it back left.
+		bool choose = false;
+		NodeRef node;
 		Vector2 velocity; // px per second
 		bool inertia = false;
 		// The finger's last positions and times (Pointers::now()): the fling takes the speed over the last FLING_WINDOW
