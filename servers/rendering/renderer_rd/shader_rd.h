@@ -33,6 +33,7 @@
 #include "core/io/file_access.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/pair.h"
 #include "core/templates/rid_owner.h"
@@ -186,6 +187,18 @@ private:
 	static bool shader_cache_save_compressed_zstd;
 	static bool shader_cache_save_debug;
 	bool shader_cache_user_dir_valid = false;
+	// Whether prepare_user_cache() has made the user cache's folders for this shader's current groups.
+	bool shader_cache_user_dir_ready = false;
+	Mutex shader_cache_user_setup_mutex;
+	// Every shader's group hashes, by name, so that a stale group is told from a live one of another instance of the same
+	// shader, and the sweep of stale groups can be made for all the shaders in one listing (remove_stale_user_cache_groups()).
+	struct UserCacheName {
+		HashSet<String> groups;
+		bool swept = false;
+	};
+	static Mutex shader_cache_user_names_mutex;
+	static HashMap<String, UserCacheName> shader_cache_user_names;
+	static void _remove_stale_cache_groups(const String &p_name, const HashSet<String> &p_live_groups);
 	bool shader_cache_res_dir_valid = false;
 
 	enum StageType {
@@ -353,6 +366,15 @@ public:
 	static const ShaderVersionPairSet &shaders_embedded_set_get();
 	static void shaders_embedded_set_unlock();
 
+	// Removes the cache groups under the user cache that no shader created so far asks for any more and nothing has written
+	// for a day. Each shader does this for itself when it first uses the user cache; this does it for all of them at once.
+	static void remove_stale_user_cache_groups();
+	// Makes the user cache's folders for this shader's groups, if that has not been done since its groups were last
+	// computed, and sweeps its stale groups. The shader's cache reads and writes call it; it is public for the tests.
+	// Returns whether the user cache can be used.
+	bool prepare_user_cache();
+	// Whether prepare_user_cache() has run for the shader's current groups.
+	bool is_user_cache_prepared() const { return shader_cache_user_dir_ready; }
 	static void set_shader_cache_user_dir(const String &p_dir);
 	static const String &get_shader_cache_user_dir();
 	static void set_shader_cache_res_dir(const String &p_dir);

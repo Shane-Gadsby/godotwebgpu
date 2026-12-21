@@ -430,6 +430,9 @@ RendererCompositorRD::RendererCompositorRD() {
 
 	ERR_FAIL_NULL_MSG(scene, "No RendererSceneRenderRDs available.");
 	scene->init();
+
+	// Every shader the renderer made has asked for its cache folders by now; the stale ones are swept in one pass.
+	ShaderRD::remove_stale_user_cache_groups();
 }
 
 RendererCompositorRD::~RendererCompositorRD() {
