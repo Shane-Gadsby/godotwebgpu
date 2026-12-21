@@ -551,6 +551,9 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 			uint32_t mesh_instance_count;
 		};
 		uint32_t flags = 0;
+		// Where a canvas group run drew the children of a group that have a clip rectangle, as two signed 16 bit pixel offsets (x low,
+		// y high): the rectangle moves with them. 0 for everything else (see InstanceData::lights).
+		uint32_t clip_shift = 0;
 
 		_FORCE_INLINE_ PushConstant push_constant() const {
 			PushConstant pc;
@@ -647,6 +650,12 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	Item *items[MAX_RENDER_ITEMS];
 	LocalVector<Item *> group_run_children; // (see _plan_canvas_group_run)
 	LocalVector<Item *> group_run_screen;
+	LocalVector<Vector2i> group_run_children_shift; // where each of those is drawn in the back buffer, relative to where it stands (task 528)
+	LocalVector<Vector2i> group_run_screen_shift;
+	bool group_run_shift_ok = false; // groups of a run may be drawn elsewhere in the back buffer (no lights), for this canvas_render_items()
+	LocalVector<Vector2i> items_shift; // parallel to items[]: for a run's items, the shift of their group; all zero outside a _render_batch_items() call
+	bool items_shifted = false;
+	uint32_t record_group_shift = 0; // for _record_item_commands(): the shift of the item it records, packed (lights[0] of its instances)
 
 	TextureInfo default_texture_info;
 
@@ -678,8 +687,9 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 	// Consecutive canvas groups drawn through the engine's default group shader (a plain opacity group), planned as one run: their
 	// children are drawn into the back buffer together and their pictures put on the target together, so each further group costs no
 	// extra clear and render pass (see the main loop in canvas_render()). Returns the number of groups; fewer than two means none.
-	int _plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear);
+	int _plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear, const Size2i &p_backbuffer_size, int &r_shifted);
 	bool _hoist_canvas_group_run(Item *p_first, int p_planned);
+	void _set_item_shift(uint32_t p_index, const Vector2i &p_shift);
 	bool _canvas_group_run_item_ok(Item *p_item);
 	bool _canvas_group_run_rects(Item *p_owner, Rect2i &r_own, Rect2i &r_reach);
 	int group_hoist_budget = 0; // steps and rectangle tests _hoist_canvas_group_run() may still make in this frame

@@ -562,10 +562,88 @@ bool RendererCanvasRenderRD::_canvas_group_run_rects(Item *p_owner, Rect2i &r_ow
 	return true;
 }
 
-int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear) {
+// Whether a group at its own place clashes with the pictures a run has planned so far: neither may meet what the other draws or reads.
+static bool _canvas_group_run_clashes(const Rect2i &p_own, const Rect2i &p_reach, const LocalVector<Rect2i> &p_rects, const LocalVector<Rect2i> &p_owns) {
+	for (uint32_t k = 0; k < p_rects.size(); k++) {
+		if (p_reach.grow(1).intersects(p_owns[k]) || p_own.grow(1).intersects(p_rects[k])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A group that clashes where it stands may be drawn elsewhere in the back buffer (task 528): its children are moved by whole pixels
+// when they are drawn there (and their clip rectangles with them), and its owner reads the picture from there
+// (the shift in InstanceData::lights), so the group and the pictures before it do not meet. The search puts the group just past one of
+// the four sides of a picture it clashes with; a place that lies inside the back buffer and clashes with nothing is taken, the nearest
+// of those found; one that clashes with another picture is tried again past that one (the places are few: at most 24 are looked at, and
+// the rectangle tests count against the frame's budget of the hoisting).
+static bool _canvas_group_run_find_shift(const Rect2i &p_own, const Rect2i &p_reach, const LocalVector<Rect2i> &p_rects, const LocalVector<Rect2i> &p_owns, const Size2i &p_size, int &r_budget, Vector2i &r_shift) {
+	const Rect2i bounds(Point2i(), p_size);
+	bool found = false;
+	if (r_budget <= 0) {
+		return false; // a page of very many groups: the frame has had its share of rectangle tests
+	}
+	int best = 0;
+	// Not far: the run clears the union of what its groups read, so a place far off costs a clear of everything between.
+	const int max_cost = 4 * (p_reach.size.x + p_reach.size.y) + 128;
+	LocalVector<Vector2i> queue;
+	LocalVector<uint32_t> expanded; // the pictures whose sides are already in the queue
+	auto expand = [&](uint32_t p_k) {
+		if (expanded.has(p_k)) {
+			return;
+		}
+		expanded.push_back(p_k);
+		const Rect2i a = p_owns[p_k]; // what the group's reach must miss
+		const Rect2i b = p_rects[p_k]; // what the group's picture must miss
+		// The group's rectangles, grown by one, must lie past a side of the earlier ones.
+		queue.push_back(Vector2i(0, MAX(a.get_end().y - (p_reach.position.y - 1), b.get_end().y - (p_own.position.y - 1))));
+		queue.push_back(Vector2i(0, MIN(a.position.y - (p_reach.get_end().y + 1), b.position.y - (p_own.get_end().y + 1))));
+		queue.push_back(Vector2i(MAX(a.get_end().x - (p_reach.position.x - 1), b.get_end().x - (p_own.position.x - 1)), 0));
+		queue.push_back(Vector2i(MIN(a.position.x - (p_reach.get_end().x + 1), b.position.x - (p_own.get_end().x + 1)), 0));
+	};
+	for (uint32_t k = 0; k < p_rects.size(); k++) {
+		if (p_reach.grow(1).intersects(p_owns[k]) || p_own.grow(1).intersects(p_rects[k])) {
+			expand(k);
+		}
+	}
+	for (uint32_t q = 0; q < queue.size() && q < 24; q++) {
+		const Vector2i shift = queue[q];
+		const int cost = Math::abs(shift.x) + Math::abs(shift.y);
+		if (cost == 0 || cost > max_cost || (found && cost >= best)) {
+			continue;
+		}
+		const Rect2i reach = Rect2i(p_reach.position + shift, p_reach.size);
+		if (!bounds.encloses(reach)) {
+			continue;
+		}
+		const Rect2i own = Rect2i(p_own.position + shift, p_own.size);
+		r_budget -= int(p_rects.size()) + 1;
+		int clash = -1;
+		for (uint32_t k = 0; k < p_rects.size(); k++) {
+			if (reach.grow(1).intersects(p_owns[k]) || own.grow(1).intersects(p_rects[k])) {
+				clash = int(k);
+				break;
+			}
+		}
+		if (clash >= 0) {
+			expand(uint32_t(clash));
+			continue;
+		}
+		found = true;
+		best = cost;
+		r_shift = shift;
+	}
+	return found;
+}
+
+int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear, const Size2i &p_backbuffer_size, int &r_shifted) {
 	r_children.clear();
 	r_screen.clear();
+	group_run_children_shift.clear();
+	group_run_screen_shift.clear();
 	r_last = nullptr;
+	r_shifted = 0;
 	LocalVector<Rect2i> rects; // what each group of the run clears and reads
 	LocalVector<Rect2i> owns; // what each draws
 	Item *owner = nullptr;
@@ -573,6 +651,8 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 	uint32_t screen_mark = 0;
 	Item *last_good = nullptr;
 	int groups = 0;
+	int shifted = 0;
+	Vector2i shift; // of the open group
 	const uint32_t limit = MAX_RENDER_ITEMS - 2;
 	bool open = false; // a group has begun and its owner is not reached yet
 	for (Item *c = p_first; c; c = c->next) {
@@ -590,15 +670,14 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 				if (!_canvas_group_run_rects(o, own, reach)) {
 					break;
 				}
-				bool overlaps = false;
-				for (uint32_t k = 0; k < rects.size(); k++) {
-					if (reach.grow(1).intersects(owns[k]) || own.grow(1).intersects(rects[k])) {
-						overlaps = true;
+				shift = Vector2i();
+				if (_canvas_group_run_clashes(own, reach, rects, owns)) {
+					// Drawn elsewhere in the back buffer (its children are moved there and clipped there).
+					if (!group_run_shift_ok || p_backbuffer_size.x <= 0 || p_backbuffer_size.y <= 0 || !_canvas_group_run_find_shift(own, reach, rects, owns, p_backbuffer_size, group_hoist_budget, shift)) {
 						break;
 					}
-				}
-				if (overlaps) {
-					break;
+					own = Rect2i(own.position + shift, own.size);
+					reach = Rect2i(reach.position + shift, reach.size);
 				}
 				owner = o;
 				open = true;
@@ -610,14 +689,17 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 				break; // an owner outside its group: the main loop skips it
 			} else {
 				r_screen.push_back(c);
+				group_run_screen_shift.push_back(Vector2i());
 				last_good = c;
 				continue;
 			}
 		}
 		if (c == owner) {
 			r_screen.push_back(c);
+			group_run_screen_shift.push_back(shift);
 			last_good = c;
 			groups++;
+			shifted += shift != Vector2i() ? 1 : 0;
 			r_clear = groups == 1 ? rects[rects.size() - 1] : r_clear.merge(rects[rects.size() - 1]);
 			owner = nullptr;
 			open = false;
@@ -626,13 +708,42 @@ int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<It
 				break; // a group inside the open one (the open group's own children have it as their owner): the main loop handles this group on its own
 			}
 			r_children.push_back(c);
+			group_run_children_shift.push_back(shift);
 		}
 	}
 	if (open) {
 		r_children.resize(children_mark);
 		r_screen.resize(screen_mark);
+		group_run_children_shift.resize(children_mark);
+		group_run_screen_shift.resize(screen_mark);
+	}
+	if (shifted > 0) {
+		// The pictures of a run do not meet, so the order the children are drawn in only matters inside a group. A batch has one
+		// clip rectangle, which moves with the children (group_shift): draw those with the same shift together, in the order they
+		// had, or the batches break at every group of the bar.
+		LocalVector<Item *> ordered;
+		LocalVector<Vector2i> ordered_shift;
+		LocalVector<Vector2i> kinds;
+		for (uint32_t i = 0; i < group_run_children_shift.size() && kinds.size() <= 8; i++) {
+			if (!kinds.has(group_run_children_shift[i])) {
+				kinds.push_back(group_run_children_shift[i]);
+			}
+		}
+		if (kinds.size() > 1 && kinds.size() <= 8) {
+			for (const Vector2i &kind : kinds) {
+				for (uint32_t i = 0; i < r_children.size(); i++) {
+					if (group_run_children_shift[i] == kind) {
+						ordered.push_back(r_children[i]);
+						ordered_shift.push_back(kind);
+					}
+				}
+			}
+			r_children = ordered;
+			group_run_children_shift = ordered_shift;
+		}
 	}
 	r_last = last_good;
+	r_shifted = shifted;
 	return r_last ? groups : 0;
 }
 
@@ -762,6 +873,18 @@ bool RendererCanvasRenderRD::_hoist_canvas_group_run(Item *p_first, int p_planne
 	}
 	tail->next = rest;
 	return true;
+}
+
+// Where the item at this place of items[] is drawn in the back buffer, away from where it stands (the next _render_batch_items() uses it).
+void RendererCanvasRenderRD::_set_item_shift(uint32_t p_index, const Vector2i &p_shift) {
+	if (p_shift == Vector2i()) {
+		return; // the entries are zero unless set
+	}
+	if (items_shift.size() <= p_index) {
+		items_shift.resize(p_index + 1);
+	}
+	items_shift[p_index] = p_shift;
+	items_shifted = true;
 }
 
 void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
@@ -1016,9 +1139,14 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	static const bool group_runs = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_RUNS").is_empty();
 	// GODOT_NO_CANVAS_GROUP_HOIST=1 only draws groups that are next to each other in a run, as before task 508.
 	static const bool group_hoists = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_HOIST").is_empty();
+	// GODOT_NO_CANVAS_GROUP_SHIFT=1 never draws a group elsewhere in the back buffer (task 528: A/B, read for every frame so a test can switch it).
+	// Groups drawn elsewhere need the screen position of every item to be the target's, so lights keep it off.
+	group_run_shift_ok = p_light_list == nullptr && p_directional_light_list == nullptr && OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_SHIFT").is_empty();
+	const Size2i backbuffer_size = group_run_shift_ok ? texture_storage->render_target_get_size(p_to_render_target) : Size2i();
 	group_hoist_budget = 40000;
 	int runs_drawn = 0; // for the verbose log: runs, the groups in them, and the groups drawn alone
 	int run_groups_drawn = 0;
+	int run_groups_shifted = 0;
 	int groups_alone = 0;
 
 	RenderTarget to_render_target;
@@ -1031,13 +1159,18 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 			// target in one pass, instead of three passes each (a page of opacity groups, HTML UI, task 388).
 			Item *run_last = nullptr;
 			Rect2i run_clear;
-			int run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear);
-			if (group_hoists && _hoist_canvas_group_run(ci, run_groups)) {
-				run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear);
+			int run_shifted = 0;
+			int run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear, backbuffer_size, run_shifted);
+			// Groups drawn elsewhere in the back buffer share the passes, but their owners are drawn in the order of the list: an
+			// icon, its count, the next icon, its count draw one batch each, since the filters differ. Hoisted first, the icons
+			// come together and the counts after them, as batches, and the counts are the ones drawn elsewhere.
+			if (group_hoists && _hoist_canvas_group_run(ci, run_shifted > 0 ? 0 : run_groups)) {
+				run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear, backbuffer_size, run_shifted);
 			}
 			if (run_groups >= 2) {
 				runs_drawn++;
 				run_groups_drawn += run_groups;
+				run_groups_shifted += run_shifted;
 				_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
 				item_count = 0;
 				texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
@@ -1046,11 +1179,14 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 					c->canvas_group_owner = nullptr; // must be cleared
 					c->use_canvas_group = false;
 					items[i] = c;
+					_set_item_shift(i, group_run_children_shift[i]);
 				}
 				_render_batch_items(to_render_target, group_run_children.size(), canvas_transform_inverse, p_light_list, r_sdf_used, true, r_render_info);
-				for (Item *s : group_run_screen) {
+				for (uint32_t i = 0; i < group_run_screen.size(); i++) {
+					Item *s = group_run_screen[i];
 					s->canvas_group_owner = nullptr;
 					s->use_canvas_group = s->canvas_group != nullptr; // only the owners of the run's groups are in the list
+					_set_item_shift(item_count, group_run_screen_shift[i]);
 					items[item_count++] = s;
 				}
 				if (!run_last->next || item_count >= MAX_RENDER_ITEMS - 2) {
@@ -1227,7 +1363,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	}
 
 	if (groups_alone + run_groups_drawn > 0 && OS::get_singleton()->is_stdout_verbose()) {
-		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone", runs_drawn, run_groups_drawn, groups_alone));
+		print_verbose(vformat("Canvas group runs: %d runs of %d groups, %d groups drawn alone, %d groups drawn elsewhere in the back buffer", runs_drawn, run_groups_drawn, groups_alone, run_groups_shifted));
 	}
 
 	texture_info_map.clear();
@@ -2546,6 +2682,21 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 				current_clip = ci->final_clip_owner;
 			}
 
+			// A group of a run drawn elsewhere in the back buffer: its children are moved, and the shader of each (the owner's above
+			// all) is told, so SCREEN_UV is where the picture is. The clip rectangles of the children go with them (a batch has
+			// one); the owner is drawn on the target, where its clip stands.
+			Vector2i shift;
+			record_group_shift = 0;
+			if (items_shifted && uint32_t(i) < items_shift.size()) {
+				shift = items_shift[i];
+				record_group_shift = uint32_t(uint16_t(int16_t(shift.x))) | (uint32_t(uint16_t(int16_t(shift.y))) << 16);
+			}
+			const uint32_t packed_clip_shift = (ci->use_canvas_group || ci->final_clip_owner == nullptr) ? 0 : record_group_shift;
+			if (packed_clip_shift != current_batch->clip_shift) {
+				current_batch = _new_batch(batch_broken);
+				current_batch->clip_shift = packed_clip_shift;
+			}
+
 			RID material = ci->material_owner == nullptr ? ci->material : ci->material_owner->material;
 
 			if (ci->use_canvas_group) {
@@ -2576,6 +2727,9 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 
 			if (ci->repeat_source_item == nullptr || ci->repeat_size == Vector2()) {
 				Transform2D base_transform = p_canvas_transform_inverse * ci->final_transform;
+				if (shift != Vector2i() && !ci->use_canvas_group) {
+					base_transform.columns[2] += p_canvas_transform_inverse.basis_xform(Vector2(shift));
+				}
 				_record_item_commands(ci, p_to_render_target, base_transform, current_clip, p_lights, batch_broken, r_sdf_used, current_batch);
 			} else {
 				Point2 start_pos = ci->repeat_size * -(ci->repeat_times / 2);
@@ -2594,6 +2748,14 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 				}
 			}
 		}
+	}
+
+	if (items_shifted) {
+		// The shifts were for these items only.
+		for (uint32_t i = 0; i < items_shift.size(); i++) {
+			items_shift[i] = Vector2i();
+		}
+		items_shifted = false;
 	}
 
 	if (state.canvas_instance_batches.is_empty()) {
@@ -2649,6 +2811,7 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, state.default_transforms_uniform_set, TRANSFORMS_UNIFORM_SET);
 
 	Item *current_clip = nullptr;
+	uint32_t current_clip_shift = 0;
 	state.current_batch_uniform_set = RID();
 
 	for (uint32_t i = 0; i <= state.current_batch_index; i++) {
@@ -2659,10 +2822,17 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		}
 
 		//setup clip
-		if (current_clip != current_batch->clip) {
+		if (current_clip != current_batch->clip || (current_clip && current_clip_shift != current_batch->clip_shift)) {
 			current_clip = current_batch->clip;
+			current_clip_shift = current_batch->clip_shift;
 			if (current_clip) {
-				RD::get_singleton()->draw_list_enable_scissor(draw_list, current_clip->final_clip_rect);
+				Rect2 clip_rect = current_clip->final_clip_rect;
+				if (current_clip_shift != 0) {
+					// Drawn elsewhere in the back buffer (a canvas group run): the rectangle moves with the items, within the buffer.
+					clip_rect.position += Vector2(int16_t(current_clip_shift & 0xFFFF), int16_t(current_clip_shift >> 16));
+					clip_rect = clip_rect.intersection(Rect2(Point2(), Size2(texture_storage->render_target_get_size(p_to_render_target.render_target))));
+				}
+				RD::get_singleton()->draw_list_enable_scissor(draw_list, clip_rect);
 			} else {
 				RD::get_singleton()->draw_list_disable_scissor(draw_list);
 			}
@@ -2724,6 +2894,7 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 	Color base_color = p_item->final_modulate;
 	bool use_linear_colors = p_render_target.use_linear_colors;
 	template_instance.instance_uniforms_ofs = static_cast<uint32_t>(p_item->instance_allocated_shader_uniforms_offset);
+	template_instance.lights[0] = record_group_shift; // see _render_batch_items(): no lights are drawn when it is not 0
 
 	bool reclip = false;
 
