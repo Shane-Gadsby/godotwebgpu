@@ -476,6 +476,69 @@ TEST_CASE("[HtmlUI][Binding] keyed lists: insert creates only the new row, reord
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Binding] a bind:if on the root of a bind:for row keeps its row while hidden: nothing is rebuilt when nothing changed (task 507)") {
+	for (const bool keyed : { false, true }) {
+		Array items;
+		for (int i = 0; i < 4; i++) {
+			items.push_back(dict({ { "id", i }, { "name", String("n") + itos(i) }, { "hide", i % 2 == 1 } }));
+		}
+		Dictionary model = dict({ { "items", items } });
+		const String key = keyed ? " bind:key='item.id'" : "";
+		HtmlView *view = make_view("<body><ul id='l'><template bind:for='item in items'" + key + "><li class='row' bind:if='not item.hide' bind:text='item.name'></li></template><li id='tail'>end</li></ul></body>", model);
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n2" }));
+		CHECK(stat(view, "rows_created") == 4);
+		TypedArray<HtmlElement> shown = view->query_selector_all(".row");
+		Ref<HtmlElement> n0 = shown[0], n2 = shown[1];
+
+		// Nothing changed: the same rows, none made or removed (the hidden ones used to be made again at every flush).
+		for (int i = 0; i < 3; i++) {
+			view->notify_changed("items");
+			view->update_now();
+		}
+		CHECK(stat(view, "rows_created") == 4);
+		CHECK(stat(view, "rows_removed") == 0);
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n2" }));
+		shown = view->query_selector_all(".row");
+		CHECK(Ref<HtmlElement>(shown[0])->is_same(n0));
+		CHECK(Ref<HtmlElement>(shown[1])->is_same(n2));
+
+		// A row that is hidden is shown by its condition changing, in its place among the others, and the other way round.
+		items[1] = dict({ { "id", 1 }, { "name", "n1" }, { "hide", false } });
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n0", "n1", "n2" }));
+		items[0] = dict({ { "id", 0 }, { "name", "n0" }, { "hide", true } });
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n1", "n2" }));
+		CHECK(stat(view, "rows_removed") == 0);
+
+		// Reordering keeps the hidden rows' places: the rows that show come out in the new order, before the tail.
+		Array reversed;
+		for (int i = items.size() - 1; i >= 0; i--) {
+			reversed.push_back(items[i]);
+		}
+		model["items"] = reversed;
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n2", "n1" }));
+		Ref<HtmlElement> tail = view->get_element_by_id("tail");
+		REQUIRE(tail.is_valid());
+		CHECK(view->query_selector("#l")->get_children().size() == 4); // the template, two rows and the tail: no placeholder shows as an element
+		if (keyed) {
+			CHECK(stat(view, "rows_created") == 4);
+		}
+
+		// Removing a hidden row and a shown one.
+		reversed.remove_at(3); // n0 (hidden)
+		reversed.remove_at(0); // n3 (hidden)
+		view->notify_changed("items");
+		view->update_now();
+		CHECK(row_texts(view) == Vector<String>({ "n2", "n1" }));
+		memdelete(view);
+	}
+}
+
 TEST_CASE("[HtmlUI][Binding] a reorder keeps focus, form state and sits where the list was") {
 	Array items;
 	items.push_back(item(1, "a"));

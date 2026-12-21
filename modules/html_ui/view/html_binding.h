@@ -221,6 +221,7 @@ private:
 	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
 	void _process(HtmlView &p_view, Binding &p_binding);
 	void _apply(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
+	NodeId _placed(Dom &p_dom, NodeId p_node);
 	void _apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source);
 	void _apply_if(HtmlView &p_view, Binding &p_binding, bool p_on);
 	void _apply_value(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
