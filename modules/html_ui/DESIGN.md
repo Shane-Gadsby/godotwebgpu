@@ -2192,9 +2192,16 @@ than either column alone). `layout_ruby_column()` lays a column out at its own l
 `inline_layout.cpp` takes the maxima over its columns, and `FlowCtx::layout_ruby_level()` puts base and annotation at that gap again (idempotent, from the stored values, so a column laid out
 on another line is put back) and returns how much taller the column got; the line's top and bottom, the placement of the box and `aligned` boxes use it. Fixture `ruby_line_level` (every
 combination of Latin and Japanese base and annotation, alone and mixed, under, wrapped lines) and `ruby_mixed_line`, now at 0.5 px.
-Not done: an annotation on a line after the first reaches into the line above only as far as that line leaves room under its text (the line's bottom less the baseline and the deepest
-text em box: 2 px for 16 px Inter in a 24 px line, 4 px under Japanese text; Chrome 159 measured with line-height 20, 24, 30 and 40 over four kinds of line); here it always reaches as far
-as it needs, so such a line comes out up to 2 px shorter in tight leading (Chrome grows it by the rest). The fixture keeps wrapped lines in generous leading for that reason.
+**An annotation reaches into the line above only as far as that line has room** (task 394; `inline_layout_algorithm.cc` `SetAnnotationOverflow()`, `ruby_utils.cc` `ComputeAnnotationOverflow()`).
+Blink does not count an annotation in the height of its line. From the line's content (the text's and the bases' em boxes, the annotations' far edges) and its line box it takes how far
+the content overflows the line box at its start and end and how much room it leaves there. The overflow at the start borrows the room the previous line leaves at its end and moves
+the line down by the rest (the first line borrows the block's padding and border); the overflow at the end makes its line taller, and a next line with room at its start moves up into
+it by the smaller of the two. The last line grows by what its padding and border do not hold. `FlowCtx::layout_inline()` keeps the previous line's room and overflow (`ann_prev_space`,
+`ann_prev_overflow`) and works it out for a paragraph with ruby columns only (`ann_any`); the text's em extents come from `ruby_run_em()`, the columns' from
+`Box::ruby_base_up/down` and `ruby_ann_ext`. A top or bottom aligned box meets the line box proper, inside what the overflow added (`ann_grow_top`, `ann_grow_bottom`). Fixtures
+`ruby_spare_over` and `ruby_spare_under` (line heights 18 to 28, Latin and Japanese bases and annotations, text after the columns) and `ruby_spare_mixed` (padding, a taller span, sub and
+sup, `vertical-align: top`, a small font, vertical-rl and vertical-lr, annotations under). Not done: the room a previous block leaves does not reach the next block's first line (Blink
+passes it from block to block); a line's text emphasis marks are not part of its content.
 
 **Emphasis marks.** Sesame is the silhouette of Noto Sans CJK's tadpole (U+FE45 filled, U+FE46 outlined; 32 points, in ems of the text), double-circle a ring of 0.175 em with a
 0.12 em dot or a 0.07 em inner ring, 0.03 em strokes (measured from Chrome's glyphs, pixel fixture `emphasis_marks_glyphs`); a sesame mark sits like the other large marks.

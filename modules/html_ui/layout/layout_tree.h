@@ -260,6 +260,9 @@ struct Box {
 	float ruby_em_base = 0.0f;
 	float ruby_em_ann = 0.0f;
 	float ruby_ann_reach = 0.0f;
+	float ruby_base_up = 0.0f; // the base's em extent towards the top and the bottom of the frame, and how far the annotation's far edge is from the base's
+	float ruby_base_down = 0.0f; // baseline at the line's level (the line's spare space and the annotation's overflow, task 394)
+	float ruby_ann_ext = 0.0f;
 	float ruby_base_bl = 0.0f;
 	float ruby_base_h = 0.0f;
 	float ruby_ann_bl = 0.0f;
