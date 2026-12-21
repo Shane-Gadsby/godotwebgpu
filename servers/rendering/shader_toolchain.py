@@ -29,6 +29,17 @@ INPUTS = [
     # ShaderRD: how a variant's source is assembled, the cache file format.
     "servers/rendering/renderer_rd/shader_rd.cpp",
     "servers/rendering/renderer_rd/shader_rd.h",
+    # The shader compile cache (shader_compile_cache.h): a baked export reads the editor's compile results instead of compiling, so
+    # what the compile does (the parser, the GLSL it writes, the canvas renderer's identifier tables) is part of the key.
+    "servers/rendering/shader_compile_cache.cpp",
+    "servers/rendering/shader_compile_cache.h",
+    "servers/rendering/shader_compiler.cpp",
+    "servers/rendering/shader_compiler.h",
+    "servers/rendering/shader_language.cpp",
+    "servers/rendering/shader_language.h",
+    "servers/rendering/shader_types.cpp",
+    "servers/rendering/shader_types.h",
+    "servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp",
     # Shader containers, their reflection and the enums they store.
     "servers/rendering/rendering_shader_container.cpp",
     "servers/rendering/rendering_shader_container.h",
