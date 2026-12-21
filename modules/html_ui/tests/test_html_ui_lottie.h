@@ -874,6 +874,20 @@ TEST_CASE("[HtmlUI][Lottie] a garbled easing key does not put the parser out of 
 	}
 }
 
+TEST_CASE("[HtmlUI][Lottie] a glyph with no character code is dropped, the others are still drawn") {
+	SKIP_WITHOUT_LOTTIE();
+	LottiePlayer p;
+	ERR_PRINT_OFF;
+	const bool loaded = load_sample(p, "bad_glyph_code"); // text.json with no "ch" on the glyph of its second letter: ThorVG leaked the glyph
+	ERR_PRINT_ON;
+	REQUIRE(loaded);
+	p.set_frame(0);
+	REQUIRE(p.get_texture(Vector2i(120, 60)).is_valid());
+	const Ref<Image> img = p.get_image();
+	CHECK(img->get_pixel(16, 30).a > 0.9f); // the first letter is drawn as in text.json
+	CHECK(img->get_pixel(66, 30).a < 0.1f); // the second one has no glyph now
+}
+
 TEST_CASE("[HtmlUI][Lottie] a precomp layer that holds shapes is drawn without reading them as layers") {
 	SKIP_WITHOUT_LOTTIE();
 	// circle.json with its layer's type 0 (a precomp, with no asset) and its shapes kept: ThorVG cast each shape to a layer.

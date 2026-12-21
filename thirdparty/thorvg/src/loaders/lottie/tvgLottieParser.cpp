@@ -1198,6 +1198,7 @@ void LottieParser::parseChars(Array<LottieGlyph*>& glyphs)
             } else skip();
         }
         if (glyph->prepare()) glyphs.push(glyph);
+        else delete(glyph);  //no character code: a malformed file, and nobody else owns it
     }
 }
 

@@ -1423,7 +1423,7 @@ Patches:
 - `0006-lottie-parser-stays-in-step-and-keeps-one-string.patch` (this fork: `getInterpolatorPoint()` skipped no unknown key, so an easing key
   of a malformed file left its value unread, the parser fell out of step and read a second `nm` into a layer that had one, leaking the
   first name. It skips now, and each name, version, font and glyph string frees the one it replaces. Glyphs read before a file turned out
-  malformed are freed too.)
+  malformed are freed too, and so is one that has no character code.)
 - `0007-lottie-precomp-children-checked.patch` (this fork: a precomp layer that has no asset keeps its own `shapes`, and
   `LottieBuilder::updatePrecomp()` cast every child to a layer, reading past the end of a shape (heap-buffer-overflow) and updating a
   shape as a layer. A child that is not a layer is skipped now; a precomp whose `refId` names an image or audio asset is no longer read as a

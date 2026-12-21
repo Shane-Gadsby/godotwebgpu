@@ -11,6 +11,7 @@ circle.lottie the circle as a version 1 dotLottie (manifest.json, animations/cir
 text.json     a text layer drawn from embedded glyph outlines ("chars"): two letters made of straight edges, no font file
 text_bad_glyph.json  the same with a fill inside each glyph, which no exporter writes (a robustness case)
 bad_easing.json  loader.json with the "x" of one easing key spelt "#": the parser lost its place and kept a layer name twice (a leak)
+bad_glyph_code.json  text.json whose second letter's glyph has no character code: ThorVG dropped it without freeing it (a leak)
 bad_precomp_shapes.json  circle.json with its layer's type 0 (a precomp with no asset) that still holds shapes (read as layers: an overflow)
 text_named.json  a text layer in a font that has a name and nothing else (drawn with the fallback font)
 text_embedded.json  a text layer in a font held in the file as a data URI; boxes.ttf is that font (two glyphs: a box and a triangle)
@@ -518,6 +519,12 @@ bad_easing = bad_easing.replace('"i":{"x":[0.6]', '"i":{"#":[0.6]', 1)
 bad_precomp_shapes = json.loads(json.dumps(circle))
 bad_precomp_shapes["layers"][0]["ty"] = 0
 
+bad_glyph_code = json.loads(json.dumps(text))
+del bad_glyph_code["chars"][0]["ch"]
+
+with open(os.path.join(HERE, "samples", "bad_glyph_code.json"), "w") as f:
+    json.dump(bad_glyph_code, f, separators=(",", ":"))
+    f.write("\n")
 with open(os.path.join(HERE, "samples", "bad_easing.json"), "w") as f:
     f.write(bad_easing + "\n")
 with open(os.path.join(HERE, "samples", "bad_precomp_shapes.json"), "w") as f:

@@ -13558,5 +13558,7 @@ adapter lacks are named and skipped.
   a child that is not a layer. Both, with the samples `bad_easing.json` and `bad_precomp_shapes.json`, are tests in
   `test_html_ui_lottie.h`, and `modules/html_ui/tests/lottie/asan/run.sh` builds the loader under ASan/LSan without scons and fails on
   either file with the patch reverted (`THORVG=<copy>`); `SWEEP=1` cuts and breaks `loader.json` at every byte. The lsan suppression is
-  gone. Still leaking in the same byte-wise sweep, not fixed: a truncated mask path (`getValue(PathSet)` via `parseMask`, `starfish.json`
-  cut at 767) leaks its point arrays.
+  gone. A glyph with no character code was leaked too (`parseChars()`; `bad_glyph_code.json`). Found by the same byte-wise sweep and not
+  fixed: a truncated mask path (`getValue(PathSet)` via `parseMask`, `starfish.json` cut at 767) leaks its point arrays, and a font whose
+  `fName` is garbled has a null name that `LottieBuilder::updateURLFont()` and `_attachFont()` pass to `strlen()` (a crash, `text_named.json`
+  and `text_embedded.json` under `SWEEP`-style breaks).
