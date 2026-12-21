@@ -2345,9 +2345,29 @@ native menu): the picker has `writing-mode: horizontal-tb`, the options of a dro
   lines, which `mc_line_kind()` already ranks best). `mc_decide()` now knows how many of a paragraph's lines the column holds (`cached_fit_lines`, `cached_overflows`) and gives all of
   its cuts the orphans appeal when that is under the minimum. Chrome 159 measured over 576 single-paragraph combinations (2, 3 and 4 columns, 1 to 12 lines, orphans and widows 1 to 4: all
   match) and 648 two-paragraph ones. Fixture `multicol_widows_balanced`.
-- Not done: seven of 324 two-paragraph combinations in 3 columns still differ (a second paragraph of fewer than `orphans + widows` lines that is split, or that starts a column,
-  where Chrome stretches the columns one more step; for instance 1 + 3 lines with orphans 2, widows 3: Chrome 60 px, here 40 px). The rule in Blink is not understood; the single-paragraph rule
-  above does not explain it. Also not done: the stray cut at the end of a last child that ends at its box's bottom edge.
+- **The block-end border and padding are a last-resort cut of their own** (task 394; `fragmentation_utils.cc` `FinishFragmentation()`, `block_layout_algorithm.cc`
+  `UpdateEarlyBreakBetweenLines()`). Chrome treats the place between a block's last content and its block-end border and padding as a break (`kBreakAppealLastResort`): when the content
+  ends flush with a column and the padding does not fit, the padding goes to the next column on its own (a fragment as tall as the padding, border included), unless the block holds
+  a better cut that Blink found while laying it out: a break between its children, or between the lines of a paragraph that starts in this column and fits whole (one cut, after
+  `max(lines - widows, min(lines - 1, orphans))` lines; a violation of orphans or widows when the paragraph has fewer lines than both ask for, which does not stretch balanced columns,
+  as no space shortage is reported for it). A paragraph that goes on from the previous column offers no such cut, so its last lines stay and the padding is alone. `collect()` adds
+  the cut (`McCandidate::trail`, appeal `MC_LAST_RESORT`, below orphans) after the last content of every plain block with a block-end border or padding (not a table cell or an item
+  of a flex, grid or table row, not `box-decoration-break: clone`); `mc_decide()` skips the line cuts of a paragraph that continues from the previous column and gives the others
+  Blink's single cut when the last cut that fits is the trailing one (`trail_only`). Balanced columns stretch for it like for any imperfect cut, so a one-line paragraph with padding
+  stays in one column instead of leaving a stray column that holds only the padding. Fixtures `multicol_end_edges` (52 combinations of fixed height columns: paragraphs and blocks
+  that end flush, padding, border, nested), `multicol_end_edges_cont` (a paragraph that continues, one that starts in the column, orphans and widows 1 and 3, three paragraphs),
+  `multicol_end_edges_balanced` (86 balanced ones, 2 and 3 columns, 1 to 11 lines) and `multicol_end_flush` (a last child that ends at the container's edge, with padding, border,
+  margin, a table, a flex box).
+- Not done: balanced columns with a paragraph of two or three lines and padding after it (four combinations of the balanced fixture's sweep, for instance two lines and 6 px padding in
+  two columns: Chrome 40 px with the lines in two columns, here the whole paragraph in one); a table cell or grid item with block-end padding at a column's end.
+- Not done: 26 of 1024 two-paragraph combinations in 3 columns still differ (a sweep over orphans and widows 1 to 4 and 1 to 8 lines in each paragraph; the earlier 7 of 324 were the
+  same family). Every one has `widows >= 2`, a first paragraph with fewer lines than `widows`, and a second with more lines than `orphans` and fewer than `orphans + widows`; ours cuts
+  the second after exactly `orphans` lines (the cut Blink's line code calls perfect: `FinalizeForFragmentation()` sets `EarlyBreak(max(lines - widows, min(lines, orphans)))` with
+  perfect appeal) and is one line shorter than Chrome, which keeps that paragraph whole (for instance 3 and 4 lines with orphans 3 and widows 4: Chrome 80 px, here 60). The same
+  paragraph on its own, or after a first paragraph with `widows` lines or more, is cut as ours cuts it, and a spacer block of 40 to 80 px in front of it gives Chrome's taller answer
+  too, so it is where the paragraph starts (the top of the second column, after a break before it) that matters, not the first paragraph's lines. The code that Blink runs for
+  it (`BreakBeforeChildIfNeeded()` for lines, `FinalizeForFragmentation()`, `ColumnLayoutAlgorithm`'s stretch loop) gives the same answer as ours when read, and no rule that
+  separates the 26 from the 90 in-region combinations that agree was found.
 
 ## Final optimisation pass: as fast as the Control UI (task 203)
 

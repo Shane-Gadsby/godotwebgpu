@@ -70,10 +70,11 @@ constexpr float MC_EPS = 0.02f;
 // leaves fewer lines than `widows` for the next column, then one that leaves fewer than `orphans` in this one. Balanced
 // columns grow until they need neither an avoid nor an orphans violation (a widows violation is accepted).
 enum McAppeal : uint8_t {
-	MC_ORPHANS = 0,
-	MC_WIDOWS = 1,
-	MC_AVOID = 2,
-	MC_PERFECT = 3,
+	MC_LAST_RESORT = 0, // between a box's content and its block-end border and padding (Blink: kBreakAppealLastResort)
+	MC_ORPHANS = 1,
+	MC_WIDOWS = 2,
+	MC_AVOID = 3,
+	MC_PERFECT = 4,
 };
 
 // A cut between two lines of a paragraph: which, and how many lines precede it, for orphans and widows.
@@ -96,6 +97,7 @@ struct McCandidate {
 	int widows = 2;
 	Vector<McLineRef> more_lines; // the same cut is also one between the lines of other paragraphs (side by side in a band)
 	bool forced = false;
+	bool trail = false; // the cut between a box's last content and its block-end border and padding (MC_LAST_RESORT)
 	bool continuous = false; // free space from prev_end to y: the column may end anywhere in it
 	int band = -1; // not a cut: the place where the items of a band begin, cut each on its own (McBand); y and prev_end are the band's top
 	// box-decoration-break: clone on the blocks this cut passes through: the block-end edges the column spends under the content that
@@ -214,6 +216,20 @@ void mc_decide(const LocalVector<McCandidate> &p_cands, uint32_t &r_ci, float p_
 	while (ci < p_cands.size() && p_cands[ci].y <= s + MC_EPS && (p_cands[ci].band < 0 || (*p_bands)[p_cands[ci].band].bottom <= s + MC_EPS)) {
 		ci++;
 	}
+	// When what does not fit is only the block-end border and padding of boxes (the last cut that fits is the one before them), Blink looks
+	// for a better cut inside those boxes among the ones their own layout found, and a paragraph that goes on from the previous column has
+	// none (it takes no early break between its lines): the border and padding then go to the next column alone.
+	bool trail_only = false;
+	if (p_end > limit + MC_EPS) {
+		int last_fit = -1;
+		for (uint32_t i = ci; i < p_cands.size(); i++) {
+			if (p_cands[i].prev_end + p_cands[i].res_bottom > limit + MC_EPS) {
+				break;
+			}
+			last_fit = (int)i;
+		}
+		trail_only = last_fit >= 0 && p_cands[last_fit].trail;
+	}
 	int pick = -1;
 	int best = -1;
 	int best_kind = -1;
@@ -288,10 +304,27 @@ void mc_decide(const LocalVector<McCandidate> &p_cands, uint32_t &r_ci, float p_
 					}
 				}
 			}
+			int trail_kind = MC_PERFECT;
+			if (trail_only && !cached_overflows && k.more_lines.size() == 0) {
+				if (cached_first > 0) {
+					continue;
+				}
+				// A paragraph that fits whole offers one cut between its lines (Blink, UpdateEarlyBreakBetweenLines()): after `orphans` lines
+				// or leaving `widows`, whichever is later; when it has fewer lines than both need, before its last line, as a violation.
+				const int lc = k.lines->size();
+				int at = MAX(lc - k.widows, MIN(lc - 1, k.orphans));
+				if (at < k.orphans || lc - at < k.widows) {
+					at = lc - 1;
+					trail_kind = MC_WIDOWS; // (a violation, but one Blink takes without stretching balanced columns: no space shortage is reported for it)
+				}
+				if (k.line_idx != at) {
+					continue;
+				}
+			}
 			// Side by side paragraphs (a band) are cut together at one place; Chrome cuts each on its own, so one that would be left
 			// with too few lines for the next column gives up some of its own, which this cannot say: widows are left out there.
 			const bool shared = k.more_lines.size() > 0;
-			kind = mc_line_kind(kind, k.lines->size(), k.line_idx - cached_first, k.line_idx, k.orphans, shared ? 0 : k.widows);
+			kind = trail_kind != MC_PERFECT ? MIN(kind, trail_kind) : mc_line_kind(kind, k.lines->size(), k.line_idx - cached_first, k.line_idx, k.orphans, shared ? 0 : k.widows);
 			if (cached_overflows && !shared) {
 				// A column that cannot hold the lines Blink asks of it (orphans, and for a column that follows a cut also widows: block_layout_algorithm.cc
 				// BreakBeforeChildIfNeeded()) takes what fits and counts it a violation, which stretches balanced columns.
@@ -353,7 +386,7 @@ void mc_decide(const LocalVector<McCandidate> &p_cands, uint32_t &r_ci, float p_
 		return; // the rest fits
 	} else if (best >= 0) {
 		r_d.cut = true;
-		if (best_kind == MC_ORPHANS || best_kind == MC_AVOID) {
+		if (best_kind == MC_LAST_RESORT || best_kind == MC_ORPHANS || best_kind == MC_AVOID) {
 			r_d.imperfect = true;
 		}
 		r_d.chosen = best;
@@ -1636,6 +1669,19 @@ struct MulticolState {
 				const BoxId lc = bx.has_inline_children ? INVALID_BOX : last_in_flow(p_id);
 				last_end = MIN(box_bottom, lo + (lc != INVALID_BOX ? MAX(0.0f, ctx.b(lc).margin.bottom) : 0.0f) + bx.border.bottom + bx.padding.bottom);
 			}
+		}
+		const bool in_row_or_band = !p_root && bx.parent != INVALID_BOX && ctx.b(bx.parent).style && (ctx.b(bx.parent).type == BOX_FLEX || ctx.b(bx.parent).type == BOX_GRID || ctx.b(bx.parent).style->display == DISPLAY_TABLE_ROW);
+		if (!p_root && have_lo && !in_row_or_band && bx.type == BOX_BLOCK_CONTAINER && s.display != DISPLAY_TABLE_CELL && s.box_decoration_break != 1 && bx.border.bottom + bx.padding.bottom > MC_EPS) {
+			// The block-end border and padding go in the next column when the content ends flush with this one (Chrome gives them a fragment
+			// of their own there), rather than a line or a child being moved to make room for them.
+			const BoxId lc = bx.has_inline_children ? INVALID_BOX : last_in_flow(p_id);
+			McCandidate k;
+			k.prev_end = lo;
+			k.y = lo + (lc != INVALID_BOX ? MAX(0.0f, ctx.b(lc).margin.bottom) : 0.0f);
+			k.start = k.y;
+			k.kind = MC_LAST_RESORT;
+			k.trail = true;
+			r_out.push_back(k);
 		}
 		if (!p_root && s.box_decoration_break == 1) {
 			// A cut inside a block that clones its edges repeats them: the block-end edges under the content that stays in the column
