@@ -339,6 +339,9 @@ struct CssStyleSheetData {
 	Vector<String> errors; // "line:col: message", for the editor.
 	Vector<int> error_offsets; // Parallel to `errors`: where in `source` (code points) each one was found.
 	Vector<CssDroppedRule> dropped_rules; // In source order of their rejection.
+	// Which parse this is, numbered from one counter for the whole process (view/css_style_sheet.cpp). The style engine keeps what it
+	// worked out about a sheet's rules for every view that links the sheet, and drops it when the number moves. 0: not numbered.
+	uint64_t revision = 0;
 };
 
 enum CascadeOrigin : uint8_t {

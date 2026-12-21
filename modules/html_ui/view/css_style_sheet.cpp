@@ -30,10 +30,20 @@
 
 #include "css_style_sheet.h"
 
+#include "../style/style_engine.h"
+
 #include "core/object/class_db.h"
+#include "core/templates/safe_refcount.h"
+
+static SafeNumeric<uint64_t> sheet_revision_counter;
+
+CssStyleSheet::~CssStyleSheet() {
+	HtmlUI::StyleEngine::forget_sheet_expansions(&data);
+}
 
 void CssStyleSheet::_parse() const {
 	data = HtmlUI::CssStyleSheetData();
+	data.revision = sheet_revision_counter.increment();
 	data.source = source;
 	HtmlUI::css_parse_stylesheet(source, data, has_limits ? &limits : nullptr);
 	data.source_path = get_path();

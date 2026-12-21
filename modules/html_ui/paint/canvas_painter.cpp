@@ -1092,6 +1092,10 @@ void CanvasPainter::free_resources() {
 	if (simple_material.is_valid()) {
 		rs->free_rid(simple_material);
 	}
+	for (const KeyValue<uint64_t, PooledFilter> &kv : filter_pool) {
+		rs->free_rid(kv.value.material);
+	}
+	filter_pool.clear();
 	material = RID();
 	mask_material = RID();
 	simple_material = RID();
@@ -1152,7 +1156,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 		rs->free_rid(p_node->extra_item);
 		stats.freed++;
 	}
-	if (rs && p_node->material.is_valid()) {
+	if (p_node->filter_key != 0) {
+		_release_filter_material(p_node);
+	} else if (rs && p_node->material.is_valid()) {
 		rs->free_rid(p_node->material);
 	}
 	if (rs && p_node->extra_material.is_valid()) {
@@ -2084,12 +2090,7 @@ static PackedFloat32Array _filter_lod_variances() {
 
 // A filter's uniforms and the rect its draw covers: on the group's own item for a filter layer, on the node's second item for a
 // backdrop filter.
-void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
-	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!p_node->material.is_valid()) {
-		return;
-	}
-	const RID m = p_node->material;
+static void apply_filter_uniforms(RenderingServer *rs, const RID &m, const FilterSpec &p_spec) {
 	rs->material_set_param(m, "rect_size", p_spec.rect.size);
 	rs->material_set_param(m, "sigma", p_spec.sigma);
 	rs->material_set_param(m, "pre_count", p_spec.pre_count);
@@ -2128,6 +2129,56 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
 	rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
 	rs->material_set_param(m, "lod_var", _filter_lod_variances());
+}
+
+// A filter layer's material is the pool's: made with the first layer that needs these uniforms, kept while any layer holds it.
+void CanvasPainter::_acquire_filter_material(Node *p_node, const FilterSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const uint64_t key = html_ui_filter_material_key(p_spec) | 1ULL; // never 0, which says "no pooled material"
+	if (p_node->filter_key == key && p_node->material.is_valid()) {
+		return;
+	}
+	if (p_node->filter_key != 0) {
+		_release_filter_material(p_node);
+	}
+	HashMap<uint64_t, PooledFilter>::Iterator it = filter_pool.find(key);
+	if (it == filter_pool.end()) {
+		PooledFilter pooled;
+		pooled.material = rs->material_create();
+		rs->material_set_shader(pooled.material, get_filter_shader(false));
+		apply_filter_uniforms(rs, pooled.material, p_spec);
+		it = filter_pool.insert(key, pooled);
+	}
+	it->value.refs++;
+	p_node->material = it->value.material;
+	p_node->filter_key = key;
+	rs->canvas_item_set_material(p_node->item, p_node->material);
+}
+
+void CanvasPainter::_release_filter_material(Node *p_node) {
+	HashMap<uint64_t, PooledFilter>::Iterator it = filter_pool.find(p_node->filter_key);
+	if (it != filter_pool.end() && --it->value.refs <= 0) {
+		RenderingServer *rs = RenderingServer::get_singleton();
+		if (rs) {
+			rs->free_rid(it->value.material);
+		}
+		filter_pool.remove(it);
+	}
+	p_node->material = RID();
+	p_node->filter_key = 0;
+}
+
+void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (p_node->kind == Node::LAYER && !p_spec.backdrop && (p_node->filter_key != 0 || !p_node->material.is_valid())) {
+		// A filter layer's own group: its material is the pool's, changed for the one of its new uniforms when they change (the other
+		// layers keep theirs).
+		_acquire_filter_material(p_node, p_spec);
+	} else if (p_node->material.is_valid()) {
+		apply_filter_uniforms(rs, p_node->material, p_spec);
+	} else {
+		return;
+	}
 	const RID target = p_spec.backdrop ? p_node->extra_item : p_node->item;
 	rs->canvas_item_clear(target);
 	rs->canvas_item_add_rect(target, p_spec.rect, Color(1, 1, 1, 1));
@@ -3907,9 +3958,6 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		// filter: a canvas group whose own draw runs the filter shader over the picture of the element and what is inside it. The
 		// group's region is the layer's rect plus what the blur reaches past it, so the mip levels the taps read are made.
 		const FilterSpec &fs = _filters()[op.filter_index];
-		p_node->material = rs->material_create();
-		rs->material_set_shader(p_node->material, get_filter_shader(false));
-		rs->canvas_item_set_material(p_node->item, p_node->material);
 		float total2 = fs.sigma * fs.sigma;
 		for (int s = 0; s < fs.shadow_count; s++) {
 			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];

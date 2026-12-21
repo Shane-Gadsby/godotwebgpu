@@ -682,7 +682,11 @@ void main() {
 	}
 
 #if defined(SCREEN_UV_USED)
-	vec2 screen_uv = gl_FragCoord.xy * canvas_data.screen_pixel_size;
+	// A canvas group run may draw a group away from where it stands in the back buffer. The engine then puts the offset in the
+	// instance's light indices (two signed 16 bit pixel offsets, which are free when no light is drawn), so SCREEN_UV is where the
+	// group's picture is: the owner reads it from there, and the children see the position they would have had.
+	uint group_shift = read_draw_data_lights.x;
+	vec2 screen_uv = (gl_FragCoord.xy + vec2(float(int(group_shift << 16u) >> 16), float(int(group_shift) >> 16))) * canvas_data.screen_pixel_size;
 #else
 	vec2 screen_uv = vec2(0.0);
 #endif

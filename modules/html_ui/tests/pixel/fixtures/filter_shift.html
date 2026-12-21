@@ -1,0 +1,48 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.bg{position:absolute;inset:0;background:repeating-linear-gradient(90deg,#fff 0 20px,#bde 20px 40px)}
+.a{position:absolute}
+.i{position:absolute;width:24px;height:24px;image-rendering:pixelated}
+.o{filter:drop-shadow(1px 0 #000) drop-shadow(-1px 0 #000) drop-shadow(0 1px #000) drop-shadow(0 -1px #000)}
+.n{font:bold 13px sans-serif;color:#fff;filter:drop-shadow(2px 0 #226) drop-shadow(-2px 0 #226) drop-shadow(0 2px #226) drop-shadow(0 -2px #226)}
+.big{position:absolute;width:150px;height:60px;filter:drop-shadow(1px 0 #000) drop-shadow(-1px 0 #000) drop-shadow(0 1px #000) drop-shadow(0 -1px #000)}
+.q{position:absolute;width:60px;height:40px}
+</style></head><body><div class=bg></div>
+<!-- Groups whose pictures overlap are drawn in one run, each in its own place of the run's back buffer (task 528): an inventory bar of icons
+     and the counts over them at the top edge of the screen (the counts go below the icons), the same at the bottom edge (above them) -->
+<img class="i o" src="../art/icon8.png" style="left:6px;top:1px"><span class="a n" style="left:23px;top:11px">1</span>
+<img class="i o" src="../art/icon8.png" style="left:52px;top:1px"><span class="a n" style="left:69px;top:11px">2</span>
+<img class="i o" src="../art/icon8.png" style="left:98px;top:1px"><span class="a n" style="left:115px;top:11px">3</span>
+<img class="i o" src="../art/icon8.png" style="left:144px;top:1px"><span class="a n" style="left:161px;top:11px">4</span>
+<img class="i o" src="../art/icon8.png" style="left:190px;top:1px"><span class="a n" style="left:207px;top:11px">5</span>
+<img class="i o" src="../art/icon8.png" style="left:236px;top:1px"><span class="a n" style="left:253px;top:11px">6</span>
+<img class="i o" src="../art/icon8.png" style="left:282px;top:1px"><span class="a n" style="left:299px;top:11px">7</span>
+<img class="i o" src="../art/icon8.png" style="left:6px;top:273px"><span class="a n" style="left:23px;top:283px">1</span>
+<img class="i o" src="../art/icon8.png" style="left:52px;top:273px"><span class="a n" style="left:69px;top:283px">2</span>
+<img class="i o" src="../art/icon8.png" style="left:98px;top:273px"><span class="a n" style="left:115px;top:283px">3</span>
+<img class="i o" src="../art/icon8.png" style="left:144px;top:273px"><span class="a n" style="left:161px;top:283px">4</span>
+<img class="i o" src="../art/icon8.png" style="left:190px;top:273px"><span class="a n" style="left:207px;top:283px">5</span>
+<img class="i o" src="../art/icon8.png" style="left:236px;top:273px"><span class="a n" style="left:253px;top:283px">6</span>
+<img class="i o" src="../art/icon8.png" style="left:282px;top:273px"><span class="a n" style="left:299px;top:283px">7</span>
+<!-- the same inside a box that clips its children (their clip rectangle moves with them), and rotated or scaled -->
+<div class=a style="left:6px;top:50px;width:190px;height:44px;overflow:hidden;background:#eee">
+<img class="i o" src="../art/icon8.png" style="left:6px;top:6px"><span class="a n" style="left:23px;top:16px">1</span>
+<img class="i o" src="../art/icon8.png" style="left:52px;top:6px"><span class="a n" style="left:69px;top:16px">2</span>
+<img class="i o" src="../art/icon8.png" style="left:98px;top:6px"><span class="a n" style="left:115px;top:16px">3</span>
+<img class="i o" src="../art/icon8.png" style="left:144px;top:6px"><span class="a n" style="left:161px;top:16px">4</span>
+</div>
+<img class="i o" src="../art/icon8.png" style="left:230px;top:60px;transform:rotate(15deg) scale(1.4)"><span class="a n" style="left:247px;top:70px">8</span>
+<img class="i o" src="../art/icon8.png" style="left:300px;top:60px"><span class="a n" style="left:317px;top:70px">9</span>
+<!-- two translucent boxes that overlap, each its own opacity group, and a third over both -->
+<div class=a style="left:10px;top:110px;width:90px;height:50px;opacity:.6;background:#c33"><div class=q style="left:20px;top:5px;background:#33c"></div></div>
+<div class=a style="left:60px;top:125px;width:90px;height:50px;opacity:.6;background:#3a3"><div class=q style="left:50px;top:20px;background:#fc0"></div></div>
+<div class=a style="left:110px;top:112px;width:70px;height:40px;opacity:.5;background:#909"></div>
+<!-- big outlined boxes that overlap each other and the icons beside them: nowhere else in the buffer for some of them -->
+<div class=big style="left:200px;top:110px;background:#fcc"></div>
+<div class=big style="left:250px;top:140px;background:#cfc"></div>
+<div class=big style="left:230px;top:175px;background:#ccf"></div>
+<img class="i o" src="../art/icon8.png" style="left:8px;top:190px"><span class="a n" style="left:25px;top:200px">1</span>
+<img class="i o" src="../art/icon8.png" style="left:54px;top:190px"><span class="a n" style="left:71px;top:200px">2</span>
+<img class="i o" src="../art/icon8.png" style="left:100px;top:190px"><span class="a n" style="left:117px;top:200px">3</span>
+<img class="i o" src="../art/icon8.png" style="left:146px;top:190px"><span class="a n" style="left:163px;top:200px">4</span>
+</body></html>

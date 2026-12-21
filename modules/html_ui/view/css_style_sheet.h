@@ -53,6 +53,7 @@ protected:
 	static void _bind_methods();
 
 public:
+	~CssStyleSheet();
 	void set_source(const String &p_source);
 	void set_limits(const HtmlUI::Limits &p_limits); // Before set_source(): the caps the sheet is parsed under.
 	String get_source() const { return source; }

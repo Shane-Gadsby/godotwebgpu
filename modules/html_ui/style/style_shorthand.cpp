@@ -179,7 +179,7 @@ CssProp side_prop(CssProp p_base, int p_side) {
 
 // ---- Individual shorthands ----
 
-bool expand_box4(const CssPropertyInfo &info, CssProp sh, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_box4(const CssPropertyInfo &info, CssProp sh, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 4) {
@@ -196,7 +196,7 @@ bool expand_box4(const CssPropertyInfo &info, CssProp sh, const Toks &v, Vector<
 	return true;
 }
 
-bool expand_box2(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_box2(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 2) {
@@ -208,7 +208,7 @@ bool expand_box2(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValu
 }
 
 // border, border-top, border-inline ...: width || style || color.
-bool expand_border_like(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out, CssProp p_w, CssProp p_s, CssProp p_c) {
+_NO_INLINE_ bool expand_border_like(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out, CssProp p_w, CssProp p_s, CssProp p_c) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 3) {
@@ -245,7 +245,7 @@ bool expand_border_like(const CssPropertyInfo &info, const Toks &v, Scratch &sc,
 	return true;
 }
 
-bool expand_radius(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_radius(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> halves;
 	split_top(v.ptr(), v.size(), false, halves);
 	if (halves.size() > 2) {
@@ -300,7 +300,7 @@ String position_text(const Length &p_l) {
 	return p_l.kind == Length::FIXED && p_l.calc.is_null() && p_l.percent_unit && p_l.px == 0.0f && p_l.percent == 0.0f ? String("0%") : css_serialize_length(p_l);
 }
 
-bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> layers;
 	split_top(v.ptr(), v.size(), true, layers);
 	Vector<String> image, px, py, size, repeat, origin, clip, attach;
@@ -459,7 +459,7 @@ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, 
 
 // mask: <mask-layer># where a layer is <image> || <position> [/ <size>] || <repeat> || <geometry-box> || [<geometry-box> | no-clip]
 // || <compositing-operator> || <masking-mode>.
-bool expand_mask(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_mask(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> layers;
 	split_top(v.ptr(), v.size(), true, layers);
 	Vector<String> image, pos, size, repeat, origin, clip, composite, mode;
@@ -615,7 +615,7 @@ bool expand_mask(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector
 }
 
 // -webkit-text-stroke: <line-width> || <color>.
-bool expand_textstroke(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_textstroke(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 2) {
@@ -640,7 +640,7 @@ bool expand_textstroke(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 }
 
 // offset: [ <offset-position>? [ <offset-path> [ <offset-distance> || <offset-rotate> ]? ]? ]! [ / <offset-anchor> ]?
-bool expand_offset(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_offset(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	TokenReader r(v.ptr(), v.size());
 	MotionStyle m;
 	bool have_any = false;
@@ -684,7 +684,7 @@ bool expand_offset(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	return true;
 }
 
-bool expand_bgpos(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_bgpos(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> layers;
 	split_top(v.ptr(), v.size(), true, layers);
 	String xs, ys;
@@ -702,7 +702,7 @@ bool expand_bgpos(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	return true;
 }
 
-bool expand_font(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_font(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	Toks style = initial_value(), weight = initial_value(), stretch = initial_value();
@@ -806,7 +806,7 @@ bool expand_font(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	return true;
 }
 
-bool expand_flex(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_flex(const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 3) {
@@ -853,7 +853,7 @@ bool expand_flex(const Toks &v, Vector<LonghandValue> &out) {
 	return true;
 }
 
-bool expand_two_any_order(const Toks &v, Scratch &sc, CssProp a, CssProp b, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_two_any_order(const Toks &v, Scratch &sc, CssProp a, CssProp b, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 2) {
@@ -878,7 +878,7 @@ bool expand_two_any_order(const Toks &v, Scratch &sc, CssProp a, CssProp b, Vect
 }
 
 // text-emphasis: <text-emphasis-style> || <color>, where the style itself can be two words (`filled sesame`).
-bool expand_textemphasis(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_textemphasis(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 3) {
@@ -904,7 +904,7 @@ bool expand_textemphasis(const Toks &v, Scratch &sc, Vector<LonghandValue> &out)
 	return true;
 }
 
-bool expand_gap(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_gap(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 2) {
@@ -916,7 +916,7 @@ bool expand_gap(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue
 }
 
 // contain-intrinsic-size: [ auto? [ none | <length> ] ]{1,2}: width then height, the one value for both when there is one.
-bool expand_contain_intrinsic(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_contain_intrinsic(const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	Vector<Toks> parts; // each value, with its auto
@@ -943,7 +943,7 @@ bool expand_contain_intrinsic(const Toks &v, Vector<LonghandValue> &out) {
 }
 
 // container: <'container-name'> [ / <'container-type'> ]?
-bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
 	int slash = -1;
 	for (int i = 0; i < v.size(); i++) {
 		if (v[i].type == CSS_TOKEN_DELIM && v[i].value == "/") {
@@ -972,7 +972,7 @@ bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
 }
 
 // position-try: <'position-try-order'>? <'position-try-fallbacks'>
-bool expand_positiontry(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_positiontry(const Toks &v, Vector<LonghandValue> &out) {
 	Toks order, fallbacks;
 	int start = 0;
 	for (int i = 0; i < v.size(); i++) {
@@ -1000,7 +1000,7 @@ bool expand_positiontry(const Toks &v, Vector<LonghandValue> &out) {
 	return true;
 }
 
-bool expand_textdecoration(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_textdecoration(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty()) {
@@ -1054,7 +1054,7 @@ bool is_time_comp(const Toks &c) {
 	return c.size() == 1 && c[0].type == CSS_TOKEN_DIMENSION && (css_ascii_eq(c[0].value, "s") || css_ascii_eq(c[0].value, "ms"));
 }
 
-bool expand_transition(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_transition(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> items;
 	split_top(v.ptr(), v.size(), true, items);
 	String props, durs, easings, delays, behaviors;
@@ -1123,7 +1123,7 @@ bool expand_transition(const CssPropertyInfo &info, const Toks &v, Vector<Longha
 	return true;
 }
 
-bool expand_animation(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_animation(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> items;
 	split_top(v.ptr(), v.size(), true, items);
 	String names, durs, easings, delays, iters, dirs, fills, states;
@@ -1221,7 +1221,7 @@ bool expand_animation(const CssPropertyInfo &info, const Toks &v, Vector<Longhan
 	return true;
 }
 
-bool expand_liststyle(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_liststyle(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 3) {
@@ -1301,7 +1301,7 @@ bool ok_or_initial(Scratch &sc, CssProp p_prop, const Toks &p_value) {
 // border-image: <source> || <slice> [/ <width>? [/ <outset>]?]? || <repeat>, each part optional and in any order. The same grammar
 // is mask-border's (with a mode keyword) and Chrome's -webkit-mask-box-image (whose slice always has `fill`): p_mask_mode names the mode
 // longhand there, and the five properties are the ones the shorthand sets.
-bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out, bool p_mask = false) {
+_NO_INLINE_ bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out, bool p_mask = false) {
 	const CssProp p_source = p_mask ? CSS_PROP_MASK_BORDER_SOURCE : CSS_PROP_BORDER_IMAGE_SOURCE;
 	const CssProp p_slice = p_mask ? CSS_PROP_MASK_BORDER_SLICE : CSS_PROP_BORDER_IMAGE_SLICE;
 	const CssProp p_width = p_mask ? CSS_PROP_MASK_BORDER_WIDTH : CSS_PROP_BORDER_IMAGE_WIDTH;
@@ -1395,7 +1395,7 @@ bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out, 
 }
 
 // text-wrap: <'text-wrap-mode'> || <'text-wrap-style'>
-bool expand_textwrap(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_textwrap(const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 2) {
@@ -1420,7 +1420,7 @@ bool expand_textwrap(const Toks &v, Vector<LonghandValue> &out) {
 }
 
 // font-variant: normal | none | [ <caps> || <ligatures> || <numeric> || <east-asian> || <position> ]
-bool expand_fontvariant(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_fontvariant(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty()) {
@@ -1497,7 +1497,7 @@ bool expand_fontvariant(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) 
 	return true;
 }
 
-bool expand_whitespace(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_whitespace(const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.size() == 1 && c[0].size() == 1 && c[0][0].type == CSS_TOKEN_IDENT) {
@@ -1546,7 +1546,7 @@ bool expand_whitespace(const Toks &v, Vector<LonghandValue> &out) {
 	return true;
 }
 
-bool expand_overflow(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_overflow(const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty() || c.size() > 2) {
@@ -1558,7 +1558,7 @@ bool expand_overflow(const Toks &v, Vector<LonghandValue> &out) {
 }
 
 // animation-range: <start> [<end>]. A point is a range name and/or an offset; an omitted end repeats a named start at 100%.
-bool expand_animation_range(const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_animation_range(const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	if (c.is_empty()) {
@@ -1600,7 +1600,7 @@ bool expand_animation_range(const Toks &v, Vector<LonghandValue> &out) {
 }
 
 // scroll-timeline: <name> <axis>?   view-timeline: <name> <axis>? <inset>?
-bool expand_timeline_shorthand(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_timeline_shorthand(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
 	const bool is_view = info.longhand_count >= 3;
@@ -1633,7 +1633,7 @@ bool has_string(const Toks &v) {
 }
 
 // grid-template: none | <rows> / <columns> | the areas form.
-bool expand_grid_template(const Toks &v, Vector<LonghandValue> &out, bool p_reset_auto, Scratch &sc) {
+_NO_INLINE_ bool expand_grid_template(const Toks &v, Vector<LonghandValue> &out, bool p_reset_auto, Scratch &sc) {
 	if (v.size() == 1 && v[0].type == CSS_TOKEN_IDENT && css_ascii_eq(v[0].value, "none")) {
 		put(out, CSS_PROP_GRID_TEMPLATE_ROWS, initial_value());
 		put(out, CSS_PROP_GRID_TEMPLATE_COLUMNS, initial_value());
@@ -1723,7 +1723,7 @@ bool expand_grid_template(const Toks &v, Vector<LonghandValue> &out, bool p_rese
 	return true;
 }
 
-bool expand_grid(const Toks &v, Vector<LonghandValue> &out, Scratch &sc) {
+_NO_INLINE_ bool expand_grid(const Toks &v, Vector<LonghandValue> &out, Scratch &sc) {
 	bool has_auto_flow = false;
 	for (const CssToken &t : v) {
 		if (t.type == CSS_TOKEN_IDENT && css_ascii_eq(t.value, "auto-flow")) {
@@ -1794,7 +1794,7 @@ bool is_custom_ident_line(const Toks &t) {
 	return t.size() == 1 && t[0].type == CSS_TOKEN_IDENT && !css_ascii_eq(t[0].value, "auto") && !css_ascii_eq(t[0].value, "span");
 }
 
-bool expand_gridarea(CssProp sh, const Toks &v, Vector<LonghandValue> &out) {
+_NO_INLINE_ bool expand_gridarea(CssProp sh, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> p;
 	split_top(v.ptr(), v.size(), false, p);
 	for (Toks &t : p) {
