@@ -33,8 +33,6 @@
 
 #include "html_view.h"
 
-#include "core/input/input.h"
-
 using namespace HtmlUI;
 
 namespace {
@@ -91,9 +89,10 @@ void Pointers::_long_press(HtmlView &p_view, Touch &p_touch) {
 // A browser follows a tap with the mouse events it stands for: mousedown, mouseup and click, with focus and a form control's press.
 // Godot makes those itself when it emulates the mouse from touch; without it a tap would click nothing, so the view makes them here
 // (emulated, so they fire no pointer events of their own). One finger that did not travel, scroll, drag, pinch or turn into a long press.
+// A scrollbar takes the finger itself (or, under touch-action: none, does not): the tap's mouse events skip it, as a browser's do.
 void Pointers::_tap_as_mouse(HtmlView &p_view, const Touch &p_touch) {
-	if (!Input::get_singleton() || Input::get_singleton()->is_emulating_mouse_from_touch()) {
-		return;
+	if (p_touch.mouse_emulated) {
+		return; // Godot's own mouse events clicked already, and may have turned the emulation off (a toggle): no second click
 	}
 	if (!p_touch.primary || p_touch.moved || p_touch.long_press_done || touches.size() > 1 || pinch_started) {
 		return;
@@ -110,7 +109,9 @@ void Pointers::_tap_as_mouse(HtmlView &p_view, const Touch &p_touch) {
 		mb->set_pressed(pressed);
 		mb->set_position(p_touch.pos);
 		mb->set_global_position(p_touch.pos);
+		p_view.tap_mouse = true;
 		p_view._mouse_button(mb);
+		p_view.tap_mouse = false;
 	}
 }
 

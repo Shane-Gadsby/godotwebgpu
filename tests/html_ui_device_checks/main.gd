@@ -82,8 +82,8 @@ func _widget_html(widget: String) -> String:
 		"hold":
 			return "<div class='widget'><div id='hold' draggable='true'>Hold me</div><div id='holdinfo'>long press: 0 | lifted: 0 | released: 0</div></div>"
 		"plain":
-			return "<div class='widget'><p id='plain'>This plain paragraph allows text selection: long-press a word and Android's own selection handles should appear on it, " \
-					+ "and nowhere else on this page.</p></div>"
+			return "<div class='widget'><p id='plain'>A plain paragraph: long-press a word here. Android's own selection handles must not appear " \
+					+ "(the page is a canvas, and HtmlView selects text only in fields).</p></div>"
 		"swipe":
 			var cells := ""
 			for i in range(1, 13):

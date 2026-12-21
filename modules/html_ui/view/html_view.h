@@ -312,6 +312,7 @@ private:
 	uint64_t update_serial = 0; // Counts the updates that did work, so a profiler knows whether get_update_timings() is new.
 	bool animating = false;
 	uint64_t press_settled_version = UINT64_MAX; // Dom::get_version() when the last mouse press had done: see _mouse_button()
+	bool tap_mouse = false; // _mouse_button() is running for the press and release a tap stands for (Pointers::_tap_as_mouse): no scrollbar
 	double anim_time = 0.0;
 	String _animation_easing(HtmlUI::NodeId p_node, const StringName &p_name);
 	double animation_time_scale = 1.0; // the animations' clock runs this much faster than the frames (DevTools' Animations panel slows it)

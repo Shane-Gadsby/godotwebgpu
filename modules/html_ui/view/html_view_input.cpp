@@ -955,7 +955,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 	}
 	const uint64_t content_before = dom.get_content_version(); // what the press itself changes (:hover, :active) is not content
 	const int button = dom_button(mb);
-	if (scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one
+	if (!tap_mouse && scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one (a tap's are the page's)
 		accept_event();
 		return;
 	}

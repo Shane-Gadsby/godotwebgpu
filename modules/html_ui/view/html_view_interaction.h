@@ -256,6 +256,7 @@ public:
 		bool long_press_done = false;
 		bool ignored = false; // put down while another touch was dragging: it takes no part in anything
 		bool primary = false;
+		bool mouse_emulated = false; // Godot made mouse events of this touch (the setting as it went down: a tap can change it)
 		Vector2 scroll_pending; // movement not yet used for scrolling (below the slop)
 		bool scroll_started = false;
 	};

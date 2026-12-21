@@ -34,6 +34,7 @@
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
+#include "core/input/input.h"
 #include "core/os/time.h"
 
 using namespace HtmlUI;
@@ -258,6 +259,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		tr.target = tr.down;
 		tr.touch_action = _effective_touch_action(p_view, node);
 		tr.primary = touches.is_empty();
+		tr.mouse_emulated = Input::get_singleton() && Input::get_singleton()->is_emulating_mouse_from_touch();
 		touches.push_back(tr);
 		const int id = 2 + index;
 		active.insert(id);

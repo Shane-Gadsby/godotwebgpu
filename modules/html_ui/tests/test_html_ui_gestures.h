@@ -513,6 +513,11 @@ TEST_CASE("[SceneTree][HtmlUI][Gestures] a tap clicks without emulate_mouse_from
 		TapEmulation on(true);
 		tap(Vector2(50, 50), Vector2(50, 50));
 		CHECK(seen.joined() == "");
+		// A tap that turns the emulation off (the kit's toggle: Godot's mouse click comes before the finger lifts) clicks once.
+		view->gui_input(touch(0, Vector2(50, 50), true));
+		Input::get_singleton()->set_emulate_mouse_from_touch(false);
+		view->gui_input(touch(0, Vector2(50, 50), false));
+		CHECK(seen.joined() == "");
 	}
 	memdelete(view);
 }

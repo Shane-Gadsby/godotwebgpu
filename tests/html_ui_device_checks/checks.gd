@@ -19,13 +19,13 @@ const CHECKS: Array[Dictionary] = [
 		"id": "touch.pull_refresh", "card": 2, "step": 3, "widget": "",
 		"title": "Pull down from the top",
 		"do": "Scroll this page to the top, then pull down from the top of the page.",
-		"expect": "No browser refresh.",
+		"expect": "Nothing happens: no refresh and no refresh spinner (the page keeps the gesture). Nothing at all is a Pass.",
 	},
 	{
 		"id": "touch.edge_swipes", "card": 2, "step": 4, "widget": "",
 		"title": "Edge swipes",
 		"do": "Swipe in from the left and right edges.",
-		"expect": "Note what happens (Android's own Back gesture may win; that is expected, say if anything else does).",
+		"expect": "Nothing happens in the page or the browser: no going back or forward (the page keeps the swipe). With gesture navigation Android's own Back may win; that is a Pass too. Nothing at all is a Pass.",
 	},
 	{
 		"id": "touch.second_finger", "card": 2, "step": 5, "widget": "board",
@@ -49,7 +49,7 @@ const CHECKS: Array[Dictionary] = [
 		"id": "touch.long_press_text", "card": 2, "step": 8, "widget": "plain",
 		"title": "Long-press the plain paragraph",
 		"do": "Long-press the plain paragraph.",
-		"expect": "Android's normal text selection (the page allows it there).",
+		"expect": "No Android selection handles, callout or menu (the page is drawn on a canvas; HtmlView has no text selection outside fields yet).",
 	},
 	{
 		"id": "touch.swipe_feel", "card": 2, "step": 9, "widget": "swipe",
