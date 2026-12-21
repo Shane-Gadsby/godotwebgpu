@@ -13534,6 +13534,12 @@ adapter lacks are named and skipped.
   group, so every level past the first stayed empty. `make_mipmap()` now picks a variant by the level's format (RGBA8, RGBA16F, RGBA32F).
   `webgpu_tests/html_view_3d/run.sh` is the check: panels near, far, curved and lit, one behind the camera, a click through the window's
   input, natively and in real-GPU Chrome; console errors fail it.
+- **HtmlView3D panels were washed out on the web** (237, the user's look): a material samples a `DrawableTexture2D` with `source_color`
+  through its sRGB view, and the driver made any sRGB view of a storage texture with the linear format instead, since an sRGB format
+  cannot be a storage binding. So the page's sRGB bytes were read as linear: #3a86ff came out as #86c1ff, 76 off in a channel. A view
+  now has its own usage (`WGPUTextureViewDescriptor.usage`): an sRGB view of a storage texture leaves out the storage usage
+  (`_get_view_usage()`), and such a texture lists its sRGB view format. The same was true of every storage texture sampled as sRGB.
+  `html_view_3d/run.sh` checks two of the page's colours on screen, natively and in the browser, within 24 (7 off now).
 - **The clang sanitizer editor's four failures** (409, CI run 49644885675): two paint tests laid out 1,600 boxes in over a second, so the
   view's update budget left them empty (they now run without one); the problems tests' `settle()` gave the analysis 1.2 s (now up to 30 s
   by the clock); the malloc counting test cannot see ASan's malloc (skipped under ASan). Leaks: fontconfig's caches and one Lottie layer

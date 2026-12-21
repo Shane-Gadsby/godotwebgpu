@@ -14,6 +14,8 @@ const PAGE := """<!DOCTYPE html><style>
 
 var camera := Camera3D.new()
 var clicks := 0
+## Places on screen and the colour the page gives them, checked in the "start" picture (natively here, on the web by run_web.mjs).
+var probes: Array = []
 
 
 func _ready() -> void:
@@ -42,6 +44,12 @@ func _ready() -> void:
 	await _frames(20)
 	_check("a still page is not drawn again", near.get_redraw_count() == still, "%d then %d" % [still, near.get_redraw_count()])
 	_check("a change out of view is not drawn", behind.get_redraw_count() == hidden, "%d then %d" % [hidden, behind.get_redraw_count()])
+	var boxes: Array = near.get_view().query_selector_all(".row div")
+	for i in 2:
+		var spot := camera.unproject_position(near.page_to_world(boxes[i].get_bounding_rect().get_center()))
+		var want := Color("#3a86ff") if i == 0 else Color("#ef476f")
+		probes.append([spot, want])
+		print("PANEL probe %d %d %d %d %d" % [roundi(spot.x), roundi(spot.y), want.r8, want.g8, want.b8])
 	await _stage("start")
 	# A click through the window's own input, at the place on screen where the button is.
 	var button: HtmlElement = near.get_view().query_selector("#b")
@@ -97,10 +105,21 @@ func _mouse(p_at: Vector2) -> void:
 # The browser takes its own picture at each stage line; natively the window is saved to SHOTS.
 func _stage(p_name: String) -> void:
 	await RenderingServer.frame_post_draw
-	if not OS.has_feature("web") and OS.has_environment("SHOTS"):
-		get_viewport().get_texture().get_image().save_png(OS.get_environment("SHOTS").path_join("native_%s.png" % p_name))
+	if not OS.has_feature("web"):
+		var picture := get_viewport().get_texture().get_image()
+		if OS.has_environment("SHOTS"):
+			picture.save_png(OS.get_environment("SHOTS").path_join("native_%s.png" % p_name))
+		if p_name == "start":
+			for probe: Array in probes:
+				_check_colour(picture.get_pixelv(Vector2i(probe[0].round())), probe[1])
 	print("PANEL stage ", p_name)
 	await get_tree().create_timer(1.5 if OS.has_feature("web") else 0.1).timeout
+
+
+# Each channel within 24 of the page's colour: an sRGB page read as linear on the web was 76 off (lighter, washed out).
+func _check_colour(p_got: Color, p_want: Color) -> void:
+	var off := maxi(maxi(absi(p_got.r8 - p_want.r8), absi(p_got.g8 - p_want.g8)), absi(p_got.b8 - p_want.b8))
+	_check("the page's colours on screen", off <= 24, "#%s for #%s, %d off" % [p_got.to_html(false), p_want.to_html(false), off])
 
 
 func _check(p_name: String, p_ok: bool, p_detail: String) -> void:

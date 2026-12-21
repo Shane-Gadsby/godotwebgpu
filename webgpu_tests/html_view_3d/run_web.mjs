@@ -35,12 +35,17 @@ await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const browser = await launchBrowser(browserName, { mode: 'real', headless: false });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const lines = [];
+const probes = [];
 let stage = null;
 page.on('console', (m) => {
 	const text = m.text();
 	if (m.type() === 'error' || text.startsWith('PANEL') || text.includes('ERROR')) {
 		lines.push(text);
 		console.log(`  ${text}`);
+	}
+	const p = /^PANEL probe (\d+) (\d+) (\d+) (\d+) (\d+)/.exec(text);
+	if (p) {
+		probes.push(p.slice(1).map(Number));
 	}
 	const s = /^PANEL stage (\w+)/.exec(text);
 	if (s) {
@@ -64,11 +69,37 @@ while (!lines.includes('PANEL done') && Date.now() < deadline && !lines.some((l)
 	if (stage) {
 		const name = stage;
 		stage = null;
-		if (shots) {
-			await page.locator('canvas').screenshot({ path: join(shots, `web_${browserName}_${name}.png`) });
+		const picture = await page.locator('canvas').screenshot(shots ? { path: join(shots, `web_${browserName}_${name}.png`) } : {});
+		if (name === 'start') {
+			await checkColours(picture);
 		}
 	}
 }
+
+// The project's probes against the picture of its first stage: each channel within 24 of the page's colour, as natively.
+// An sRGB page read as linear (the sRGB view of a storage texture falling back to the linear one) was 76 off.
+async function checkColours(picture) {
+	const got = await page.evaluate(
+		async ([png, spots]) => {
+			const bitmap = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }));
+			const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+			const context = canvas.getContext('2d');
+			context.drawImage(bitmap, 0, 0);
+			return spots.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+		},
+		[[...picture], probes.map(([x, y]) => [x, y])],
+	);
+	if (!probes.length) {
+		lines.push('PANEL the page\'s colours on screen FAIL no probes');
+	}
+	probes.forEach(([, , ...want], i) => {
+		const off = Math.max(...want.map((v, c) => Math.abs(v - got[i][c])));
+		const line = `PANEL the page's colours on screen ${off <= 24 ? 'PASS' : 'FAIL'} rgb(${got[i]}) for rgb(${want}), ${off} off`;
+		lines.push(line);
+		console.log(`  ${line}`);
+	});
+}
+
 await browser.close();
 server.close();
 const failed = lines.filter((l) => / FAIL /.test(l) || l.startsWith('pageerror') || /ERROR|uncaptured error/i.test(l));

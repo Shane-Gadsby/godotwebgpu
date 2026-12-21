@@ -2572,10 +2572,10 @@ RDD::TextureID RenderingDeviceDriverWebGPU::texture_create(const TextureFormat &
 	desc.usage = tex->usage;
 
 	// Allow reinterpretation between sRGB and linear variants via texture views.
-	// sRGB viewFormats are incompatible with StorageBinding in WebGPU/Dawn,
-	// so skip adding them for storage textures.
+	// A storage texture may list an sRGB view format too: its sRGB views leave
+	// out the storage usage (_get_view_usage()), which is what WebGPU checks.
 	WGPUTextureFormat srgb_compat = _get_srgb_view_format(tex->format);
-	if (srgb_compat != WGPUTextureFormat_Undefined && !(tex->usage & WGPUTextureUsage_StorageBinding)) {
+	if (srgb_compat != WGPUTextureFormat_Undefined) {
 		desc.viewFormatCount = 1;
 		desc.viewFormats = &srgb_compat;
 	}
@@ -2642,6 +2642,17 @@ static bool _is_srgb_format(WGPUTextureFormat p_format) {
 	}
 }
 
+// The usage to give a view of a texture with p_texture_usage in p_format.
+// An sRGB format cannot be a storage binding, so an sRGB view of a storage
+// texture (a DrawableTexture2D sampled with source_color) is made for every
+// other usage. Anything else inherits the texture's usage (0).
+static WGPUTextureUsage _get_view_usage(WGPUTextureFormat p_format, WGPUTextureUsage p_texture_usage) {
+	if (_is_srgb_format(p_format) && (p_texture_usage & WGPUTextureUsage_StorageBinding)) {
+		return p_texture_usage & ~WGPUTextureUsage_StorageBinding;
+	}
+	return WGPUTextureUsage_None;
+}
+
 RDD::TextureID RenderingDeviceDriverWebGPU::texture_create_shared(TextureID p_original_texture, const TextureView &p_view) {
 	WGTexture *orig = (WGTexture *)(p_original_texture.id);
 	ERR_FAIL_NULL_V(orig, TextureID());
@@ -2676,12 +2687,7 @@ RDD::TextureID RenderingDeviceDriverWebGPU::texture_create_shared(TextureID p_or
 	view_desc.arrayLayerCount = tex->layers;
 	view_desc.aspect = WGPUTextureAspect_All;
 
-	// sRGB formats are incompatible with StorageBinding in WebGPU.
-	// If creating an sRGB view of a storage texture, fall back to linear format.
-	if (_is_srgb_format(view_desc.format) && (orig->usage & WGPUTextureUsage_StorageBinding)) {
-		view_desc.format = orig->format;
-		tex->format = orig->format;
-	}
+	view_desc.usage = _get_view_usage(view_desc.format, orig->usage);
 
 	// view_source was already inherited from orig via *tex = *orig.
 	if (tex->view_source == nullptr) {
@@ -2774,12 +2780,7 @@ RDD::TextureID RenderingDeviceDriverWebGPU::texture_create_shared_from_slice(Tex
 		ERR_FAIL_V_MSG(TextureID(), "WebGPU: texture_create_shared_from_slice: original texture has no GPU handle (view_source is null).");
 	}
 
-	// sRGB formats are incompatible with StorageBinding in WebGPU.
-	// Fall back to the parent's linear format if sRGB is requested on a storage texture.
-	if (_is_srgb_format(view_desc.format) && (orig->usage & WGPUTextureUsage_StorageBinding)) {
-		view_desc.format = orig->format;
-		tex->format = orig->format;
-	}
+	view_desc.usage = _get_view_usage(view_desc.format, orig->usage);
 
 	tex->default_view = wgpuTextureCreateView(tex->view_source, &view_desc);
 	if (tex->default_view == nullptr) {
@@ -6068,6 +6069,7 @@ WGPUTextureView RenderingDeviceDriverWebGPU::_sampled_texture_view(WGUniformSet 
 			vd.baseArrayLayer = p_tex->base_layer;
 			vd.arrayLayerCount = (p_expected_dim == WGPUTextureViewDimension_2D) ? 1 : p_tex->layers;
 			vd.aspect = WGPUTextureAspect_All;
+			vd.usage = _get_view_usage(vd.format, p_tex->usage);
 			WGPUTextureView fixed_view = wgpuTextureCreateView(p_tex->view_source, &vd);
 			if (fixed_view) {
 				view = fixed_view;
@@ -6375,6 +6377,7 @@ RDD::UniformSetID RenderingDeviceDriverWebGPU::uniform_set_create(VectorView<Bou
 								vd.baseArrayLayer = tex->base_layer;
 								vd.arrayLayerCount = (swt_expected_dim == WGPUTextureViewDimension_2D) ? 1 : tex->layers;
 								vd.aspect = WGPUTextureAspect_All;
+								vd.usage = _get_view_usage(vd.format, tex->usage);
 								WGPUTextureView fixed_view = wgpuTextureCreateView(tex->view_source, &vd);
 								if (fixed_view) {
 									te.textureView = fixed_view;
@@ -6888,6 +6891,7 @@ WGPUBindGroup RenderingDeviceDriverWebGPU::_get_compatible_bind_group(WGUniformS
 							vd.baseArrayLayer = tex->base_layer;
 							vd.arrayLayerCount = (target_dim == WGPUTextureViewDimension_2D) ? 1 : tex->layers;
 							vd.aspect = WGPUTextureAspect_All;
+							vd.usage = _get_view_usage(vd.format, tex->usage);
 							WGPUTextureView fixed = wgpuTextureCreateView(tex->view_source, &vd);
 							if (fixed) {
 								entry.textureView = fixed;
@@ -7633,6 +7637,7 @@ void RenderingDeviceDriverWebGPU::command_clear_color_texture(CommandBufferID p_
 				view_desc.baseArrayLayer = is_3d ? 0 : p_subresources.base_layer + s;
 				view_desc.arrayLayerCount = 1;
 				view_desc.aspect = WGPUTextureAspect_All;
+				view_desc.usage = _get_view_usage(view_desc.format, tex->usage);
 
 				WGPUTextureView view = wgpuTextureCreateView(tex->view_source, &view_desc);
 
