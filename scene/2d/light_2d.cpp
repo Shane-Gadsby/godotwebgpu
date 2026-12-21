@@ -31,6 +31,7 @@
 #include "light_2d.h"
 
 #include "core/config/engine.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/main/scene_tree.h"
 #include "servers/rendering/rendering_server.h"
@@ -372,16 +373,11 @@ bool PointLight2D::_edit_use_pivot() const {
 }
 
 Rect2 PointLight2D::_edit_get_rect() const {
-	if (texture.is_null()) {
-		return Rect2();
-	}
-
-	Size2 s = texture->get_size() * _scale;
-	return Rect2(texture_offset - s / 2.0, s);
+	return _get_texture_rect();
 }
 
 bool PointLight2D::_edit_use_rect() const {
-	return texture.is_valid();
+	return texture.is_valid() || shape != SHAPE_TEXTURE;
 }
 #endif // DEBUG_ENABLED
 
@@ -391,12 +387,26 @@ Node2D::LayoutContent PointLight2D::_get_layout_content(Rect2 &r_rect) const {
 }
 
 Rect2 PointLight2D::get_anchorable_rect() const {
+	return _get_texture_rect();
+}
+
+Rect2 PointLight2D::_get_texture_rect() const {
+	if (shape != SHAPE_TEXTURE) {
+		_ensure_layout();
+		const Size2 s = Size2(layout.spec.width, layout.spec.height) * layout.scale;
+		return Rect2(texture_offset + layout.shift - s / 2.0, s);
+	}
+
 	if (texture.is_null()) {
 		return Rect2();
 	}
 
 	Size2 s = texture->get_size() * _scale;
 	return Rect2(texture_offset - s / 2.0, s);
+}
+
+Rect2 PointLight2D::get_light_rect() const {
+	return _get_texture_rect();
 }
 
 void PointLight2D::set_texture(const Ref<Texture2D> &p_texture) {
@@ -415,8 +425,10 @@ void PointLight2D::set_texture(const Ref<Texture2D> &p_texture) {
 		}
 #endif
 
-		RS::get_singleton()->canvas_light_set_texture(_get_light(), texture->get_rid());
-	} else {
+		if (shape == SHAPE_TEXTURE) {
+			RS::get_singleton()->canvas_light_set_texture(_get_light(), texture->get_rid());
+		}
+	} else if (shape == SHAPE_TEXTURE) {
 		RS::get_singleton()->canvas_light_set_texture(_get_light(), RID());
 	}
 
@@ -427,9 +439,17 @@ Ref<Texture2D> PointLight2D::get_texture() const {
 	return texture;
 }
 
+void PointLight2D::_apply_offset() {
+	if (shape == SHAPE_TEXTURE) {
+		RS::get_singleton()->canvas_light_set_texture_offset(_get_light(), texture_offset);
+	} else {
+		_shape_changed();
+	}
+}
+
 void PointLight2D::set_texture_offset(const Vector2 &p_offset) {
 	texture_offset = p_offset;
-	RS::get_singleton()->canvas_light_set_texture_offset(_get_light(), texture_offset);
+	_apply_offset();
 	_layout_content_changed();
 }
 
@@ -440,7 +460,7 @@ Vector2 PointLight2D::get_texture_offset() const {
 PackedStringArray PointLight2D::get_configuration_warnings() const {
 	PackedStringArray warnings = Light2D::get_configuration_warnings();
 
-	if (texture.is_null()) {
+	if (shape == SHAPE_TEXTURE && texture.is_null()) {
 		warnings.push_back(RTR("A texture with the shape of the light must be supplied to the \"Texture\" property."));
 	}
 
@@ -453,12 +473,228 @@ void PointLight2D::set_texture_scale(real_t p_scale) {
 	if (_scale == 0) {
 		_scale = CMP_EPSILON;
 	}
-	RS::get_singleton()->canvas_light_set_texture_scale(_get_light(), _scale);
+	if (shape == SHAPE_TEXTURE) {
+		RS::get_singleton()->canvas_light_set_texture_scale(_get_light(), _scale);
+	}
 	_layout_content_changed();
 }
 
 real_t PointLight2D::get_texture_scale() const {
 	return _scale;
+}
+
+// Shapes.
+
+Light2DShapeTexture::Params PointLight2D::get_shape_params() const {
+	Light2DShapeTexture::Params params;
+	switch (shape) {
+		case SHAPE_SPOT: {
+			params.kind = Light2DShapeTexture::KIND_SPOT;
+		} break;
+		case SHAPE_RECT: {
+			params.kind = Light2DShapeTexture::KIND_RECT;
+		} break;
+		case SHAPE_LINE: {
+			params.kind = Light2DShapeTexture::KIND_LINE;
+		} break;
+		default: {
+			params.kind = Light2DShapeTexture::KIND_RADIAL;
+		} break;
+	}
+	params.radius = radius;
+	params.inner_radius = inner_radius;
+	params.cone_angle = cone_angle;
+	params.cone_inner_angle = cone_inner_angle;
+	params.size = shape_size;
+	params.corner_radius = corner_radius;
+	params.falloff_distance = falloff_distance;
+	params.length = length;
+	params.width = width;
+	params.falloff = falloff;
+	// Just under 256 and 512: the renderer packs light textures into an atlas whose width is a power of two after a 32 pixel
+	// border per texture, so 256 texels cost the memory of a 512 wide atlas (about four times) and 224 fit in a 256 one.
+	static const int caps[] = { 128, 224, 480 };
+	params.max_texels = caps[CLAMP((int)texture_size, 0, 2)];
+	return params;
+}
+
+void PointLight2D::_ensure_layout() const {
+	if (!layout_valid) {
+		layout = Light2DShapeTexture::compute_layout(get_shape_params());
+		layout_valid = true;
+	}
+}
+
+void PointLight2D::_release_shape_texture() {
+	if (shape_texture.is_valid()) {
+		shape_texture.unref();
+		Light2DShapeTexture::release(shape_texture_spec);
+	}
+}
+
+void PointLight2D::_update_shape() {
+	shape_update_queued = false;
+	RS *rs = RS::get_singleton();
+	if (shape == SHAPE_TEXTURE) {
+		rs->canvas_light_set_texture(_get_light(), texture.is_valid() ? texture->get_rid() : RID());
+		rs->canvas_light_set_texture_scale(_get_light(), _scale);
+		rs->canvas_light_set_texture_offset(_get_light(), texture_offset);
+		_release_shape_texture(); // After the light has let go of it.
+		return;
+	}
+
+	_ensure_layout();
+	Ref<ImageTexture> previous = shape_texture;
+	const Light2DShapeTexture::Spec previous_spec = shape_texture_spec;
+	if (shape_texture.is_null() || !(shape_texture_spec == layout.spec)) {
+		shape_texture = Light2DShapeTexture::acquire(layout.spec);
+		shape_texture_spec = layout.spec;
+	} else {
+		previous = Ref<ImageTexture>();
+	}
+	rs->canvas_light_set_texture(_get_light(), shape_texture->get_rid());
+	rs->canvas_light_set_texture_scale(_get_light(), layout.scale);
+	rs->canvas_light_set_texture_offset(_get_light(), texture_offset + layout.shift);
+	if (previous.is_valid()) {
+		previous.unref();
+		Light2DShapeTexture::release(previous_spec); // After the light has let go of it.
+	}
+}
+
+// Called by every setter of what the texture depends on. The texture is made once, at the end of the frame or when the node enters
+// the tree, so a scene that sets six properties in a row makes one texture, and so does a handle drag.
+void PointLight2D::_shape_changed() {
+	layout_valid = false;
+	if (shape == SHAPE_TEXTURE) {
+		return;
+	}
+	if (!shape_update_queued) {
+		shape_update_queued = true;
+		callable_mp(this, &PointLight2D::_update_shape).call_deferred();
+	}
+	_layout_content_changed();
+}
+
+void PointLight2D::_falloff_changed() {
+	_shape_changed();
+}
+
+Ref<Texture2D> PointLight2D::get_shape_texture() {
+	if (shape == SHAPE_TEXTURE) {
+		return Ref<Texture2D>();
+	}
+	_update_shape();
+	return shape_texture;
+}
+
+void PointLight2D::set_shape(Shape p_shape) {
+	if (shape == p_shape) {
+		return;
+	}
+	shape = p_shape;
+	layout_valid = false;
+	if (shape == SHAPE_TEXTURE) {
+		_update_shape(); // Back to the texture property, as it was.
+	} else {
+		_shape_changed();
+		if (is_inside_tree()) {
+			_update_shape();
+		}
+	}
+	notify_property_list_changed();
+	update_configuration_warnings();
+	_layout_content_changed();
+}
+
+PointLight2D::Shape PointLight2D::get_shape() const {
+	return shape;
+}
+
+#define LIGHT_SHAPE_SETTER(m_name, m_type, m_member, m_clamp) \
+	void PointLight2D::set_##m_name(m_type p_value) { \
+		p_value = m_clamp; \
+		if (m_member == p_value) { \
+			return; \
+		} \
+		m_member = p_value; \
+		_shape_changed(); \
+	} \
+	m_type PointLight2D::get_##m_name() const { \
+		return m_member; \
+	}
+
+LIGHT_SHAPE_SETTER(radius, real_t, radius, MAX(p_value, (real_t)0))
+LIGHT_SHAPE_SETTER(inner_radius, real_t, inner_radius, MAX(p_value, (real_t)0))
+LIGHT_SHAPE_SETTER(cone_angle, real_t, cone_angle, CLAMP(p_value, (real_t)0, (real_t)360))
+LIGHT_SHAPE_SETTER(cone_inner_angle, real_t, cone_inner_angle, CLAMP(p_value, (real_t)0, (real_t)360))
+LIGHT_SHAPE_SETTER(corner_radius, real_t, corner_radius, MAX(p_value, (real_t)0))
+LIGHT_SHAPE_SETTER(falloff_distance, real_t, falloff_distance, MAX(p_value, (real_t)0))
+LIGHT_SHAPE_SETTER(length, real_t, length, MAX(p_value, (real_t)0))
+LIGHT_SHAPE_SETTER(width, real_t, width, MAX(p_value, (real_t)0))
+LIGHT_SHAPE_SETTER(texture_size, PointLight2D::TextureSize, texture_size, p_value)
+
+#undef LIGHT_SHAPE_SETTER
+
+void PointLight2D::set_size(const Size2 &p_size) {
+	const Size2 size = p_size.max(Size2());
+	if (shape_size == size) {
+		return;
+	}
+	shape_size = size;
+	_shape_changed();
+}
+
+Size2 PointLight2D::get_size() const {
+	return shape_size;
+}
+
+void PointLight2D::set_falloff(const Ref<Curve> &p_curve) {
+	if (falloff == p_curve) {
+		return;
+	}
+	if (falloff.is_valid()) {
+		falloff->disconnect_changed(callable_mp(this, &PointLight2D::_falloff_changed));
+	}
+	falloff = p_curve;
+	if (falloff.is_valid()) {
+		falloff->connect_changed(callable_mp(this, &PointLight2D::_falloff_changed));
+	}
+	_shape_changed();
+}
+
+Ref<Curve> PointLight2D::get_falloff() const {
+	return falloff;
+}
+
+void PointLight2D::_validate_property(PropertyInfo &p_property) const {
+	const String &name = p_property.name;
+	bool shown = true;
+	if (name == "texture" || name == "texture_scale") {
+		shown = shape == SHAPE_TEXTURE;
+	} else if (name == "radius" || name == "inner_radius") {
+		shown = shape == SHAPE_RADIAL || shape == SHAPE_SPOT;
+	} else if (name == "cone_angle" || name == "cone_inner_angle") {
+		shown = shape == SHAPE_SPOT;
+	} else if (name == "size" || name == "corner_radius" || name == "falloff_distance") {
+		shown = shape == SHAPE_RECT;
+	} else if (name == "length" || name == "width") {
+		shown = shape == SHAPE_LINE;
+	} else if (name == "falloff" || name == "texture_size") {
+		shown = shape != SHAPE_TEXTURE;
+	}
+	if (!shown) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR;
+	}
+}
+
+void PointLight2D::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_ENTER_TREE: {
+			if (shape != SHAPE_TEXTURE) {
+				_update_shape();
+			}
+		} break;
+	}
 }
 
 #ifndef DISABLE_DEPRECATED
@@ -482,16 +718,83 @@ void PointLight2D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_texture_scale", "texture_scale"), &PointLight2D::set_texture_scale);
 	ClassDB::bind_method(D_METHOD("get_texture_scale"), &PointLight2D::get_texture_scale);
 
+	ClassDB::bind_method(D_METHOD("set_shape", "shape"), &PointLight2D::set_shape);
+	ClassDB::bind_method(D_METHOD("get_shape"), &PointLight2D::get_shape);
+
+	ClassDB::bind_method(D_METHOD("set_radius", "radius"), &PointLight2D::set_radius);
+	ClassDB::bind_method(D_METHOD("get_radius"), &PointLight2D::get_radius);
+
+	ClassDB::bind_method(D_METHOD("set_inner_radius", "inner_radius"), &PointLight2D::set_inner_radius);
+	ClassDB::bind_method(D_METHOD("get_inner_radius"), &PointLight2D::get_inner_radius);
+
+	ClassDB::bind_method(D_METHOD("set_cone_angle", "cone_angle"), &PointLight2D::set_cone_angle);
+	ClassDB::bind_method(D_METHOD("get_cone_angle"), &PointLight2D::get_cone_angle);
+
+	ClassDB::bind_method(D_METHOD("set_cone_inner_angle", "cone_inner_angle"), &PointLight2D::set_cone_inner_angle);
+	ClassDB::bind_method(D_METHOD("get_cone_inner_angle"), &PointLight2D::get_cone_inner_angle);
+
+	ClassDB::bind_method(D_METHOD("set_size", "size"), &PointLight2D::set_size);
+	ClassDB::bind_method(D_METHOD("get_size"), &PointLight2D::get_size);
+
+	ClassDB::bind_method(D_METHOD("set_corner_radius", "corner_radius"), &PointLight2D::set_corner_radius);
+	ClassDB::bind_method(D_METHOD("get_corner_radius"), &PointLight2D::get_corner_radius);
+
+	ClassDB::bind_method(D_METHOD("set_falloff_distance", "falloff_distance"), &PointLight2D::set_falloff_distance);
+	ClassDB::bind_method(D_METHOD("get_falloff_distance"), &PointLight2D::get_falloff_distance);
+
+	ClassDB::bind_method(D_METHOD("set_length", "length"), &PointLight2D::set_length);
+	ClassDB::bind_method(D_METHOD("get_length"), &PointLight2D::get_length);
+
+	ClassDB::bind_method(D_METHOD("set_width", "width"), &PointLight2D::set_width);
+	ClassDB::bind_method(D_METHOD("get_width"), &PointLight2D::get_width);
+
+	ClassDB::bind_method(D_METHOD("set_falloff", "falloff"), &PointLight2D::set_falloff);
+	ClassDB::bind_method(D_METHOD("get_falloff"), &PointLight2D::get_falloff);
+
+	ClassDB::bind_method(D_METHOD("set_texture_size", "texture_size"), &PointLight2D::set_texture_size);
+	ClassDB::bind_method(D_METHOD("get_texture_size"), &PointLight2D::get_texture_size);
+
+	ClassDB::bind_method(D_METHOD("get_shape_texture"), &PointLight2D::get_shape_texture);
+
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shape", PROPERTY_HINT_ENUM, "Texture,Radial,Spot,Rect,Line"), "set_shape", "get_shape");
 	// Only allow texture types that display correctly.
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "texture", PROPERTY_HINT_RESOURCE_TYPE, "Texture2D,-AnimatedTexture,-AtlasTexture,-CameraTexture,-CanvasTexture,-MeshTexture,-Texture2DRD,-ViewportTexture"), "set_texture", "get_texture");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radius", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_radius", "get_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "inner_radius", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_inner_radius", "get_inner_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cone_angle", PROPERTY_HINT_RANGE, "0,360,0.1,degrees"), "set_cone_angle", "get_cone_angle");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "cone_inner_angle", PROPERTY_HINT_RANGE, "0,360,0.1,degrees"), "set_cone_inner_angle", "get_cone_inner_angle");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "size", PROPERTY_HINT_NONE, "suffix:px"), "set_size", "get_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "corner_radius", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_corner_radius", "get_corner_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "falloff_distance", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_falloff_distance", "get_falloff_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "length", PROPERTY_HINT_RANGE, "0,8192,0.1,or_greater,suffix:px"), "set_length", "get_length");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "width", PROPERTY_HINT_RANGE, "0,4096,0.1,or_greater,suffix:px"), "set_width", "get_width");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "falloff", PROPERTY_HINT_RESOURCE_TYPE, "Curve"), "set_falloff", "get_falloff");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "texture_size", PROPERTY_HINT_ENUM, "Low (128),Medium (224),High (480)"), "set_texture_size", "get_texture_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "offset", PROPERTY_HINT_NONE, "suffix:px"), "set_texture_offset", "get_texture_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "texture_scale", PROPERTY_HINT_RANGE, "0.01,50,0.01"), "set_texture_scale", "get_texture_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "height", PROPERTY_HINT_RANGE, "0,1024,1,or_greater,suffix:px"), "set_height", "get_height");
+
+	BIND_ENUM_CONSTANT(SHAPE_TEXTURE);
+	BIND_ENUM_CONSTANT(SHAPE_RADIAL);
+	BIND_ENUM_CONSTANT(SHAPE_SPOT);
+	BIND_ENUM_CONSTANT(SHAPE_RECT);
+	BIND_ENUM_CONSTANT(SHAPE_LINE);
+
+	BIND_ENUM_CONSTANT(TEXTURE_SIZE_LOW);
+	BIND_ENUM_CONSTANT(TEXTURE_SIZE_MEDIUM);
+	BIND_ENUM_CONSTANT(TEXTURE_SIZE_HIGH);
 }
 
 PointLight2D::PointLight2D() {
 	RS::get_singleton()->canvas_light_set_mode(_get_light(), RSE::CANVAS_LIGHT_MODE_POINT);
 	set_hide_clip_children(true);
+}
+
+PointLight2D::~PointLight2D() {
+	if (shape_texture.is_valid() && RS::get_singleton()) {
+		RS::get_singleton()->canvas_light_set_texture(_get_light(), RID());
+	}
+	_release_shape_texture();
 }
 
 //////////

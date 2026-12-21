@@ -4,23 +4,102 @@
 		Positional 2D light source.
 	</brief_description>
 	<description>
-		Casts light in a 2D environment. This light's shape is defined by a (usually grayscale) texture.
+		Casts light in a 2D environment. With the default [member shape], [constant SHAPE_TEXTURE], the light's shape is defined by a (usually grayscale) [member texture]. The other shapes need no texture: the node draws one for the light, a circle, a cone, a rectangle or a line, with a falloff you can shape with a [Curve].
+		A shaped light still reaches the renderer as an ordinary light texture, so it is lit, shadowed and blended exactly like a textured one, with every renderer and with normal maps, and it costs the same to draw. The node makes the texture when the shape changes, not every frame, and lights with the same parameters share one texture. A radial or spot light of any radius shares its texture with every other of the same softness.
+		[codeblock]
+		var torch = PointLight2D.new()
+		torch.shape = PointLight2D.SHAPE_RADIAL
+		torch.radius = 180
+		torch.inner_radius = 20
+		torch.shadow_enabled = true
+		[/codeblock]
+		[b]Note:[/b] The texture is white and holds the shape in its alpha channel, which is what every [member Light2D.blend_mode] expects. Shapes larger on screen than [member texture_size] are scaled up, which blurs a hard edge (the edge of a [constant SHAPE_RECT] light with [member falloff_distance] [code]0[/code]) by up to one texel.
 	</description>
 	<tutorials>
 		<link title="2D lights and shadows">$DOCS_URL/tutorials/2d/2d_lights_and_shadows.html</link>
 	</tutorials>
+	<methods>
+		<method name="get_shape_texture">
+			<return type="Texture2D" />
+			<description>
+				Returns the texture the light draws for its [member shape], making it first if the shape has just changed, or [code]null[/code] when the shape is [constant SHAPE_TEXTURE]. The texture is shared with other lights of the same parameters: do not change it.
+			</description>
+		</method>
+	</methods>
 	<members>
+		<member name="cone_angle" type="float" setter="set_cone_angle" getter="get_cone_angle" default="60.0">
+			With [constant SHAPE_SPOT]: the angle of the whole cone, in degrees. The cone points along the node's [code]+x[/code] axis, so rotate the node to aim it. [code]360[/code] is a full circle.
+		</member>
+		<member name="cone_inner_angle" type="float" setter="set_cone_inner_angle" getter="get_cone_inner_angle" default="30.0">
+			With [constant SHAPE_SPOT]: the angle, in degrees, of the part of the cone that is not softened. From there to [member cone_angle] the light fades to nothing along a smooth step. Set it equal to [member cone_angle] for a hard edge, which is one texel wide.
+		</member>
+		<member name="corner_radius" type="float" setter="set_corner_radius" getter="get_corner_radius" default="0.0">
+			With [constant SHAPE_RECT]: how much the corners of the bright rectangle are rounded, in pixels. At most half the smaller side of [member size].
+		</member>
+		<member name="falloff" type="Curve" setter="set_falloff" getter="get_falloff">
+			The curve of the light's falloff, or [code]null[/code] for the built in soft quadratic, [code]1 - t[/code] squared. Its [code]x[/code] is the distance across the fade, from [code]0[/code] where the light is brightest to [code]1[/code] where it ends: for [constant SHAPE_RADIAL] and [constant SHAPE_SPOT] from [member inner_radius] to [member radius], for [constant SHAPE_RECT] from the edge of [member size] to [member falloff_distance] beyond it, for [constant SHAPE_LINE] from the line to half the [member width]. Its [code]y[/code] is the brightness, [code]0[/code] to [code]1[/code]. The curve's own domain is stretched over that distance, and the curve is sampled 256 times, so a sharp feature narrower than a texel is lost. Changing the curve remakes the texture.
+		</member>
+		<member name="falloff_distance" type="float" setter="set_falloff_distance" getter="get_falloff_distance" default="32.0">
+			With [constant SHAPE_RECT]: how far the light fades out beyond the edge of [member size], in pixels. [code]0[/code] makes a hard edged rectangle. The light covers [member size] plus this distance on every side.
+		</member>
 		<member name="height" type="float" setter="set_height" getter="get_height" default="0.0">
 			The height of the light. Used with 2D normal mapping. The units are in pixels, e.g. if the height is 100, then it will illuminate an object 100 pixels away at a 45° angle to the plane.
 		</member>
+		<member name="inner_radius" type="float" setter="set_inner_radius" getter="get_inner_radius" default="0.0">
+			With [constant SHAPE_RADIAL] and [constant SHAPE_SPOT]: the radius, in pixels, inside which the light has full brightness. The falloff runs from here to [member radius].
+		</member>
+		<member name="length" type="float" setter="set_length" getter="get_length" default="256.0">
+			With [constant SHAPE_LINE]: the length of the whole light from tip to tip, in pixels, rounded ends included. Never less than [member width].
+		</member>
 		<member name="offset" type="Vector2" setter="set_texture_offset" getter="get_texture_offset" default="Vector2(0, 0)">
-			The offset of the light's [member texture].
+			The offset of the light's texture, or of its shape, from the node's position. Shadows are still cast from the node's position.
+		</member>
+		<member name="radius" type="float" setter="set_radius" getter="get_radius" default="128.0">
+			With [constant SHAPE_RADIAL] and [constant SHAPE_SPOT]: how far the light reaches, in pixels. Drag the handle in the 2D editor to change it.
+		</member>
+		<member name="shape" type="int" setter="set_shape" getter="get_shape" enum="PointLight2D.Shape" default="0">
+			What gives the light its shape. [constant SHAPE_TEXTURE] uses [member texture], as before, and every other shape draws its own texture. The properties that belong to the other shapes are hidden in the inspector and keep their values. [member texture_scale] only applies to [constant SHAPE_TEXTURE]: a shaped light is as large as its [member radius], [member size] or [member length] says, in pixels.
+		</member>
+		<member name="size" type="Vector2" setter="set_size" getter="get_size" default="Vector2(160, 96)">
+			With [constant SHAPE_RECT]: the size of the bright rectangle, centred on the light, in pixels. The light is larger by [member falloff_distance] on every side. Use it for a window or a screen.
 		</member>
 		<member name="texture" type="Texture2D" setter="set_texture" getter="get_texture">
-			[Texture2D] used for the light's appearance.
+			[Texture2D] used for the light's appearance when [member shape] is [constant SHAPE_TEXTURE].
 		</member>
 		<member name="texture_scale" type="float" setter="set_texture_scale" getter="get_texture_scale" default="1.0">
-			The [member texture]'s scale factor.
+			The [member texture]'s scale factor. It has no effect on a shaped light, whose size is given in pixels.
+		</member>
+		<member name="texture_size" type="int" setter="set_texture_size" getter="get_texture_size" enum="PointLight2D.TextureSize" default="1">
+			How many texels a shaped light's texture has along its long side, at most: 128, 224 or 480. A light smaller than that uses about one texel to the pixel instead. Larger textures keep a hard edge crisper and cost more memory. The numbers are just under 256 and 512 on purpose: the renderer packs every light texture into one atlas whose width is rounded up to a power of two, after a border of 32 pixels per texture, so a 256 texel texture would make the atlas 512 wide and cost about four times the memory of a 224 texel one. The texture is shared between all the lights that are alike.
+		</member>
+		<member name="width" type="float" setter="set_width" getter="get_width" default="32.0">
+			With [constant SHAPE_LINE]: how wide the light is across, in pixels, which is how far it reaches from the line it grows around.
 		</member>
 	</members>
+	<constants>
+		<constant name="SHAPE_TEXTURE" value="0" enum="Shape">
+			The light's shape is the [member texture]. This is how a [PointLight2D] always worked.
+		</constant>
+		<constant name="SHAPE_RADIAL" value="1" enum="Shape">
+			A circle of [member radius] pixels, bright inside [member inner_radius] and fading out by [member falloff].
+		</constant>
+		<constant name="SHAPE_SPOT" value="2" enum="Shape">
+			A cone from the light's position along the node's [code]+x[/code] axis, [member cone_angle] wide, with a soft edge from [member cone_inner_angle] and the same radial fade as [constant SHAPE_RADIAL].
+		</constant>
+		<constant name="SHAPE_RECT" value="3" enum="Shape">
+			An emitting rectangle of [member size], with [member corner_radius] and a fade of [member falloff_distance] around it.
+		</constant>
+		<constant name="SHAPE_LINE" value="4" enum="Shape">
+			A capsule of [member length] by [member width], brightest along its middle line: a neon tube or a laser.
+		</constant>
+		<constant name="TEXTURE_SIZE_LOW" value="0" enum="TextureSize">
+			At most 128 texels along the long side of the light's texture.
+		</constant>
+		<constant name="TEXTURE_SIZE_MEDIUM" value="1" enum="TextureSize">
+			At most 224 texels.
+		</constant>
+		<constant name="TEXTURE_SIZE_HIGH" value="2" enum="TextureSize">
+			At most 480 texels.
+		</constant>
+	</constants>
 </class>
