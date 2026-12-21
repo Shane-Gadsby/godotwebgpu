@@ -587,7 +587,11 @@ def configure(env: "SConsEnvironment"):
             env.Append(CCFLAGS=["-isystem", dlss_include])
             env.Append(CPPDEFINES=["DLSS_ENABLED"])
             env.Append(LIBPATH=[os.path.join(dlss_sdk, "lib")])
-            env.Append(LIBS=["nvsdk_ngx", "dl", "stdc++"])
+            # NGX's static library needs libstdc++. With use_static_cpp, -static-libstdc++ (below) already links it
+            # statically; naming "stdc++" here too would link the shared library instead, and a GDExtension built
+            # with its own libstdc++ (opened with RTLD_DEEPBIND) then gets a second copy of its type ids:
+            # MediaPipe's first std::regex aborts with std::bad_cast.
+            env.Append(LIBS=["nvsdk_ngx", "dl"] + ([] if env["use_static_cpp"] else ["stdc++"]))
 
     if env["vulkan"]:
         env.Append(CPPDEFINES=["VULKAN_ENABLED"])
