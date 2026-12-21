@@ -45,6 +45,9 @@ preset() { # <index> <name> <variant/renderer> <main template> <webgl template>
 	printf 'variant/renderer=%s\nvariant/extensions_support=false\nvariant/thread_support=false\n' "$3"
 	printf 'vram_texture_compression/for_desktop=true\nvram_texture_compression/for_mobile=true\n'
 	printf 'vram_texture_compression/separate_packs=true\nshader_baker/enabled=true\nhtml/export_icon=false\n'
+	# SHADER_WARMUP=1 turns "Compile shaders while loading" on in every preset (board task 382): the WebGL 2 half of the fallback
+	# export compiles its list before the first frame, and the WebGPU modes ignore the option.
+	[[ "${SHADER_WARMUP:-0}" == 1 ]] && printf 'shader_warmup/compile_shaders_while_loading=true\nshader_warmup/record_scenes=true\n'
 	printf 'html/start_button/enabled=%s\nhtml/start_button/preload=true\n\n' "${6:-false}"
 }
 {

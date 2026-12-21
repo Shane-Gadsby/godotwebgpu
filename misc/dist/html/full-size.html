@@ -565,6 +565,12 @@ const engine = new Engine(GODOT_CONFIG);
 	}
 
 	function onStartupProgress(name) {
+		if (name.startsWith('ShaderWarmup:')) {
+			// "Compile shaders while loading" (WebGL 2 exports): the engine compiles the game's shader programs a few
+			// at a time before its first frame and reports "done/total".
+			showStage('compiling_shaders', ` (${name.slice('ShaderWarmup:'.length)})`);
+			return;
+		}
 		const index = phaseIndex.get(name);
 		if (index === undefined || phasesSeen.has(name)) {
 			return; // Unknown phase, or a repeat -- never move the bar backwards.

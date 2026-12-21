@@ -31,6 +31,7 @@
 #include "export.h"
 
 #include "export_plugin.h"
+#include "shader_warmup_export_plugin.h"
 
 #include "core/object/class_db.h"
 #include "editor/export/editor_export.h"
@@ -54,4 +55,10 @@ void register_web_exporter() {
 	Ref<EditorExportPlatformWeb> platform;
 	platform.instantiate();
 	EditorExport::get_singleton()->add_export_platform(platform);
+
+#ifdef GLES3_ENABLED
+	Ref<WebShaderWarmupExportPlugin> shader_warmup_plugin;
+	shader_warmup_plugin.instantiate();
+	EditorExport::get_singleton()->add_export_plugin(shader_warmup_plugin);
+#endif
 }

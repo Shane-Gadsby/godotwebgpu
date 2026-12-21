@@ -1,0 +1,197 @@
+// Runs the exports of export.sh in a real-GPU browser (board task 382) and prints, per export and run: the time to the
+// first frame, the frames over 30 ms while the fixture shows its stages, the frame time afterwards, and the processes' memory.
+// The browser is launched fresh for every run: nothing of an earlier run (the driver's own shader cache) is warm.
+//
+// Usage (own display: xvfb-run -a -s "-screen 0 1280x800x24" node run_browser.mjs ...):
+//   --dir <exports folder>  --variants off,on,...  [--browser chrome|firefox]  [--runs 3]  [--uncapped]
+//   [--video <file.mp4>]    one run with an ffmpeg capture of the display (needs --variants with one name)
+//   [--out <json>]          the numbers
+import { execFileSync, spawn } from 'node:child_process';
+import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, join, normalize, resolve } from 'node:path';
+import { launchChrome, launchFirefox } from '../lib/launch.mjs';
+
+const args = process.argv.slice(2);
+const arg = (name, fallback) => {
+	const i = args.indexOf(`--${name}`);
+	return i >= 0 ? args[i + 1] : fallback;
+};
+const DIR = resolve(arg('dir', ''));
+const VARIANTS = arg('variants', 'off,on').split(',');
+const BROWSER = arg('browser', 'chrome');
+const RUNS = parseInt(arg('runs', '3'), 10);
+const UNCAPPED = args.includes('--uncapped');
+const VIDEO = arg('video', '');
+const OUT = arg('out', '');
+const TIMEOUT_MS = 180000;
+// Firefox's WebGL on Xvfb is Mesa's llvmpipe unless these find the card (they do not on every machine).
+const FF_PREFS = { 'webgl.enable-debug-renderer-info': true, ...(process.env.FF_GPU ? { 'gfx.x11-egl.force-enabled': true, 'webgl.force-enabled': true, 'gfx.webrender.all': true, 'webgl.enable-webgl2': true } : {}) };
+const FF_ENV = process.env.FF_GPU ? { MOZ_X11_EGL: '1', MOZ_DISABLE_RDD_SANDBOX: '1', __NV_PRIME_RENDER_OFFLOAD: '1' } : {};
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.pck': 'application/octet-stream', '.png': 'image/png' };
+const server = createServer((req, res) => {
+	const path = normalize(join(DIR, decodeURIComponent(req.url.split('?')[0])));
+	if (!path.startsWith(DIR) || !existsSync(path) || statSync(path).isDirectory()) {
+		res.writeHead(404);
+		res.end();
+		return;
+	}
+	res.writeHead(200, { 'Content-Type': TYPES[extname(path)] || 'application/octet-stream', 'Content-Length': statSync(path).size, 'Cache-Control': 'no-store' });
+	createReadStream(path).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const PORT = server.address().port;
+
+function gpuMemoryMiB() {
+	try {
+		return parseInt(execFileSync('nvidia-smi', ['--query-gpu=memory.used', '--format=csv,noheader,nounits'], { encoding: 'utf8' }).trim(), 10);
+	} catch {
+		return -1;
+	}
+}
+
+// Resident memory of the browser's processes by role, from ps: the GPU process holds the compiled programs.
+function processMemory(rootPids) {
+	const rows = execFileSync('ps', ['-eo', 'pid,ppid,rss,args'], { encoding: 'utf8' }).split('\n').slice(1);
+	const procs = rows.map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map((m) => ({ pid: +m[1], ppid: +m[2], rss: +m[3], args: m[4] }));
+	const mine = new Set(rootPids);
+	let grew = true;
+	while (grew) {
+		grew = false;
+		for (const p of procs) {
+			if (!mine.has(p.pid) && mine.has(p.ppid)) {
+				mine.add(p.pid);
+				grew = true;
+			}
+		}
+	}
+	const out = { gpu: 0, renderer: 0, total: 0 };
+	for (const p of procs) {
+		if (!mine.has(p.pid)) {
+			continue;
+		}
+		out.total += p.rss;
+		if (/--type=gpu-process/.test(p.args)) {
+			out.gpu += p.rss;
+		}
+		if (/--type=renderer|-contentproc/.test(p.args)) {
+			out.renderer += p.rss;
+		}
+	}
+	return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Math.round(v / 1024)]));
+}
+
+// The browser Playwright started (the one with its pipe), not another browser on the machine.
+function browserRootPids(before) {
+	const rows = execFileSync('ps', ['-eo', 'pid,ppid,args'], { encoding: 'utf8' }).split('\n').slice(1);
+	return rows.map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean)
+		.filter((m) => !before.has(+m[1]) && /--remote-debugging-pipe|-juggler-pipe/.test(m[3]) && !/--type=|-contentproc/.test(m[3]))
+		.map((m) => +m[1]);
+}
+
+function listPids() {
+	return new Set(execFileSync('ps', ['-eo', 'pid'], { encoding: 'utf8' }).split('\n').slice(1).map((s) => +s.trim()).filter(Boolean));
+}
+
+async function runOnce(variant, record) {
+	const before = listPids();
+	const gpuBefore = gpuMemoryMiB();
+	const opts = { headless: false, uncapped: UNCAPPED };
+	const browser = BROWSER === 'firefox'
+		? await launchFirefox({ webgpu: false, headless: false, prefs: FF_PREFS, launchOptions: { env: { ...process.env, ...FF_ENV } } })
+		: await launchChrome({ mode: 'real', headless: false, webglOnGpu: true, uncapped: UNCAPPED, args: ['--window-position=0,0', '--window-size=1000,700'] });
+	const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+	const lines = [];
+	const marks = { warmup: [] };
+	const t0 = Date.now();
+	let finalProgress = '';
+	page.on('console', (msg) => {
+		const text = msg.text();
+		lines.push(text);
+		if (text.startsWith('RESULT ') || text.startsWith('STEADY ') || text.startsWith('FIRSTFRAME') || text.includes('[ShaderWarmup]') || text.includes('OpenGL API') || text.includes('WebGL')) {
+			marks.warmup.push(text.slice(0, 300));
+		}
+	});
+	let video = null;
+	if (record) {
+		video = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'x11grab', '-framerate', '60', '-video_size', '1000x700', '-i', `${process.env.DISPLAY}+0,0`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', record], { stdio: 'ignore' });
+		await new Promise((r) => setTimeout(r, 500));
+	}
+	const labelPoll = setInterval(async () => {
+		try {
+			finalProgress = await page.evaluate(() => (document.querySelector('#status-label, .status-label, #status') || {}).textContent || '');
+		} catch { /* page busy */ }
+	}, 200);
+	await page.goto(`http://127.0.0.1:${PORT}/${variant}/index.html`, { waitUntil: 'commit' });
+	const deadline = Date.now() + TIMEOUT_MS;
+	let steady = null;
+	while (Date.now() < deadline) {
+		steady = lines.find((l) => l.startsWith('STEADY '));
+		if (steady) {
+			break;
+		}
+		await new Promise((r) => setTimeout(r, 200));
+	}
+	clearInterval(labelPoll);
+	await new Promise((r) => setTimeout(r, 500));
+	const roots = browserRootPids(before);
+	const mem = processMemory(roots);
+	const gpuAfter = gpuMemoryMiB();
+	const jsHeap = BROWSER === 'chrome' ? await page.evaluate(() => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1)).catch(() => -1) : -1;
+	if (video) {
+		video.kill('SIGINT');
+		await new Promise((r) => video.on('exit', r));
+	}
+	const first = lines.find((l) => l.startsWith('FIRSTFRAME'));
+	let renderer = '';
+	try {
+		const probe = await browser.newPage();
+		await probe.goto('about:blank');
+		renderer = await probe.evaluate(() => {
+			const gl = document.createElement('canvas').getContext('webgl2');
+			const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+			return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : (gl ? gl.getParameter(gl.RENDERER) : 'no webgl2');
+		});
+	} catch { /* the page may be busy */ }
+
+	const result = lines.find((l) => l.startsWith('RESULT '));
+	await browser.close();
+	const out = { variant, browser: BROWSER, gl_renderer: renderer, wall_s: (Date.now() - t0) / 1000, mem_mib: mem, gpu_mib_delta: gpuAfter - gpuBefore, js_heap_mib: jsHeap };
+	if (first) {
+		out.first_frame_ms = parseFloat(first.match(/page_ms=([\d.]+)/)?.[1]);
+	}
+	if (result) {
+		const d = JSON.parse(result.slice(7));
+		Object.assign(out, { median_ms: d.median_ms, worst_ms: d.worst_ms, hitches: d.hitches, hitch_excess_ms: d.hitch_excess_ms, times: d.times, stage_frames: d.stage_frames });
+	}
+	if (steady) {
+		const d = JSON.parse(steady.slice(7));
+		out.steady_median_ms = d.median_ms;
+		out.steady_mean_ms = d.mean_ms;
+		out.steady_p95_ms = d.p95_ms;
+	}
+	out.log = marks.warmup.filter((l) => !l.startsWith('RESULT') && !l.startsWith('STEADY')).slice(0, 8);
+	if (!result) {
+		out.error = 'no RESULT line';
+		out.tail = lines.slice(-12);
+	}
+	return out;
+}
+
+const all = [];
+for (let run = 0; run < RUNS; run++) {
+	for (const variant of VARIANTS) {
+		const o = await runOnce(variant, VIDEO && run === 0 ? VIDEO : '');
+		all.push(o);
+		const t = o.times ? o.times.length : 0;
+		console.log(`${BROWSER} ${variant.padEnd(9)} run ${run}: first frame ${o.first_frame_ms?.toFixed(0)} ms, hitches (>30 ms) ${o.hitches} (+${o.hitch_excess_ms?.toFixed(0)} ms), worst ${o.worst_ms?.toFixed(0)} ms, median ${o.median_ms?.toFixed(1)} ms, steady median ${o.steady_median_ms?.toFixed(2)} ms mean ${o.steady_mean_ms?.toFixed(2)} ms, mem gpu proc ${o.mem_mib.gpu} MiB, renderer ${o.mem_mib.renderer} MiB, total ${o.mem_mib.total} MiB, gpu delta ${o.gpu_mib_delta} MiB ${o.error || ''}`);
+		if (o.log?.length && run === 0) {
+			console.log('    ' + o.log.join('\n    '));
+		}
+	}
+}
+if (OUT) {
+	writeFileSync(OUT, JSON.stringify(all, null, 1));
+}
+server.close();

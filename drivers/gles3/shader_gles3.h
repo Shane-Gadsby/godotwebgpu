@@ -70,7 +70,8 @@ protected:
 		uint64_t specialization;
 	};
 
-private:
+	// Open to ShaderWarmupGLES3, which lists the programs a game compiles and compiles them ahead of it.
+public:
 	//versions
 	CharString general_defines;
 
@@ -95,6 +96,8 @@ private:
 			LocalVector<GLint> texture_uniform_locations;
 			bool build_queued = false;
 			bool ok = false;
+			// Compile and link were issued but their results have not been read yet (`_compile_begin()`).
+			bool pending = false;
 			Specialization() {
 				id = 0;
 				vert_id = 0;
@@ -103,10 +106,31 @@ private:
 		};
 
 		LocalVector<AHashMap<uint64_t, Specialization>> variants;
+
+		// Identity of the code this version was built from (`_version_get_key()`), computed on demand. Only compared
+		// between runs by `ShaderWarmupGLES3`, which lists the shader variants a project uses.
+		String key;
+		bool key_valid = false;
 	};
 
 	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
 	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+	// A compile in two halves: `_compile_begin()` hands the sources to the driver and links without reading anything
+	// back, `_compile_finish()` reads the results. Between them a browser can compile in parallel, and a caller can
+	// start many programs before it waits for the first.
+	void _compile_begin(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+	void _compile_finish(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+	// True once the driver is done with a begun program, so `_compile_finish()` will not wait (always true without
+	// KHR_parallel_shader_compile).
+	bool _compile_is_complete(const Version::Specialization &spec) const;
+	void _delete_specialization(Version::Specialization &spec);
+	String _version_get_key(Version *p_version);
+	// Set while a run is recorded (`--gl-shader-record`): every program the game binds is listed.
+	static inline bool record_binds = false;
+	void _record_bind(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+	// A program compiled on the spot because nothing warmed it: counted and timed.
+	uint64_t _miss_begin(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
+	void _miss_end(uint32_t p_variant, uint64_t p_specialization, uint64_t p_begin);
 
 	void _clear_version(Version *p_version);
 	void _initialize_version(Version *p_version);
@@ -192,6 +216,10 @@ protected:
 			_initialize_version(version); //may lack initialization
 		}
 
+		if (record_binds) {
+			_record_bind(version, p_variant, p_specialization);
+		}
+
 		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
 		if (!spec) {
 			if (false) {
@@ -200,8 +228,10 @@ protected:
 				spec = version->variants[p_variant].getptr(specialization_default_mask);
 			} else {
 				// Compile on the spot
+				const uint64_t miss_begin = _miss_begin(version, p_variant, p_specialization);
 				Version::Specialization s;
 				_compile_specialization(s, p_variant, version, p_specialization);
+				_miss_end(p_variant, p_specialization, miss_begin);
 				version->variants[p_variant].insert(p_specialization, s);
 				spec = version->variants[p_variant].getptr(p_specialization);
 				if (shader_cache_dir_valid) {
@@ -253,6 +283,7 @@ public:
 	RenderingServerTypes::ShaderNativeSourceCode version_get_native_source_code(RID p_version);
 
 	void initialize(const String &p_general_defines = "", int p_base_texture_index = 0);
+	const String &get_name() const { return name; }
 	virtual ~ShaderGLES3();
 };
 
