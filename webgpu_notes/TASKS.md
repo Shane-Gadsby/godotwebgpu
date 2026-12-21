@@ -13602,3 +13602,11 @@ cookbook cost about 2 ms of every money change, and the inventory bar kept about
   inventory bar is icon, count over it, icon, count). Pictures are the same pixel for pixel. `tests/filter_group_run/run.sh` (three
   modes, `MUTATE=1`, `GODOT_NO_CANVAS_GROUP_HOIST=1` prove it can fail). Café GPU 0.80 -> 0.32 ms (PC busy, noisy), draws 90 -> 68,
   cookbook open 1.41 -> 0.56 ms; DESIGN.md "Filter groups in runs" has the set-up.
+
+### 4.148 Nintendo Switch work dropped (December 2026) *(board tasks 513, 103)*
+
+The user dropped the Nintendo Switch work on 2026-12-21: out of scope, and no build may include it. It had lived outside this tree
+in a private overlay repo that `build-linux.sh` linked in and built templates from; that mechanism (`GODOT_OVERLAYS`,
+`--no-overlays`, the link, build and unlink steps) is gone, as nothing else used it, along with the overlay paragraph in
+`CLAUDE.md`. The links, the Switch build products under `bin/` and `gen/` and the installed Switch templates were removed from the
+main checkout. Nothing of the port was ever committed here, so there is no engine code to take out.
