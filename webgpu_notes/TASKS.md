@@ -13558,8 +13558,20 @@ adapter lacks are named and skipped.
 - **The clang sanitizer editor's four failures** (409, CI run 49644885675): two paint tests laid out 1,600 boxes in over a second, so the
   view's update budget left them empty (they now run without one); the problems tests' `settle()` gave the analysis 1.2 s (now up to 30 s
   by the clock); the malloc counting test cannot see ASan's malloc (skipped under ASan). Leaks: fontconfig's caches and one Lottie layer
-  name in thorvg are suppressed in `misc/error_suppressions/lsan.txt`; the Lottie one is not explained yet. The GCC sanitizer job's
-  `MAX_TRACE_THREADS` clash was already fixed on webgpu-4.8.
+  name in thorvg were suppressed in `misc/error_suppressions/lsan.txt`; the Lottie one is explained and fixed below (board task 503). The
+  GCC sanitizer job's `MAX_TRACE_THREADS` clash was already fixed on webgpu-4.8.
+- **ThorVG Lottie parser leak and precomp overflow** (board tasks 503, 512). `getInterpolatorPoint()` skipped no unknown key, so a
+  garbled easing key (`"x"` read as `"#"`) left its value unread, the parser fell out of step and read a layer's `nm` twice, leaking the
+  first name: patch 0006 skips the key, frees each string it replaces (layer, composition, font, marker and glyph names) and frees glyphs
+  read before a file turned out malformed. `LottieBuilder::updatePrecomp()` cast every child of a precomp layer to a layer, but a precomp
+  with no asset keeps its own `shapes`: a read past the end of a shape, and a shape updated as a layer (type confusion): patch 0007 skips
+  a child that is not a layer. Both, with the samples `bad_easing.json` and `bad_precomp_shapes.json`, are tests in
+  `test_html_ui_lottie.h`, and `modules/html_ui/tests/lottie/asan/run.sh` builds the loader under ASan/LSan without scons and fails on
+  either file with the patch reverted (`THORVG=<copy>`); `SWEEP=1` cuts and breaks `loader.json` at every byte. The lsan suppression is
+  gone. A glyph with no character code was leaked too (`parseChars()`; `bad_glyph_code.json`). Found by the same byte-wise sweep and not
+  fixed: a truncated mask path (`getValue(PathSet)` via `parseMask`, `starfish.json` cut at 767) leaks its point arrays, and a font whose
+  `fName` is garbled has a null name that `LottieBuilder::updateURLFont()` and `_attachFont()` pass to `strlen()` (a crash, `text_named.json`
+  and `text_embedded.json` under `SWEEP`-style breaks).
 
 ### 4.147 Three HtmlView CPU costs found in Tuckr, and the leak behind one (December 2026) *(board tasks 505, 506, 507, 509)*
 
