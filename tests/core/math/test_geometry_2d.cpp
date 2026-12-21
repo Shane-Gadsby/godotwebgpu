@@ -33,6 +33,7 @@
 TEST_FORCE_LINK(test_geometry_2d)
 
 #include "core/math/geometry_2d.h"
+#include "core/math/random_number_generator.h"
 
 namespace TestGeometry2D {
 
@@ -101,6 +102,49 @@ TEST_CASE("[Geometry2D] Point in polygon") {
 		Vector2 midpoint((p1 + p2) * 0.5);
 		CHECK(Geometry2D::is_point_in_polygon(midpoint, p));
 	}
+}
+
+TEST_CASE("[Geometry2D] Point in polygon with a ray through a corner") {
+	// A 400-point circle. A ray from a point to one fixed far point sometimes passes through a corner, which used
+	// to count that corner twice or not at all and flip the answer for a point far from the edge.
+	const int corners = 400;
+	const real_t radius = 20.0;
+	Vector<Vector2> circle;
+	for (int i = 0; i < corners; i++) {
+		circle.push_back(Vector2(Math::cos(Math::TAU * i / corners), Math::sin(Math::TAU * i / corners)) * radius);
+	}
+
+	// The same 1,000,000 random points that exposed the bug (seed 1), skipping those close to the edge.
+	Ref<RandomNumberGenerator> rng;
+	rng.instantiate();
+	rng->set_seed(1);
+	int wrong = 0;
+	int checked = 0;
+	for (int i = 0; i < 1000000; i++) {
+		Vector2 point(rng->randf_range(-30, 30), rng->randf_range(-30, 30));
+		real_t r = point.length();
+		if (r > 18 && r < 22) {
+			continue;
+		}
+		checked++;
+		if (Geometry2D::is_point_in_polygon(point, circle) != (r < radius)) {
+			wrong++;
+		}
+	}
+	CHECK(checked > 800000);
+	CHECK(wrong == 0);
+
+	// A square with a point level with its corners, left and right of it.
+	Vector<Vector2> square;
+	square.push_back(Vector2(0, 0));
+	square.push_back(Vector2(10, 0));
+	square.push_back(Vector2(10, 10));
+	square.push_back(Vector2(0, 10));
+	CHECK(Geometry2D::is_point_in_polygon(Vector2(5, 5), square));
+	CHECK_FALSE(Geometry2D::is_point_in_polygon(Vector2(-5, 0), square));
+	CHECK_FALSE(Geometry2D::is_point_in_polygon(Vector2(15, 10), square));
+	CHECK(Geometry2D::is_point_in_polygon(Vector2(5, 0), square));
+	CHECK(Geometry2D::is_point_in_polygon(Vector2(10, 5), square));
 }
 
 TEST_CASE("[Geometry2D] Polygon clockwise") {

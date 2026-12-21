@@ -385,33 +385,41 @@ public:
 			return false;
 		}
 		const Vector2 *p = p_polygon.ptr();
-		Vector2 further_away(-1e20, -1e20);
-		Vector2 further_away_opposite(1e20, 1e20);
 
+		// Crossing number with half-open edges: an edge counts when exactly one of its ends is above the point,
+		// so a corner level with the point belongs to exactly one of its two edges, never to both or to none.
+		// (Casting a ray to one fixed far point and counting segment intersections counted such a corner twice
+		// or not at all, which flipped the answer for points far from the edge.)
+		bool inside = false;
+		Vector2 v1 = p[c - 1];
 		for (int i = 0; i < c; i++) {
-			further_away = further_away.max(p[i]);
-			further_away_opposite = further_away_opposite.min(p[i]);
-		}
+			const Vector2 v2 = p[i];
 
-		// Make point outside that won't intersect with points in segment from p_point.
-		further_away += (further_away - further_away_opposite) * Vector2(1.221313, 1.512312);
-
-		int intersections = 0;
-		for (int i = 0; i < c; i++) {
-			const Vector2 &v1 = p[i];
-			const Vector2 &v2 = p[(i + 1) % c];
-
-			Vector2 res;
-			if (segment_intersects_segment(v1, v2, p_point, further_away, &res)) {
-				intersections++;
-				if (res.is_equal_approx(p_point)) {
-					// Point is in one of the polygon edges.
+			// A point on an edge is inside. Cheap bounding box test first, then the distance to the edge.
+			if (p_point.x >= MIN(v1.x, v2.x) - (real_t)CMP_EPSILON && p_point.x <= MAX(v1.x, v2.x) + (real_t)CMP_EPSILON &&
+					p_point.y >= MIN(v1.y, v2.y) - (real_t)CMP_EPSILON && p_point.y <= MAX(v1.y, v2.y) + (real_t)CMP_EPSILON) {
+				const Vector2 edge = v2 - v1;
+				const real_t length_squared = edge.length_squared();
+				const real_t t = length_squared > 0 ? CLAMP((p_point - v1).dot(edge) / length_squared, (real_t)0, (real_t)1) : (real_t)0;
+				if ((v1 + edge * t).is_equal_approx(p_point)) {
 					return true;
 				}
 			}
+
+			if ((v1.y > p_point.y) != (v2.y > p_point.y)) {
+				// The edge spans the point's y, so v2.y - v1.y is not zero. Compare without dividing: the point is
+				// left of the crossing when its offset along x is less than the edge's at that y.
+				const real_t dy = v2.y - v1.y;
+				const real_t lhs = (p_point.x - v1.x) * dy;
+				const real_t rhs = (v2.x - v1.x) * (p_point.y - v1.y);
+				if (dy > 0 ? lhs < rhs : lhs > rhs) {
+					inside = !inside;
+				}
+			}
+			v1 = v2;
 		}
 
-		return (intersections & 1);
+		return inside;
 	}
 
 	static bool is_segment_intersecting_polygon(const Vector2 &p_from, const Vector2 &p_to, const Vector<Vector2> &p_polygon) {

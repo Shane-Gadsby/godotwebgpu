@@ -13644,6 +13644,19 @@ about 0.2 s at 100 Mbit). Look at the game's own start-up next (board task 511).
 - Brotli instead of gzip on the host shrinks every figure above by about a fifth (quality 9: official 7.70 MB, fork 9.99 MB); the
   templates cannot choose that, the host does.
 
+### 4.150 Geometry2D.is_point_in_polygon no longer flips when its ray passes through a corner (December 2026) *(board task 530)*
+
+Reported on r/godot: a 400-corner polygon gave wrong answers for points far from any edge. `Geometry2D::is_point_in_polygon` cast a
+ray from the point to one fixed far point and counted `segment_intersects_segment` hits, so a ray through a corner counted that
+corner twice (both edges) or not at all, flipping the parity. Reproduction: a 400-point circle of radius 20, 1,000,000 random points
+in [-30,30]^2 (seed 1), skipping 18 < r < 22: 9 wrong before, 0 after. It now uses the half-open crossing test (an edge counts when
+exactly one end is above the point's y and the point is left of the crossing), which gives every corner to exactly one edge, with
+no far point and no per-edge intersection. A point on an edge still counts as inside: a cheap bounding box test per edge, then a
+closest-point check with `is_equal_approx`, as the old intersection check did. Test: `[Geometry2D] Point in polygon with a ray
+through a corner` (`tests/core/math/test_geometry_2d.cpp`), proven to fail on the old code. Callers (CollisionPolygon2D, Polygon2D,
+NavigationPolygon, ConvexPolygonShape2D, CapsuleShape2D, LightOccluder2D, editor click selection, Wayland, `core_bind`) get the
+fix with no change.
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
