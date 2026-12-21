@@ -35,6 +35,20 @@
 
 namespace CanvasLighting2D {
 
+RSE::CanvasLightShadowFilter effective_shadow_filter(const RendererCanvasRender::Light *p_light, bool p_directional) {
+	if (p_directional && p_light->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
+		return RSE::CANVAS_LIGHT_FILTER_PCF13;
+	}
+	return p_light->shadow_filter;
+}
+
+float pack_contact_shadow_params(const RendererCanvasRender::Light *p_light) {
+	uint32_t bits = uint32_t(Math::make_half_float(p_light->shadow_source_size)) | (uint32_t(Math::make_half_float(p_light->shadow_softness_max)) << 16);
+	float packed;
+	memcpy(&packed, &bits, sizeof(float));
+	return packed;
+}
+
 void register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/lighting/light_selection", PROPERTY_HINT_ENUM, "Importance,List Order"), LIGHT_SELECTION_IMPORTANCE);
 	GLOBAL_DEF("rendering/2d/lighting/order_independent_blend", false);

@@ -1310,6 +1310,7 @@ public:
 	FUNC2(canvas_light_set_shadow_filter, RID, RSE::CanvasLightShadowFilter)
 	FUNC2(canvas_light_set_shadow_color, RID, const Color &)
 	FUNC2(canvas_light_set_shadow_smooth, RID, float)
+	FUNC3(canvas_light_set_shadow_source, RID, float, float)
 
 	FUNC2(canvas_light_set_interpolated, RID, bool)
 	FUNC1(canvas_light_reset_physics_interpolation, RID)

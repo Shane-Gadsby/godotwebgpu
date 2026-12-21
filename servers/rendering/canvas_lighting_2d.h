@@ -71,6 +71,15 @@ Settings read_settings();
 // r_candidates is how many lights reached the item, so r_candidates - the returned count were dropped.
 uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCanvasRender::Light *p_lights, LightSelection p_selection, uint32_t p_max_lights, uint8_t *r_render_index, uint16_t &r_shadow_mask, uint32_t &r_candidates);
 
+// Contact-hardening shadows (phase 3, board task 541): a light with SHADOW_FILTER_CONTACT grows its penumbra with the gap between
+// the occluder and the lit surface, from its source size (the light's radius, in the light's local units).
+// A directional light has no such filter (its shadow is one orthographic strip with no distance to the source), PCF13 stands in.
+RSE::CanvasLightShadowFilter effective_shadow_filter(const RendererCanvasRender::Light *p_light, bool p_directional);
+// What LightUniform::shadow_pixel_size holds for such a light. The kernel spacing it holds for the other filters is of no use to
+// this one (it reads the atlas's texel size from the canvas state), so the field carries the two floats instead, as the bits of
+// packHalf2x16(source size, largest penumbra half width); the shaders read it back with unpackHalf2x16(floatBitsToUint(...)).
+float pack_contact_shadow_params(const RendererCanvasRender::Light *p_light);
+
 // Per canvas render: settings, the directional lights' item masks, and what was dropped.
 struct FrameState {
 	Settings settings;

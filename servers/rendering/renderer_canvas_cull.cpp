@@ -2304,6 +2304,13 @@ void RendererCanvasCull::canvas_light_set_shadow_smooth(RID p_light, float p_smo
 	clight->shadow_smooth = p_smooth;
 }
 
+void RendererCanvasCull::canvas_light_set_shadow_source(RID p_light, float p_size, float p_softness_max) {
+	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(clight);
+	clight->shadow_source_size = MAX(p_size, 0.0f);
+	clight->shadow_softness_max = MAX(p_softness_max, 0.0f);
+}
+
 void RendererCanvasCull::canvas_light_set_interpolated(RID p_light, bool p_interpolated) {
 	RendererCanvasRender::Light *clight = canvas_light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(clight);

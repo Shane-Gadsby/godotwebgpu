@@ -2,6 +2,8 @@ extends Node2D
 # Light bench (webgpu_tests/lighting_2d/bench, board tasks 538 and 537): N PointLight2D over a field of 510 sprites.
 # Args after "--": n_lights shadow(0/1) occluders normal(0/1) [texture_scale [selection(0 importance, 1 list) [order_independent(0/1)]]]
 # A texture_scale of 6 makes every light reach every sprite, so with more than 15 lights every item is over the per-item limit.
+# Two more, for the shadow filter's cost (board task 541): filter (0 None, 1 PCF5 (the default), 2 PCF13, 3 Contact) and the source
+# size of Contact lights (px).
 var n := 0
 var shadow := false
 var n_occ := 0
@@ -9,6 +11,8 @@ var use_normal := false
 var light_scale := 1.0
 var selection := 1
 var oi := false
+var filter := 1
+var source_size := 12.0
 var frames := 0
 var cpu: Array = []
 var gpu: Array = []
@@ -20,6 +24,8 @@ func _ready() -> void:
 	if a.size() > 4: light_scale = float(a[4])
 	if a.size() > 5: selection = int(a[5])
 	if a.size() > 6: oi = a[6] == "1"
+	if a.size() > 7: filter = int(a[7])
+	if a.size() > 8: source_size = float(a[8])
 	# Settings of the fork's 2D lighting work; an engine without it ignores them (and behaves as selection 1, oi 0).
 	ProjectSettings.set_setting("rendering/2d/lighting/light_selection", selection)
 	ProjectSettings.set_setting("rendering/2d/lighting/order_independent_blend", oi)
@@ -69,7 +75,9 @@ func _ready() -> void:
 		l.color = Color.from_hsv(rng.randf(), 0.5, 1.0)
 		l.position = Vector2(rng.randf_range(0, 1920), rng.randf_range(0, 1080))
 		l.shadow_enabled = shadow
-		l.shadow_filter = Light2D.SHADOW_FILTER_PCF5
+		l.shadow_filter = filter as Light2D.ShadowFilter
+		if filter == 3:
+			l.set("shadow_source_size", source_size)
 		l.height = 40.0
 		add_child(l)
 	for i in n_occ:
@@ -91,5 +99,5 @@ func _process(_d: float) -> void:
 	if frames == 360:
 		var dt := (Time.get_ticks_usec() - t0) / 1000.0
 		cpu.sort(); gpu.sort()
-		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
+		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s filter=%d frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, filter, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
 		get_tree().quit()

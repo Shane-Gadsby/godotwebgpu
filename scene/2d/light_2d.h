@@ -40,6 +40,7 @@ public:
 		SHADOW_FILTER_NONE,
 		SHADOW_FILTER_PCF5,
 		SHADOW_FILTER_PCF13,
+		SHADOW_FILTER_CONTACT,
 		SHADOW_FILTER_MAX
 	};
 
@@ -66,6 +67,8 @@ private:
 	int item_mask = 1;
 	int item_shadow_mask = 1;
 	real_t shadow_smooth = 0.0;
+	real_t shadow_source_size = 0.0;
+	real_t shadow_softness_max = 64.0;
 	Ref<Texture2D> texture;
 	Vector2 texture_offset;
 	ShadowFilter shadow_filter = SHADOW_FILTER_NONE;
@@ -127,6 +130,12 @@ public:
 
 	void set_shadow_smooth(real_t p_amount);
 	real_t get_shadow_smooth() const;
+
+	void set_shadow_source_size(real_t p_size);
+	real_t get_shadow_source_size() const;
+
+	void set_shadow_softness_max(real_t p_max);
+	real_t get_shadow_softness_max() const;
 
 	void set_blend_mode(BlendMode p_mode);
 	BlendMode get_blend_mode() const;
