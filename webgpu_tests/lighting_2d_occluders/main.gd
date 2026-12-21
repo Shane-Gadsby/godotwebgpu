@@ -15,6 +15,7 @@ extends SceneTree
 const T := 16
 const VIEW := Vector2i(800, 450)
 const TOLERANCE := 2 # per channel, of 255
+const HOLDER_SHIFT := Vector2(24, -8) # The scene is moved by this after it is built, light included.
 
 var out_dir := ""
 var failures := 0
@@ -104,13 +105,18 @@ func _build(scene: String, cull: OccluderPolygon2D.CullMode, impl: String) -> No
 	floor_rect.color = Color(0.6, 0.6, 0.6)
 	root2d.add_child(floor_rect)
 
+	# The tile map and the reference occluders share a holder that is moved after the first frames (the occluders must follow).
+	var holder := Node2D.new()
+	holder.name = "Holder"
+	root2d.add_child(holder)
 	var layer := TileMapLayer.new()
+	layer.name = "Layer"
 	layer.tile_set = _make_tile_set(cull, impl != "reference")
 	if impl == "merged":
 		layer.set("occlusion_merge", true)
 	for cell in _cells(scene):
 		layer.set_cell(cell, 0, Vector2i(0, 0))
-	root2d.add_child(layer)
+	holder.add_child(layer)
 
 	if impl == "reference":
 		for outline in _outlines(scene):
@@ -119,7 +125,7 @@ func _build(scene: String, cull: OccluderPolygon2D.CullMode, impl: String) -> No
 			polygon.polygon = outline
 			polygon.cull_mode = cull
 			occluder.occluder = polygon
-			root2d.add_child(occluder)
+			holder.add_child(occluder)
 
 	var gradient := Gradient.new()
 	gradient.set_color(0, Color.WHITE)
@@ -135,7 +141,7 @@ func _build(scene: String, cull: OccluderPolygon2D.CullMode, impl: String) -> No
 	light.texture = texture
 	light.texture_scale = 2.0
 	light.energy = 1.4
-	light.position = _light_position(scene)
+	light.position = _light_position(scene) + HOLDER_SHIFT
 	light.shadow_enabled = true
 	light.shadow_filter = Light2D.SHADOW_FILTER_NONE
 	root2d.add_child(light)
@@ -145,15 +151,18 @@ func _build(scene: String, cull: OccluderPolygon2D.CullMode, impl: String) -> No
 func _capture(scene: String, cull: OccluderPolygon2D.CullMode, impl: String) -> Image:
 	var node := _build(scene, cull, impl)
 	get_root().add_child(node)
+	for i in 2:
+		await process_frame
+	node.get_node("Holder").position = HOLDER_SHIFT
 	for i in 4:
 		await process_frame
 	var image := get_root().get_texture().get_image()
 	image.convert(Image.FORMAT_RGBA8)
 	if impl == "merged":
-		var layer: TileMapLayer = node.get_child(2)
+		var layer: TileMapLayer = node.get_node("Holder/Layer")
 		print("INFO %s cull=%d merged occluders=%d" % [scene, cull, layer.call("get_occluder_count")])
 	elif impl == "unmerged":
-		var layer: TileMapLayer = node.get_child(2)
+		var layer: TileMapLayer = node.get_node("Holder/Layer")
 		if layer.has_method("get_occluder_count"):
 			print("INFO %s cull=%d unmerged occluders=%d" % [scene, cull, layer.call("get_occluder_count")])
 	image.save_png("%s/%s_%d_%s.png" % [out_dir, scene, cull, impl])
@@ -195,7 +204,7 @@ func _blocks(scene: String) -> Array[Rect2i]:
 		var r := Rect2(outline[0], Vector2.ZERO)
 		for p in outline:
 			r = r.expand(p)
-		rects.append(Rect2i(r))
+		rects.append(Rect2i(r.position + HOLDER_SHIFT, r.size))
 	return rects
 
 
