@@ -3507,3 +3507,54 @@ gets a warning in its console. Edits of elements, attributes, text and the style
 its scripts made of the file, so there is no place in the file to write them to. DevTools' undo works for both.
 
 Tests: `game_test.mjs`, the tenth part of the CDP `run.sh` (a real game run by the editor), and `[HtmlUI][DevTools][Game]`.
+
+## Selecting page text by touch (task 520)
+
+`HtmlView.touch_text_selection` (default: project setting `html_ui/gestures/touch_text_selection`, off) lets a long press select the
+word under the finger. Until it, nothing in the view selected page text at all (only form fields select, in `FormControls`), so
+there was no mouse selection to reuse: `HtmlUI::TouchSelection` (`view/html_view_touch_selection.{h,cpp}`) is the page-text model,
+and a mouse selection can use it later. It is a friend of `HtmlView`, owned as `touch_selection`, and called from five places:
+`Pointers::_long_press()` (begin), `HtmlView::_touch_event()` (a touch on a handle or the bar), `HtmlView::gui_input()` (the mouse
+events Godot makes of such a touch), `HtmlView::_frame()` (`tick()`) and `_update_once()` (`get_highlights()` for the painter).
+
+- **Model.** A selection is two `Endpoint`s, a text node (with its generation) and an offset into the processed text of its `BOX_TEXT`,
+  the unit find in page and `html_ui_text_range_rects()` use. `_runs()` walks the DOM in document order for the texts that have a
+  laid-out box (not inside `script`, `style`, `textarea`, `select`, `button`, `input`, `svg`, `canvas`, media, `display: none`,
+  `content-visibility: hidden` or `user-select: none`) and is cached on the DOM content version, the layout counters and the style
+  stamp. A run knows its block container: copying puts the text of two blocks on two lines, and white space the layout dropped at
+  the end of a line between inline elements (`space_before`) is copied as the space it is. A selection whose node is gone, or whose
+  text became shorter than its offset, is over (the next tick clears it).
+- **Hit testing** (`_hit()`) is by the fragments of the text boxes, in view coordinates through `_visual_quad_of()` of the text's
+  element, and `shaped_text_hit_test_position()` for the caret offset. A long press must land on a fragment (4 px of slack) and the
+  element under the finger (`_node_at()`) must be the text's own or inside it, so a modal over the text is not selected through. Text under
+  a transform other than scrolling is not hit by a press; a drag takes the nearest fragment (by line, then by x) and does work there.
+  The word is the range of `TextServer::string_get_word_breaks()` around the offset.
+- **What the page sees.** The long press fires `-godot-long-press` first, cancelable: `preventDefault()` keeps the page's long press and
+  selects nothing. A draggable element's pick-up (`DragDrop::touch_hold()`) goes before the selection too. A press on a link
+  (`a[href]`), `summary` or `[draggable]` is left to the existing long press (contextmenu). When text is selected there is no
+  `contextmenu`, no click (the mouse press, when Godot emulated one, is un-pressed by clearing `pressed_target[0]`), and the pointer
+  is cancelled (`Pointers::cancel_pointer()`: `pointercancel`, no `pointerup`). Chrome fires `contextmenu` and `selectionchange` on
+  Android; a game has no use for either, and `-godot-long-press` already says it happened. No event announces the selection: ask
+  `get_selected_text()`.
+- **Fingers.** `touch_input()` runs before the scrollbar and the pointers: a press on a handle (a 48 px square around its circle,
+  nearest wins) or on the bar is consumed, so the page sees no pointer event and nothing scrolls; the emulated mouse press that comes
+  before the touch (Godot sends it first) is judged by position in `swallows_mouse()`, and its motion and release are swallowed with it.
+  The finger of the long press keeps extending the selection (`DRAG_CONTINUE`): its drags are the selection's, its release goes on to
+  the gesture code (the long press was done, so no tap, no swipe). A press elsewhere is remembered and ends the selection if it lifts
+  as a tap (inside the slop and shorter than the long press time); the tap itself goes on to the page. A second finger ends the extension.
+- **Handles.** Dragging keeps `anchor` (the end that stays) and `focus` (the end under the finger). The finger holds the handle where it
+  hangs, under the line, so the dragged text point is the finger less the grab offset. Inside the word the press began on the focus
+  moves by character; anywhere else it snaps to the word boundary on the far side of the anchor (the end of the word under the finger
+  when after the anchor, its start when before), as Android does. Selecting all, or an anchor that is not on the first word, always snaps.
+  Near the edge of the container the focus is in (`html_ui/drag/autoscroll_edge` and `autoscroll_speed`, found by
+  `_find_scroll_box()`), `tick()` scrolls it through `_scroll_box_by()` and drags again, so the finger stays on the new text.
+- **Painting.** The highlight is `DisplayListContext::selection`, a `FindHighlights` painted like a find match behind the text
+  (`::selection { background-color }` of the text's element, else `SELECTION_COLOR`; the text colour is not changed). Like find it turns
+  the culling and the paint cache off while it exists. The handles and the bar are drawn by `TouchSelection::_draw()` on a canvas item
+  (`overlay`, top z) over the page, only redrawn when their geometry or state changes. The bar is Copy and Select All
+  (`atr(ETR(...))`), 44 px high, above the first selected line or below the last when there is no room, hidden while a finger drags.
+  Copy writes `clipboard_write()` (shared with the form fields) and ends the selection.
+- **Off.** With the option off `touch_input()`, `swallows_mouse()` and `begin_from_long_press()` return at once and `ctx.selection` is
+  null, so the gesture, pointer and paint paths are those of before (the whole `[HtmlUI]` suite is the proof).
+- Tests: `tests/test_html_ui_touch_selection.h`, each proven to fail without its code (a temporary `TS_MUTATE` switch per branch).
+  The device kit's step 10 (`tests/html_ui_device_checks`) is the hand check on a phone.

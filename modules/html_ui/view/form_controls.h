@@ -50,6 +50,11 @@ namespace HtmlUI {
 
 struct FindHighlights;
 
+// The OS clipboard through the DisplayServer, or a process-wide stand-in where the platform has none (headless): form fields and the
+// touch text selection (view/html_view_touch_selection.cpp) share it.
+void clipboard_write(const String &p_text);
+String clipboard_read();
+
 // Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
 // <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
 // <select>, <progress> and <meter>, plus <label> activation and implicit form submission.

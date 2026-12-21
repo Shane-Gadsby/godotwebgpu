@@ -1255,6 +1255,11 @@ Vector2 HtmlView::TouchScroll::release_velocity(const Vector2 &p_pos, double p_t
 void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
+	// A finger on a selection's handle or its copy bar belongs to the selection: the page and the scroll never see it.
+	if (touch_selection.touch_input(*this, p_event)) {
+		accept_event();
+		return;
+	}
 	// A finger on a scrollbar works the bar: the thumb is dragged, a track or button pages or steps. The page sees nothing of it, as with a mouse.
 	if (t.is_valid() && t->is_pressed()) {
 		_update_if_pending();
@@ -2390,6 +2395,10 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	}
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
+	}
+	if (touch_selection.swallows_mouse(*this, p_event)) { // the mouse events Godot made of a touch the selection took
+		accept_event();
+		return;
 	}
 	if (drag_drop.nav_input(*this, p_event)) { // pick up, move, put down or cancel a drag with the keyboard or a pad
 		accept_event();

@@ -60,6 +60,7 @@
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_text_fx.h" // the typewriter and text effects
 #include "html_view_tooltip.h" // the title attribute's tooltip
+#include "html_view_touch_selection.h" // selecting page text by touch
 #include "html_view_transition.h" // view transitions
 #include "video_controls.h" // the control bar of <video controls>
 
@@ -175,6 +176,7 @@ private:
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
+	friend class HtmlUI::TouchSelection; // view/html_view_touch_selection.cpp
 	friend class HtmlUI::TextFx; // view/html_view_text_fx.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ElementMotions; // view/html_motion.cpp
@@ -247,8 +249,10 @@ private:
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
+	HtmlUI::TouchSelection touch_selection; // a long press selects page text, with handles and a copy bar: view/html_view_touch_selection.cpp
 	HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
 	bool title_tooltips = true;
+	bool touch_text_selection = false; // a long press on page text selects it (project setting html_ui/gestures/touch_text_selection)
 	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
@@ -959,6 +963,11 @@ public:
 	bool get_title_tooltips() const { return title_tooltips; }
 	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
 	float get_tooltip_delay() const { return tooltip_delay; }
+	void set_touch_text_selection(bool p_enabled);
+	bool get_touch_text_selection() const { return touch_text_selection; }
+	String get_selected_text();
+	void clear_selection();
+	void select_all_text();
 	void set_report_text_overflow(bool p_enabled);
 	bool get_report_text_overflow() const { return report_text_overflow; }
 	Array find_text_overflows() const;
@@ -1399,6 +1408,7 @@ public:
 	}
 	uint32_t get_mouse_events_made_for_test() const { return mouse_events_made; } // pointer and mouse DOM events built so far (one nothing listens to is not)
 	HtmlUI::BoxId hit_box_for_test(const Vector2 &p_pos) const { return _hit_box(p_pos); } // through the memo
+	HtmlUI::TouchSelection &touch_selection_for_test() { return touch_selection; }
 	void process_frame_for_test(double p_delta) {
 		pointers.advance_test_clock(p_delta);
 		_frame(p_delta);

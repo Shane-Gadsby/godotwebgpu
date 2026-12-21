@@ -76,6 +76,7 @@ HtmlView::HtmlView() {
 		text_rendering = (TextRendering)CLAMP((int)GLOBAL_GET("html_ui/text/rendering"), 0, 2);
 		msdf_min_size = MAX(1.0f, (float)GLOBAL_GET("html_ui/text/msdf_min_size"));
 		async_image_decode = (bool)GLOBAL_GET("html_ui/images/async_decode") && !Engine::get_singleton()->is_editor_hint();
+		touch_text_selection = (bool)GLOBAL_GET("html_ui/gestures/touch_text_selection");
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
@@ -121,6 +122,7 @@ HtmlView::~HtmlView() {
 	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
+	touch_selection.free_overlay();
 	_clear_overflow_overlay();
 	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
@@ -1012,6 +1014,7 @@ void HtmlView::_update_once(bool p_force) {
 			}
 			ctx.find = &find.highlights;
 		}
+		ctx.selection = touch_selection.get_highlights(*this); // the text selected by touch
 		ctx.cull_cache = &cull_cache;
 		if (repaint_all || paint_forced) {
 			paint_cache.invalidate(); // fonts, sheets, a viewport or something else the keys cannot see: nothing of the last list is taken
@@ -1126,6 +1129,28 @@ bool HtmlView::_sync_container_sizes() {
 	return restyle;
 }
 
+void HtmlView::set_touch_text_selection(bool p_enabled) {
+	if (touch_text_selection == p_enabled) {
+		return;
+	}
+	touch_text_selection = p_enabled;
+	if (!p_enabled) {
+		touch_selection.clear(*this);
+	}
+}
+
+String HtmlView::get_selected_text() {
+	return touch_selection.get_text(*this);
+}
+
+void HtmlView::clear_selection() {
+	touch_selection.clear(*this);
+}
+
+void HtmlView::select_all_text() {
+	touch_selection.select_all(*this);
+}
+
 void HtmlView::set_title_tooltips(bool p_enabled) {
 	title_tooltips = p_enabled;
 	if (!p_enabled) {
@@ -1174,6 +1199,7 @@ void HtmlView::_frame(double p_delta) {
 	forms.tick(*this, p_delta); // forms: caret blink
 	video_controls.tick(*this, p_delta); // <video controls>: time, timeline, auto-hide
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
+	touch_selection.tick(*this, p_delta); // the handles, the bar, scrolling while a handle is dragged near an edge
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	if (HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale()) {
 		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
@@ -1619,6 +1645,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			touch_selection.exit_tree(*this);
 			_tooling_exit_tree();
 			if (ThemeDB *db = ThemeDB::get_singleton()) {
 				if (db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
@@ -2747,6 +2774,12 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
 	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
+	ClassDB::bind_method(D_METHOD("set_touch_text_selection", "enabled"), &HtmlView::set_touch_text_selection);
+	ClassDB::bind_method(D_METHOD("get_touch_text_selection"), &HtmlView::get_touch_text_selection);
+	ClassDB::bind_method(D_METHOD("get_selected_text"), &HtmlView::get_selected_text);
+	ClassDB::bind_method(D_METHOD("clear_selection"), &HtmlView::clear_selection);
+	ClassDB::bind_method(D_METHOD("select_all_text"), &HtmlView::select_all_text);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "touch_text_selection"), "set_touch_text_selection", "get_touch_text_selection");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5,0.05,or_greater,suffix:s"), "set_tooltip_delay", "get_tooltip_delay");
 	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);

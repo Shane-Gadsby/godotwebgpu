@@ -77,6 +77,12 @@
 				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
 			</description>
 		</method>
+		<method name="clear_selection">
+			<return type="void" />
+			<description>
+				Ends a text selection made by touch (see [member touch_text_selection]): the highlight, the handles and the copy bar go. Does nothing when no text is selected.
+			</description>
+		</method>
 		<method name="clear_stylesheet_strings">
 			<return type="void" />
 			<description>
@@ -401,6 +407,12 @@
 				Returns how far the page is scrolled, in pixels, as the offset of its top-left corner.
 			</description>
 		</method>
+		<method name="get_selected_text">
+			<return type="String" />
+			<description>
+				Returns the page text selected by touch (see [member touch_text_selection]), as the copy action puts it on the clipboard: the text of each block on its own line. Returns an empty string when nothing is selected. The text of fields, buttons and elements with [code]user-select: none[/code] is never part of it.
+			</description>
+		</method>
 		<method name="get_sheet_list" qualifiers="const">
 			<return type="Array" />
 			<description>
@@ -663,6 +675,12 @@
 			<param index="0" name="fragment" type="String" />
 			<description>
 				Navigates to a fragment of the document, as a browser does for [code]#fragment[/code] in a URL or a click on [code]&lt;a href="#fragment"&gt;[/code]: the element whose [code]id[/code] (or [code]&lt;a name&gt;[/code]) is [param fragment] becomes the [code]:target[/code], is revealed and scrolled to the top of the view. Revealing opens every closed [code]&lt;details&gt;[/code] around it and removes [code]hidden="until-found"[/code] from the elements around it (each gets a [code]beforematch[/code] event first); content hidden by [code]content-visibility: auto[/code] is laid out as it comes into view. An empty fragment, or [code]top[/code] when nothing has that id, scrolls to the top of the document. Returns [code]false[/code] when nothing matches. A [code]#fragment[/code] at the end of the [code]base_path[/code] given to [method load_html_string] is navigated to once the document is laid out.
+			</description>
+		</method>
+		<method name="select_all_text">
+			<return type="void" />
+			<description>
+				Selects all the page's selectable text, as the [b]Select All[/b] action of the copy bar does. Works whether or not [member touch_text_selection] is on, so a script can offer its own copy button; the handles and the bar are drawn only while the option is on.
 			</description>
 		</method>
 		<method name="set_debug_draw" experimental="">
@@ -973,6 +991,11 @@
 		</member>
 		<member name="tooltip_delay" type="float" setter="set_tooltip_delay" getter="get_tooltip_delay" default="0.5">
 			Seconds the pointer rests on an element with a [code]title[/code] before its tooltip shows. See [member title_tooltips].
+		</member>
+		<member name="touch_text_selection" type="bool" setter="set_touch_text_selection" getter="get_touch_text_selection" default="false">
+			If [code]true[/code], a long press on page text selects the word under the finger, as a phone browser does. Two handles at the ends of the selection drag it (by character inside the first word, then word by word), the view scrolls when a handle is held near the edge of the container the text is in, and a small bar near the selection offers [b]Copy[/b] (to the clipboard) and [b]Select All[/b]. A tap elsewhere clears the selection. The finger that made the selection goes on extending it until it lifts.
+			The page sees the long press as [code]-godot-long-press[/code] first and may cancel it, which leaves it its long press and selects nothing. When the text is selected there is no [code]contextmenu[/code] and no click, the pointer is cancelled ([code]pointercancel[/code]), and the touches on the handles and the bar never reach the page at all. Text in fields (which select their own), buttons, links, draggable elements and [code]user-select: none[/code] is not selected by a long press, and keeps its long press. Selected text is painted with the [code]::selection[/code] background of its element, or a translucent blue.
+			The default is the project setting [member ProjectSettings.html_ui/gestures/touch_text_selection].
 		</member>
 		<member name="typewriter_accept" type="bool" setter="set_typewriter_accept" getter="get_typewriter_accept" default="true" experimental="">
 			When [code]true[/code], the accept action answers a typewriter that is still typing: [code]ui_accept[/code] (Enter, Space, a pad's bottom face button), or [code]ui_html_typewriter_accept[/code] when the project defines that action, does what [method advance_typewriters] does, and nothing else gets the press (the focused button is not also pressed). Once nothing is typing, accept is the page's again. A page that handles the [code]action[/code] event itself and stops or cancels it keeps the press. Set [code]false[/code] to call [method advance_typewriters] from your own input handling instead.

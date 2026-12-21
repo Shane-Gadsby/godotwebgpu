@@ -106,6 +106,8 @@ struct FindHighlights {
 Color find_match_background(const struct StyleResult *p_styles, NodeId p_node, bool p_current);
 bool find_match_color(const class Dom &p_dom, const struct StyleResult *p_styles, NodeId p_node, bool p_current, Color &r_color);
 static const Color FIND_MATCH_COLOR = Color(1.0f, 1.0f, 0.0f, 1.0f);
+// The background of selected page text where a page's ::selection sets none.
+static const Color SELECTION_COLOR = Color(0.2f, 0.4f, 0.82f, 0.38f);
 static const Color FIND_CURRENT_COLOR = Color(1.0f, 150.0f / 255.0f, 50.0f / 255.0f, 1.0f);
 
 // What culling works out per box (the rectangle everything in it paints inside, and whether it is plain enough to trust that), kept by the
@@ -145,6 +147,7 @@ struct DisplayListContext {
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
 	const FindHighlights *find = nullptr; // find in page matches (HtmlView::find_text()); null: none
+	const FindHighlights *selection = nullptr; // the page text selected by touch (view/html_view_touch_selection.cpp); null: none
 	RID parent_viewport; // the viewport the page is drawn into: the pictures of shader() layers (masks, border images) render before it
 	uint64_t picture_slot = 0; // what tells this page's pictures from another's (the view)
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)

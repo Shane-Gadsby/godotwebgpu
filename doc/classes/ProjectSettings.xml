@@ -1609,6 +1609,9 @@
 		<member name="html_ui/gestures/touch_slop" type="float" setter="" getter="" default="8.0">
 			The distance in pixels a touch can move and still count as a tap or a press. Past it, the touch becomes a scroll or a drag.
 		</member>
+		<member name="html_ui/gestures/touch_text_selection" type="bool" setter="" getter="" default="false">
+			The default of [member HtmlView.touch_text_selection] for every [HtmlView]: a long press on page text selects the word under the finger, with drag handles and a copy bar.
+		</member>
 		<member name="html_ui/hdr/paper_white_nits" type="float" setter="" getter="" default="0.0">
 			The brightness in nits at which the white of a page is shown on an HDR display. [code]0[/code] uses the reference white of the window, which is what the white of a standard dynamic range page is. A view's [member HtmlView.paper_white] takes precedence.
 		</member>

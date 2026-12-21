@@ -779,7 +779,7 @@ class Builder {
 			ctx.cull_cache->valid = false;
 			ctx.cull_cache->reused = false;
 		}
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
 			return;
 		}
 		// A page that is no more than the margin taller or wider than the window and has nothing in it that scrolls has no box far from the
@@ -2606,6 +2606,31 @@ class Builder {
 				emit_marker_shape(p_id, b, b.text_fragments[i], b.text_fragments[i].style ? *b.text_fragments[i].style : *st);
 			}
 			return;
+		}
+		// Selected text (by touch): the ranges get their background first, behind the glyphs, the text colour unchanged.
+		if (ctx.selection) {
+			if (const Vector<FindRange> *ranges = ctx.selection->boxes.getptr(p_id)) {
+				Color color = SELECTION_COLOR;
+				if (ctx.styles && dom && b.node != INVALID_NODE && dom->is_alive(b.node)) {
+					if (const ComputedStyle *sel = ctx.styles->get_pseudo(dom->get(b.node).parent, PSEUDO_ELEMENT_SELECTION)) {
+						if (sel->background_color.a > 0.0f) {
+							color = sel->background_color;
+						}
+					}
+				}
+				for (const FindRange &fr : *ranges) {
+					Vector<Rect2> rects;
+					html_ui_text_range_rects(b, fr.start, fr.end, rects);
+					for (const Rect2 &r : rects) {
+						PaintOp bg;
+						bg.type = PAINT_BOX;
+						bg.box = p_id;
+						bg.shape.rect = r;
+						bg.color = color;
+						emit(bg);
+					}
+				}
+			}
 		}
 		// Find in page: the ranges of this text a match covers get their background first, behind every fragment's glyphs (the text colour
 		// stays: Chrome draws the match in black on yellow, orange for the current one).
@@ -5523,7 +5548,7 @@ class Builder {
 	}
 
 	bool cull_should_run() const {
-		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find) {
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find || ctx.selection) {
 			return false;
 		}
 		const float view_w = tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x;
@@ -5971,7 +5996,7 @@ class Builder {
 		if (tree.damage.full || pc->epoch != cache_epoch) {
 			return false;
 		}
-		if (ctx.find || ctx.text_fx || (ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
+		if (ctx.find || ctx.selection || ctx.text_fx || (ctx.font_size_animating && !ctx.font_size_animating->is_empty())) {
 			return false;
 		}
 		if (out.has_shader_pictures || root_box != out.prev_root_box || !same_top_layer()) {
