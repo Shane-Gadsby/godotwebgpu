@@ -123,6 +123,9 @@ private:
 	char canvas_id[256] = { 0 };
 	bool cursor_inside_canvas = true;
 	DisplayServerEnums::CursorShape cursor_shape = DisplayServerEnums::CURSOR_ARROW;
+	// Bumped by every cursor_set_custom_image() for a shape, so a texture's pixels that arrive late (_cursor_image_ready())
+	// cannot replace a cursor set after them.
+	uint32_t cursor_custom_serial[DisplayServerEnums::CURSOR_MAX] = {};
 	Point2i last_click_pos = Point2(-100, -100); // TODO check this again.
 	uint64_t last_click_ms = 0;
 	MouseButton last_click_button_index = MouseButton::NONE;
@@ -234,6 +237,8 @@ public:
 	virtual void cursor_set_shape(DisplayServerEnums::CursorShape p_shape) override;
 	virtual DisplayServerEnums::CursorShape cursor_get_shape() const override;
 	virtual void cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape = DisplayServerEnums::CURSOR_ARROW, const Vector2 &p_hotspot = Vector2()) override;
+	void _cursor_set_custom_image_now(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape, const Vector2 &p_hotspot);
+	void _cursor_image_ready(const Ref<Image> &p_image, const Ref<Resource> &p_texture, int p_shape, const Vector2 &p_hotspot, uint32_t p_serial);
 
 	// mouse
 	virtual void mouse_set_mode(DisplayServerEnums::MouseMode p_mode) override;

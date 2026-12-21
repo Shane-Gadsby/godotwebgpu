@@ -191,6 +191,11 @@ webgpu_tests/fsr3_frame_generation/run.sh bin/godot.linuxbsd.editor.x86_64 check
 # task 226): native Forward+ windowed under Xvfb, black sky + bright moon + glow/lens flare/starburst, a dim sky, controls (~25 s):
 webgpu_tests/auto_exposure_sky_noise/run.sh bin/godot.linuxbsd.editor.x86_64
 
+# Input.set_custom_mouse_cursor with every kind of texture on the web (an ImageTexture, an imported texture's image, an AtlasTexture, a
+# VRAM-compressed import, a shape set twice or cleared before the read-back arrives): exports a fixture, loads it in real-GPU Chrome
+# under Xvfb and checks each shape's cursor pixels and hotspot and that the console has no error (~40 s, board task 515):
+webgpu_tests/web_custom_cursor/run.sh
+
 # Shader-bake isolation: an interactive Web export from a windowed editor (Xvfb, Vulkan) with FSR 2 + TAA in its 3D
 # viewport; fails on a "Mismatch uniform type" in the editor's log or an FSR 2 pass baked in the editor's flavor (~1 min):
 webgpu_tests/bake_isolation/run.sh
