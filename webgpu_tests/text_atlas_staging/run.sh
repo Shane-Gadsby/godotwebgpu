@@ -4,7 +4,7 @@
 # one frame, and the video memory that is neither a texture nor a buffer (the upload staging blocks, 256 KB each) is compared before
 # and after. Before the fix it grew by 46 MB for this burst, now by 1.5 MB. The text must also be drawn (lit pixels), or the
 # test proves nothing.
-# Usage: run.sh [godot binary]   (default bin/godot.linuxbsd.editor.x86_64; a template_release works too); about 15 s.
+# Usage: run.sh [godot binary]   (default bin/godot.linuxbsd.editor.x86_64); about 15 s.
 set -uo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/silent.sh"
 HERE="$(cd "$(dirname "$0")" && pwd)"
