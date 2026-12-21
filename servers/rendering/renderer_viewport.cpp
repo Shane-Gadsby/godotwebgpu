@@ -1411,6 +1411,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	int vertices_drawn = 0;
 	int objects_drawn = 0;
 	int draw_calls_used = 0;
+	int canvas_lights_dropped = 0;
 
 	for (int i = 0; i < sorted_active_viewports.size(); i++) {
 		// TODO Somehow print the index
@@ -1560,6 +1561,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		objects_drawn += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME];
 		vertices_drawn += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME];
 		draw_calls_used += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME];
+		canvas_lights_dropped += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_LIGHTS_DROPPED_IN_FRAME];
 	}
 
 	RSG::scene->set_debug_draw_mode(RSE::VIEWPORT_DEBUG_DRAW_DISABLED);
@@ -1567,6 +1569,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	total_objects_drawn = objects_drawn;
 	total_vertices_drawn = vertices_drawn;
 	total_draw_calls_used = draw_calls_used;
+	total_canvas_lights_dropped = canvas_lights_dropped;
 
 	RENDER_TIMESTAMP("< Render Viewports");
 
@@ -2627,6 +2630,9 @@ int RendererViewport::get_total_primitives_drawn() const {
 }
 int RendererViewport::get_total_draw_calls_used() const {
 	return total_draw_calls_used;
+}
+int RendererViewport::get_total_canvas_lights_dropped() const {
+	return total_canvas_lights_dropped;
 }
 
 int RendererViewport::get_num_viewports_with_motion_vectors() const {

@@ -48,7 +48,7 @@ layout(std140) uniform CanvasData { //ubo:0
 
 	uint directional_light_count;
 	float tex_to_sdf;
-	uint pad1;
+	uint canvas_flags;
 	uint pad2;
 };
 
@@ -57,6 +57,10 @@ layout(std140) uniform CanvasData { //ubo:0
 #define LIGHT_FLAGS_BLEND_MODE_ADD uint(0 << 16)
 #define LIGHT_FLAGS_BLEND_MODE_SUB uint(1 << 16)
 #define LIGHT_FLAGS_BLEND_MODE_MIX uint(2 << 16)
+#define LIGHT_FLAGS_BLEND_MODE_LIGHTEN uint(3 << 16)
+#define CANVAS_FLAGS_LIGHT_BLEND_ORDER_INDEPENDENT uint(1 << 1)
+// The top 8 bits of lights[3] (the 15th light never uses its 4th byte): directional lights this item does not answer to.
+#define INSTANCE_LIGHTS_DIRECTIONAL_EXCLUDE_SHIFT 24u
 #define LIGHT_FLAGS_BLEND_MODE_MASK uint(3 << 16)
 #define LIGHT_FLAGS_HAS_SHADOW uint(1 << 20)
 #define LIGHT_FLAGS_FILTER_SHIFT 22

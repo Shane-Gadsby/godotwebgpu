@@ -3297,6 +3297,18 @@
 			Maximum number of uniform sets that will be cached by the 2D renderer when batching draw calls.
 			[b]Note:[/b] Increasing this value can improve performance if the project renders many unique sprite textures every frame.
 		</member>
+		<member name="rendering/2d/lighting/directional_lights_use_item_mask" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a [DirectionalLight2D] only lights the canvas items whose [member CanvasItem.light_mask] shares a layer with the light's [member Light2D.range_item_cull_mask], like every other [Light2D]. If [code]false[/code] (the default), a [DirectionalLight2D] lights every canvas item whatever its [member CanvasItem.light_mask], as in Godot 4.8 and before. This is a project setting, not a property of each light, so a project turns the corrected behavior on in one place. Read every frame, so it can be changed at run time.
+			[b]Note:[/b] This setting is specific to Godot WebGPU.
+		</member>
+		<member name="rendering/2d/lighting/light_selection" type="int" setter="" getter="" default="0">
+			Which lights a canvas item uses when more than 15 reach it (a canvas item draws at most 15 lights). [code]Importance[/code] (the default) keeps the 15 lights that matter most to the item (brighter, closer and covering more of it), in a stable choice; [code]List Order[/code] keeps the first 15 in the canvas's light list, as Godot 4.8 and before. A scene with 15 lights or fewer on every item is not affected. How many lights were left out is [constant RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME].
+			[b]Note:[/b] This setting is specific to Godot WebGPU. It is read every frame, so it can be changed at run time.
+		</member>
+		<member name="rendering/2d/lighting/order_independent_blend" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the blend modes of the [Light2D]s that reach a canvas item no longer depend on the order of the lights: [constant Light2D.BLEND_MODE_ADD] and [constant Light2D.BLEND_MODE_SUB] lights are applied first, then [constant Light2D.BLEND_MODE_LIGHTEN] lights (the largest of them), then [constant Light2D.BLEND_MODE_MIX] lights, whose result is the average of their colors weighted by their alpha (the same as before for a single Mix light). If [code]false[/code] (the default), each light is blended in turn in the order of the canvas's light list, which depends on the order the lights were created in. A scene that only uses [constant Light2D.BLEND_MODE_ADD] lights looks the same either way.
+			[b]Note:[/b] This setting is specific to Godot WebGPU. It is read every frame, so it can be changed at run time.
+		</member>
 		<member name="rendering/2d/sdf/oversize" type="int" setter="" getter="" default="1">
 			Controls how much of the original viewport size should be covered by the 2D signed distance field. This SDF can be sampled in [CanvasItem] shaders and is used for [GPUParticles2D] collision. Higher values allow portions of occluders located outside the viewport to still be taken into account in the generated signed distance field, at the cost of performance. If you notice particles falling through [LightOccluder2D]s as the occluders leave the viewport, increase this setting.
 			The percentage specified is added on each axis and on both sides. For example, with the default setting of 120%, the signed distance field will cover 20% of the viewport's size outside the viewport on each side (top, right, bottom, left).

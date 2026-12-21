@@ -35,6 +35,7 @@
 #include "drivers/gles3/shaders/canvas.glsl.gen.h"
 #include "drivers/gles3/shaders/canvas_occlusion.glsl.gen.h"
 #include "drivers/gles3/storage/material_storage.h"
+#include "servers/rendering/canvas_lighting_2d.h"
 #include "servers/rendering/renderer_canvas_render.h"
 #include "servers/rendering/rendering_server_enums.h"
 
@@ -174,7 +175,7 @@ public:
 
 		uint32_t directional_light_count;
 		float tex_to_sdf;
-		uint32_t pad1;
+		uint32_t flags; // CanvasLighting2D::STATE_FLAG_*
 		uint32_t pad2;
 	};
 
@@ -306,6 +307,7 @@ public:
 		int shadow_texture_size = 2048;
 
 		bool using_directional_lights = false;
+		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 
 		RID current_tex;
 		RSE::CanvasItemTextureFilter current_filter_mode = RSE::CANVAS_ITEM_TEXTURE_FILTER_MAX;

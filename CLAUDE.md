@@ -180,6 +180,14 @@ tests/default_folders/run.sh
 tests/editor_class_cache/run.sh
 
 
+# 2D lighting (webgpu_site/LIGHTING_2D_DESIGN.md, TASKS.md 2.93, board task 538): 21 runs of point lights, shadows, normal maps, blend modes,
+# a directional light, more lights than an item can draw and the Lighten blend, compared pixel for pixel with refs/<renderer> (made by an engine
+# without the 2D lighting work for every run of an existing scene, so they prove old scenes render the same), with each other and with the lights-
+# dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
+# as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
+webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
+bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*CanvasLighting2D*"
+
 # Atmosphere phase 2 (webgpu_notes/TASKS.md 2.77): the sun's disc and its setting, shadowed shafts, a moon, stars, the atmosphere
 # without a Sky, absorption presets and the time of day helper, as checks on windowed Vulkan renders under Xvfb (~5 min);
 # bench.sh is the frame time A/B (quarter size window, trap 126):
