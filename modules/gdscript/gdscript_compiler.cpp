@@ -417,7 +417,9 @@ GDScriptCodeGenerator::Address GDScriptCompiler::_parse_expression(CodeGen &code
 				case GDScriptParser::IdentifierNode::NATIVE_CLASS:
 				case GDScriptParser::IdentifierNode::UNDEFINED_SOURCE: {
 					// Try globals.
-					if (GDScriptLanguage::get_singleton()->get_global_map().has(identifier)) {
+					// A project's own global class hides the engine's class of the same name; its autoload does not need this, its slot is replaced.
+					const bool hidden_native_class = ScriptServer::is_native_class_hidden(identifier) && !ProjectSettings::get_singleton()->has_autoload(identifier);
+					if (!hidden_native_class && GDScriptLanguage::get_singleton()->get_global_map().has(identifier)) {
 						// If it's an autoload singleton, we postpone to load it at runtime.
 						// This is so one autoload doesn't try to load another before it's compiled.
 						HashMap<StringName, ProjectSettings::AutoloadInfo> autoloads(ProjectSettings::get_singleton()->get_autoload_list());
@@ -3114,7 +3116,7 @@ Error GDScriptCompiler::_prepare_compilation(GDScript *p_script, const GDScriptP
 	p_script->_is_abstract = p_class->is_abstract;
 
 	if (p_script->local_name != StringName()) {
-		if (GDScriptAnalyzer::class_exists(p_script->local_name)) {
+		if (GDScriptAnalyzer::class_exists(p_script->local_name) && !ClassDB::is_class_project_overridable(p_script->local_name)) { // A class the fork added yields to the project's own names.
 			_set_error(vformat(R"(The class "%s" shadows a native class)", p_script->local_name), p_class);
 			return ERR_ALREADY_EXISTS;
 		}

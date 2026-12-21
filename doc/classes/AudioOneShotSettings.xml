@@ -16,6 +16,8 @@
 		    play_audio_one_shot(preload("res://sfx/step.ogg"), &amp;"Effects", null, footstep_settings)
 		[/codeblock]
 		Properties under [b]Distance[/b] apply to one kind of player only: [member attenuation] to [AudioStreamPlayer2D]; [member unit_size], [member max_db] and [member attenuation_model] to [AudioStreamPlayer3D].
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]AudioOneShotSettings[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 	</tutorials>

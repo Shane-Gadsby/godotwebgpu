@@ -16,6 +16,8 @@
 		[/codeblock]
 		Without either check, it takes everything.
 		The zone follows the camera, and works with touch and with drags by keyboard or gamepad. It is only in the way while something that it takes is being dragged: clicks and other drags go to what is behind it. What is drawn in front of it, such as a panel, gets the drop first. A disabled or hidden zone takes nothing.
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]DropZone2D[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 		<link title="Node2D pointer input">$DOCS_URL/tutorials/2d/node_2d_pointer_input.html</link>

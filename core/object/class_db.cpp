@@ -1809,6 +1809,19 @@ bool ClassDB::is_class_exposed(const StringName &p_class) {
 	return ti->exposed;
 }
 
+void ClassDB::set_class_project_overridable(const StringName &p_class) {
+	Locker::Lock lock(Locker::STATE_WRITE);
+
+	ERR_FAIL_COND_MSG(!classes.has(p_class), vformat("Cannot mark the unregistered class '%s' as overridable by the project.", String(p_class)));
+	project_overridable_classes.insert(p_class);
+}
+
+bool ClassDB::is_class_project_overridable(const StringName &p_class) {
+	Locker::Lock lock(Locker::STATE_READ);
+
+	return project_overridable_classes.has(p_class);
+}
+
 bool ClassDB::is_class_reloadable(const StringName &p_class) {
 	Locker::Lock lock(Locker::STATE_READ);
 
@@ -1877,6 +1890,7 @@ void ClassDB::get_extensions_for_type(const StringName &p_class, List<String> *p
 
 HashMap<StringName, HashMap<StringName, Variant>> ClassDB::default_values;
 HashSet<StringName> ClassDB::default_values_cached;
+HashSet<StringName> ClassDB::project_overridable_classes;
 
 Variant ClassDB::class_get_default_property_value(const StringName &p_class, const StringName &p_property, bool *r_valid) {
 	{

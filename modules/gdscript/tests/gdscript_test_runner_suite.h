@@ -30,11 +30,13 @@
 
 #pragma once
 
+#include "../gdscript_analyzer.h"
 #include "../gdscript_cache.h"
 #include "../gdscript_parser.h"
 #include "../gdscript_tokenizer_buffer.h"
 #include "gdscript_test_runner.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "tests/test_macros.h"
@@ -92,6 +94,81 @@ func _init():
 	Ref<RefCounted> ref_counted = memnew(RefCounted);
 	ref_counted->set_script(gdscript);
 	CHECK_MESSAGE(int(ref_counted->get_meta("result")) == 42, "The script should assign object metadata successfully.");
+}
+
+TEST_CASE("[Modules][GDScript] A project's own autoload hides an engine class the fork added") {
+	GDScriptLanguage::get_singleton()->init();
+	const String autoload_path = TestUtils::get_temp_path("gdscript_hidden_autoload.gd");
+	{
+		Ref<FileAccess> fa = FileAccess::open(autoload_path, FileAccess::ModeFlags::WRITE);
+		fa->store_string("extends Node\nvar audio_music := 0.5\n");
+		fa->close();
+	}
+
+	const String user_source = R"(
+extends RefCounted
+
+func test():
+	return PlayerSettings.audio_music
+)";
+
+	// Without the autoload, PlayerSettings is the engine's singleton, which has no such member.
+	CHECK(ClassDB::is_class_project_overridable("PlayerSettings"));
+	CHECK(!ScriptServer::is_native_class_hidden("PlayerSettings"));
+	{
+		Ref<GDScript> gdscript = memnew(GDScript);
+		gdscript->set_source_code(user_source);
+		ERR_PRINT_OFF;
+		const Error error = gdscript->reload();
+		ERR_PRINT_ON;
+		CHECK_MESSAGE(error != OK, "Without the project's autoload the engine's PlayerSettings has no audio_music.");
+	}
+
+	ProjectSettings::AutoloadInfo info;
+	info.name = "PlayerSettings";
+	info.path = autoload_path;
+	info.is_singleton = true;
+	ProjectSettings::get_singleton()->add_autoload(info);
+
+	CHECK(ScriptServer::is_native_class_hidden("PlayerSettings"));
+	CHECK(!GDScriptAnalyzer::native_class_visible("PlayerSettings"));
+	CHECK_MESSAGE(GDScriptAnalyzer::class_exists("PlayerSettings"), "The engine's class itself is still registered.");
+	{
+		Ref<GDScript> gdscript = memnew(GDScript);
+		gdscript->set_source_code(user_source);
+		const Error error = gdscript->reload();
+		CHECK_MESSAGE(error == OK, "With the project's autoload, PlayerSettings is the project's.");
+	}
+
+	ProjectSettings::get_singleton()->remove_autoload("PlayerSettings");
+	CHECK(!ScriptServer::is_native_class_hidden("PlayerSettings"));
+}
+
+TEST_CASE("[Modules][GDScript] A project's global class hides an engine class the fork added, and never one of official Godot") {
+	GDScriptLanguage::get_singleton()->init();
+	const String class_path = TestUtils::get_temp_path("gdscript_hidden_class.gd");
+	{
+		Ref<FileAccess> fa = FileAccess::open(class_path, FileAccess::ModeFlags::WRITE);
+		fa->store_string("class_name SceneTransition\nextends RefCounted\nvar marker := 3\n");
+		fa->close();
+	}
+	ScriptServer::add_global_class("SceneTransition", "RefCounted", "GDScript", class_path, false, false);
+	CHECK(ScriptServer::is_native_class_hidden("SceneTransition"));
+	CHECK(!ScriptServer::is_native_class_hidden("Node"));
+
+	Ref<GDScript> gdscript = memnew(GDScript);
+	gdscript->set_source_code(R"(
+extends RefCounted
+
+func test() -> int:
+	var transition := SceneTransition.new()
+	return transition.marker
+)");
+	const Error error = gdscript->reload();
+	CHECK_MESSAGE(error == OK, "SceneTransition is the project's class, which is constructible and has a marker.");
+
+	ScriptServer::remove_global_class("SceneTransition");
+	CHECK(!ScriptServer::is_native_class_hidden("SceneTransition"));
 }
 
 TEST_CASE("[Modules][GDScript] Loading keeps ResourceCache and GDScriptCache in sync") {

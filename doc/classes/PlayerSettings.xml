@@ -26,6 +26,8 @@
 		[/codeblock]
 		Only what the player changed is saved. Everything else follows its default, so an update of the game that changes a default changes it for everyone who never touched that setting. When you run the game from the editor and have changed the default of a setting that you had also changed as a player, your saved value is dropped, with a message, so that the new default shows.
 		[b]Note:[/b] Browsers only allow full screen after a click or a key press, so on the Web it is not applied when the game starts.
+
+		[b]Note:[/b] A project's own autoload or global script class named [code skip-lint]PlayerSettings[/code] hides this singleton in scripts, with a warning when the project loads. The engine's singleton stays reachable as [code]Engine.get_singleton("PlayerSettings")[/code].
 	</description>
 	<tutorials>
 		<link title="Player settings">$DOCS_URL/tutorials/io/player_settings.html</link>

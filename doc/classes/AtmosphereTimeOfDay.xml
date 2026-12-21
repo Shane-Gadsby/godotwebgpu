@@ -6,6 +6,8 @@
 	<description>
 		[AtmosphereTimeOfDay] works out where the sun and the moon are for a latitude and longitude, a date and a local hour, aims two [DirectionalLight3D] nodes at them, turns the star sphere of an [Environment] with the local sidereal time, and can advance the clock so a day passes in [member day_length] seconds. The moon's light energy is [member moon_light_energy] times the lit fraction of its disc, so a new moon gives no light. Pair it with an [Environment] that has [member Environment.atmosphere_enabled], [member Environment.atmosphere_moon_enabled] and the stars on.
 		The astronomy is low precision (a few hundredths of a degree for the sun, about a degree for the moon), which is far more than a sky needs. [member north_angle] turns the world: at [code]0[/code] north is [code]-Z[/code] and east is [code]+X[/code].
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]AtmosphereTimeOfDay[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 	</tutorials>

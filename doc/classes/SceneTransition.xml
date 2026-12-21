@@ -5,6 +5,8 @@
 	</brief_description>
 	<description>
 		Returned by [method SceneTree.transition_to_scene].
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]SceneTransition[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 		<link title="Changing scenes with a transition">$DOCS_URL/tutorials/scripting/scene_transitions.html</link>

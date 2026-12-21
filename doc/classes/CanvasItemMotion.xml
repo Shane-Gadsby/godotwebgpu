@@ -10,6 +10,8 @@
 		$Counter.play_effect("bounce")
 		[/codeblock]
 		A motion stands still while its node can't process, for example while the game is paused.
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]CanvasItemMotion[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 		<link title="Moving things and effects">$DOCS_URL/tutorials/animation/moving_and_effects.html</link>

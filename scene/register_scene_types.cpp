@@ -489,6 +489,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(HTTPRequest);
 	GDREGISTER_CLASS(Timer);
 	GDREGISTER_CLASS(SectionStreamer);
+	ClassDB::set_class_project_overridable(SNAME("SectionStreamer")); // Yields to a project's own name.
 	GDREGISTER_CLASS(CanvasLayer);
 	GDREGISTER_CLASS(ResourcePreloader);
 	GDREGISTER_CLASS(Window);
@@ -575,6 +576,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(OptionButton);
 	GDREGISTER_CLASS(SpinBox);
 	GDREGISTER_CLASS(NamedColorSource);
+	ClassDB::set_class_project_overridable(SNAME("NamedColorSource")); // Yields to a project's own name.
 	GDREGISTER_CLASS(ColorPicker);
 	GDREGISTER_CLASS(ColorPickerButton);
 	GDREGISTER_CLASS(RichTextLabel);
@@ -612,10 +614,15 @@ void register_scene_types() {
 	/* REGISTER ANIMATION */
 	GDREGISTER_CLASS(Tween);
 	GDREGISTER_ABSTRACT_CLASS(CanvasItemMotion);
+	ClassDB::set_class_project_overridable(SNAME("CanvasItemMotion")); // Yields to a project's own name.
 	GDREGISTER_ABSTRACT_CLASS(Walk2D);
+	ClassDB::set_class_project_overridable(SNAME("Walk2D")); // Yields to a project's own name.
 	GDREGISTER_ABSTRACT_CLASS(FloatingText);
+	ClassDB::set_class_project_overridable(SNAME("FloatingText")); // Yields to a project's own name.
 	GDREGISTER_ABSTRACT_CLASS(SceneTransition);
+	ClassDB::set_class_project_overridable(SNAME("SceneTransition")); // Yields to a project's own name.
 	GDREGISTER_ABSTRACT_CLASS(Spotlight);
+	ClassDB::set_class_project_overridable(SNAME("Spotlight")); // Yields to a project's own name.
 	GDREGISTER_ABSTRACT_CLASS(Tweener);
 	GDREGISTER_CLASS(PropertyTweener);
 	GDREGISTER_CLASS(IntervalTweener);
@@ -691,6 +698,7 @@ void register_scene_types() {
 	GDREGISTER_ABSTRACT_CLASS(Light3D);
 	GDREGISTER_CLASS(DirectionalLight3D);
 	GDREGISTER_CLASS(AtmosphereTimeOfDay);
+	ClassDB::set_class_project_overridable(SNAME("AtmosphereTimeOfDay")); // Yields to a project's own name.
 	GDREGISTER_CLASS(OmniLight3D);
 	GDREGISTER_CLASS(SpotLight3D);
 	GDREGISTER_CLASS(AreaLight3D);
@@ -863,6 +871,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(CollisionShape2D);
 	GDREGISTER_CLASS(CollisionPolygon2D);
 	GDREGISTER_CLASS(DropZone2D);
+	ClassDB::set_class_project_overridable(SNAME("DropZone2D")); // Yields to a project's own name.
 	GDREGISTER_CLASS(RayCast2D);
 	GDREGISTER_CLASS(ShapeCast2D);
 #endif // PHYSICS_2D_DISABLED
@@ -934,6 +943,7 @@ void register_scene_types() {
 #ifndef _3D_DISABLED
 	GDREGISTER_CLASS(AudioStreamPlayer3D);
 	GDREGISTER_CLASS(AcousticSurface3D);
+	ClassDB::set_class_project_overridable(SNAME("AcousticSurface3D")); // Yields to a project's own name.
 #ifndef PHYSICS_3D_DISABLED
 	AudioOcclusionTracer::create();
 	AudioReverbTracer::create();
@@ -987,6 +997,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(Compositor);
 	GDREGISTER_CLASS(Environment);
 	GDREGISTER_CLASS(AtmospherePreset);
+	ClassDB::set_class_project_overridable(SNAME("AtmospherePreset")); // Yields to a project's own name.
 	GDREGISTER_VIRTUAL_CLASS(CameraAttributes);
 	GDREGISTER_CLASS(CameraAttributesPhysical);
 	GDREGISTER_CLASS(CameraAttributesPractical);
@@ -1076,6 +1087,7 @@ void register_scene_types() {
 	GDREGISTER_VIRTUAL_CLASS(AudioStreamPlaybackResampled);
 	GDREGISTER_CLASS(AudioStreamPlayer);
 	GDREGISTER_CLASS(AudioOneShotSettings);
+	ClassDB::set_class_project_overridable(SNAME("AudioOneShotSettings")); // Yields to a project's own name.
 	GDREGISTER_CLASS(AudioStreamWAV);
 	GDREGISTER_CLASS(AudioStreamMicrophone);
 	GDREGISTER_CLASS(AudioStreamPolyphonic);
@@ -1473,6 +1485,7 @@ void register_scene_singletons() {
 	Engine::get_singleton()->add_singleton(Engine::Singleton("ThemeDB", ThemeDB::get_singleton()));
 
 	GDREGISTER_CLASS(PlayerSettings);
+	ClassDB::set_class_project_overridable(SNAME("PlayerSettings")); // Yields to a project's own name.
 	Engine::get_singleton()->add_singleton(Engine::Singleton("PlayerSettings", PlayerSettings::get_singleton()));
 
 	OS::get_singleton()->benchmark_end_measure("Scene", "Register Singletons");

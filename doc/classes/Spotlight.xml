@@ -13,6 +13,8 @@
 		], { "id": "first_day" }).finished
 		[/codeblock]
 		The hole follows its target when it moves. The bubble goes where there is room. The keyboard, gamepads and screen readers work in it, and [code]ui_cancel[/code] skips it.
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]Spotlight[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 		<link title="Pointing things out to new players">$DOCS_URL/tutorials/ui/spotlight.html</link>

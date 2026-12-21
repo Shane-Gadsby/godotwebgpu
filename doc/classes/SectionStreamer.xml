@@ -16,6 +16,8 @@
 		[/codeblock]
 		[b]How a section reaches the tree:[/b] the section's root node is added to the parent first, empty, and its children follow over the next frames. Scripts on the root that look for their children in [code]_ready()[/code] will not find them yet. Give the root a method called [code]_section_ready()[/code] instead: it is called once, after every child is in the tree, just before [signal section_ready] is emitted. The same goes for children that reach for each other in [code]_ready()[/code] by path: they are added in scene order, so a child can find the siblings that come before it.
 		[b]Note:[/b] [SectionStreamer] needs threads. Check [method is_supported] and fall back to ordinary [method PackedScene.instantiate] on a platform where it returns [code]false[/code] (a web export without thread support).
+
+		[b]Note:[/b] A project's own global script class or autoload named [code skip-lint]SectionStreamer[/code] hides this class in scripts, with a warning when the project loads. The engine's class stays reachable through [method ClassDB.instantiate] and [method ClassDB.class_exists].
 	</description>
 	<tutorials>
 	</tutorials>
