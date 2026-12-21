@@ -13917,6 +13917,57 @@ other benches.
   3943 cases pass. The web (WebGPU) run of the pixel fixture is not done: export `webgpu_tests/lighting_2d_shapes/project` with the
   web template and compare with the native images.
 
+### 4.156 Canvas group runs: the plan and the hoist kept from frame to frame (December 2026) *(board task 549, subtask of 172)*
+
+`_plan_canvas_group_run()` and `_hoist_canvas_group_run()` (task 533's group runs) ran for every run of every frame: 17.6 + 26.0 us on
+the cookbook screen and 13.1 + 4.7 us on the cafe (SIGPROF sampler on CHI, lavapipe, `RendererCanvasRenderRD::_plan_canvas_group_run`
+and `_hoist_canvas_group_run`, inclusive, per frame). `_plan_canvas_group_run_cached()` (`servers/rendering/renderer_rd/canvas_group_run_cache.cpp`)
+now keeps what they found, per first item of a run (32 plans, least recently used out), and reuses it while the list is the same.
+
+- **The key** is everything the two functions read, nothing else. For each item of the list from the run's first item to the last one
+  either looked at (counted as they go: `group_plan_visited`, `group_hoist_visited`; the three calls of a plan, the hoist and the
+  plan again are combined), a `GroupRunKey`: the item itself (so its place in the list), its group owner, `global_rect_cache`,
+  `final_transform`'s two columns, `material`, its `material_owner` and that one's material, what the material's shader says
+  (valid, uses the screen, a distance field, time: `_canvas_group_run_item_ok()` asks the same), the flags `copy_back_buffer`,
+  `skeleton`, `vp_render`, `repeat_source`, `repeat_source_item` and whether it has a canvas group, and the group's `mode`,
+  `sample_reach`, `clear_margin` and `blur_mipmaps`. The first item of a group is followed by its owner's key when the owner is not
+  among the items kept (the plan reads the owner before it gets there). After the last item, the item that follows it (or the end).
+  Not in it: the commands, z (the list is in z order), clip (`_render_batch_items()` reads the live items), modulate. Outside the
+  list: the back buffer size, whether groups may be drawn elsewhere in it (no lights) and the hoisting flag, which belong to the plan,
+  and the frame's `group_hoist_budget`: a plan that spent more than the budget left is not reused, and one made when the budget had
+  run out is never kept (the budget gates decided it). A reused plan spends what it spent.
+- **What is kept** is the hoist's new order of the items it moved (put back by relinking `next`, the rest of the list as it stands),
+  `group_run_children`, `group_run_screen` and their shifts, the last item, the clear rectangle, and the counts. Items are compared
+  by pointer and field, never dereferenced from the plan: only items the live list has are touched.
+- **Tests**: `modules/html_ui/tests/group_run_cache/run.sh` (about 10 s; HtmlView page in `tests/pixel/group_run_cache/`, plain groups
+  through the RenderingServer in `rs.gd`) changes one input at a time and checks from the verbose log (`N plans reused, M plans
+  made, K us planning`) that the first frame after it made a plan and the next three none, that a page left alone (and a box
+  only recoloured) reused, that the pictures equal a run with `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1`, and that a run with
+  `GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1` (which plans every frame as well and prints `ERROR: Canvas group run cache: a reused plan
+  differs` when the two disagree) is silent. `MUTATE=all` leaves each field out of the key (`GODOT_CANVAS_GROUP_RUN_CACHE_SKIP=<field,...>`)
+  and passes when the steps meant for it fail: rect (an icon or a box moved, a child moved), item (two boxes of the same rectangle
+  changing z: only the order differs), group (blur, clip only), material (another material of the same shader), shader (the code
+  of the material's shader now uses the screen), flags (a copy of the back buffer). Run by hand, each was caught. **Not isolated**:
+  `transform` (every HTML step that turns an icon also changes its items), `owner` and `material_owner`/`owner_material` (another
+  field always carries the same change: the owner's own key, its material); they are in the key because the plan reads them, and the
+  verify runs below are what covers them. With every field left out, the run reports stale plans and errors, as expected.
+- **Checked**: filter_group_run (and `MUTATE=1`), live_pixels on Vulkan and OpenGL (also with the verify switch), the 269 pixel
+  fixtures with the verify switch (no report) and with the cache off (identical pictures), the `[HtmlUI]` unit tests (2299 cases),
+  `webgpu_tests/lighting_2d/run_native.sh` (all three renderers).
+- **Numbers** (CHI under load from other workers, lavapipe, `Canvas group runs` log line's own timer around the call, 300 frames of
+  the cookbook screen and of the cafe, 4 runs each, A/B in one binary with `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1`): a reused plan costs
+  6-8 us (the key compare of about 70 items), a new one 29-35 us. Mean per frame: cookbook 38.3 us without the cache and 26.6 with,
+  cafe 27.1 and 14.8. Against the code as it stood (sampler, before and after): cookbook 43.6 us to 26.6, cafe 17.8 to 14.8 (the
+  sampler's resolution is a few us). The page is not static: one item bobs 1 px every few frames on the cookbook screen (and one
+  every ~20 frames on the cafe), which is a real change of the hoist's input, so 60-65% of the frames in these runs reused (95% on
+  the cafe in a quicker run: it depends on the frame rate against the animation). Reuse needs a page that stays the same; the rest
+  is board task 559 (resume the plan from the first changed item: each decision depends only on the items before it).
+- **The other half of the cost** was memory: the hoist and the plan made their lists (`segments`, `skipped`, `owns`, `reaches`,
+  `rects`, ...) as locals, so every call of every frame allocated them: 43 of the 100 samples of `_hoist_canvas_group_run` were
+  `realloc`. They are members now (cleared, not freed). This also speeds a page that never reuses a plan.
+- **Switches** (all read once): `GODOT_NO_CANVAS_GROUP_RUN_CACHE=1` plans every frame as before; `GODOT_CANVAS_GROUP_RUN_CACHE_VERIFY=1`;
+  `GODOT_CANVAS_GROUP_RUN_CACHE_SKIP=item,owner,material_owner,material,owner_material,rect,transform,flags,shader,group` (tests only).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
