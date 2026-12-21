@@ -152,6 +152,10 @@ webgpu_tests/html_rider_format/run.sh
 # (windowed under Xvfb, ~1 min; after any change to html_ui's painter, incremental layout or inline styles):
 modules/html_ui/tests/live_pixels/run.sh
 
+# Filtered elements drawn in canvas group runs (hoisted past the items between them) give the same pixels as one group each,
+# in fewer passes (Vulkan under Xvfb; MUTATE=1 proves the picture check, GODOT_NO_CANVAS_GROUP_HOIST=1 the pass count):
+modules/html_ui/tests/filter_group_run/run.sh
+
 # HtmlView3D natively and in real-GPU Chrome: panels near and far (the mip chain), curved and lit, one behind the camera that
 # must not draw, a click through the window's input; console errors fail it (~1 min; SHOTS=<dir>, BROWSER=firefox):
 webgpu_tests/html_view_3d/run.sh
