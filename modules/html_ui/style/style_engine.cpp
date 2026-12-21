@@ -34,6 +34,8 @@
 #include "ua_media.gen.h"
 #include "ua_stylesheet.gen.h"
 
+#include "core/templates/safe_refcount.h"
+
 // The cascade (CSS Cascade 5), selector matching through a rule index, inheritance and incremental restyle.
 
 namespace HtmlUI {
@@ -722,6 +724,90 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	}
 }
 
+namespace {
+
+// One rule's expansion as the first view that needed it made it: sequence numbers count from the rule's own first (rebased when
+// another view takes it).
+struct SharedExpansion {
+	LocalVector<ExpandedDecl> decls;
+	uint32_t seq_count = 0;
+	bool has_cq_units = false;
+	bool custom_cq = false;
+};
+
+struct SharedSheetExpansions {
+	uint64_t revision = 0;
+	bool quirks = false; // whether the values were checked as in quirks mode (which takes unitless lengths)
+	HashMap<int, SharedExpansion> rules;
+};
+
+Mutex shared_expansion_mutex;
+HashMap<const CssStyleSheetData *, SharedSheetExpansions> shared_expansions;
+const int MAX_SHARED_EXPANSION_SHEETS = 512;
+SafeNumeric<uint64_t> shared_expansion_hits;
+
+} // namespace
+
+uint64_t StyleEngine::get_shared_expansion_hits_for_test() {
+	return shared_expansion_hits.get();
+}
+
+uint32_t StyleEngine::get_index_build_count_for_test() const {
+	return impl->index_builds;
+}
+
+void StyleEngine::forget_sheet_expansions(const CssStyleSheetData *p_sheet) {
+	MutexLock lock(shared_expansion_mutex);
+	shared_expansions.erase(p_sheet);
+}
+
+bool StyleEngine::Impl::load_shared_expansion(const CssStyleSheetData *p_sheet, int p_rule, LocalVector<ExpandedDecl> &r_out) {
+	MutexLock lock(shared_expansion_mutex);
+	HashMap<const CssStyleSheetData *, SharedSheetExpansions>::Iterator sheet = shared_expansions.find(p_sheet);
+	if (!sheet || sheet->value.revision != p_sheet->revision || sheet->value.quirks != quirks_mode) {
+		return false;
+	}
+	HashMap<int, SharedExpansion>::Iterator rule = sheet->value.rules.find(p_rule);
+	if (!rule) {
+		return false;
+	}
+	shared_expansion_hits.increment();
+	const SharedExpansion &e = rule->value;
+	r_out.reserve(r_out.size() + e.decls.size());
+	for (const ExpandedDecl &d : e.decls) {
+		ExpandedDecl copy = d;
+		copy.seq = next_seq + d.seq;
+		r_out.push_back(copy);
+	}
+	next_seq += e.seq_count;
+	has_cq_units = has_cq_units || e.has_cq_units;
+	custom_cq = custom_cq || e.custom_cq;
+	return true;
+}
+
+void StyleEngine::Impl::store_shared_expansion(const CssStyleSheetData *p_sheet, int p_rule, const LocalVector<ExpandedDecl> &p_decls, uint32_t p_seq_start, bool p_has_cq_units, bool p_custom_cq) {
+	MutexLock lock(shared_expansion_mutex);
+	if (shared_expansions.size() >= MAX_SHARED_EXPANSION_SHEETS && !shared_expansions.has(p_sheet)) {
+		shared_expansions.clear(); // (sheets that came and went: what is still in use is made again)
+	}
+	SharedSheetExpansions &sheet = shared_expansions[p_sheet];
+	if (sheet.revision != p_sheet->revision || sheet.quirks != quirks_mode) {
+		sheet.rules.clear();
+		sheet.revision = p_sheet->revision;
+		sheet.quirks = quirks_mode;
+	}
+	SharedExpansion &e = sheet.rules[p_rule];
+	e.decls.clear();
+	for (const ExpandedDecl &d : p_decls) {
+		ExpandedDecl copy = d;
+		copy.seq = d.seq - p_seq_start;
+		e.decls.push_back(copy);
+	}
+	e.seq_count = next_seq - p_seq_start;
+	e.has_cq_units = p_has_cq_units;
+	e.custom_cq = p_custom_cq;
+}
+
 void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin) {
 	const CssRule &rule = p_sheet->rules[p_rule];
 	if (rule.selectors.selectors.is_empty()) {
@@ -738,8 +824,26 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = building_ua_index ? nullptr : (p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path); // (the shared user-agent index outlives the view whose address it would hold)
 	const bool ua_checked = is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
-	for (int i = 0; i < rule.declarations.size(); i++) {
-		expand_declaration(rule.declarations[i], i, base, set.decls, ua_checked);
+	// What a rule's declarations expand to does not depend on the view when the sheet is a file (its url()s resolve against its own
+	// path), so every view that links the same file shares one expansion instead of checking each value again.
+	const bool shareable = !building_ua_index && !ua_checked && p_sheet->revision != 0 && !p_sheet->source_path.is_empty();
+	if (shareable && load_shared_expansion(p_sheet, p_rule, set.decls)) {
+		// (its sequence numbers, its container unit flags and its place in the count are in)
+	} else {
+		const uint32_t seq_start = next_seq;
+		const bool had_cq_units = has_cq_units, had_custom_cq = custom_cq;
+		has_cq_units = false;
+		custom_cq = false;
+		const uint32_t reads_before = css_viewport_read_count();
+		for (int i = 0; i < rule.declarations.size(); i++) {
+			expand_declaration(rule.declarations[i], i, base, set.decls, ua_checked);
+		}
+		validation_viewport_reads += css_viewport_read_count() - reads_before;
+		if (shareable) {
+			store_shared_expansion(p_sheet, p_rule, set.decls, seq_start, has_cq_units, custom_cq);
+		}
+		has_cq_units = has_cq_units || had_cq_units;
+		custom_cq = custom_cq || had_custom_cq;
 	}
 	for (const ExpandedDecl &d : set.decls) {
 		if (!d.important || d.prop >= CSS_PROP_COUNT) {
@@ -2360,6 +2464,9 @@ struct ViewportReadWatch {
 
 void StyleEngine::Impl::rebuild_index() {
 	ViewportReadWatch<Impl> watch(*this);
+	const uint32_t index_reads_before = css_viewport_read_count();
+	validation_viewport_reads = 0;
+	index_builds++;
 	rules.clear();
 	ua_index = nullptr;
 	keyframes.clear();
@@ -2429,6 +2536,9 @@ void StyleEngine::Impl::rebuild_index() {
 	compute_layer_ranks();
 	for (const KeyValue<StringName, RegisteredProperty> &kv : script_registered) {
 		registered[kv.key] = kv.value;
+	}
+	if (css_viewport_read_count() - index_reads_before > validation_viewport_reads) {
+		index_viewport_dependent = true; // something besides the checking of values (a media query) read the size
 	}
 	index_valid = true;
 }
@@ -3250,7 +3360,11 @@ bool StyleEngine::set_environment(const MediaEnvironment &p_env) {
 		return false; // Only the size (and what env() reads from the view's place) changed, and nothing that was styled has read either.
 	}
 	impl->style_serial++;
-	impl->index_valid = false;
+	if (!same_but_size || impl->index_viewport_dependent) {
+		impl->index_valid = false;
+	} else {
+		impl->force_full = true; // a size that only values were computed from: they are computed again, and the index stays
+	}
 	return true;
 }
 
