@@ -51,15 +51,26 @@ int main(int argc, char **argv) {
 	tvg::Initializer::init(0);
 	std::string good = rd(argv[1]);
 	const char *reps = argc > 2 ? argv[2] : "#";
+	// Every stride-th position, and of those only shard k of n (`sweep file reps stride k n`): a big sample is sampled, a long run is split.
+	const size_t stride = argc > 3 ? strtoul(argv[3], nullptr, 10) : 1;
+	const size_t shard = argc > 5 ? strtoul(argv[4], nullptr, 10) : 0;
+	const size_t shards = argc > 5 ? strtoul(argv[5], nullptr, 10) : 1;
+	size_t tried = 0;
+	char try_name[64];
+	snprintf(try_name, sizeof try_name, "try_%zu.txt", shard);
 	for (int kind = 0; kind < 2; kind++) {
 		for (const char *rp = reps; *rp; rp++) {
 			if (kind == 0 && rp != reps) {
 				break;
 			}
-			for (size_t pos = 1; pos < good.size(); pos++) {
+			for (size_t pos = 1; pos < good.size(); pos += stride) {
+				if (((pos - 1) / stride) % shards != shard) {
+					continue;
+				}
+				tried++;
 				std::string d = good;
 				{
-					FILE *t = fopen("try.txt", "w");
+					FILE *t = fopen(try_name, "w");
 					fprintf(t, "%s %zu %c\n", kind ? "break" : "cut", pos, *rp);
 					fclose(t);
 				}
@@ -81,7 +92,7 @@ int main(int argc, char **argv) {
 			}
 		}
 	}
-	printf("no leak over %zu positions\n", good.size());
+	printf("no leak over %zu cases (stride %zu, shard %zu of %zu)\n", tried, stride, shard, shards);
 	tvg::Initializer::term();
 	return 0;
 }

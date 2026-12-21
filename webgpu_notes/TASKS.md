@@ -13568,10 +13568,14 @@ adapter lacks are named and skipped.
   a child that is not a layer. Both, with the samples `bad_easing.json` and `bad_precomp_shapes.json`, are tests in
   `test_html_ui_lottie.h`, and `modules/html_ui/tests/lottie/asan/run.sh` builds the loader under ASan/LSan without scons and fails on
   either file with the patch reverted (`THORVG=<copy>`); `SWEEP=1` cuts and breaks `loader.json` at every byte. The lsan suppression is
-  gone. A glyph with no character code was leaked too (`parseChars()`; `bad_glyph_code.json`). Found by the same byte-wise sweep and not
-  fixed: a truncated mask path (`getValue(PathSet)` via `parseMask`, `starfish.json` cut at 767) leaks its point arrays, and a font whose
-  `fName` is garbled has a null name that `LottieBuilder::updateURLFont()` and `_attachFont()` pass to `strlen()` (a crash, `text_named.json`
-  and `text_embedded.json` under `SWEEP`-style breaks).
+  gone. A glyph with no character code was leaked too (`parseChars()`; `bad_glyph_code.json`). Board task 517 fixed what the sweep then
+  found: a font or text document with a garbled name is a null that `updateURLFont()`, `_attachFont()` and `postProcess()` passed to
+  `strlen()`/`strcmp()` (a crash; patch 0008, `bad_text_font.json`, `bad_font_name.json`, which also leaked the font data), and an end
+  value (`e`) read ahead of a mask keyframe that no frame follows leaked its path (patch 0009, `bad_mask_path.json`). `SWEEP=1` now
+  sweeps every `.json` sample in four parallel shards, with a stride (about `SWEEP_CASES`=30000 cases) for the big ones, and all of them
+  are clean: every byte of the ones under 2 KB, `starfish.json` every 10th byte, `dalek.json` every 33rd, `adrock.json` every 47th. The
+  sweep also found a font data URI that is no font leaking its data (`bad_font_data.json`, `LoaderMgr::loader()`). The `.lottie`
+  samples are zips and are not swept.
 
 ### 4.147 Three HtmlView CPU costs found in Tuckr, and the leak behind one (December 2026) *(board tasks 505, 506, 507, 509)*
 

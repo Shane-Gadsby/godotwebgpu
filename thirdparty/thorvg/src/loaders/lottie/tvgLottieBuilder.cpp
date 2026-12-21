@@ -1035,7 +1035,9 @@ void LottieBuilder::updateURLFont(LottieLayer* layer, float frameNo, LottieText*
     //text load
     //TODO: cache the text instance, don't need to reload every frame.
     auto paint = Text::gen();
-    if (paint->font(doc.name) != Result::Success) {
+    //no font name (a garbled file): the fallback font
+    if (!doc.name) paint->font(nullptr);
+    else if (paint->font(doc.name) != Result::Success) {
         char* src = nullptr;
         if (text->font && text->font->path) {
             src = text->font->b64src;
@@ -1710,6 +1712,7 @@ static void _attachFont(LottieComposition* comp, LottieLayer* parent)
                 auto len = strlen(doc.name);
                 for (uint32_t i = 0; i < comp->fonts.count; ++i) {
                     auto font = comp->fonts[i];
+                    if (!font->name) continue;  //a garbled file
                     auto len2 = strlen(font->name);
                     if (len == len2 && !strcmp(font->name, doc.name)) {
                         text->font = font;
