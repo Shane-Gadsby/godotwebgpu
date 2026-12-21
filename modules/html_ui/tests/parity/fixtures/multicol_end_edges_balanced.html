@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_end_edges_balanced</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.mc{margin:0;position:absolute;background:#eee;columns:3;column-gap:10px;width:200px;column-fill:balance;height:auto}
+p{margin:0;background:#ccf}
+.o{background:#fcc}
+</style>
+</head>
+<body>
+<div class="mc" id="m0" style="left:5px;top:5px;columns:2;width:130px"><div class="o" style=""><p>aa</p></div></div>
+<div class="mc" id="m1" style="left:210px;top:5px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa</p></div></div>
+<div class="mc" id="m2" style="left:415px;top:5px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m3" style="left:620px;top:5px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m4" style="left:5px;top:265px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m5" style="left:210px;top:265px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m6" style="left:415px;top:265px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m7" style="left:620px;top:265px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m8" style="left:5px;top:525px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m9" style="left:210px;top:525px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m10" style="left:415px;top:525px;columns:2;width:130px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m11" style="left:620px;top:525px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa</p></div></div>
+<div class="mc" id="m13" style="left:210px;top:785px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m14" style="left:415px;top:785px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m15" style="left:620px;top:785px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m16" style="left:5px;top:1045px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m17" style="left:210px;top:1045px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m18" style="left:415px;top:1045px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m19" style="left:620px;top:1045px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m20" style="left:5px;top:1305px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m21" style="left:210px;top:1305px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m22" style="left:415px;top:1305px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa</p></div></div>
+<div class="mc" id="m24" style="left:5px;top:1565px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m25" style="left:210px;top:1565px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m26" style="left:415px;top:1565px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m27" style="left:620px;top:1565px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m28" style="left:5px;top:1825px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m29" style="left:210px;top:1825px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m30" style="left:415px;top:1825px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m31" style="left:620px;top:1825px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m32" style="left:5px;top:2085px;columns:2;width:130px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m33" style="left:210px;top:2085px;columns:3;width:200px"><div class="o" style=""><p>aa</p></div></div>
+<div class="mc" id="m34" style="left:415px;top:2085px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa</p></div></div>
+<div class="mc" id="m35" style="left:620px;top:2085px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m36" style="left:5px;top:2345px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m37" style="left:210px;top:2345px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m38" style="left:415px;top:2345px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m39" style="left:620px;top:2345px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m40" style="left:5px;top:2605px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m41" style="left:210px;top:2605px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m42" style="left:415px;top:2605px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m43" style="left:620px;top:2605px;columns:3;width:200px"><div class="o" style=""><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m44" style="left:5px;top:2865px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa</p></div></div>
+<div class="mc" id="m46" style="left:415px;top:2865px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m47" style="left:620px;top:2865px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m48" style="left:5px;top:3125px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m49" style="left:210px;top:3125px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m50" style="left:415px;top:3125px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m51" style="left:620px;top:3125px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m52" style="left:5px;top:3385px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m53" style="left:210px;top:3385px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m54" style="left:415px;top:3385px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m55" style="left:620px;top:3385px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa</p></div></div>
+<div class="mc" id="m57" style="left:210px;top:3645px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m58" style="left:415px;top:3645px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m59" style="left:620px;top:3645px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m60" style="left:5px;top:3905px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m61" style="left:210px;top:3905px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m62" style="left:415px;top:3905px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m63" style="left:620px;top:3905px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m64" style="left:5px;top:4165px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m65" style="left:210px;top:4165px;columns:3;width:200px"><div class="o" style="border-bottom:3px solid red;padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m66" style="left:415px;top:4165px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa</p><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m67" style="left:620px;top:4165px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa</p></div><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m68" style="left:5px;top:4425px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa</p><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m69" style="left:210px;top:4425px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa</p></div><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m70" style="left:415px;top:4425px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m71" style="left:620px;top:4425px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p></div><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m72" style="left:5px;top:4685px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p><p>aa<br>aa</p></div></div>
+<div class="mc" id="m73" style="left:210px;top:4685px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p></div><p>aa<br>aa</p></div></div>
+<div class="mc" id="m74" style="left:415px;top:4685px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa</p><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m75" style="left:620px;top:4685px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa</p></div><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m76" style="left:5px;top:4945px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m77" style="left:210px;top:4945px;columns:2;width:130px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m78" style="left:415px;top:4945px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa</p><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m79" style="left:620px;top:4945px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa</p></div><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m80" style="left:5px;top:5205px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa</p><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m81" style="left:210px;top:5205px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa</p></div><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m82" style="left:415px;top:5205px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m83" style="left:620px;top:5205px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa</p></div><p>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m84" style="left:5px;top:5465px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p><p>aa<br>aa</p></div></div>
+<div class="mc" id="m85" style="left:210px;top:5465px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa</p></div><p>aa<br>aa</p></div></div>
+<div class="mc" id="m86" style="left:415px;top:5465px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa</p><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m87" style="left:620px;top:5465px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa</p></div><p>aa<br>aa<br>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m88" style="left:5px;top:5725px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p><p>aa<br>aa<br>aa</p></div></div>
+<div class="mc" id="m89" style="left:210px;top:5725px;columns:3;width:200px"><div class="o" style="padding-bottom:6px"><div class="o" style="padding-bottom:6px"><p>aa<br>aa<br>aa<br>aa<br>aa<br>aa</p></div><p>aa<br>aa<br>aa</p></div></div>
+</body></html>
