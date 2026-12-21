@@ -1,0 +1,258 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 350,
+   "h": 280,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(1)",
+   "id": "t1",
+   "tag": "input",
+   "x": 308,
+   "y": 10,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(2)",
+   "id": "t2",
+   "tag": "input",
+   "x": 276,
+   "y": 10,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(3)",
+   "id": "t3",
+   "tag": "input",
+   "x": 244,
+   "y": 10,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>select:nth-child(4)",
+   "id": "s1",
+   "tag": "select",
+   "x": 214,
+   "y": 10,
+   "w": 24,
+   "h": 222,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>select:nth-child(4)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>select:nth-child(4)>option:nth-child(2)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>button:nth-child(5)",
+   "id": "b1",
+   "tag": "button",
+   "x": 182,
+   "y": 10,
+   "w": 26,
+   "h": 236,
+   "text": [
+    [
+     185,
+     18,
+     20,
+     220
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(6)",
+   "id": "t4",
+   "tag": "input",
+   "x": 150,
+   "y": 10,
+   "w": 26,
+   "h": 174,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>textarea:nth-child(7)",
+   "id": "ta1",
+   "tag": "textarea",
+   "x": 98,
+   "y": 10,
+   "w": 46,
+   "h": 226,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 350,
+   "y": 0,
+   "w": 350,
+   "h": 280,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>input:nth-child(1)",
+   "id": "u1",
+   "tag": "input",
+   "x": 360,
+   "y": 10,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>input:nth-child(2)",
+   "id": "u2",
+   "tag": "input",
+   "x": 392,
+   "y": 10,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(3)",
+   "id": "u3",
+   "tag": "select",
+   "x": 424,
+   "y": 10,
+   "w": 24,
+   "h": 222,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(3)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>select:nth-child(3)>option:nth-child(2)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>button:nth-child(4)",
+   "id": "u4",
+   "tag": "button",
+   "x": 454,
+   "y": 10,
+   "w": 26,
+   "h": 236,
+   "text": [
+    [
+     457,
+     18,
+     20,
+     220
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>textarea:nth-child(5)",
+   "id": "ua1",
+   "tag": "textarea",
+   "x": 486,
+   "y": 10,
+   "w": 86,
+   "h": 103,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 290,
+   "w": 350,
+   "h": 280,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>input:nth-child(1)",
+   "id": "v1",
+   "tag": "input",
+   "x": 308,
+   "y": 300,
+   "w": 26,
+   "h": 256,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>textarea:nth-child(2)",
+   "id": "va1",
+   "tag": "textarea",
+   "x": 216,
+   "y": 300,
+   "w": 86,
+   "h": 103,
+   "text": []
+  }
+ ],
+ "fixture": "form_vertical_upright_latin",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

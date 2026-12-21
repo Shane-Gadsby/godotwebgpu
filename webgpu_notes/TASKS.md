@@ -8362,6 +8362,14 @@ D1 to D5 (native C++, no Rust; fork-only; no GDScript parser changes) are in DES
   (task 396) was within 0.004 ms on every screen: none. Still to do: time 397 on an idle PC (it targets inventory's 0.73 ms gap
   and list_cv's 7.7 ms display list), 400 part B (pooled immutable styles), one profiling pass. Design notes for every wave are
   in `modules/html_ui/DESIGN.md`; the state, costs and ranked leads are the board doc `handover203`.
+- **Layout leftovers against Chrome 159 (board task 394), 2026-12-21:** annotations of one ruby line now share one level (the gap
+  is the largest base reach plus the largest annotation reach of the line, per side); a balanced multicol grows its columns when
+  one cannot hold the orphans or widows lines Blink asks of it; a pre-wrap space that hangs after an atomic is a text rectangle of
+  its own, and `break-spaces` breaks between an atomic and the space after it; `flip-start` with flip-block or flip-inline is one
+  transform (Blink's canonical order), which moved `pos_anchor_try_start_combo` out of `known_failing` (the folder is gone);
+  vertical-lr sup and sub (`vert_valign`) and `ruby_mixed_line` need no tolerance now. Still open: seven of 324 two-paragraph
+  three-column widows combinations, a ruby annotation reaching into the previous line's spare space, and the stray cut at the
+  end of a last child that ends at its box's bottom edge. Latin `text-orientation: upright` in fields already matched.
 
 **The plan's gates (Phase 0):**
 
