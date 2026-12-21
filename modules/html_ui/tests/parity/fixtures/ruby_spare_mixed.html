@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ruby_spare_mixed</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+p{position:absolute;margin:0;width:150px}
+.v{writing-mode:vertical-rl;width:auto;height:150px}
+.l{writing-mode:vertical-lr;width:auto;height:150px}
+.u{ruby-position:under}
+</style>
+</head>
+<body>
+<p id="a" style="left:5px;top:5px;line-height:20px;">plain words here first then <ruby id="a1">wide<rt id="a1t">x</rt></ruby> <ruby id="a2">wide<rt id="a2t">かんじ</rt></ruby> and more text <ruby id="a3">漢字<rt id="a3t">x</rt></ruby></p>
+<p id="b" style="left:165px;top:5px;line-height:16px;">plain words here first then <ruby id="b1">wide<rt id="b1t">x</rt></ruby> <ruby id="b2">wide<rt id="b2t">かんじ</rt></ruby> and more text <ruby id="b3">漢字<rt id="b3t">x</rt></ruby></p>
+<p id="c" style="left:325px;top:5px;line-height:22px;">big <span style="font-size:24px"><ruby id="c1">wide<rt id="c1t">x</rt></ruby></span> <ruby id="c2">wide<rt id="c2t">かんじ</rt></ruby> plain <ruby id="c3">漢字<rt id="c3t">x</rt></ruby> texts</p>
+<p id="d" style="left:485px;top:5px;line-height:20px;"><ruby id="d1">wide<rt id="d1t">x</rt></ruby> <sup>sup</sup> <ruby id="d2">wide<rt id="d2t">かんじ</rt></ruby> <sub>sub</sub> <ruby id="d3">漢字<rt id="d3t">x</rt></ruby> text more</p>
+<p id="e" style="left:5px;top:170px;line-height:20px;padding-top:3px;padding-bottom:4px;background:#eee"><ruby id="e1">wide<rt id="e1t">x</rt></ruby> <ruby id="e2">wide<rt id="e2t">x</rt></ruby> <ruby id="e3">wide<rt id="e3t">x</rt></ruby> <ruby id="e4">wide<rt id="e4t">x</rt></ruby> <ruby id="e5">wide<rt id="e5t">x</rt></ruby></p>
+<p id="f" style="left:165px;top:170px;line-height:18px;"><span style="vertical-align:top"><ruby id="f1">wide<rt id="f1t">x</rt></ruby></span> <ruby id="f2">wide<rt id="f2t">かんじ</rt></ruby> abc <ruby id="f3">wide<rt id="f3t">x</rt></ruby> <ruby id="f4">wide<rt id="f4t">かんじ</rt></ruby></p>
+<p id="g" style="left:325px;top:170px;line-height:20px;ruby-position:under"><ruby id="g1">wide<rt id="g1t">x</rt></ruby> <ruby id="g2">wide<rt id="g2t">x</rt></ruby> <span style="font-size:22px">tall words in the next line</span> <ruby id="g3">wide<rt id="g3t">かんじ</rt></ruby></p>
+<p id="h" style="left:485px;top:170px;line-height:14px;font-size:12px"><ruby id="h1">wide<rt id="h1t">x</rt></ruby> <ruby id="h2">wide<rt id="h2t">かんじ</rt></ruby> <ruby id="h3">wide<rt id="h3t">x</rt></ruby> <ruby id="h4">wide<rt id="h4t">かんじ</rt></ruby> <ruby id="h5">wide<rt id="h5t">x</rt></ruby></p>
+<p id="i" style="left:5px;top:330px;line-height:20px;writing-mode:vertical-rl;width:auto;height:150px;left:200px"><ruby id="i1">wide<rt id="i1t">x</rt></ruby> <ruby id="i2">wide<rt id="i2t">かんじ</rt></ruby> <ruby id="i3">漢字<rt id="i3t">x</rt></ruby> <ruby id="i4">wide<rt id="i4t">かんじ</rt></ruby></p>
+<p id="j" style="left:165px;top:330px;line-height:20px;writing-mode:vertical-lr;width:auto;height:150px"><ruby id="j1">wide<rt id="j1t">x</rt></ruby> <ruby id="j2">wide<rt id="j2t">かんじ</rt></ruby> <ruby id="j3">漢字<rt id="j3t">x</rt></ruby> <ruby id="j4">wide<rt id="j4t">かんじ</rt></ruby></p>
+<p id="k" style="left:325px;top:330px;line-height:18px;ruby-position:under;padding:2px"><ruby id="k1">wide<rt id="k1t">x</rt></ruby> <ruby id="k2">wide<rt id="k2t">x</rt></ruby> <ruby id="k3">wide<rt id="k3t">x</rt></ruby> <ruby id="k4">wide<rt id="k4t">x</rt></ruby> <ruby id="k5">wide<rt id="k5t">x</rt></ruby> <ruby id="k6">wide<rt id="k6t">x</rt></ruby></p>
+</body>
+</html>

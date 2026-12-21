@@ -1,6 +1,6 @@
 #!/bin/bash
 # Standalone ASan build of the fork's ThorVG Lottie loader (no scons, no engine, clang). Usage: ./build.sh [thorvg dir] [output dir]; then
-#   ASAN_OPTIONS=detect_leaks=1 <out>/sweep <file.json> '#"{}[],:0a'   (cuts at every byte, then breaks every byte with each char; stops at the first leak or error; try.txt in the working directory names the input)
+#   ASAN_OPTIONS=detect_leaks=1 <out>/sweep <file.json> '#"{}[],:0a' [stride [shard shards]]   (cuts at every byte, then breaks every byte with each char; stops at the first leak or error; try_<shard>.txt in the working directory names the input)
 #   ASAN_OPTIONS=detect_leaks=1 <out>/drv 1 <file.json>   (one file: 0 load only, 1 load+render, 2 resize, 3 theme, 4 no canvas, 5 tween)
 # run.sh drives both over the samples.
 set -e

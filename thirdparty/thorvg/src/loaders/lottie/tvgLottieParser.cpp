@@ -125,8 +125,8 @@ bool LottieParser::getValue(TextDocument& doc)
     enterObject();
     while (auto key = nextObjectKey()) {
         if (KEY_AS("s")) doc.size = getFloat() * 0.01f;
-        else if (KEY_AS("f")) doc.name = getStringCopy();
-        else if (KEY_AS("t")) doc.text = getStringCopy();
+        else if (KEY_AS("f")) _replace(doc.name, getStringCopy());
+        else if (KEY_AS("t")) _replace(doc.text, getStringCopy());
         else if (KEY_AS("j"))
         {
             auto val = getInt();
@@ -680,6 +680,7 @@ void LottieParser::getPathSet(LottiePath* obj, LottiePathSet& path)
             if (peekType() == kArrayType) {
                 enterArray();
                 while (nextArrayValue()) parseKeyFrame(path);
+                path.releaseNextFrame();
             } else {
                 getValue(path.value);
             }
@@ -1095,6 +1096,13 @@ void LottieParser::parseFontData(LottieFont* font, const char* data)
     static const char* OTF = "otf";
 
     if (!data) return;
+
+    //a key that comes twice in a malformed file must not leak the first font
+    tvg::free(font->b64src);
+    tvg::free(font->mime);
+    font->b64src = font->mime = nullptr;
+    font->size = 0;
+    font->path = false;
 
     //handle base64 font data
     if (!strncmp(data, "data:font/", sizeof("data:font/") - 1)) {
@@ -1651,7 +1659,8 @@ void LottieParser::postProcess(Array<LottieGlyph*>& glyphs)
         auto glyph = *g;
         ARRAY_FOREACH(f, comp->fonts) {
             auto font = *f;
-            if (!strcmp(font->family, glyph->family) && !strcmp(font->style, glyph->style)) {
+            //a name that is missing (a garbled file) matches nothing
+            if (font->family && font->style && glyph->family && glyph->style && !strcmp(font->family, glyph->family) && !strcmp(font->style, glyph->style)) {
                 font->chars.push(glyph);
                 free(glyph->family);
                 free(glyph->style);

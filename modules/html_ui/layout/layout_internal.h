@@ -124,6 +124,13 @@ void clear_font_metrics_cache();
 // typographic ascender and descender (the hhea ones without), for a text server font RID of p_font or its fallbacks. False when unknown.
 bool font_em_split(const Ref<Font> &p_font, RID p_font_rid, float &r_ascent_fraction);
 
+// How far the em boxes of the faces a run of text was shaped with reach above and below its baseline (Blink's ruby_utils.cc ComputeEmHeight()), in the
+// frame's terms: `up` is the side the glyphs' tops point to unless p_flipped.
+struct EmExtent {
+	float up = 0.0f;
+	float down = 0.0f;
+};
+
 // The em-unit numbers Blink sizes a text control from: the OS/2 xAvgCharWidth and the head table's xMax - xMin. False when the
 // font's file cannot be read (the caller estimates). layout/font_control_metrics.cpp.
 bool font_control_metrics(const Ref<Font> &p_font, float &r_avg_em, float &r_max_em);
@@ -383,6 +390,9 @@ public:
 	BoxId anchor_scope_of(BoxId p_box, const StringName &p_name);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
+
+// The em extent of text shaped with p_faces in p_style (ruby_layout.cpp); p_central: upright vertical text.
+EmExtent ruby_run_em(FlowCtx &p_ctx, const ComputedStyle &p_style, const HashSet<RID> &p_faces, bool p_central, bool p_flipped);
 
 // While it lives, a box whose contents are skipped has no children: the layout algorithms run over an empty box, which is all that
 // skipping needs (they all start from first_child). Records the box's state (Box::contents_skipped) for paint, hit testing and geometry.

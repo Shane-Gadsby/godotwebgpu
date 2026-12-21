@@ -1,0 +1,34 @@
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
+index e5e470f2c6b..8ea11700db0 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
+@@ -680,6 +680,7 @@ void LottieParser::getPathSet(LottiePath* obj, LottiePathSet& path)
+             if (peekType() == kArrayType) {
+                 enterArray();
+                 while (nextArrayValue()) parseKeyFrame(path);
++                path.releaseNextFrame();
+             } else {
+                 getValue(path.value);
+             }
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieProperty.h b/thirdparty/thorvg/src/loaders/lottie/tvgLottieProperty.h
+index 0f7e94d58e0..14737009c9c 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieProperty.h
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieProperty.h
+@@ -371,6 +371,17 @@ struct LottiePathSet : LottieProperty
+         return (*frames)[frames->count];
+     }
+ 
++    //A keyframe's end value is read into the slot after the last frame (nextFrame()); if no frame follows (a file cut short, say)
++    //nothing owns the path in it.
++    void releaseNextFrame()
++    {
++        if (!frames || frames->count >= frames->reserved) return;
++        auto& next = (*frames)[frames->count];
++        tvg::free(next.value.cmds);
++        tvg::free(next.value.pts);
++        next.value = PathSet();
++    }
++
+     void release();
+     void copy(LottiePathSet& rhs, bool shallow = true);
+     LottieScalarFrame<PathSet>& newFrame();

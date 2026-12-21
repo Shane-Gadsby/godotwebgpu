@@ -2719,6 +2719,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 	}
 
+	// Ruby annotations and the space the lines around them leave (Blink, InlineLayoutAlgorithm::SetAnnotationOverflow()): an annotation that reaches
+	// past its line box borrows the room the previous line leaves under its text, and only the rest moves the line down. Kept from line to line:
+	// the previous line's spare space under its content, or how far its own annotations overflowed. Only a paragraph with ruby columns keeps it.
+	bool ann_any = false;
+	for (const Item &ai : ifc.items) {
+		if (ai.kind == ITEM_ATOMIC && b(ai.box).ruby == 1 && b(ai.box).ruby_two) {
+			ann_any = true;
+			break;
+		}
+	}
+	float ann_prev_space = b(p_root).padding.top + b(p_root).border.top;
+	float ann_prev_overflow = 0.0f;
 	int next_s = 0;
 	bool lines_done = false;
 	for (int li = 0; !lines_done; li++) {
@@ -3577,6 +3589,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		for (uint32_t k = 0; k < pieces.size(); k++) {
 			ruby_ex_top[k] = ruby_ex_bot[k] = 0.0f;
 		}
+		// What the line's content and annotations span from the baseline (the content's em boxes, not its line box), for the room around them.
+		float cont_over = 0.0f, cont_under = 0.0f;
+		bool ann_over = false, ann_under = false;
 		{
 			float max_base[2] = { 0.0f, 0.0f }, max_ann[2] = { 0.0f, 0.0f };
 			bool any_ruby = false;
@@ -3604,6 +3619,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_TEXT: {
 					has_content = true;
 					mark_chain(b(p.box).parent);
+					if (ann_any && p.hi > p.lo && !p.hidden && b(p_root).ruby == 0) {
+						const InlineMetrics &em_m = get_metrics(b(p.box).parent, get_metrics);
+						HashSet<RID> faces;
+						const Glyph *gl = ts->shaped_text_get_glyphs(ifc.para);
+						const int gcount = ts->shaped_text_get_glyph_count(ifc.para);
+						for (int gi = 0; gl && gi < gcount; gi++) {
+							if (gl[gi].start >= p.lo && gl[gi].start < p.hi && gl[gi].font_rid.is_valid() && gl[gi].count > 0) {
+								faces.insert(gl[gi].font_rid);
+							}
+						}
+						const EmExtent em = ruby_run_em(*this, ifc.items[p.item].style ? *ifc.items[p.item].style : st(ifc.items[p.item].box), faces, ifc.central, ifc.frame == FRAME_LR && !ifc.central);
+						cont_over = MIN(cont_over, em_m.shift - em.up);
+						cont_under = MAX(cont_under, em_m.shift + em.down);
+					}
 					if (!ifc.used_fonts.is_empty() && p.hi > p.lo) {
 						// line-height: normal counts a fallback font a glyph of this piece is drawn with (the glyphs are in the paragraph's order).
 						const InlineMetrics &tm = get_metrics(b(p.box).parent, get_metrics);
@@ -3649,14 +3678,19 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					const ComputedStyle &as = st(p.box);
 					float A = it.asc + ruby_ex_top[pi];
 					float D = it.h - it.asc + ruby_ex_bot[pi];
+					float ann_ext = 0.0f; // how far the column's annotation reaches from the baseline, on its side
+					float base_up = 0.0f, base_down = 0.0f;
 					if (ab_ruby(p.box)) {
-						// A ruby annotation reaches past the base's line box. It only makes the line taller where nothing else is there for it: on the
-						// first line (less what the block's padding gives it) for the top, on the last for the bottom; between lines it overlaps the
-						// room the neighbouring line leaves (Chrome).
+						// A ruby annotation reaches past the base's line box. The line box is the base's; what the annotation needs beyond it is the
+						// line's overflow (settled below, once the line's own extent is known).
 						const Box &col = b(p.box);
-						const Box &rb0 = b(p_root);
-						A -= first_line ? MIN(col.ruby_top + ruby_ex_top[pi], rb0.padding.top + rb0.border.top) : col.ruby_top + ruby_ex_top[pi];
-						D -= is_last_line ? MIN(col.ruby_bottom + ruby_ex_bot[pi], rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom + ruby_ex_bot[pi];
+						A -= col.ruby_top + ruby_ex_top[pi];
+						D -= col.ruby_bottom + ruby_ex_bot[pi];
+						if (col.ruby_two) {
+							ann_ext = col.ruby_ann_ext;
+							base_up = col.ruby_base_up;
+							base_down = col.ruby_base_down;
+						}
 					}
 					const bool lr = ifc.frame == FRAME_LR; // (see get_metrics: the over side is the frame's bottom there)
 					const float over = lr ? D : A, under = lr ? A : D;
@@ -3703,6 +3737,22 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						atomic_shift[pi] = sh;
 						top_rel = MIN(top_rel, sh - A);
 						bottom_rel = MAX(bottom_rel, sh + D);
+						if (ann_any) {
+							if (ab_ruby(p.box) && b(p.box).ruby_two) {
+								cont_over = MIN(cont_over, sh - base_up);
+								cont_under = MAX(cont_under, sh + base_down);
+								if (b(p.box).ruby_before) {
+									cont_over = MIN(cont_over, sh - ann_ext);
+									ann_over = true;
+								} else {
+									cont_under = MAX(cont_under, sh + ann_ext);
+									ann_under = true;
+								}
+							} else {
+								cont_over = MIN(cont_over, sh - A);
+								cont_under = MAX(cont_under, sh + D);
+							}
+						}
 					} else {
 						aligned.push_back({ it.h + ruby_ex_top[pi] + ruby_ex_bot[pi], kind, p.box, pi });
 					}
@@ -3755,10 +3805,57 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		if (forced_end) {
 			has_content = true; // A line that ends with a preserved newline or <br> is never empty.
 		}
+		// The room around the line's annotations (Blink, ComputeAnnotationOverflow() and SetAnnotationOverflow()): the content's and the annotations'
+		// extent against the line box give how far they overflow it and how much of it they leave. The overflow on the block-start side borrows the
+		// previous line's spare room and moves the line down by the rest; the overflow on the block-end side grows the line, and the next line,
+		// if it has room at its start, moves up into it.
+		float ann_shift_up = 0.0f; // how far this line moves back up into the previous line's overflow
+		float ann_grow_top = 0.0f, ann_grow_bottom = 0.0f; // how far the annotations' overflow made the line taller: the line box proper, which top and bottom aligned boxes meet, is inside
+		if (ann_any && has_content) {
+			const float line_over = top_rel, line_under = bottom_rel;
+			float c_over = cont_over, c_under = cont_under;
+			const float fsize = st(p_root).font_size;
+			if (c_under - c_over < fsize) {
+				// Probably an empty line: it secures the font size's room.
+				const float half = MAX(0.0f, (line_under - line_over - fsize) / 2.0f);
+				c_over = line_over + half;
+				c_under = line_under - half;
+			}
+			if (c_over < line_over && !ann_over) {
+				c_over = line_over;
+			}
+			if (c_under > line_under && !ann_under) {
+				c_under = line_under;
+			}
+			const float o_over = MAX(0.0f, line_over - c_over), o_under = MAX(0.0f, c_under - line_under);
+			const float s_over = MAX(0.0f, c_over - line_over), s_under = MAX(0.0f, line_under - c_under);
+			float shift = o_over;
+			if (ann_prev_overflow > 0.0f && s_over > 0.0f) {
+				shift = -MIN(s_over, ann_prev_overflow);
+			}
+			if (o_over > 0.0f && ann_prev_overflow <= 0.0f && ann_prev_space > 0.0f) {
+				shift = MAX(0.0f, o_over - ann_prev_space);
+			}
+			if (shift > 0.0f) {
+				top_rel -= shift;
+				ann_grow_top = shift;
+			} else {
+				ann_shift_up = -shift;
+			}
+			float grow = o_under;
+			if (is_last_line) {
+				grow = MAX(0.0f, o_under - (b(p_root).padding.bottom + b(p_root).border.bottom));
+			}
+			bottom_rel += grow;
+			ann_grow_bottom = grow;
+			ann_prev_overflow = is_last_line ? 0.0f : o_under;
+			ann_prev_space = o_under > 0.0f ? 0.0f : s_under;
+		}
 		// A line with nothing in it is not a line box (CSS 2 section 9.4.2).
 		bool empty_line = !has_content;
 		float line_h = empty_line ? 0.0f : snap_lu(bottom_rel - top_rel);
 		float baseline_rel = -top_rel; // from the line top
+		y_cursor -= ann_shift_up;
 		float line_top = y_cursor;
 		float baseline_y = line_top + baseline_rel;
 		float line_bottom = line_top + line_h;
@@ -3825,10 +3922,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		auto box_baseline = [&](BoxId p_box) -> float {
 			const InlineMetrics &m = get_metrics(p_box, get_metrics);
 			if (m.align_kind == 1) {
-				return line_top + m.asc;
+				return line_top + ann_grow_top + m.asc;
 			}
 			if (m.align_kind == 2) {
-				return line_bottom - m.desc;
+				return line_bottom - ann_grow_bottom - m.desc;
 			}
 			return baseline_y + m.shift;
 		};
@@ -4065,9 +4162,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					}
 					float margin_top_y = 0.0f;
 					if (aligned_top) {
-						margin_top_y = line_top;
+						margin_top_y = line_top + (ab_ruby(p.box) ? 0.0f : ann_grow_top);
 					} else if (aligned_bottom) {
-						margin_top_y = line_bottom - (it.h + ruby_ex_top[pi] + ruby_ex_bot[pi]);
+						margin_top_y = line_bottom - (ab_ruby(p.box) ? 0.0f : ann_grow_bottom) - (it.h + ruby_ex_top[pi] + ruby_ex_bot[pi]);
 					} else {
 						base_y = baseline_y + atomic_shift[pi];
 						margin_top_y = base_y - (it.asc + ruby_ex_top[pi]);

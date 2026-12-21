@@ -39,6 +39,7 @@
 
 #include "core/debugger/engine_debugger.h"
 #include "core/io/file_access.h"
+#include "core/io/file_access_miss_cache.h"
 #include "core/object/script_backtrace.h"
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
@@ -416,6 +417,7 @@ OS_Web::OS_Web() {
 	}
 
 	idb_available = godot_js_os_fs_is_persistent();
+	godot_js_os_fs_set_change_counter(FileAccessMissCache::get_external_change_counter());
 
 	Vector<Logger *> loggers;
 	loggers.push_back(memnew(WebLogger));

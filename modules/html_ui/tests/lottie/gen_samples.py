@@ -10,6 +10,10 @@ tiles.json    rounded rectangles with a linear gradient, group transforms and a 
 circle.lottie the circle as a version 1 dotLottie (manifest.json, animations/circle.json)
 text.json     a text layer drawn from embedded glyph outlines ("chars"): two letters made of straight edges, no font file
 text_bad_glyph.json  the same with a fill inside each glyph, which no exporter writes (a robustness case)
+bad_text_font.json  text_named.json whose text document has no font name (its "f" key is spelt "#"): ThorVG took the length of a null name (a crash)
+bad_font_name.json  text_embedded.json whose font has no name (its "fName" key is spelt "#Name"): a null name in the font lookup (a crash), the font data unowned (a leak)
+bad_font_data.json  text_embedded.json whose font data is three zero bytes (a data URI that is no font): the loader took no ownership of the data (a leak)
+bad_mask_path.json  circle.json with a keyframed mask whose last keyframe has an end value ("e") that no frame follows: nothing owned its path (a leak)
 bad_easing.json  loader.json with the "x" of one easing key spelt "#": the parser lost its place and kept a layer name twice (a leak)
 bad_glyph_code.json  text.json whose second letter's glyph has no character code: ThorVG dropped it without freeing it (a leak)
 bad_precomp_shapes.json  circle.json with its layer's type 0 (a precomp with no asset) that still holds shapes (read as layers: an overflow)
@@ -511,7 +515,7 @@ def write_zip(name, files):
     print(f"samples/{name}")
 
 
-# Malformed files kept as regression cases (thirdparty/thorvg/patches/0006 and 0007). No exporter writes them.
+# Malformed files kept as regression cases (thirdparty/thorvg/patches/0006 to 0009). No exporter writes them.
 bad_easing = json.dumps(loader, separators=(",", ":"))
 assert bad_easing.count('"i":{"x":[0.6]') >= 1
 bad_easing = bad_easing.replace('"i":{"x":[0.6]', '"i":{"#":[0.6]', 1)
@@ -522,6 +526,57 @@ bad_precomp_shapes["layers"][0]["ty"] = 0
 bad_glyph_code = json.loads(json.dumps(text))
 del bad_glyph_code["chars"][0]["ch"]
 
+bad_text_font = json.dumps(text_named, separators=(",", ":"))
+assert bad_text_font.count('"f":"Missing-Regular"') == 1
+bad_text_font = bad_text_font.replace('"f":"Missing-Regular"', '"#":"Missing-Regular"')
+
+bad_font_name = json.dumps(text_embedded, separators=(",", ":"))
+assert bad_font_name.count('"fName":"Boxes-Regular"') == 1
+bad_font_name = bad_font_name.replace('"fName":"Boxes-Regular"', '"#Name":"Boxes-Regular"')
+
+bad_font_data = json.loads(json.dumps(text_embedded))
+bad_font_data["fonts"]["list"][0]["fPath"] = "data:font/ttf;base64,AAAA"
+
+
+# A mask (in the layer's space, around the circle) that grows from a small square to a big one, in the old keyframe form (every keyframe holds its start "s" and its end "e").
+# The last keyframe's end has no frame after it.
+def mask_square(r):
+    return {"i": [[0, 0]] * 4, "o": [[0, 0]] * 4, "v": [[-r, -r], [r, -r], [r, r], [-r, r]], "c": True}
+
+
+bad_mask_path = json.loads(json.dumps(circle))
+bad_mask_path["layers"][0]["masksProperties"] = [
+    {
+        "inv": False,
+        "mode": "a",
+        "pt": {
+            "a": 1,
+            "k": [
+                {
+                    "t": 0,
+                    "s": [mask_square(20)],
+                    "e": [mask_square(40)],
+                    "i": {"x": [1], "y": [1]},
+                    "o": {"x": [0], "y": [0]},
+                },
+                {"t": 30, "s": [mask_square(40)], "e": [mask_square(45)]},
+            ],
+        },
+        "o": static(100),
+        "x": static(0),
+    }
+]
+
+with open(os.path.join(HERE, "samples", "bad_text_font.json"), "w") as f:
+    f.write(bad_text_font + "\n")
+with open(os.path.join(HERE, "samples", "bad_font_name.json"), "w") as f:
+    f.write(bad_font_name + "\n")
+with open(os.path.join(HERE, "samples", "bad_font_data.json"), "w") as f:
+    json.dump(bad_font_data, f, separators=(",", ":"))
+    f.write("\n")
+with open(os.path.join(HERE, "samples", "bad_mask_path.json"), "w") as f:
+    json.dump(bad_mask_path, f, separators=(",", ":"))
+    f.write("\n")
 with open(os.path.join(HERE, "samples", "bad_glyph_code.json"), "w") as f:
     json.dump(bad_glyph_code, f, separators=(",", ":"))
     f.write("\n")

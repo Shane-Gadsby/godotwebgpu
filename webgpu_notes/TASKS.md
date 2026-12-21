@@ -9771,7 +9771,10 @@ and never mix the two; and compare against the same scene with only the one swit
      reformatted, 52 no longer parsed, and some spellings (`! a`, `a< b`, `a%b`) are its quirks, not a style. The engine's `rider`
      preset matches Rider's layout, never its output blindly: `webgpu_tests/gdscript_rider_format/run.sh` compares with the recorded
      output and keeps the deliberate differences in its `known/` list; re-record with `record.sh`, and read every new difference
-     before adding it there. Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
+     before adding it there. `rider/RECORDED_WITH.txt` names the Rider build and the hash of its GDScript plugin jar; `run.sh` prints a note when the
+     installed Rider differs (task 320: Rider 2026.3.1, build 263.8311.205, re-recorded identical; `a< b` no longer happens, and `! a`, `~ a`
+     and `a %b` are Rider ignoring its own settings or lexing `%b` as a node path, so they stay known differences; the nested-call wrap was
+     matched). Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
      it is not meant to normalise (`tests/braced_gdscript/perturb.py`'s `keep` mode).
 
 142. **Concurrent `--test` runs share their files** (2026-12-13, task 334). Several worktrees run the unit tests at once, and `TestUtils::get_temp_path()` used to be one `<cache>/godot_test` folder that every run erased at start; `user://` was one shared `[unnamed project]` folder the logger tests wiped. So `[HtmlUI][Cascade]` `@import` tests failed ("Cannot remove non-existent file", false CHECK failures) in full runs and passed alone. Each test process now gets `godot_test/<pid>` and a `godot_test_<pid>` app name (its own `user://`), removed at exit; folders of dead pids are pruned at the next start (task 334). A new test needing a fixed file name gets it through `get_temp_path()` or `user://`, never a hand-built path under the cache folder, and never sets `application/config/name` to a constant. Exit code 139 at the end of a `--test` run was a separate teardown crash, fixed by task 337 (trap 145).
@@ -13432,46 +13435,6 @@ differences page, the wiki's "Audio One-Shots". Tests: `--test-case="*AudioOneSh
 - The name was checked against the user's projects: GDScript's `NATIVE_METHOD_OVERRIDE` is an error by default, so a script
   with its own `play_audio_one_shot()` would stop compiling; Dialogic defines `play_sound`, hence the longer name.
 
-## 5. References: retired docs
-
-These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
-for ordinary work; recover one only to re-read a round-by-round trail this file summarises.
-
-```bash
-git log --diff-filter=D --name-only -- 'webgpu_notes/*'   # the deleting commit
-git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it was
-```
-
-| retired doc | what it was for | where it went |
-|---|---|---|
-| `webgpu_notes/HANDOFF.md` | cold-start snapshot: verified state, build traps, corrections | §1, §2, §3 |
-| `plan-of-attack.md` (repo root) | "remaining work only" list, Sept 2026 | §2 |
-| `webgpu_notes/webrtc_web.md` | WebRTC parity evaluation + hardening plan, F1-F10 in full | §4.20, §2.7 |
-| `webgpu_tests/TASKS.md` | test-suite coverage matrix and gaps | §1, §2.16 |
-| `webgpu_notes/RESEARCH.md`, `DESIGN.md`, `INITIAL_PLAN.md`, `IMPLEMENTATION.md`, `BUILD_BLOCKERS.md` | pre-implementation research, the method-by-method API mapping, the original 2-week brief, the build-system change list | §4.1; the live versions are `CLAUDE.md`, `drivers/webgpu/README.md`, `webgpu_site/*.md` |
-| `webgpu_notes/review_v3/` (16 files) | the code-review round that produced `webgpu_site/*.md` | superseded by `webgpu_site/` itself |
-| `webgpu_notes/stubs/` (9 files) | a September 2026 snapshot of the driver sources | superseded by `drivers/webgpu/` |
-| `naga_to_tint.md`, `naga_to_tint_debugging.md`, `naga_to_tint_commit_message.md`, `remove_rust.md` | the naga→Tint migration and why Rust had to go | §4.16 |
-| `precompile_naga_spirv_to_wgsl.md`, `precompile_specialized_to_wgsl.md`, `finish_async_shader_comp.md` | build-time WGSL precompilation, `override` constants, the Tint Web Worker | §4.9, §4.21 |
-| `IPC_OPTIMIZATION_SUMMARY.md`, `COMMAND_BUFFERING_WASM_TO_JS.md`, `COMMAND_STREAM_RECORDER_PERF_OPTIM.md`, `perf_optimization_may3_2026.md` | the IPC/per-draw optimisation arc and the unimplemented recorder design | §4.21 |
-| `BUFFER_UNMAP_32MB_FLUSH_ROOT_CAUSE.md`, `SLOW_WINDOW_OR_TEXTURE_CREATION.md`, `batched_images_to_vram.md` | the upload/creation stall root causes | §4.21 |
-| `ASYNC_WEBGPU.md` | the ASYNCIFY experiment and why it was abandoned | §4.21 |
-| `STARTUP_PROFILING.md` | May 2026 startup profile | superseded by §2.4's numbers |
-| `benchmark_vs_threejs.md`, `native_vs_web_benchmarks.md`, `manualy_run_benchmark_scenes.md` | benchmark results and fairness analysis | §4.21, §2.17 |
-| `emsdk-upgrade.md` | the 4.0.11 → 6.0.9 upgrade plan and verification | §4.21, §2.21 |
-| `FIX_2D_PLATFORMER.md`, `FIX_CONSOLE_ERRORS.md`, `FIX_PHASE7.md`, `push_constant_ring_buffer.md` | individual early fixes and the ring-buffer design | §4.1, §4.2 |
-| `SYNC_4.7.3_PLAN.md` | a 4.7.3 merge that was never started | obsolete: superseded by the 4.8 sync (§4.17) |
-| `PR_DESCRIPTION.md` | draft upstream PR description | §2.24 |
-| `geckos_dedicated_server.md`, `geckos_backend_schedule.md` | Node dedicated-server evaluation + week-by-week schedule | §2.25 |
-| `Braced GDScript (.gdb) — Implementation Plan.md` | the `.gdb` language plan | §2.26: **this one file was left on disk**: it is explicitly gitignored (`.gitignore:408`), so it is not in git history and deleting it would lose it |
-
-**Still live, and not duplicated here**: `CLAUDE.md` (build/test commands, architecture, conventions),
-`drivers/webgpu/README.md` (driver-local notes), `webgpu_tests/README.md` (how to run every tier),
-`webgpu_tests/screenshot_comparison/LIVE_REPRO_METHODOLOGY.md` (how to test a reported bug against a
-real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
-(the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
-`webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.
-
 ### 4.143 One ccache for every build (December 2026)
 
 Builds were split over two caches that shared nothing. SCons hands native compilers only `PATH`, so the `CCACHE_DIR`
@@ -13537,8 +13500,14 @@ adapter lacks are named and skipped.
 - **Four chunks in a small paint bucket, not two** (474): the tooltips screen draws 678 times instead of 753, the inventory 1,120 instead of
   1,237, the transitions 99 instead of 106. One changed text or colour costs the same or a little less (44 us against 48). What is left of
   the tooltips' difference from Controls (604) is the price of recording little when something changes.
-- **One cell resized in a 4,000 cell grid** (413) costs 7.8 ms, a `GridContainer` 3.0: half the cells move, and a moved box is recorded again.
-  Profiled, no hot spot; moving a box's drawing instead needs relative coordinates from the display list to hit testing. Left.
+- **One cell resized in a 4,000 cell grid** (413) costs 7.1 ms (was 11.6, minimum of four interleaved `edit_costs.gd` runs; 1.3 ms against
+  1.7 at 1,000 cells), a `GridContainer` 3.0. Two causes found by sampling the layout stage: `compute_overflow()` walked every box of the page
+  after each layout (a third of it), and a layout that marked more than 256 boxes (every cell a track change moves) made the display list take
+  the whole page again. The inks are relative to the box now, so a subtree the cache kept is not walked, and the damage limit is a fifth of the
+  boxes (`modules/html_ui/DESIGN.md`, "Inks relative to the box"). A cell in the middle column of 4,000 went from 9.5 to 6.1 ms, the last
+  column from 5.5 to 3.5. What is left is each moved cell recorded again by the painter (text is drawn again, coordinates are absolute in
+  ops, hashes and rows), the grid's own pass over every item (`collect_items`, `contribution`, 10 to 20 %), and an edit of an off-screen
+  cell, whose display list stage (50 to 110 us) rebuilds the parent's chunk and merges all of its children's extents again.
 - **HtmlView3D panels seen from afar were blank on the web** (237, 172): `DrawableTexture2D`'s mip chain is made by copy.glsl's
   `MODE_MIPMAP`, which declared an `rgba16f` storage image, and a panel's texture is RGBA8. Vulkan let it pass; WebGPU refused the bind
   group, so every level past the first stayed empty. `make_mipmap()` now picks a variant by the level's format (RGBA8, RGBA16F, RGBA32F).
@@ -13568,10 +13537,14 @@ adapter lacks are named and skipped.
   a child that is not a layer. Both, with the samples `bad_easing.json` and `bad_precomp_shapes.json`, are tests in
   `test_html_ui_lottie.h`, and `modules/html_ui/tests/lottie/asan/run.sh` builds the loader under ASan/LSan without scons and fails on
   either file with the patch reverted (`THORVG=<copy>`); `SWEEP=1` cuts and breaks `loader.json` at every byte. The lsan suppression is
-  gone. A glyph with no character code was leaked too (`parseChars()`; `bad_glyph_code.json`). Found by the same byte-wise sweep and not
-  fixed: a truncated mask path (`getValue(PathSet)` via `parseMask`, `starfish.json` cut at 767) leaks its point arrays, and a font whose
-  `fName` is garbled has a null name that `LottieBuilder::updateURLFont()` and `_attachFont()` pass to `strlen()` (a crash, `text_named.json`
-  and `text_embedded.json` under `SWEEP`-style breaks).
+  gone. A glyph with no character code was leaked too (`parseChars()`; `bad_glyph_code.json`). Board task 517 fixed what the sweep then
+  found: a font or text document with a garbled name is a null that `updateURLFont()`, `_attachFont()` and `postProcess()` passed to
+  `strlen()`/`strcmp()` (a crash; patch 0008, `bad_text_font.json`, `bad_font_name.json`, which also leaked the font data), and an end
+  value (`e`) read ahead of a mask keyframe that no frame follows leaked its path (patch 0009, `bad_mask_path.json`). `SWEEP=1` now
+  sweeps every `.json` sample in four parallel shards, with a stride (about `SWEEP_CASES`=30000 cases) for the big ones, and all of them
+  are clean: every byte of the ones under 2 KB, `starfish.json` every 10th byte, `dalek.json` every 33rd, `adrock.json` every 47th. The
+  sweep also found a font data URI that is no font leaking its data (`bad_font_data.json`, `LoaderMgr::loader()`). The `.lottie`
+  samples are zips and are not swept.
 
 ### 4.147 Three HtmlView CPU costs found in Tuckr, and the leak behind one (December 2026) *(board tasks 505, 506, 507, 509)*
 
@@ -13610,3 +13583,103 @@ in a private overlay repo that `build-linux.sh` linked in and built templates fr
 `--no-overlays`, the link, build and unlink steps) is gone, as nothing else used it, along with the overlay paragraph in
 `CLAUDE.md`. The links, the Switch build products under `bin/` and `gen/` and the installed Switch templates were removed from the
 main checkout. Nothing of the port was ever committed here, so there is no engine code to take out.
+
+### 4.149 Where the web template's extra size comes from, and what was cut (December 2026) *(board task 510)*
+
+The fork's WebGL 2 template (`web_webgl_nothreads_release.zip`) is 12.14 MB of wasm gzipped against official 4.8's 9.55 MB (38.9 and
+32.0 MB raw). Measured by building the same template with one module switched off at a time (`module_<name>_enabled=no`, ccache warm, a
+relink and a few recompiles each, so a run is about a minute), release, `threads=no dlink_enabled=no`, raycast and braced GDScript on as
+the build scripts have them, `gzip -9` of the `.wasm`:
+
+| build | wasm raw | gzipped | against the fork's default |
+|---|---|---|---|
+| fork, as shipped | 38.91 MB | 12.14 MB | |
+| `module_html_ui_enabled=no` (HtmlView, lexbor, Lottie) | 34.17 MB | 10.45 MB | -1.70 MB |
+| `module_raycast_enabled=no` (Embree, occlusion culling) | 37.83 MB | 11.88 MB | -0.26 MB |
+| `module_box3d_physics_enabled=no` | 38.33 MB | 11.89 MB | -0.25 MB |
+| `module_metahuman_enabled=no` (with OpenRigLogic) | 37.89 MB | 11.92 MB | -0.22 MB |
+| `module_terrain_enabled=no` | 38.87 MB | 12.13 MB | -0.02 MB |
+| `gdscript_braces=no` | 38.90 MB | 12.14 MB | -0.005 MB |
+| `module_jolt_physics_enabled=no` (official ships it too) | 37.53 MB | 11.75 MB | -0.40 MB |
+| html_ui, raycast, Box3D, MetaHuman and terrain all off | 31.44 MB | 9.73 MB | -2.41 MB |
+| official 4.8 | 32.01 MB | 9.55 MB | -2.59 MB |
+
+So the whole 2.6 MB is the five fork-only modules (they add up to 2.45 MB alone), and the fork's own changes to core, scene, servers and the
+GLES3 driver cost about 0.18 MB gzipped (the HRTF table, 211 KB raw, is the largest single item) while the raw size ends up 0.6 MB
+smaller. Nothing else is hiding in the WebGL 2 template, and no module there is editor-only or unable to run on the web. The object-level
+breakdown (a link map, `-Wl,-Map=`; the release link strips names, so a function-level view needs the map, not the wasm) puts html_ui at
+5.4 MB of the 49.7 MB of code and data before the linker's and Binaryen's shrinking, Embree 1.5, OpenRigLogic 1.2, Box3D 0.8 and 0.2 for its
+module, lexbor 0.2 (its HTML entity table alone is 236 KB), terrain 0.06. Link-time optimisation is not the difference: `lto=thin` made the
+template larger (40.0 MB raw, 12.57 MB gzipped), so LTO is not what makes the official template smaller.
+
+**WebGPU template** (`webgpu=yes opengl3=no`): 48.65 MB raw, 15.62 MB gzipped. On top of the WebGL 2 contents it carries the Forward+
+and Mobile renderers (about 5 MB of objects), SPIRV-Tools 1.5 and SPIRV-Cross WGSL 1.1 (the runtime converter), the WebGPU driver 0.4 and
+the precompiled WGSL table. **The table is not waste**: removing it (an empty `_wgsl_precompiled`) saves 2.39 MB raw and 0.42 MB
+gzipped, but an export baked the usual way then translates 17 shaders at start (container creation 101 ms with the table, 338 ms
+without), and an unbaked (`--headless`) export 337 instead of 210 (2.6 s against 3.7 s in container creation).
+
+**Cut: FSR 3 in the web template.** FSR 3 cannot run on the web (`has_os_feature("fsr3")` is false there: 32 bit image atomics), a viewport
+asking for it is already moved to FSR 2, yet the SDK (`thirdparty/amd-fsr3`), its 19 passes' GLSL and the backend (`fsr3.cpp`, 1,650
+lines) were compiled into every WebGPU template: 0.78 MB of objects. A web build now compiles `fsr3/fsr3_web_stub.cpp` (the same
+interface; every `create_context()` returns null, which `RenderForwardClustered` already treats as "set up failed, use FSR 2") and leaves
+the SDK out: 48,648,118 to 47,901,574 bytes raw, 15,618,248 to 14,983,471 gzipped (-0.64 MB). Native builds compile what they did
+(`scons platform=linuxbsd ... -n` lists `fsr3.cpp` and the SDK). Checked in real-GPU Chrome on a baked Forward+ export with
+`scaling_3d_mode = FSR3`: `is_fsr3_supported()` false, one "falling back to FSR 2" warning, a frame drawn.
+
+**Start-up.** On this machine (load average 12 to 20 from other builds, so read it as a range) the fixture's time to the first autoload,
+interleaved rounds, median of 16, cold profile, gzip served from loopback, real GPU, Chrome: official 1,139 ms, fork 1,207, fork
+without the five modules 1,189 (WebGL 2); WebGPU 1,925 before the FSR 3 cut and 1,817 after. Splitting the load (10 rounds, instantiate
+timed in the page): fetching, compiling and instantiating the wasm took 173 ms official, 183 fork, 159 without the five modules; the page up to
+the wasm request and the engine start after it are the same for all three (473 and 496 ms). So the size costs about 10 ms of
+compile on loopback; the 100 to 160 ms seen in Tuckr is not the template's size (a real connection pays the 2.6 MB download instead:
+about 0.2 s at 100 Mbit). Look at the game's own start-up next (board task 511).
+
+**Left for the user to decide** (each is a trade-off, none was changed):
+- A web template without html_ui for games that do not use `HtmlView`: -1.70 MB gzipped (-14%), by building
+  `module_html_ui_enabled=no`; it needs a second template pair and an export option to choose it.
+- One 3D physics engine: Jolt is 0.40 MB gzipped and Box3D is the default; dropping Jolt breaks a project that selects it.
+- MetaHuman (0.22 MB) and terrain (0.02 MB) are in every web template for the few projects that use them.
+- The runtime GLSL compiler (glslang 1.2 MB of objects) and SPIR-V converter (2.5 MB) in the WebGPU template serve shaders written in
+  the game; a project that bakes everything does not need them.
+- Brotli instead of gzip on the host shrinks every figure above by about a fifth (quality 9: official 7.70 MB, fork 9.99 MB); the
+  templates cannot choose that, the host does.
+
+## 5. References: retired docs
+
+These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
+for ordinary work; recover one only to re-read a round-by-round trail this file summarises.
+
+```bash
+git log --diff-filter=D --name-only -- 'webgpu_notes/*'   # the deleting commit
+git show <commit>^:webgpu_notes/HANDOFF.md                # read a file as it was
+```
+
+| retired doc | what it was for | where it went |
+|---|---|---|
+| `webgpu_notes/HANDOFF.md` | cold-start snapshot: verified state, build traps, corrections | §1, §2, §3 |
+| `plan-of-attack.md` (repo root) | "remaining work only" list, Sept 2026 | §2 |
+| `webgpu_notes/webrtc_web.md` | WebRTC parity evaluation + hardening plan, F1-F10 in full | §4.20, §2.7 |
+| `webgpu_tests/TASKS.md` | test-suite coverage matrix and gaps | §1, §2.16 |
+| `webgpu_notes/RESEARCH.md`, `DESIGN.md`, `INITIAL_PLAN.md`, `IMPLEMENTATION.md`, `BUILD_BLOCKERS.md` | pre-implementation research, the method-by-method API mapping, the original 2-week brief, the build-system change list | §4.1; the live versions are `CLAUDE.md`, `drivers/webgpu/README.md`, `webgpu_site/*.md` |
+| `webgpu_notes/review_v3/` (16 files) | the code-review round that produced `webgpu_site/*.md` | superseded by `webgpu_site/` itself |
+| `webgpu_notes/stubs/` (9 files) | a September 2026 snapshot of the driver sources | superseded by `drivers/webgpu/` |
+| `naga_to_tint.md`, `naga_to_tint_debugging.md`, `naga_to_tint_commit_message.md`, `remove_rust.md` | the naga→Tint migration and why Rust had to go | §4.16 |
+| `precompile_naga_spirv_to_wgsl.md`, `precompile_specialized_to_wgsl.md`, `finish_async_shader_comp.md` | build-time WGSL precompilation, `override` constants, the Tint Web Worker | §4.9, §4.21 |
+| `IPC_OPTIMIZATION_SUMMARY.md`, `COMMAND_BUFFERING_WASM_TO_JS.md`, `COMMAND_STREAM_RECORDER_PERF_OPTIM.md`, `perf_optimization_may3_2026.md` | the IPC/per-draw optimisation arc and the unimplemented recorder design | §4.21 |
+| `BUFFER_UNMAP_32MB_FLUSH_ROOT_CAUSE.md`, `SLOW_WINDOW_OR_TEXTURE_CREATION.md`, `batched_images_to_vram.md` | the upload/creation stall root causes | §4.21 |
+| `ASYNC_WEBGPU.md` | the ASYNCIFY experiment and why it was abandoned | §4.21 |
+| `STARTUP_PROFILING.md` | May 2026 startup profile | superseded by §2.4's numbers |
+| `benchmark_vs_threejs.md`, `native_vs_web_benchmarks.md`, `manualy_run_benchmark_scenes.md` | benchmark results and fairness analysis | §4.21, §2.17 |
+| `emsdk-upgrade.md` | the 4.0.11 → 6.0.9 upgrade plan and verification | §4.21, §2.21 |
+| `FIX_2D_PLATFORMER.md`, `FIX_CONSOLE_ERRORS.md`, `FIX_PHASE7.md`, `push_constant_ring_buffer.md` | individual early fixes and the ring-buffer design | §4.1, §4.2 |
+| `SYNC_4.7.3_PLAN.md` | a 4.7.3 merge that was never started | obsolete: superseded by the 4.8 sync (§4.17) |
+| `PR_DESCRIPTION.md` | draft upstream PR description | §2.24 |
+| `geckos_dedicated_server.md`, `geckos_backend_schedule.md` | Node dedicated-server evaluation + week-by-week schedule | §2.25 |
+| `Braced GDScript (.gdb) — Implementation Plan.md` | the `.gdb` language plan | §2.26: **this one file was left on disk**: it is explicitly gitignored (`.gitignore:408`), so it is not in git history and deleting it would lose it |
+
+**Still live, and not duplicated here**: `CLAUDE.md` (build/test commands, architecture, conventions),
+`drivers/webgpu/README.md` (driver-local notes), `webgpu_tests/README.md` (how to run every tier),
+`webgpu_tests/screenshot_comparison/LIVE_REPRO_METHODOLOGY.md` (how to test a reported bug against a
+real project), `webgpu_tests/forward_plus/README.md` (the add-a-feature rule), `misc/emsdk_patches/`
+(the toolchain patches and how to add a third), `thirdparty/README.md` (the vendored SPIRV-Cross and amd-fsr2 patches), and
+`webgpu_site/{ARCHITECTURE_AND_DESIGN,TECHNICAL_REFERENCE,PERFORMANCE_AND_OPTIMIZATION,CORRECTNESS_AND_COMPATIBILITY,FAQ}.md`.

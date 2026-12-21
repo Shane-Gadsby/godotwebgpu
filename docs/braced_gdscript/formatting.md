@@ -88,6 +88,19 @@ operators) stays long.
 `godot` follows the official [GDScript style guide](https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/gdscript_styleguide.html).
 Use it for `.gdb` files too if your team reads both kinds of file.
 
+The default is `rider`, which reproduces what Rider's own GDScript formatter makes of a file. It is held to Rider's output by
+`webgpu_tests/gdscript_rider_format/run.sh`: 182 files that Rider formatted, which the engine must reproduce exactly, plus the
+few files in `inputs/known/` where it deliberately does not. Those are Rider's own faults, not a style: it writes `! a` and
+`~ a` against its own "around unary operators" setting, reads the `%b` of `a%b` as a node path and writes `a %b`, puts a space
+before a `;`, and drops the indentation of an inner class's first `enum` or `const`, which leaves a file that no longer parses.
+Rider's wrapping of a call whose only argument is another call (`f(g(...))`: `g` goes on its own line, then is filled) is
+reproduced.
+
+The corpus is Rider's output, so it goes stale when Rider's formatter changes. `rider/RECORDED_WITH.txt` names the Rider build and
+the hash of its GDScript plugin, and `run.sh` prints a note when the installed Rider differs. Then run `record.sh` (it uses the
+Rider plugin's test sandbox, no Rider window), read `git diff -- rider`, make the engine match each real change, and move a
+known difference out of `inputs/known/` once it does.
+
 ## `.editorconfig`
 
 The formatter reads [`.editorconfig`](https://editorconfig.org) files from the script's folder upwards, to the first

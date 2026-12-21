@@ -811,7 +811,7 @@ bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
 		f = _open_from_extras(_get_cache_file_relative_path(p_version, p_group, api_safe_name));
 	}
 
-	if (f.is_null() && shader_cache_user_dir_valid) {
+	if (f.is_null() && shader_cache_user_dir_valid && prepare_user_cache()) {
 		f = FileAccess::open(_get_cache_file_path(p_version, p_group, api_safe_name, true), FileAccess::READ);
 	}
 
@@ -1043,7 +1043,7 @@ void ShaderRD::_compile_version_finish(Version *p_version, int p_group) {
 	}
 
 #if ENABLE_SHADER_CACHE
-	if (shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group]) {
+	if (shader_cache_user_dir_valid && !p_version->group_loaded_from_cache[p_group] && prepare_user_cache()) {
 		_save_to_cache(p_version, p_group);
 	}
 #endif
@@ -1282,7 +1282,7 @@ bool ShaderRD::shader_cache_cleanup_on_start = false;
 ShaderRD::ShaderRD() {
 	// Do not feel forced to use this, in most cases it makes little to no difference.
 	bool use_32_threads = false;
-	if (RD::get_singleton()->get_device_vendor_name() == "NVIDIA") {
+	if (RD::get_singleton() && RD::get_singleton()->get_device_vendor_name() == "NVIDIA") { // No device in the unit tests.
 		use_32_threads = true;
 	}
 	String base_compute_define_text;
@@ -1349,72 +1349,129 @@ void ShaderRD::_initialize_cache() {
 
 		group_sha256[E.key] = hash_build.as_string().sha256_text();
 
-		if (!shader_cache_user_dir.is_empty()) {
-			// Validate if it's possible to write to all the directories required by in the user directory.
-			Ref<DirAccess> d = DirAccess::open(shader_cache_user_dir);
-			if (d.is_null()) {
-				shader_cache_user_dir_valid = false;
-				ERR_FAIL_MSG(vformat("Unable to open shader cache directory at %s.", shader_cache_user_dir));
-			}
-
-			if (d->change_dir(name) != OK) {
-				Error err = d->make_dir(name);
-				if (err != OK) {
-					shader_cache_user_dir_valid = false;
-					ERR_FAIL_MSG(vformat("Unable to create shader cache directory %s at %s.", name, shader_cache_user_dir));
-				}
-
-				d->change_dir(name);
-			}
-
-			if (d->change_dir(group_sha256[E.key]) != OK) {
-				Error err = d->make_dir(group_sha256[E.key]);
-				if (err != OK) {
-					shader_cache_user_dir_valid = false;
-					ERR_FAIL_MSG(vformat("Unable to create shader cache directory %s/%s at %s.", name, group_sha256[E.key], shader_cache_user_dir));
-				}
-			}
-		}
-
 		print_verbose("Shader '" + name + "' (group " + itos(E.key) + ") SHA256: " + group_sha256[E.key]);
 	}
 
-	// Every group directory under this shader's name that this build will never
-	// ask for. The group hash folds in GODOT_SHADER_TOOLCHAIN_ID (base_sha256,
-	// see setup(); until December 2026 the commit hash), so a build with another
-	// shader toolchain writes into directories of its own and the previous
-	// build's become unreachable the moment it is replaced: an
-	// editor used across a month of local builds had 1,021 group directories
-	// (84 MB) under one project, 81 of them for the clustered scene shader
-	// alone, and an exported web game grows its IndexedDB-backed user:// the
-	// same way across deploys. This shader owns everything under its name, so
-	// it is the one place that knows which of them are live.
-	if (!shader_cache_user_dir.is_empty()) {
-		const String shader_dir = shader_cache_user_dir.path_join(name);
-		for (const String &group_dir_name : DirAccess::get_directories_at(shader_dir)) {
-			if (group_sha256.has(group_dir_name)) {
-				continue;
+	// The user:// folders (one per group), and the sweep of the ones this build will never ask for again, wait for
+	// the first time this shader reads from or writes to the user cache (prepare_user_cache()). A web export that
+	// ships its shaders baked never does, and used to spend 65-79 ms of Emscripten file system lookups on 458 shaders
+	// at every start-up, and create 458 empty folders in IndexedDB, to set up a cache it did not use.
+	{
+		MutexLock lock(shader_cache_user_names_mutex);
+		UserCacheName &entry = shader_cache_user_names[name];
+		for (const String &hash : group_sha256) {
+			entry.groups.insert(hash);
+		}
+		entry.swept = false;
+	}
+	MutexLock lock(shader_cache_user_setup_mutex);
+	shader_cache_user_dir_ready = false;
+}
+
+// Creates the folders this shader's groups are saved in under the user cache, and sweeps the folders of groups this
+// build will never ask for (below). Once per shader, when the user cache is first used, instead of at start-up.
+// Returns whether the user cache can be used.
+bool ShaderRD::prepare_user_cache() {
+	MutexLock lock(shader_cache_user_setup_mutex);
+	if (!shader_cache_user_dir_valid || shader_cache_user_dir_ready) {
+		return shader_cache_user_dir_valid;
+	}
+	shader_cache_user_dir_ready = true;
+
+	// Validate if it's possible to write to all the directories required by in the user directory.
+	Ref<DirAccess> d = DirAccess::open(shader_cache_user_dir);
+	if (d.is_null()) {
+		shader_cache_user_dir_valid = false;
+		ERR_FAIL_V_MSG(false, vformat("Unable to open shader cache directory at %s.", shader_cache_user_dir));
+	}
+
+	if (d->change_dir(name) != OK) {
+		Error err = d->make_dir(name);
+		if (err != OK) {
+			shader_cache_user_dir_valid = false;
+			ERR_FAIL_V_MSG(false, vformat("Unable to create shader cache directory %s at %s.", name, shader_cache_user_dir));
+		}
+
+		d->change_dir(name);
+	}
+
+	for (const String &group_hash : group_sha256) {
+		if (group_hash.is_empty()) {
+			continue; // Not a group of this shader.
+		}
+		if (!d->dir_exists(group_hash)) {
+			Error err = d->make_dir(group_hash);
+			if (err != OK) {
+				shader_cache_user_dir_valid = false;
+				ERR_FAIL_V_MSG(false, vformat("Unable to create shader cache directory %s/%s at %s.", name, group_hash, shader_cache_user_dir));
 			}
-			const String group_dir = shader_dir.path_join(group_dir_name);
-			Ref<DirAccess> da = DirAccess::open(group_dir);
-			if (da.is_null()) {
-				continue;
-			}
-			// Another engine build may be running this project right now (two
-			// worker builds testing one game, an editor beside an exported run)
-			// and writing that directory: deleting it under it makes its saves fail
-			// and both builds recompile on every start. Only a group nothing has
-			// written for a day is stale.
-			uint64_t newest = 0;
-			for (const String &file_name : DirAccess::get_files_at(group_dir)) {
-				newest = MAX(newest, FileAccess::get_modified_time(group_dir.path_join(file_name)));
-			}
-			if (newest + STALE_CACHE_GROUP_SECONDS > (uint64_t)OS::get_singleton()->get_unix_time()) {
-				continue;
-			}
-			if (da->erase_contents_recursive() == OK && DirAccess::remove_absolute(group_dir) == OK) {
-				print_verbose(vformat("Shader '%s': removed stale cache group %s (written by a different engine build).", name, group_dir_name));
-			}
+		}
+	}
+
+	MutexLock names_lock(shader_cache_user_names_mutex);
+	UserCacheName *entry = shader_cache_user_names.getptr(name);
+	if (entry && !entry->swept) {
+		entry->swept = true;
+		_remove_stale_cache_groups(name, entry->groups);
+	}
+	return true;
+}
+
+// Every group directory under a shader's name that this build will never
+// ask for. The group hash folds in GODOT_SHADER_TOOLCHAIN_ID (base_sha256,
+// see setup(); until December 2026 the commit hash), so a build with another
+// shader toolchain writes into directories of its own and the previous
+// build's become unreachable the moment it is replaced: an
+// editor used across a month of local builds had 1,021 group directories
+// (84 MB) under one project, 81 of them for the clustered scene shader
+// alone, and an exported web game grows its IndexedDB-backed user:// the
+// same way across deploys. The shader owns everything under its name, so
+// p_live_groups, the hashes it asks for, says which of them are live.
+void ShaderRD::_remove_stale_cache_groups(const String &p_name, const HashSet<String> &p_live_groups) {
+	const String shader_dir = shader_cache_user_dir.path_join(p_name);
+	for (const String &group_dir_name : DirAccess::get_directories_at(shader_dir)) {
+		if (p_live_groups.has(group_dir_name)) {
+			continue;
+		}
+		const String group_dir = shader_dir.path_join(group_dir_name);
+		Ref<DirAccess> da = DirAccess::open(group_dir);
+		if (da.is_null()) {
+			continue;
+		}
+		// Another engine build may be running this project right now (two
+		// worker builds testing one game, an editor beside an exported run)
+		// and writing that directory: deleting it under it makes its saves fail
+		// and both builds recompile on every start. Only a group nothing has
+		// written for a day is stale.
+		uint64_t newest = 0;
+		for (const String &file_name : DirAccess::get_files_at(group_dir)) {
+			newest = MAX(newest, FileAccess::get_modified_time(group_dir.path_join(file_name)));
+		}
+		if (newest + STALE_CACHE_GROUP_SECONDS > (uint64_t)OS::get_singleton()->get_unix_time()) {
+			continue;
+		}
+		if (da->erase_contents_recursive() == OK && DirAccess::remove_absolute(group_dir) == OK) {
+			print_verbose(vformat("Shader '%s': removed stale cache group %s (written by a different engine build).", p_name, group_dir_name));
+		}
+	}
+}
+
+// The sweep of every shader that has a folder in the user cache, in one listing of the user cache folder, once the
+// renderer has created its shaders (a shader that is created later sweeps its own folder when it first uses the cache).
+void ShaderRD::remove_stale_user_cache_groups() {
+	if (shader_cache_user_dir.is_empty()) {
+		return;
+	}
+	LocalVector<String> names;
+	for (const String &shader_name : DirAccess::get_directories_at(shader_cache_user_dir)) {
+		names.push_back(shader_name);
+	}
+	MutexLock lock(shader_cache_user_names_mutex);
+	for (const String &shader_name : names) {
+		UserCacheName *entry = shader_cache_user_names.getptr(shader_name);
+		if (entry && !entry->swept) {
+			entry->swept = true;
+			_remove_stale_cache_groups(shader_name, entry->groups);
 		}
 	}
 }
@@ -1782,6 +1839,8 @@ String ShaderRD::shader_cache_user_dir;
 String ShaderRD::shader_cache_res_dir;
 String ShaderRD::shader_cache_extras_path;
 Mutex ShaderRD::shader_cache_extras_mutex;
+Mutex ShaderRD::shader_cache_user_names_mutex;
+HashMap<String, ShaderRD::UserCacheName> ShaderRD::shader_cache_user_names;
 bool ShaderRD::shader_cache_extras_indexed = false;
 HashMap<String, ShaderRD::ExtrasEntry> ShaderRD::shader_cache_extras_index;
 bool ShaderRD::shader_cache_save_compressed = true;

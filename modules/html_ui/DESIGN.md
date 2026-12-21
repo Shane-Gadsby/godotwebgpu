@@ -2192,9 +2192,16 @@ than either column alone). `layout_ruby_column()` lays a column out at its own l
 `inline_layout.cpp` takes the maxima over its columns, and `FlowCtx::layout_ruby_level()` puts base and annotation at that gap again (idempotent, from the stored values, so a column laid out
 on another line is put back) and returns how much taller the column got; the line's top and bottom, the placement of the box and `aligned` boxes use it. Fixture `ruby_line_level` (every
 combination of Latin and Japanese base and annotation, alone and mixed, under, wrapped lines) and `ruby_mixed_line`, now at 0.5 px.
-Not done: an annotation on a line after the first reaches into the line above only as far as that line leaves room under its text (the line's bottom less the baseline and the deepest
-text em box: 2 px for 16 px Inter in a 24 px line, 4 px under Japanese text; Chrome 159 measured with line-height 20, 24, 30 and 40 over four kinds of line); here it always reaches as far
-as it needs, so such a line comes out up to 2 px shorter in tight leading (Chrome grows it by the rest). The fixture keeps wrapped lines in generous leading for that reason.
+**An annotation reaches into the line above only as far as that line has room** (task 394; `inline_layout_algorithm.cc` `SetAnnotationOverflow()`, `ruby_utils.cc` `ComputeAnnotationOverflow()`).
+Blink does not count an annotation in the height of its line. From the line's content (the text's and the bases' em boxes, the annotations' far edges) and its line box it takes how far
+the content overflows the line box at its start and end and how much room it leaves there. The overflow at the start borrows the room the previous line leaves at its end and moves
+the line down by the rest (the first line borrows the block's padding and border); the overflow at the end makes its line taller, and a next line with room at its start moves up into
+it by the smaller of the two. The last line grows by what its padding and border do not hold. `FlowCtx::layout_inline()` keeps the previous line's room and overflow (`ann_prev_space`,
+`ann_prev_overflow`) and works it out for a paragraph with ruby columns only (`ann_any`); the text's em extents come from `ruby_run_em()`, the columns' from
+`Box::ruby_base_up/down` and `ruby_ann_ext`. A top or bottom aligned box meets the line box proper, inside what the overflow added (`ann_grow_top`, `ann_grow_bottom`). Fixtures
+`ruby_spare_over` and `ruby_spare_under` (line heights 18 to 28, Latin and Japanese bases and annotations, text after the columns) and `ruby_spare_mixed` (padding, a taller span, sub and
+sup, `vertical-align: top`, a small font, vertical-rl and vertical-lr, annotations under). Not done: the room a previous block leaves does not reach the next block's first line (Blink
+passes it from block to block); a line's text emphasis marks are not part of its content.
 
 **Emphasis marks.** Sesame is the silhouette of Noto Sans CJK's tadpole (U+FE45 filled, U+FE46 outlined; 32 points, in ems of the text), double-circle a ring of 0.175 em with a
 0.12 em dot or a 0.07 em inner ring, 0.03 em strokes (measured from Chrome's glyphs, pixel fixture `emphasis_marks_glyphs`); a sesame mark sits like the other large marks.
@@ -2338,9 +2345,29 @@ native menu): the picker has `writing-mode: horizontal-tb`, the options of a dro
   lines, which `mc_line_kind()` already ranks best). `mc_decide()` now knows how many of a paragraph's lines the column holds (`cached_fit_lines`, `cached_overflows`) and gives all of
   its cuts the orphans appeal when that is under the minimum. Chrome 159 measured over 576 single-paragraph combinations (2, 3 and 4 columns, 1 to 12 lines, orphans and widows 1 to 4: all
   match) and 648 two-paragraph ones. Fixture `multicol_widows_balanced`.
-- Not done: seven of 324 two-paragraph combinations in 3 columns still differ (a second paragraph of fewer than `orphans + widows` lines that is split, or that starts a column,
-  where Chrome stretches the columns one more step; for instance 1 + 3 lines with orphans 2, widows 3: Chrome 60 px, here 40 px). The rule in Blink is not understood; the single-paragraph rule
-  above does not explain it. Also not done: the stray cut at the end of a last child that ends at its box's bottom edge.
+- **The block-end border and padding are a last-resort cut of their own** (task 394; `fragmentation_utils.cc` `FinishFragmentation()`, `block_layout_algorithm.cc`
+  `UpdateEarlyBreakBetweenLines()`). Chrome treats the place between a block's last content and its block-end border and padding as a break (`kBreakAppealLastResort`): when the content
+  ends flush with a column and the padding does not fit, the padding goes to the next column on its own (a fragment as tall as the padding, border included), unless the block holds
+  a better cut that Blink found while laying it out: a break between its children, or between the lines of a paragraph that starts in this column and fits whole (one cut, after
+  `max(lines - widows, min(lines - 1, orphans))` lines; a violation of orphans or widows when the paragraph has fewer lines than both ask for, which does not stretch balanced columns,
+  as no space shortage is reported for it). A paragraph that goes on from the previous column offers no such cut, so its last lines stay and the padding is alone. `collect()` adds
+  the cut (`McCandidate::trail`, appeal `MC_LAST_RESORT`, below orphans) after the last content of every plain block with a block-end border or padding (not a table cell or an item
+  of a flex, grid or table row, not `box-decoration-break: clone`); `mc_decide()` skips the line cuts of a paragraph that continues from the previous column and gives the others
+  Blink's single cut when the last cut that fits is the trailing one (`trail_only`). Balanced columns stretch for it like for any imperfect cut, so a one-line paragraph with padding
+  stays in one column instead of leaving a stray column that holds only the padding. Fixtures `multicol_end_edges` (52 combinations of fixed height columns: paragraphs and blocks
+  that end flush, padding, border, nested), `multicol_end_edges_cont` (a paragraph that continues, one that starts in the column, orphans and widows 1 and 3, three paragraphs),
+  `multicol_end_edges_balanced` (86 balanced ones, 2 and 3 columns, 1 to 11 lines) and `multicol_end_flush` (a last child that ends at the container's edge, with padding, border,
+  margin, a table, a flex box).
+- Not done: balanced columns with a paragraph of two or three lines and padding after it (four combinations of the balanced fixture's sweep, for instance two lines and 6 px padding in
+  two columns: Chrome 40 px with the lines in two columns, here the whole paragraph in one); a table cell or grid item with block-end padding at a column's end.
+- Not done: 26 of 1024 two-paragraph combinations in 3 columns still differ (a sweep over orphans and widows 1 to 4 and 1 to 8 lines in each paragraph; the earlier 7 of 324 were the
+  same family). Every one has `widows >= 2`, a first paragraph with fewer lines than `widows`, and a second with more lines than `orphans` and fewer than `orphans + widows`; ours cuts
+  the second after exactly `orphans` lines (the cut Blink's line code calls perfect: `FinalizeForFragmentation()` sets `EarlyBreak(max(lines - widows, min(lines, orphans)))` with
+  perfect appeal) and is one line shorter than Chrome, which keeps that paragraph whole (for instance 3 and 4 lines with orphans 3 and widows 4: Chrome 80 px, here 60). The same
+  paragraph on its own, or after a first paragraph with `widows` lines or more, is cut as ours cuts it, and a spacer block of 40 to 80 px in front of it gives Chrome's taller answer
+  too, so it is where the paragraph starts (the top of the second column, after a break before it) that matters, not the first paragraph's lines. The code that Blink runs for
+  it (`BreakBeforeChildIfNeeded()` for lines, `FinalizeForFragmentation()`, `ColumnLayoutAlgorithm`'s stretch loop) gives the same answer as ours when read, and no rule that
+  separates the 26 from the 90 in-region combinations that agree was found.
 
 ## Final optimisation pass: as fast as the Control UI (task 203)
 
@@ -2593,6 +2620,17 @@ inside the regions (and boxes the rebuild dropped) and takes the ones the region
 walk's (it is a set; the content-visibility pass hashes it in order and at worst judges once more). `document_scroll_size` and
 `boxes[0].scroll_min` come from box 0's stored ink (`settle_document_overflow()`). `LayoutTree::regional_overflow = false` makes
 every layout take the full walk.
+
+**Inks relative to the box, and the subtrees the cache kept (board task 413).** `Box::overflow_ink` and `Box::hit_ink` are kept relative to
+`border_rect.position` (`ink_rect()` and `hit_rect()` give them in view space), so a subtree that only moved still holds them. The
+incremental layout of the page (`layout_incremental()` step 5) then has `compute_overflow()` leave alone a box that the cache answered for
+in this pass (`hit_pass == cache_pass`, not laid out again) instead of walking its subtree: a grid track that grew moves a thousand cells,
+and the walk of every box under them was a third of the layout. Not when the box is or holds a scroll container (`Box::scroll_below`: the
+list wants them), when it is a multicol container (its columns cut what is in it), when its border box has another size than when its inks
+were settled (`Box::ink_size`: a flex or grid parent stretched it after the cache answered), or on a page with vertical flows or
+anchored boxes. `LayoutTree::overflow_boxes` says how many boxes the last layout worked out. `LayoutDamage` takes more than 256 marked
+boxes in such a layout (a fifth of the boxes, `LayoutDamage::limit`), and answers `mark_*()` from a per-box byte rather than a walk of its
+lists, so the display list rebuilds the chunks of the cells that moved and keeps the rest.
 
 **The scroll range after a transform (board task 495).** A change between two transforms lays nothing out, but it moves what the
 element adds to the scrollable overflow above it. `css_diff_styles()` says so with `STYLE_DIFF_MOVED`, the style pass lists the element

@@ -1,0 +1,91 @@
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp
+index 5b0929613ca..018136ffd00 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp
+@@ -1035,7 +1035,9 @@ void LottieBuilder::updateURLFont(LottieLayer* layer, float frameNo, LottieText*
+     //text load
+     //TODO: cache the text instance, don't need to reload every frame.
+     auto paint = Text::gen();
+-    if (paint->font(doc.name) != Result::Success) {
++    //no font name (a garbled file): the fallback font
++    if (!doc.name) paint->font(nullptr);
++    else if (paint->font(doc.name) != Result::Success) {
+         char* src = nullptr;
+         if (text->font && text->font->path) {
+             src = text->font->b64src;
+@@ -1710,6 +1712,7 @@ static void _attachFont(LottieComposition* comp, LottieLayer* parent)
+                 auto len = strlen(doc.name);
+                 for (uint32_t i = 0; i < comp->fonts.count; ++i) {
+                     auto font = comp->fonts[i];
++                    if (!font->name) continue;  //a garbled file
+                     auto len2 = strlen(font->name);
+                     if (len == len2 && !strcmp(font->name, doc.name)) {
+                         text->font = font;
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
+index dcb7e735eb9..b4ac00a8f32 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
+@@ -436,6 +436,11 @@ struct LottieFont
+ #ifdef THORVG_LOTTIE_EXTERNAL_ASSETS
+             Text::load(b64src);
+ #endif
++        } else if (!name || (size == 0 && b64src)) {
++            //a font with no name or no data (a garbled file) cannot be registered, so the loader never takes its data
++            tvg::free(b64src);
++            b64src = nullptr;
++            size = 0;
+         } else TextImpl::load(name, b64src, size, mime, Ownership::Transfer);
+     }
+ };
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
+index 8ea11700db0..1abc69ea7a8 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
+@@ -125,8 +125,8 @@ bool LottieParser::getValue(TextDocument& doc)
+     enterObject();
+     while (auto key = nextObjectKey()) {
+         if (KEY_AS("s")) doc.size = getFloat() * 0.01f;
+-        else if (KEY_AS("f")) doc.name = getStringCopy();
+-        else if (KEY_AS("t")) doc.text = getStringCopy();
++        else if (KEY_AS("f")) _replace(doc.name, getStringCopy());
++        else if (KEY_AS("t")) _replace(doc.text, getStringCopy());
+         else if (KEY_AS("j"))
+         {
+             auto val = getInt();
+@@ -1097,6 +1097,13 @@ void LottieParser::parseFontData(LottieFont* font, const char* data)
+ 
+     if (!data) return;
+ 
++    //a key that comes twice in a malformed file must not leak the first font
++    tvg::free(font->b64src);
++    tvg::free(font->mime);
++    font->b64src = font->mime = nullptr;
++    font->size = 0;
++    font->path = false;
++
+     //handle base64 font data
+     if (!strncmp(data, "data:font/", sizeof("data:font/") - 1)) {
+         data += sizeof("data:font/") - 1;
+@@ -1652,7 +1659,8 @@ void LottieParser::postProcess(Array<LottieGlyph*>& glyphs)
+         auto glyph = *g;
+         ARRAY_FOREACH(f, comp->fonts) {
+             auto font = *f;
+-            if (!strcmp(font->family, glyph->family) && !strcmp(font->style, glyph->style)) {
++            //a name that is missing (a garbled file) matches nothing
++            if (font->family && font->style && glyph->family && glyph->style && !strcmp(font->family, glyph->family) && !strcmp(font->style, glyph->style)) {
+                 font->chars.push(glyph);
+                 free(glyph->family);
+                 free(glyph->style);
+diff --git a/thirdparty/thorvg/src/renderer/tvgLoaderMgr.cpp b/thirdparty/thorvg/src/renderer/tvgLoaderMgr.cpp
+index e67598c7bb0..93528009752 100644
+--- a/thirdparty/thorvg/src/renderer/tvgLoaderMgr.cpp
++++ b/thirdparty/thorvg/src/renderer/tvgLoaderMgr.cpp
+@@ -360,6 +360,8 @@ tvg::Loader* LoaderMgr::loader(const char* name, const char* data, uint32_t size
+     }
+ 
+     TVGLOG("LOADER", "The font data \"%s\" could not be loaded.", name);
++    //data that is not a font: the loader took no ownership of it (one that did frees it with itself), and a caller that handed it over has no use for it
++    if (ops.owner == Ownership::Transfer && loader->owner == Ownership::Borrow) tvg::free((char*)data);
+     delete (loader);
+ #endif
+     return nullptr;

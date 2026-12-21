@@ -993,6 +993,7 @@ Rect2 transformed_overflow(const LayoutTree &p_tree, BoxId p_child, const Rect2 
 // compute_overflow() below walks a subtree that way, and a region layout calls this alone along the ancestors of what it laid out again.
 // r_scrolls takes the box when it is a scroll container (null: the caller keeps that list).
 Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls) {
+	p_ctx.tree.overflow_boxes++;
 	Box &bx = p_ctx.b(p_box);
 	Rect2 ink = bx.border_rect;
 	for (int i = 0; i < bx.text_fragments.size(); i++) {
@@ -1022,9 +1023,11 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 	Rect2 children_ink, children_hit;
 	bool have_children = false;
 	bool have_hit_children = false;
+	bool scroll_below = false;
 	// content-visibility: the contents were not laid out (they have no geometry), and paint containment clips them anyway.
 	for (BoxId c = (bx.contents_skipped ? INVALID_BOX : p_ctx.b(p_box).first_child); c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
-		Rect2 ci = p_ctx.b(c).overflow_ink;
+		scroll_below = scroll_below || p_ctx.b(c).scroll_below;
+		Rect2 ci = p_ctx.b(c).ink_rect();
 		if (p_ctx.b(c).top_layer) {
 			continue; // an element in the top layer adds nothing to the scrollable overflow of what it is inside
 		}
@@ -1035,7 +1038,7 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 		} else {
 			children_ink = children_ink.merge(ci);
 		}
-		const Rect2 &kid_hit = p_ctx.b(c).hit_ink;
+		const Rect2 kid_hit = p_ctx.b(c).hit_rect();
 		if (kid_hit.size.x > 0.0f && kid_hit.size.y > 0.0f) {
 			children_hit = have_hit_children ? children_hit.merge(kid_hit) : kid_hit;
 			have_hit_children = true;
@@ -1141,6 +1144,7 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 		if (r_scrolls) {
 			r_scrolls->push_back(p_box);
 		}
+		scroll_below = true;
 	} else {
 		bx2.scroll_min = Vector2();
 		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
@@ -1158,15 +1162,33 @@ Rect2 overflow_of_box(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls
 		bx2.hit_ink = bx2.hit_ink.grow(0.5f); // so that rounding in a merged edge never turns a hit away
 	}
 	bx2.hit_ink_valid = true;
-	bx2.overflow_ink = clips ? ink : (have_children ? ink.merge(children_ink) : ink);
-	return bx2.overflow_ink;
+	bx2.scroll_below = scroll_below;
+	bx2.ink_size = bx2.border_rect.size;
+	const Rect2 overflow = clips ? ink : (have_children ? ink.merge(children_ink) : ink);
+	// Kept relative to the box (Box::overflow_ink): what moves with it stays true.
+	bx2.overflow_ink = Rect2(overflow.position - bx2.border_rect.position, overflow.size);
+	if (bx2.hit_ink.size.x > 0.0f && bx2.hit_ink.size.y > 0.0f) {
+		bx2.hit_ink.position -= bx2.border_rect.position; // (an empty one is nowhere)
+	}
+	return overflow;
 }
 
 // overflow_of_box() for a subtree, the children first.
-Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls) {
+Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box, LocalVector<BoxId> *r_scrolls, bool p_skip_kept = false) {
+	if (p_skip_kept) {
+		// A subtree the incremental layout answered from its cache is what it was, moved or not, and what it was holds its inks
+		// relative to itself: only a scroll container below it (which the list wants) makes it walk again, and a parent that gave the
+		// box another size since (a stretched flex item) has to have it counted again. Not inside columns, which cut what is in them.
+		const Box &kept = p_ctx.b(p_box);
+		if (kept.style && kept.type != BOX_TEXT && kept.style->is_multicol()) {
+			p_skip_kept = false;
+		} else if (kept.hit_pass == p_ctx.eng.cache_pass && kept.laid_pass != p_ctx.eng.cache_pass && kept.hit_ink_valid && !kept.scroll_below && kept.border_rect.size == kept.ink_size) {
+			return kept.ink_rect();
+		}
+	}
 	if (!p_ctx.b(p_box).contents_skipped) { // (content-visibility: the contents were not laid out, and paint containment clips them anyway)
 		for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
-			(void)compute_overflow(p_ctx, c, r_scrolls);
+			(void)compute_overflow(p_ctx, c, r_scrolls, p_skip_kept);
 		}
 	}
 	return overflow_of_box(p_ctx, p_box, r_scrolls);
@@ -1260,11 +1282,16 @@ void FlowCtx::finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physic
 	const uint8_t root_frame = p_root_frame;
 	tree.scroll_containers.clear();
 	tree.layout_stamp++;
-	settle_document_overflow(compute_overflow(*this, 0, &tree.scroll_containers), root_frame, p_viewport_physical);
+	tree.overflow_boxes = 0;
+	// (Only a layout of the page that answers from the cache has subtrees to leave alone; a vertical flow or an anchored box is placed
+	// after the geometry the cache held.)
+	const bool skip_kept = eng.cache_enabled && !tree.has_flows && tree.anchored.is_empty();
+	settle_document_overflow(compute_overflow(*this, 0, &tree.scroll_containers, skip_kept), root_frame, p_viewport_physical);
 }
 
 void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_frame, const Vector2 &p_viewport_physical, const LocalVector<BoxId> *p_transformed) {
 	tree.layout_stamp++;
+	tree.overflow_boxes = 0;
 	// What the boxes above a region read of it that this changes (compute_overflow()): its ink and where it can be hit. (Its border box,
 	// relative offset and margins are what they were: a region keeps its size, and its place is its parent's to give.)
 	struct Seen {
@@ -1272,7 +1299,7 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 	};
 	LocalVector<Seen> before;
 	for (BoxId t : p_tops) {
-		before.push_back({ b(t).overflow_ink, b(t).hit_ink });
+		before.push_back({ b(t).ink_rect(), b(t).hit_rect() });
 	}
 	// The scroll containers inside the regions (and the boxes the rebuild dropped) go from the list: the walk of each region brings its own.
 	uint32_t kept = 0;
@@ -1295,14 +1322,14 @@ void FlowCtx::finish_regions(const LocalVector<BoxId> &p_tops, uint8_t p_root_fr
 	for (uint32_t i = 0; i < p_tops.size(); i++) {
 		const Box &tb = b(p_tops[i]);
 		const Seen &was = before[i];
-		bool changed = !(was.ink == tb.overflow_ink && was.hit_ink == tb.hit_ink) || is_out_of_flow(p_tops[i]) || (p_transformed && p_transformed->has(p_tops[i])); // (a positioned box may have moved)
+		bool changed = !(was.ink == tb.ink_rect() && was.hit_ink == tb.hit_rect()) || is_out_of_flow(p_tops[i]) || (p_transformed && p_transformed->has(p_tops[i])); // (a positioned box may have moved)
 		for (BoxId a = tb.parent; changed && a != INVALID_BOX; a = b(a).parent) {
-			const Rect2 old_ink = b(a).overflow_ink, old_hit = b(a).hit_ink;
+			const Rect2 old_ink = b(a).ink_rect(), old_hit = b(a).hit_rect();
 			(void)overflow_of_box(*this, a, nullptr);
-			changed = !(old_ink == b(a).overflow_ink && old_hit == b(a).hit_ink);
+			changed = !(old_ink == b(a).ink_rect() && old_hit == b(a).hit_rect());
 		}
 	}
-	settle_document_overflow(tree.boxes[0].overflow_ink, p_root_frame, p_viewport_physical);
+	settle_document_overflow(tree.boxes[0].ink_rect(), p_root_frame, p_viewport_physical);
 }
 
 void FlowCtx::settle_document_overflow(const Rect2 &p_ink, uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
@@ -2632,6 +2659,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		mark_leaking_boxes(ctx, r_tree, cache_pass);
 		summary_boxes.clear();
 		step5_hits.clear();
+		// Every box a track change moves is marked: a part of a large page is no reason to rebuild all of its display list (the paint
+		// stage takes the whole list again past a fifth of the boxes, where the chunk by chunk path is no longer cheaper).
+		r_tree.damage.limit = MAX(LayoutDamage::MIN_LIMIT, r_tree.boxes.size() / 5);
 		cache_enabled = true;
 		height_memo.clear();
 		ctx.layout_root(p_viewport);
@@ -2684,17 +2714,17 @@ bool LayoutEngine::refresh_moved_overflow(const Dom &p_dom, const StyleResult &p
 		bool changed = true;
 		for (BoxId a = it->value; changed && a != INVALID_BOX; a = ctx.b(a).parent) {
 			const Box &box = ctx.b(a);
-			const Rect2 ink = box.overflow_ink, hit = box.hit_ink;
+			const Rect2 ink = box.ink_rect(), hit = box.hit_rect();
 			const Vector2 size = box.scroll_size, start = box.scroll_min;
 			(void)overflow_of_box(ctx, a, nullptr);
 			const Box &now = ctx.b(a);
 			if ((now.scroll_size != size || now.scroll_min != start) && !r_scrolls.has(a)) {
 				r_scrolls.push_back(a);
 			}
-			changed = a == it->value || !(ink == now.overflow_ink && hit == now.hit_ink);
+			changed = a == it->value || !(ink == now.ink_rect() && hit == now.hit_rect());
 		}
 	}
-	ctx.settle_document_overflow(r_tree.boxes[0].overflow_ink, r_tree.overflow_frame, p_viewport);
+	ctx.settle_document_overflow(r_tree.boxes[0].ink_rect(), r_tree.overflow_frame, p_viewport);
 	if (r_tree.document_scroll_size != document_size && !r_scrolls.has(0)) {
 		r_scrolls.push_back(0);
 	}

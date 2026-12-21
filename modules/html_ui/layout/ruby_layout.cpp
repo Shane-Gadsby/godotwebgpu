@@ -72,16 +72,49 @@ struct LineInfo {
 // above and below the baseline (the central baseline in upright vertical text). Each face's em box is split by its OS/2 typographic ascender
 // and descender, rounded up to whole pixels, and never above the primary font's own ascent and descent. A ruby annotation sits against it, not
 // against the line box. Sizes in the frame's terms: `up` is the side the glyphs' tops point to.
-struct EmExtent {
-	float up = 0.0f;
-	float down = 0.0f;
-};
 
 float lu_round(float p_v) {
 	return Math::round(p_v * 64.0f) / 64.0f; // LayoutUnit::FromFloatRound
 }
 
 } // namespace
+
+// The em extent of text shaped with `p_faces` in style `p_style` (see EmExtent).
+EmExtent ruby_run_em(FlowCtx &p_ctx, const ComputedStyle &p_style, const HashSet<RID> &p_faces, bool p_central, bool p_flipped) {
+	const FontMetricsPx fm = p_ctx.font_metrics(p_style);
+	const float size = p_style.font_size;
+	float asc = 0.0f, desc = 0.0f;
+	if (p_central) {
+		const float h = lu_round(size);
+		const float a = h - lu_round(h * 0.5f);
+		const float primary = (fm.ascent + fm.descent) / 2.0f;
+		asc = MIN(Math::ceil(a), primary);
+		desc = MIN(Math::ceil(h - a), primary);
+	} else {
+		float run_asc = 0.0f, run_desc = 0.0f;
+		bool known = false;
+		const Ref<Font> run_font = FontResolver::resolve(p_style);
+		for (const RID &face : p_faces) {
+			float fraction = 0.0f;
+			if (font_em_split(run_font, face, fraction)) {
+				const float a = lu_round(fraction * size);
+				run_asc = MAX(run_asc, a);
+				run_desc = MAX(run_desc, lu_round(size) - a);
+				known = true;
+			}
+		}
+		if (!known) {
+			run_asc = fm.ascent;
+			run_desc = fm.descent;
+		}
+		asc = MIN(Math::ceil(run_asc), fm.ascent);
+		desc = MIN(Math::ceil(run_desc), fm.descent);
+	}
+	EmExtent out;
+	out.up = p_flipped ? desc : asc;
+	out.down = p_flipped ? asc : desc;
+	return out;
+}
 
 // The em extent of the first line of a block (the text of the whole block: a column's base and annotation are one line).
 static EmExtent ruby_em_extent(FlowCtx &p_ctx, BoxId p_block, bool p_central, bool p_flipped) {
@@ -94,18 +127,6 @@ static EmExtent ruby_em_extent(FlowCtx &p_ctx, BoxId p_block, bool p_central, bo
 		const Box &tb = p_ctx.b(t);
 		for (const TextFragment &frag : tb.text_fragments) {
 			const ComputedStyle &style = frag.style ? *frag.style : *tb.style;
-			const FontMetricsPx fm = p_ctx.font_metrics(style);
-			const float size = style.font_size;
-			if (p_central) {
-				// the em box is split in half at the central baseline
-				const float h = lu_round(size);
-				const float a = h - lu_round(h * 0.5f);
-				const float primary = (fm.ascent + fm.descent) / 2.0f;
-				asc = MAX(asc, MIN(Math::ceil(a), primary));
-				desc = MAX(desc, MIN(Math::ceil(h - a), primary));
-				any = true;
-				continue;
-			}
 			HashSet<RID> faces;
 			if (frag.shaped.is_valid() && ts.is_valid()) {
 				const Glyph *glyphs = ts->shaped_text_get_glyphs(frag.shaped);
@@ -116,24 +137,9 @@ static EmExtent ruby_em_extent(FlowCtx &p_ctx, BoxId p_block, bool p_central, bo
 					}
 				}
 			}
-			float run_asc = 0.0f, run_desc = 0.0f;
-			bool known = false;
-			const Ref<Font> run_font = FontResolver::resolve(style);
-			for (const RID &face : faces) {
-				float fraction = 0.0f;
-				if (font_em_split(run_font, face, fraction)) {
-					const float a = lu_round(fraction * size);
-					run_asc = MAX(run_asc, a);
-					run_desc = MAX(run_desc, lu_round(size) - a);
-					known = true;
-				}
-			}
-			if (!known) {
-				run_asc = fm.ascent;
-				run_desc = fm.descent;
-			}
-			asc = MAX(asc, MIN(Math::ceil(run_asc), fm.ascent));
-			desc = MAX(desc, MIN(Math::ceil(run_desc), fm.descent));
+			const EmExtent run = ruby_run_em(p_ctx, style, faces, p_central, false);
+			asc = MAX(asc, run.up);
+			desc = MAX(desc, run.down);
 			any = true;
 		}
 	}
@@ -305,6 +311,8 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 		cb.ruby_em_base = before ? be.up : be.down;
 		cb.ruby_em_ann = before ? ae.down : ae.up;
 		cb.ruby_ann_reach = before ? ae.up : ae.down;
+		cb.ruby_base_up = be.up;
+		cb.ruby_base_down = be.down;
 		cb.ruby_base_bl = bi.baseline;
 		cb.ruby_base_h = bi.height;
 		cb.ruby_ann_bl = ai.baseline;
@@ -379,6 +387,7 @@ void FlowCtx::layout_ruby_level(BoxId p_box, float p_gap, float &r_top_extra, fl
 	eng.move_box(ann, Vector2(0.0f, ann_y - col.ruby_cur_ann_y));
 	col.ruby_cur_base_y = base_y;
 	col.ruby_cur_ann_y = ann_y;
+	col.ruby_ann_ext = gap + col.ruby_ann_reach;
 	col.border_rect.size.y = column_h;
 	col.first_baseline = col.last_baseline = base_y + col.ruby_base_bl;
 }
