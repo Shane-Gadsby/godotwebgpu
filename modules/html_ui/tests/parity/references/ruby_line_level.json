@@ -1,0 +1,1214 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(1)",
+   "id": "p0",
+   "tag": "p",
+   "x": 10,
+   "y": 5,
+   "w": 300,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(1)>ruby:nth-child(1)",
+   "id": "c0_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 11,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     11,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(1)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c0_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 4,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     4,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)",
+   "id": "p1",
+   "tag": "p",
+   "x": 10,
+   "y": 45,
+   "w": 300,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(2)>ruby:nth-child(1)",
+   "id": "c1_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 53,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     10,
+     53,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c1_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 45,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     10,
+     45,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(3)",
+   "id": "p2",
+   "tag": "p",
+   "x": 10,
+   "y": 85,
+   "w": 300,
+   "h": 28,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(3)>ruby:nth-child(1)",
+   "id": "c2_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 91,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     91,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(3)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c2_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 85,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     85,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(4)",
+   "id": "p3",
+   "tag": "p",
+   "x": 10,
+   "y": 125,
+   "w": 300,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(4)>ruby:nth-child(1)",
+   "id": "c3_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 133,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     10,
+     133,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(4)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c3_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 124,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     10,
+     124,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(5)",
+   "id": "p4",
+   "tag": "p",
+   "x": 10,
+   "y": 165,
+   "w": 300,
+   "h": 31,
+   "text": [
+    [
+     46.094,
+     174,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(5)>ruby:nth-child(1)",
+   "id": "c4_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 174,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     174,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(5)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c4_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 165,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     165,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(5)>ruby:nth-child(2)",
+   "id": "c4_1",
+   "tag": "ruby",
+   "x": 50.594,
+   "y": 174,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     50.594,
+     174,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(5)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "c4_1t",
+   "tag": "rt",
+   "x": 50.594,
+   "y": 165,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     50.594,
+     165,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(6)",
+   "id": "p5",
+   "tag": "p",
+   "x": 10,
+   "y": 205,
+   "w": 300,
+   "h": 31,
+   "text": [
+    [
+     46.094,
+     214,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(6)>ruby:nth-child(1)",
+   "id": "c5_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 214,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     214,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(6)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c5_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 205,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     205,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(6)>ruby:nth-child(2)",
+   "id": "c5_1",
+   "tag": "ruby",
+   "x": 50.594,
+   "y": 214,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     50.594,
+     214,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(6)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "c5_1t",
+   "tag": "rt",
+   "x": 50.594,
+   "y": 205,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     50.594,
+     205,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(7)",
+   "id": "p6",
+   "tag": "p",
+   "x": 10,
+   "y": 245,
+   "w": 300,
+   "h": 30,
+   "text": [
+    [
+     46.094,
+     253,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(7)>ruby:nth-child(1)",
+   "id": "c6_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 253,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     253,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(7)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c6_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 245,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     245,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(7)>ruby:nth-child(2)",
+   "id": "c6_1",
+   "tag": "ruby",
+   "x": 50.594,
+   "y": 253,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     50.594,
+     253,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(7)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "c6_1t",
+   "tag": "rt",
+   "x": 50.594,
+   "y": 245,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     50.594,
+     245,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(8)",
+   "id": "p7",
+   "tag": "p",
+   "x": 10,
+   "y": 285,
+   "w": 300,
+   "h": 30,
+   "text": [
+    [
+     46.094,
+     293,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(8)>ruby:nth-child(1)",
+   "id": "c7_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 293,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     293,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(8)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c7_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 284,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     284,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(8)>ruby:nth-child(2)",
+   "id": "c7_1",
+   "tag": "ruby",
+   "x": 50.594,
+   "y": 293,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     50.594,
+     293,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(8)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "c7_1t",
+   "tag": "rt",
+   "x": 50.594,
+   "y": 284,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     50.594,
+     284,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(9)",
+   "id": "p8",
+   "tag": "p",
+   "x": 10,
+   "y": 325,
+   "w": 300,
+   "h": 29,
+   "text": [
+    [
+     46.094,
+     332,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(9)>ruby:nth-child(1)",
+   "id": "c8_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 332,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     332,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(9)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c8_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 325,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     325,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(9)>ruby:nth-child(2)",
+   "id": "c8_1",
+   "tag": "ruby",
+   "x": 50.594,
+   "y": 332,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     50.594,
+     332,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(9)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "c8_1t",
+   "tag": "rt",
+   "x": 50.594,
+   "y": 325,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     50.594,
+     325,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(10)",
+   "id": "p9",
+   "tag": "p",
+   "x": 10,
+   "y": 365,
+   "w": 300,
+   "h": 31,
+   "text": [
+    [
+     42.016,
+     374,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(10)>ruby:nth-child(1)",
+   "id": "c9_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 374,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     10,
+     374,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(10)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c9_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 365,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     10,
+     365,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(10)>ruby:nth-child(2)",
+   "id": "c9_1",
+   "tag": "ruby",
+   "x": 46.516,
+   "y": 374,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     46.516,
+     374,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(10)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "c9_1t",
+   "tag": "rt",
+   "x": 46.516,
+   "y": 365,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     46.516,
+     365,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(11)",
+   "id": "p10",
+   "tag": "p",
+   "x": 10,
+   "y": 405,
+   "w": 300,
+   "h": 31,
+   "text": [
+    [
+     46.094,
+     414,
+     4.5,
+     20
+    ],
+    [
+     82.609,
+     414,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(11)>ruby:nth-child(1)",
+   "id": "c10_0",
+   "tag": "ruby",
+   "x": 10,
+   "y": 414,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     10,
+     414,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(11)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "c10_0t",
+   "tag": "rt",
+   "x": 10,
+   "y": 405,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     10,
+     405,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(11)>ruby:nth-child(2)",
+   "id": "c10_1",
+   "tag": "ruby",
+   "x": 50.594,
+   "y": 414,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     50.594,
+     414,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(11)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "c10_1t",
+   "tag": "rt",
+   "x": 50.594,
+   "y": 405,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     50.594,
+     405,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(11)>ruby:nth-child(3)",
+   "id": "c10_2",
+   "tag": "ruby",
+   "x": 87.109,
+   "y": 414,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     87.109,
+     414,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(11)>ruby:nth-child(3)>rt:nth-child(1)",
+   "id": "c10_2t",
+   "tag": "rt",
+   "x": 87.109,
+   "y": 405,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     87.109,
+     405,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)",
+   "id": "w",
+   "tag": "p",
+   "x": 330,
+   "y": 5,
+   "w": 130,
+   "h": 80,
+   "text": [
+    [
+     362.016,
+     15,
+     4.5,
+     20
+    ],
+    [
+     402.609,
+     15,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(1)",
+   "id": "w1",
+   "tag": "ruby",
+   "x": 330,
+   "y": 15,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     330,
+     15,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "w1t",
+   "tag": "rt",
+   "x": 330,
+   "y": 6,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     330,
+     6,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(2)",
+   "id": "w2",
+   "tag": "ruby",
+   "x": 366.516,
+   "y": 15,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     366.516,
+     15,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "w2t",
+   "tag": "rt",
+   "x": 366.516,
+   "y": 6,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     366.516,
+     6,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(3)",
+   "id": "w3",
+   "tag": "ruby",
+   "x": 407.109,
+   "y": 15,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     407.109,
+     15,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(3)>rt:nth-child(1)",
+   "id": "w3t",
+   "tag": "rt",
+   "x": 407.109,
+   "y": 6,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     407.109,
+     6,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(4)",
+   "id": "w4",
+   "tag": "ruby",
+   "x": 330,
+   "y": 55,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     330,
+     55,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(12)>ruby:nth-child(4)>rt:nth-child(1)",
+   "id": "w4t",
+   "tag": "rt",
+   "x": 330,
+   "y": 48,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     330,
+     48,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(13)",
+   "id": "u1",
+   "tag": "p",
+   "x": 330,
+   "y": 150,
+   "w": 300,
+   "h": 32,
+   "text": [
+    [
+     366.094,
+     152,
+     4.5,
+     20
+    ],
+    [
+     402.609,
+     152,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(13)>ruby:nth-child(1)",
+   "id": "u1a",
+   "tag": "ruby",
+   "x": 330,
+   "y": 152,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     330,
+     152,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(13)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "u1at",
+   "tag": "rt",
+   "x": 330,
+   "y": 172,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     330,
+     172,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(13)>ruby:nth-child(2)",
+   "id": "u1b",
+   "tag": "ruby",
+   "x": 370.594,
+   "y": 152,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     370.594,
+     152,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(13)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "u1bt",
+   "tag": "rt",
+   "x": 370.594,
+   "y": 172,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     370.594,
+     172,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(13)>ruby:nth-child(3)",
+   "id": "u1c",
+   "tag": "ruby",
+   "x": 407.109,
+   "y": 152,
+   "w": 32.016,
+   "h": 20,
+   "text": [
+    [
+     407.109,
+     152,
+     32.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(13)>ruby:nth-child(3)>rt:nth-child(1)",
+   "id": "u1ct",
+   "tag": "rt",
+   "x": 407.109,
+   "y": 172,
+   "w": 32,
+   "h": 10,
+   "text": [
+    [
+     407.109,
+     172,
+     32,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(14)",
+   "id": "u2",
+   "tag": "p",
+   "x": 330,
+   "y": 230,
+   "w": 300,
+   "h": 32,
+   "text": [
+    [
+     366.094,
+     232,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(14)>ruby:nth-child(1)",
+   "id": "u2a",
+   "tag": "ruby",
+   "x": 330,
+   "y": 232,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     330,
+     232,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(14)>ruby:nth-child(1)>rt:nth-child(1)",
+   "id": "u2at",
+   "tag": "rt",
+   "x": 330,
+   "y": 252,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     330,
+     252,
+     36.094,
+     10
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(14)>ruby:nth-child(2)",
+   "id": "u2b",
+   "tag": "ruby",
+   "x": 370.594,
+   "y": 232,
+   "w": 36.094,
+   "h": 20,
+   "text": [
+    [
+     370.594,
+     232,
+     36.094,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(14)>ruby:nth-child(2)>rt:nth-child(1)",
+   "id": "u2bt",
+   "tag": "rt",
+   "x": 370.594,
+   "y": 252,
+   "w": 36.094,
+   "h": 10,
+   "text": [
+    [
+     370.594,
+     252,
+     36.094,
+     10
+    ]
+   ]
+  }
+ ],
+ "fixture": "ruby_line_level",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.112"
+ }
+}

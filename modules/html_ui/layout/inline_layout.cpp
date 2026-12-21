@@ -3557,6 +3557,34 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// Atomic placements need their own shift; keep per piece.
 		LocalVector<float> atomic_shift;
 		atomic_shift.resize(pieces.size());
+		// The annotations of a line are at one level: from the tallest em box among its ruby bases and the deepest among its annotations, on
+		// each side of the text (Blink, ruby_utils.cc). A column that gets a bigger gap than its own grows by the difference.
+		LocalVector<float> ruby_ex_top, ruby_ex_bot;
+		ruby_ex_top.resize(pieces.size());
+		ruby_ex_bot.resize(pieces.size());
+		for (uint32_t k = 0; k < pieces.size(); k++) {
+			ruby_ex_top[k] = ruby_ex_bot[k] = 0.0f;
+		}
+		{
+			float max_base[2] = { 0.0f, 0.0f }, max_ann[2] = { 0.0f, 0.0f };
+			bool any_ruby = false;
+			for (const Piece &p : pieces) {
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
+					const Box &col = b(p.box);
+					const int side = col.ruby_before ? 0 : 1;
+					max_base[side] = MAX(max_base[side], col.ruby_em_base);
+					max_ann[side] = MAX(max_ann[side], col.ruby_em_ann);
+					any_ruby = true;
+				}
+			}
+			for (int pi = 0; any_ruby && pi < (int)pieces.size(); pi++) {
+				const Piece &p = pieces[pi];
+				if (p.kind == PK_ATOMIC && !p.hidden && ab_ruby(p.box) && b(p.box).ruby_two) {
+					const int side = b(p.box).ruby_before ? 0 : 1;
+					layout_ruby_level(p.box, max_base[side] + max_ann[side], ruby_ex_top[pi], ruby_ex_bot[pi]);
+				}
+			}
+		}
 		for (int pi = 0; pi < (int)pieces.size(); pi++) {
 			atomic_shift[pi] = 0.0f;
 			Piece &p = pieces[pi];
@@ -3607,16 +3635,16 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					const Item &it = ifc.items[p.item];
 					const InlineMetrics &pm = get_metrics(b(p.box).parent, get_metrics);
 					const ComputedStyle &as = st(p.box);
-					float A = it.asc;
-					float D = it.h - it.asc;
+					float A = it.asc + ruby_ex_top[pi];
+					float D = it.h - it.asc + ruby_ex_bot[pi];
 					if (ab_ruby(p.box)) {
 						// A ruby annotation reaches past the base's line box. It only makes the line taller where nothing else is there for it: on the
 						// first line (less what the block's padding gives it) for the top, on the last for the bottom; between lines it overlaps the
 						// room the neighbouring line leaves (Chrome).
 						const Box &col = b(p.box);
 						const Box &rb0 = b(p_root);
-						A -= first_line ? MIN(col.ruby_top, rb0.padding.top + rb0.border.top) : col.ruby_top;
-						D -= is_last_line ? MIN(col.ruby_bottom, rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom;
+						A -= first_line ? MIN(col.ruby_top + ruby_ex_top[pi], rb0.padding.top + rb0.border.top) : col.ruby_top + ruby_ex_top[pi];
+						D -= is_last_line ? MIN(col.ruby_bottom + ruby_ex_bot[pi], rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom + ruby_ex_bot[pi];
 					}
 					const bool lr = ifc.frame == FRAME_LR; // (see get_metrics: the over side is the frame's bottom there)
 					const float over = lr ? D : A, under = lr ? A : D;
@@ -3664,7 +3692,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						top_rel = MIN(top_rel, sh - A);
 						bottom_rel = MAX(bottom_rel, sh + D);
 					} else {
-						aligned.push_back({ it.h, kind, p.box, pi });
+						aligned.push_back({ it.h + ruby_ex_top[pi] + ruby_ex_bot[pi], kind, p.box, pi });
 					}
 				} break;
 				case PK_OOF:
@@ -4024,10 +4052,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					if (aligned_top) {
 						margin_top_y = line_top;
 					} else if (aligned_bottom) {
-						margin_top_y = line_bottom - it.h;
+						margin_top_y = line_bottom - (it.h + ruby_ex_top[pi] + ruby_ex_bot[pi]);
 					} else {
 						base_y = baseline_y + atomic_shift[pi];
-						margin_top_y = base_y - it.asc;
+						margin_top_y = base_y - (it.asc + ruby_ex_top[pi]);
 					}
 					float fx = phys_x(p.x, p.w);
 					Vector2 target(fx + ab.margin.left, margin_top_y + ab.margin.top);

@@ -2168,8 +2168,15 @@ descent; at the central baseline (upright vertical text) it is the em box split 
 face RIDs, `font_em_split()` (layout/font_resolver.cpp) finds a face's ascender share (`FontVerticalMetrics::typo_ascender`/`typo_descender`; the face behind a RID
 is remembered when a font chain is resolved, `note_font_chain()`, because shaped text is shared between views and names faces of chains the style no longer resolves to).
 Ruby fixtures `ruby_basic`, `ruby_lines`, `ruby_overhang`, `ruby_rb_rtc`, `vert_ruby`, `vert_ruby_sideways` hold the Chrome 159 numbers with no tolerance.
-Not done: Blink puts all the annotations of a line at one level, by the tallest em boxes of the whole line; each column here goes by its own, which is the same unless the
-faces of its columns differ (fixture `ruby_mixed_line`, tolerance 2.1 px: a Latin base beside a Japanese one, or a fallback face in one column).
+**Annotations of a line are at one level** (task 394). Blink puts the annotations on each side of a line at one distance from the baseline: the tallest base em box and the deepest
+annotation em box among the columns of the line, so a Latin base beside a Japanese one, or a Latin annotation beside a kana one, move each other's annotations (the same line is 1 px taller
+than either column alone). `layout_ruby_column()` lays a column out at its own level and keeps what it needs in `Box::ruby_em_base`, `ruby_em_ann` and `ruby_ann_reach`; the line pass in
+`inline_layout.cpp` takes the maxima over its columns, and `FlowCtx::layout_ruby_level()` puts base and annotation at that gap again (idempotent, from the stored values, so a column laid out
+on another line is put back) and returns how much taller the column got; the line's top and bottom, the placement of the box and `aligned` boxes use it. Fixture `ruby_line_level` (every
+combination of Latin and Japanese base and annotation, alone and mixed, under, wrapped lines) and `ruby_mixed_line`, now at 0.5 px.
+Not done: an annotation on a line after the first reaches into the line above only as far as that line leaves room under its text (the line's bottom less the baseline and the deepest
+text em box: 2 px for 16 px Inter in a 24 px line, 4 px under Japanese text; Chrome 159 measured with line-height 20, 24, 30 and 40 over four kinds of line); here it always reaches as far
+as it needs, so such a line comes out up to 2 px shorter in tight leading (Chrome grows it by the rest). The fixture keeps wrapped lines in generous leading for that reason.
 
 **Emphasis marks.** Sesame is the silhouette of Noto Sans CJK's tadpole (U+FE45 filled, U+FE46 outlined; 32 points, in ems of the text), double-circle a ring of 0.175 em with a
 0.12 em dot or a 0.07 em inner ring, 0.03 em strokes (measured from Chrome's glyphs, pixel fixture `emphasis_marks_glyphs`); a sesame mark sits like the other large marks.
