@@ -13594,3 +13594,11 @@ cookbook cost about 2 ms of every money change, and the inventory bar kept about
   `_apply_for()` found the row "dead"; `ViewBindings::_placed()` now stands the comment placeholder in for it. 32 rows, half hidden: 1,952
   rows created and 1,920 removed over 120 changes before, 32 and 0 after; 0.30 ms a change before, 0.01 after. Test: `[HtmlUI][Binding]` (task 507).
 - Not measured on the game itself (Tuckr's own frame times and RSS): the lead or the investigation session reruns `tuckr-bench` with a template built from this branch.
+
+### 4.148 Nintendo Switch work dropped (December 2026) *(board tasks 513, 103)*
+
+The user dropped the Nintendo Switch work on 2026-12-21: out of scope, and no build may include it. It had lived outside this tree
+in a private overlay repo that `build-linux.sh` linked in and built templates from; that mechanism (`GODOT_OVERLAYS`,
+`--no-overlays`, the link, build and unlink steps) is gone, as nothing else used it, along with the overlay paragraph in
+`CLAUDE.md`. The links, the Switch build products under `bin/` and `gen/` and the installed Switch templates were removed from the
+main checkout. Nothing of the port was ever committed here, so there is no engine code to take out.

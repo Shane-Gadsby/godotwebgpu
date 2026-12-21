@@ -186,7 +186,7 @@ VERSION="$(get_version)"
 OUT_DIR="$REPO_ROOT/builds/$VERSION"
 
 # Packages $OUT_DIR/templates/, where every platform's templates go (web,
-# Linux, Windows, macOS, overlays; a builds/ dir shared with build.sh's
+# Linux, Windows, macOS; a builds/ dir shared with build.sh's
 # cross-builds collects theirs there too), into a single .tpz -- the format
 # Godot's Export Template Manager (editor/export/export_template_manager.cpp's
 # _tpz_file_selected) expects: a zip containing one "templates/" directory
