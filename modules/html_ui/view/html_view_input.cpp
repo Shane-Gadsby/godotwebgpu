@@ -1225,6 +1225,33 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 	}
 }
 
+// The speed to fling with as the finger lifts at p_pos: its travel over the last FLING_WINDOW seconds, as browsers do. A finger
+// that stopped before it lifted does not fling. With too few samples (one quick drag event), the last event's velocity.
+Vector2 HtmlView::TouchScroll::release_velocity(const Vector2 &p_pos, double p_time, const Vector2 &p_fallback) const {
+	const double FLING_WINDOW = 0.1; // s
+	const double STOPPED = 0.06; // s with no movement before the lift: a stop
+	if (sample_count < 2) {
+		return p_fallback;
+	}
+	const int newest = (sample_next + SAMPLES - 1) % SAMPLES;
+	if (p_time - sample_time[newest] > STOPPED && p_pos.distance_to(sample_pos[newest]) < 1.0f) {
+		return Vector2();
+	}
+	int oldest = newest;
+	for (int i = 1; i < sample_count; i++) {
+		const int k = (newest + SAMPLES - i) % SAMPLES;
+		if (p_time - sample_time[k] > FLING_WINDOW || sample_time[k] > sample_time[oldest]) {
+			break; // too old, or from another clock (a test's clock starting mid-touch)
+		}
+		oldest = k;
+	}
+	const double dt = p_time - sample_time[oldest];
+	if (oldest == newest || dt < 0.008) {
+		return p_fallback;
+	}
+	return (p_pos - sample_pos[oldest]) / (float)dt;
+}
+
 void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
@@ -1253,6 +1280,8 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 			touch.inertia = false;
 			touch.index = t->get_index();
 			touch.velocity = Vector2();
+			touch.sample_count = 0;
+			touch.add_sample(t->get_position(), pointers.now());
 			NodeId node = _node_at(t->get_position());
 			touch.box = INVALID_BOX;
 			if (node != INVALID_NODE) {
@@ -1269,6 +1298,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 			}
 		} else if (touch.active && touch.index == t->get_index()) {
 			touch.active = false;
+			touch.velocity = touch.release_velocity(t->get_position(), pointers.now(), touch.velocity);
 			touch.inertia = touch.box != INVALID_BOX && touch.velocity.length() > 60.0f;
 			if (touch.box != INVALID_BOX && scroller.snaps(*this, touch.box)) {
 				touch.inertia = false; // a snapping container does not coast: the fling picks the snap position it lands on
@@ -1282,6 +1312,7 @@ void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 				pointers.scroll_started(*this, d->get_index()); // the page gets pointercancel
 			}
 			touch.velocity = d->get_velocity();
+			touch.add_sample(d->get_position(), pointers.now());
 			accept_event();
 		}
 	}

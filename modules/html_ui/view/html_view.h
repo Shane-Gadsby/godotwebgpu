@@ -356,6 +356,20 @@ private:
 		HtmlUI::BoxId box = HtmlUI::INVALID_BOX;
 		Vector2 velocity; // px per second
 		bool inertia = false;
+		// The finger's last positions and times (Pointers::now()): the fling takes the speed over the last FLING_WINDOW
+		// seconds, as browsers do, not the last drag event's, which on a phone is often near zero as the finger lifts.
+		static constexpr int SAMPLES = 8;
+		Vector2 sample_pos[SAMPLES];
+		double sample_time[SAMPLES] = {};
+		int sample_count = 0;
+		int sample_next = 0;
+		void add_sample(const Vector2 &p_pos, double p_time) {
+			sample_pos[sample_next] = p_pos;
+			sample_time[sample_next] = p_time;
+			sample_next = (sample_next + 1) % SAMPLES;
+			sample_count = MIN(sample_count + 1, SAMPLES);
+		}
+		Vector2 release_velocity(const Vector2 &p_pos, double p_time, const Vector2 &p_fallback) const;
 	} touch;
 
 	// ---- Elements handed to scripts ----
