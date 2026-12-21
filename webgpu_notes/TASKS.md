@@ -8423,7 +8423,7 @@ web export.
 10. Not planned for the first release: filters and `backdrop-filter`, 3D transforms, `:has()`, `@layer`, scroll snapping,
     vertical writing modes (the support page lists them).
 
-### 2.93 2D lighting: the gaps in Godot's 2D lights and a design to fill them `PHASES 0 AND 1 BUILT 2026-12-22` *(user request; board task 537, workers 538 (this entry), 539 (phase 4, §4.152))*
+### 2.93 2D lighting: the gaps in Godot's 2D lights and a design to fill them `PHASES 0, 1 AND 3 BUILT 2026-12-22` *(user request; board task 537, workers 538 (this entry), 539 (phase 4, §4.152), 541 (phase 3))*
 
 The design is `webgpu_site/LIGHTING_2D_DESIGN.md` (gaps, phases 0 to 7, the owner's four decisions). Phases 0 and 1 are in; the
 rest are open.
@@ -8493,7 +8493,49 @@ Importance's 5 % of extra Compatibility GPU time is not explained by the code (b
 keeps a light over a whole tile map quadrant should split the quadrant, which the dropped-lights count now shows. Forward+ GPU rows
 within the noise of this card are not claimed as differences either way.
 
-**Open:** phases 2 and 3 (light shapes, soft shadows, emission) and 5 to 7 of the design; a Lighten and a mask property per light if the
+**Phase 3, contact-hardening soft shadows (board task 541)** (`SHADOW_FILTER_CONTACT`; `canvas_shadow_contact_inc.glsl` in the RD shaders
+and a port in the GLES3 ones; `CanvasLighting2D::pack_contact_shadow_params()`):
+
+- **What it draws.** `Light2D.shadow_filter = SHADOW_FILTER_CONTACT` with `shadow_source_size` (the light's radius in the light's own
+  units, default 0 = a hard shadow) and `shadow_softness_max` (default 64). The penumbra on each side of a shadow's edge is
+  `source * (d_receiver - d_blocker) / d_blocker`, `d` the distance along the axis of the shadow map's sector (the atlas row holds exactly
+  that distance), capped at `min(softness_max, 4 * source)`. In a box-projected sector the angle coordinate is lateral / axis distance,
+  so a lateral width `w` is `0.125 * w / d_receiver` in atlas u: the whole thing is a blocker search and a filter in u, no extra pass.
+- **How.** 5 gathers (10 texels) across the widest penumbra, the middle one at the receiver, find the blocker; none in front of the
+  receiver is lit and returns at once (the common case in the open), all 10 blocked is umbra and returns 1; otherwise 7 bilinear taps, each
+  standing for a seventh of the penumbra's width, shifted by a fixed per-pixel pattern (interleaved gradient noise on `gl_FragCoord`, so it
+  does not crawl) once they are further apart than a texel; taps are clamped to the receiver's sector (the neighbouring sector holds
+  depths along another axis). At most 12 gathers, against PCF13's 13. A penumbra under half a texel takes one tap. Compatibility has no
+  `textureGather`: 5 single reads and 7 nearest taps, so a little more grain; the picture is otherwise the same.
+- **No new uniform slot.** The Light struct is unchanged: for a CONTACT light `shadow_pixel_size` (the PCF kernel spacing, unused by this
+  filter) carries `packHalf2x16(source, softness_max)` as bits. A DirectionalLight2D has no distance to its source (one orthographic
+  strip), so the contact filter draws PCF13 there. `canvas_light_set_shadow_source()` is the server call.
+- **Traps found** (each had a number on it, then a fix). The blocker depth is the **largest** depth in front of the receiver, not the mean:
+  a wall seen at an angle is nearer on one side, and the mean over a wide window took it for a blocker far in front and softened the
+  contact (1 to 2 of 7 taps lit in the umbra right behind a wall, steep sector, 37 px). The search needs the receiver's own ray (the
+  first version's four taps straddled it and missed the nearest blocker). Taps spaced half a window apart step over a post narrower than
+  that: the window is limited to `4 * source`, which is why the penumbra is. Seven taps spaced `w/3` over `[-w, w]` measure `7w/6` wide,
+  so they are `2w/7` apart (each a bin of the penumbra).
+- **Checks** (`webgpu_tests/lighting_2d`, 12 new runs `contact_*`): the geometry fixture (a light, a wedge whose tip is the only edge, flat
+  white floor, so a pixel is the lit fraction) measures the penumbra from an aligned multi-column profile (`3 * integral of p(1-p)` is the
+  half width of a ramp) against the formula at 7 distances (0.17 to 4.7 of the blocker's distance), for 4 sizes and a capped light: within
+  the larger of `0.5 + d/256` px (a texel of the atlas) and 8 % (measured 0 to 0.2 px off, 1.0 px at the foot, which is texel limited);
+  the middle of the penumbra within 1 row of the geometric edge; no lit pixel deep in the umbra and no dark one in the open; the penumbra
+  widens at every column and is sharp next to the occluder; a size 0 light is hard (0.93 px); the PCF13 control follows a fixed share of the
+  distance to the *light*, not to the occluder; a 16 px post (no light behind it, its shadow's edge width against the formula); a
+  directional light draws what PCF13 draws. All of it passes on Forward+, Mobile and Compatibility, which agree within a few levels of
+  grain (Mobile is bit-identical to Forward+), plus pixel references of every run. **The older filters are untouched:** every pre-phase-3
+  reference (None, PCF5, PCF13 in `shadows`, the directional runs and the rest) still passes with max difference 0. `MUTATE=1` proves five
+  more checks can fail (a formula 1.5 times off, a fixed width kernel standing in for the picture, a lit patch in the umbra, a gap behind
+  the post, a directional light that draws something else) on Forward+ and Compatibility.
+- **Web:** `run_web.sh` (real-GPU Chrome, template and editor built from this tree) passes all 33 images and every geometry check; the
+  web render of the contact runs is bit-identical to native Forward+ (max difference 0). `converter_smoke` 326 modules 0 invalid;
+  `bake_key` refreshed (canvas.glsl is in the toolchain).
+- **Not done:** `shadow_pixel_snap` (the design's nearest-neighbour shading option) and the area light default for `shadow_source_size`
+  (RECT and LINE lights set it from their extent: it needs phase 2's shapes merged first, task 540). Thin occluders narrower than the
+  search taps' spacing (a quarter of `4 * source`, at the receiver's distance) can still be stepped over, as in every PCSS.
+
+**Open:** phase 3's `shadow_pixel_snap` and the area light default for `shadow_source_size`, emission and phases 5 to 7 of the design; a Lighten and a mask property per light if the
 owner wants them (they are project-wide now); the web export of the importance pick is covered by the web tier only at 24 lights.
 
 ## 3. Traps and lessons: read before debugging
