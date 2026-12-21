@@ -118,6 +118,9 @@ tests/editor_class_cache/run.sh
 # dropped count; natively on Forward+, Mobile and Compatibility under Xvfb (~1 min; MUTATE=1 proves each check can fail; RECORD=1 re-records), then
 # as a web export in real-GPU Chrome against the Forward+ references (~2 min). bench/ is the cost bench (run it on the media server, TASKS.md 2.93):
 webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgpu_tests/lighting_2d/run_web.sh
+# (These also cover LightingEnvironment2D: SDF ambient occlusion against its formula, volumetric beams and their shadows, one
+# environment per viewport; MUTATE=1 has 15 kinds. Its cost benches for the media server are bench/run_media_env.sh and
+# bench/run_media_web.sh; TASKS.md 2.93 phase 6.)
 
 # 2D lighting phase 4: TileMapLayer.occlusion_merge draws the union's outline with no seams, and merging off is pixel identical to a
 # build without it (BASELINE=<binary>; Vulkan under Xvfb, ~1 min; TASKS.md 4.152). Phase 2: every PointLight2D.shape footprint against
