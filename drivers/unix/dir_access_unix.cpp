@@ -32,6 +32,7 @@
 
 #if defined(UNIX_ENABLED)
 
+#include "core/io/file_access_miss_cache.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "core/templates/list.h"
@@ -319,6 +320,7 @@ bool DirAccessUnix::drives_are_shortcuts() {
 }
 
 Error DirAccessUnix::make_dir(String p_dir) {
+	FileAccessMissCache::InvalidateOnExit miss_cache_invalidate; // A path that was missing may now exist.
 	GLOBAL_LOCK_FUNCTION
 
 	if (p_dir.is_relative_path()) {
@@ -401,6 +403,7 @@ String DirAccessUnix::get_current_dir(bool p_include_drive) const {
 }
 
 Error DirAccessUnix::rename(String p_path, String p_new_path) {
+	FileAccessMissCache::InvalidateOnExit miss_cache_invalidate; // A path that was missing may now exist.
 	if (p_path.is_relative_path()) {
 		p_path = get_current_dir().path_join(p_path);
 	}
@@ -433,6 +436,7 @@ Error DirAccessUnix::rename(String p_path, String p_new_path) {
 }
 
 Error DirAccessUnix::remove(String p_path) {
+	FileAccessMissCache::InvalidateOnExit miss_cache_invalidate; // A path that was missing may now exist.
 	if (p_path.is_relative_path()) {
 		p_path = get_current_dir().path_join(p_path);
 	}
@@ -501,6 +505,7 @@ String DirAccessUnix::read_link(String p_file) {
 }
 
 Error DirAccessUnix::create_link(String p_source, String p_target) {
+	FileAccessMissCache::InvalidateOnExit miss_cache_invalidate; // A path that was missing may now exist.
 	if (p_target.is_relative_path()) {
 		p_target = get_current_dir().path_join(p_target);
 	}
