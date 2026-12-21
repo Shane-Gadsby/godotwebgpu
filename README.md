@@ -198,25 +198,25 @@ Godot spreads one bad pixel into a black bokeh shape, a glow blob or a blank fra
 ## Performance
 
 <!-- perf-table:begin -->
-Measured on 2026-10-26: AMD Ryzen 9 7900X 12-Core Processor, 61 GB RAM, NVIDIA GeForce RTX 4080 SUPER (driver 615.71.09), Zorin OS 18.1, Google Chrome 156.0.8078.47, Playwright Firefox 1555; engine 4.8.dev.custom_build.0bffec3bb, WebGL from the official Godot 4.7.2 template.
+Measured on 2026-12-22: AMD Ryzen 9 7900X 12-Core Processor, 61 GB RAM, NVIDIA GeForce RTX 4080 SUPER (driver 620.73.04), Zorin OS 18.2, Google Chrome 159.0.8154.112, Playwright Firefox 1555; engine 4.8.stable.webgpu.custom_build.4a388120b, WebGL from the official Godot 4.8 template.
 
 **Method:** each ramp adds one kind of content until the frame rate falls to 20 fps, at 1280x720 with the frame-rate cap lifted, and the table gives how much content that took (higher is better; median of 2 runs). "1.50x (+50%)" means WebGPU Forward+ carried 1.5 times the other leg's load at 20 fps. `>=` marks a lower bound: the leg hit a cap first; `(mem)` means the cap was the 2 GB web heap's memory budget, i.e. memory-limited rather than slowed to the target. Source: `webgpu_tests/benchmark/run_ramp.sh` (one unit of N per ramp is in `webgpu_tests/README.md`).
 
-| Content ramped | Native (Vulkan) | Native (Compatibility) | WebGL 2 (stock Godot 4.7.2) | WebGPU, Mobile | WebGPU, Forward+ | WebGPU, Forward+ (Firefox) | WebGPU vs WebGL | WebGPU vs native |
+| Content ramped | Native (Vulkan) | Native (Compatibility) | WebGL 2 (stock Godot 4.8) | WebGPU, Mobile | WebGPU, Forward+ | WebGPU, Forward+ (Firefox) | WebGPU vs WebGL | WebGPU vs native |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Draw calls (a mesh with its own material) | 77,258 | 44,702 | 28,206 | 37,172 | 34,554 | 20,060 | 1.23x (+23%) | 0.45x (-55%) |
-| Moving nodes (draw + GDScript update) | 42,964 | 28,981 | 19,937 | 34,489 | 32,115 | 20,908 | 1.61x (+61%) | 0.75x (-25%) |
-| Full-screen shader layers (fill) | 1,076 | 1,076 | 1,077 | 759 | 717 | 687 | 0.67x (-33%) | 0.67x (-33%) |
-| PBR spheres under 7 shadowed lights | 26,981 | 6,944 | 4,140 | 33,339 | 26,598 | 21,262 | 6.42x (+542%) | 0.99x (-1%) |
-| GPU particle emitters (2048 each) | 6,661 | 1,483 | 1,391 | 2,201 | 2,091 | 606 | 1.50x (+50%) | 0.31x (-69%) |
+| Draw calls (a mesh with its own material) | >=85,440 (mem) | 47,138 | 29,053 | 53,564 | 45,412 | 26,560 | 1.56x (+56%) | <=0.53x (-47%) |
+| Moving nodes (draw + GDScript update) | 48,890 | 31,449 | 21,467 | 35,562 | 32,743 | 21,439 | 1.53x (+53%) | 0.67x (-33%) |
+| Full-screen shader layers (fill) | 1,080 | 1,071 | 1,077 | 764 | 734 | 701 | 0.68x (-32%) | 0.68x (-32%) |
+| PBR spheres under 7 shadowed lights | 27,070 | 7,047 | 4,349 | 34,366 | 26,596 | 21,389 | 6.12x (+512%) | 0.98x (-2%) |
+| GPU particle emitters (2048 each) | 6,517 | 1,547 | 1,490 | 2,314 | 2,222 | 621 | 1.49x (+49%) | 0.34x (-66%) |
 
-Run-to-run spread over 10%, read these with care: WebGL 2 (stock Godot 4.7.2) particles (10%), WebGPU, Forward+ (Firefox) draws (61%), WebGPU, Forward+ (Firefox) particles (13%).
+Run-to-run spread over 10%, read these with care: WebGPU, Mobile nodes (10%).
 <!-- perf-table:end -->
 
 In short:
-- **Draw calls and moving nodes:** WebGPU carries 1.2–1.6 times WebGL's load, and 45–75% of native. The gap to native
+- **Draw calls and moving nodes:** WebGPU carries about 1.5 times WebGL's load, and half to two thirds of native. The gap to native
   is CPU time: wasm, and the JavaScript calls into WebGPU.
-- **Shadowed, lit scenes:** WebGPU matches native Vulkan. The 6.4× over WebGL is mostly Forward+ against the
+- **Shadowed, lit scenes:** WebGPU matches native Vulkan. The 6.1× over WebGL is mostly Forward+ against the
   Compatibility renderer, which draws each shadowed light in an extra pass: natively, Compatibility manages a quarter of
   Forward+'s load on that ramp.
 - **Full-screen fill and GPU particles:** WebGPU trails every other leg. Both gaps are being worked on.

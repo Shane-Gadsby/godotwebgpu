@@ -1,0 +1,164 @@
+[BENCHMARK] leg=firefox_webgpu_fp run=1 date=2026-12-22T02:19:27+10:00 git=4a388120b7a
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+[JavaScript Warning: "The WebAssembly exception handling 'try' instruction is deprecated and should no longer be used. Please recompile to use the 'try_table' instruction instead."]
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WARNING: WebGPU: float32-blendable feature NOT available — blend on float32 targets will be disabled.
+   at: _check_capabilities (drivers/webgpu/rendering_device_driver_webgpu.cpp:1412)
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=draws max_s=180 adapter=Unknown_WebGPU_Device
+[JavaScript Warning: "An AudioContext was prevented from starting automatically. It must be created or resumed after a user gesture on the page." {file: "http://127.0.0.1:34313/index.js" line: 1}]
+[BENCHMARK] browser_env browser=firefox uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=?/?/ webgl_renderer=NVIDIA_GeForce_GTX_980,_or_similar
+[JavaScript Warning: "WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER." {file: "debugger eval code line 311 > eval" line: 5}]
+[RAMP] ramp=draws step=0 phase=grow n=256 ms=1.422 p50=1.360 fps=703.35 frames=1407 cpu_ms=-1.000 proc_ms=1.620 draw_calls=257 mem_mb=138
+[RAMP] ramp=draws step=1 phase=grow n=512 ms=1.874 p50=1.760 fps=533.56 frames=1068 cpu_ms=-1.000 proc_ms=1.260 draw_calls=513 mem_mb=138
+[RAMP] ramp=draws step=2 phase=grow n=1024 ms=3.061 p50=2.960 fps=326.67 frames=654 cpu_ms=-1.000 proc_ms=2.340 draw_calls=1025 mem_mb=138
+[RAMP] ramp=draws step=3 phase=grow n=2048 ms=3.863 p50=3.560 fps=258.86 frames=518 cpu_ms=-1.000 proc_ms=3.340 draw_calls=2049 mem_mb=166
+[RAMP] ramp=draws step=4 phase=grow n=4096 ms=6.993 p50=7.140 fps=143.00 frames=287 cpu_ms=-1.000 proc_ms=5.760 draw_calls=4097 mem_mb=199
+[RAMP] ramp=draws step=5 phase=grow n=8192 ms=17.015 p50=18.180 fps=58.77 frames=118 cpu_ms=-1.000 proc_ms=10.200 draw_calls=8193 mem_mb=238
+[RAMP] ramp=draws step=6 phase=grow n=16384 ms=34.591 p50=39.380 fps=28.91 frames=58 cpu_ms=-1.000 proc_ms=22.020 draw_calls=16385 mem_mb=412
+[RAMP] ramp=draws step=7 phase=grow n=29603 ms=56.271 p50=76.360 fps=17.77 frames=36 cpu_ms=-1.000 proc_ms=36.380 draw_calls=29604 mem_mb=591
+[RAMP] ramp=draws step=7 phase=grow_confirm n=29603 ms=57.435 p50=76.900 fps=17.41 frames=35 cpu_ms=-1.000 proc_ms=38.660 draw_calls=29604 mem_mb=591
+[RAMP] ramp=draws step=8 phase=bisect n=22023 ms=43.555 p50=49.720 fps=22.96 frames=46 cpu_ms=-1.000 proc_ms=30.040 draw_calls=22024 mem_mb=591
+[RAMP] ramp=draws step=9 phase=bisect n=25533 ms=49.135 p50=56.900 fps=20.35 frames=41 cpu_ms=-1.000 proc_ms=33.900 draw_calls=25534 mem_mb=591
+[RAMP] ramp=draws step=10 phase=bisect n=27493 ms=52.919 p50=70.920 fps=18.90 frames=39 cpu_ms=-1.000 proc_ms=33.300 draw_calls=27494 mem_mb=591
+[RAMP] ramp=draws step=10 phase=bisect_confirm n=27493 ms=52.702 p50=71.160 fps=18.97 frames=39 cpu_ms=-1.000 proc_ms=32.020 draw_calls=27494 mem_mb=591
+[RAMP] ramp=draws step=11 phase=bisect n=26495 ms=50.017 p50=65.620 fps=19.99 frames=40 cpu_ms=-1.000 proc_ms=31.400 draw_calls=26496 mem_mb=591
+[RAMP] ramp=draws step=11 phase=bisect_confirm n=26495 ms=50.136 p50=68.960 fps=19.95 frames=40 cpu_ms=-1.000 proc_ms=31.140 draw_calls=26496 mem_mb=591
+[BENCHMARK] ramp=draws target_fps=20.0 n=26476.3 status=converged n_good=25533 n_bad=26495 ms_good=49.135 ms_bad=50.017 fps_at_n=20.35 frame_ms=49.135 frame_ms_p50=56.900 cpu_ms=-1.000 proc_ms=33.900 draw_calls=25534 primitives=306482 mem_mb=591 mem_budget_mb=1400 steps=12 elapsed_s=50.9
+[BENCHMARK] ramp_draws_n=26476.3
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] draws: done in 59 s
+[BENCHMARK] ================================================
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+[JavaScript Warning: "The WebAssembly exception handling 'try' instruction is deprecated and should no longer be used. Please recompile to use the 'try_table' instruction instead."]
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WARNING: WebGPU: float32-blendable feature NOT available — blend on float32 targets will be disabled.
+   at: _check_capabilities (drivers/webgpu/rendering_device_driver_webgpu.cpp:1412)
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=nodes max_s=180 adapter=Unknown_WebGPU_Device
+[JavaScript Warning: "An AudioContext was prevented from starting automatically. It must be created or resumed after a user gesture on the page." {file: "http://127.0.0.1:34313/index.js" line: 1}]
+[BENCHMARK] browser_env browser=firefox uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=?/?/ webgl_renderer=NVIDIA_GeForce_GTX_980,_or_similar
+[JavaScript Warning: "WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER." {file: "debugger eval code line 311 > eval" line: 5}]
+[RAMP] ramp=nodes step=0 phase=grow n=256 ms=1.509 p50=1.440 fps=662.89 frames=1326 cpu_ms=-1.000 proc_ms=1.640 draw_calls=257 mem_mb=138
+[RAMP] ramp=nodes step=1 phase=grow n=512 ms=2.064 p50=2.040 fps=484.54 frames=970 cpu_ms=-1.000 proc_ms=2.240 draw_calls=513 mem_mb=138
+[RAMP] ramp=nodes step=2 phase=grow n=1024 ms=3.416 p50=3.380 fps=292.78 frames=586 cpu_ms=-1.000 proc_ms=2.980 draw_calls=1025 mem_mb=138
+[RAMP] ramp=nodes step=3 phase=grow n=2048 ms=4.652 p50=4.640 fps=214.94 frames=431 cpu_ms=-1.000 proc_ms=4.920 draw_calls=2049 mem_mb=166
+[RAMP] ramp=nodes step=4 phase=grow n=4096 ms=10.051 p50=10.140 fps=99.49 frames=199 cpu_ms=-1.000 proc_ms=8.940 draw_calls=4097 mem_mb=199
+[RAMP] ramp=nodes step=5 phase=grow n=8192 ms=21.557 p50=23.180 fps=46.39 frames=93 cpu_ms=-1.000 proc_ms=16.100 draw_calls=8193 mem_mb=238
+[RAMP] ramp=nodes step=6 phase=grow n=16384 ms=41.276 p50=48.200 fps=24.23 frames=49 cpu_ms=-1.000 proc_ms=31.820 draw_calls=16385 mem_mb=412
+[RAMP] ramp=nodes step=7 phase=grow n=24809 ms=57.147 p50=70.020 fps=17.50 frames=35 cpu_ms=-1.000 proc_ms=48.620 draw_calls=24810 mem_mb=495
+[RAMP] ramp=nodes step=7 phase=grow_confirm n=24809 ms=56.354 p50=69.940 fps=17.75 frames=36 cpu_ms=-1.000 proc_ms=42.580 draw_calls=24810 mem_mb=495
+[RAMP] ramp=nodes step=8 phase=bisect n=20161 ms=49.726 p50=57.580 fps=20.11 frames=41 cpu_ms=-1.000 proc_ms=37.920 draw_calls=20162 mem_mb=495
+[RAMP] ramp=nodes step=9 phase=bisect n=22365 ms=50.703 p50=62.900 fps=19.72 frames=40 cpu_ms=-1.000 proc_ms=38.640 draw_calls=22366 mem_mb=495
+[RAMP] ramp=nodes step=9 phase=bisect_confirm n=22365 ms=51.136 p50=62.720 fps=19.56 frames=40 cpu_ms=-1.000 proc_ms=41.260 draw_calls=22366 mem_mb=495
+[RAMP] ramp=nodes step=10 phase=bisect n=21234 ms=49.060 p50=58.560 fps=20.38 frames=41 cpu_ms=-1.000 proc_ms=39.880 draw_calls=21235 mem_mb=495
+[RAMP] ramp=nodes step=11 phase=bisect n=21792 ms=50.121 p50=61.360 fps=19.95 frames=41 cpu_ms=-1.000 proc_ms=40.600 draw_calls=21793 mem_mb=495
+[RAMP] ramp=nodes step=11 phase=bisect_confirm n=21792 ms=50.017 p50=61.520 fps=19.99 frames=40 cpu_ms=-1.000 proc_ms=40.540 draw_calls=21793 mem_mb=495
+[BENCHMARK] ramp=nodes target_fps=20.0 n=21782.3 status=converged n_good=21234 n_bad=21792 ms_good=49.060 ms_bad=50.017 fps_at_n=20.38 frame_ms=49.060 frame_ms_p50=58.560 cpu_ms=-1.000 proc_ms=39.880 draw_calls=21235 primitives=254894 mem_mb=495 mem_budget_mb=1400 steps=12 elapsed_s=50.9
+[BENCHMARK] ramp_nodes_n=21782.3
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] nodes: done in 59 s
+[BENCHMARK] ================================================
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+[JavaScript Warning: "The WebAssembly exception handling 'try' instruction is deprecated and should no longer be used. Please recompile to use the 'try_table' instruction instead."]
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WARNING: WebGPU: float32-blendable feature NOT available — blend on float32 targets will be disabled.
+   at: _check_capabilities (drivers/webgpu/rendering_device_driver_webgpu.cpp:1412)
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=fill max_s=180 adapter=Unknown_WebGPU_Device
+[JavaScript Warning: "An AudioContext was prevented from starting automatically. It must be created or resumed after a user gesture on the page." {file: "http://127.0.0.1:34313/index.js" line: 1}]
+[BENCHMARK] browser_env browser=firefox uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=?/?/ webgl_renderer=NVIDIA_GeForce_GTX_980,_or_similar
+[JavaScript Warning: "WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER." {file: "debugger eval code line 311 > eval" line: 5}]
+[RAMP] ramp=fill step=0 phase=grow n=4 ms=1.165 p50=1.100 fps=858.39 frames=1717 cpu_ms=-1.000 proc_ms=1.080 draw_calls=5 mem_mb=138
+[RAMP] ramp=fill step=1 phase=grow n=8 ms=1.402 p50=1.360 fps=713.49 frames=1427 cpu_ms=-1.000 proc_ms=1.640 draw_calls=9 mem_mb=138
+[RAMP] ramp=fill step=2 phase=grow n=16 ms=2.045 p50=1.980 fps=488.91 frames=978 cpu_ms=-1.000 proc_ms=4.580 draw_calls=17 mem_mb=138
+[RAMP] ramp=fill step=3 phase=grow n=32 ms=3.133 p50=3.080 fps=319.19 frames=639 cpu_ms=-1.000 proc_ms=1.420 draw_calls=33 mem_mb=138
+[RAMP] ramp=fill step=4 phase=grow n=64 ms=5.281 p50=5.260 fps=189.38 frames=379 cpu_ms=-1.000 proc_ms=0.600 draw_calls=65 mem_mb=138
+[RAMP] ramp=fill step=5 phase=grow n=128 ms=9.673 p50=9.680 fps=103.38 frames=207 cpu_ms=-1.000 proc_ms=0.880 draw_calls=129 mem_mb=138
+[RAMP] ramp=fill step=6 phase=grow n=256 ms=18.539 p50=18.620 fps=53.94 frames=108 cpu_ms=-1.000 proc_ms=1.000 draw_calls=257 mem_mb=138
+[RAMP] ramp=fill step=7 phase=grow n=512 ms=36.811 p50=36.480 fps=27.17 frames=56 cpu_ms=-1.000 proc_ms=1.360 draw_calls=513 mem_mb=138
+[RAMP] ramp=fill step=8 phase=grow n=870 ms=62.651 p50=119.800 fps=15.96 frames=32 cpu_ms=-1.000 proc_ms=1.620 draw_calls=871 mem_mb=138
+[RAMP] ramp=fill step=8 phase=grow_confirm n=870 ms=62.865 p50=119.780 fps=15.91 frames=32 cpu_ms=-1.000 proc_ms=1.620 draw_calls=871 mem_mb=138
+[RAMP] ramp=fill step=9 phase=bisect n=667 ms=47.027 p50=47.320 fps=21.26 frames=44 cpu_ms=-1.000 proc_ms=1.400 draw_calls=668 mem_mb=138
+[RAMP] ramp=fill step=10 phase=bisect n=762 ms=54.822 p50=105.280 fps=18.24 frames=37 cpu_ms=-1.000 proc_ms=1.680 draw_calls=763 mem_mb=138
+[RAMP] ramp=fill step=10 phase=bisect_confirm n=762 ms=54.939 p50=105.700 fps=18.20 frames=37 cpu_ms=-1.000 proc_ms=1.200 draw_calls=763 mem_mb=138
+[RAMP] ramp=fill step=11 phase=bisect n=713 ms=51.423 p50=98.880 fps=19.45 frames=39 cpu_ms=-1.000 proc_ms=1.560 draw_calls=714 mem_mb=138
+[RAMP] ramp=fill step=11 phase=bisect_confirm n=713 ms=51.421 p50=50.540 fps=19.45 frames=39 cpu_ms=-1.000 proc_ms=1.420 draw_calls=714 mem_mb=138
+[RAMP] ramp=fill step=12 phase=bisect n=690 ms=49.815 p50=48.920 fps=20.07 frames=41 cpu_ms=-1.000 proc_ms=1.680 draw_calls=691 mem_mb=138
+[BENCHMARK] ramp=fill target_fps=20.0 n=692.6 status=converged n_good=690 n_bad=713 ms_good=49.815 ms_bad=51.421 fps_at_n=20.07 frame_ms=49.815 frame_ms_p50=48.920 cpu_ms=-1.000 proc_ms=1.680 draw_calls=691 primitives=1454 mem_mb=138 mem_budget_mb=1400 steps=13 elapsed_s=52.3
+[BENCHMARK] ramp_fill_n=692.6
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] fill: done in 60 s
+[BENCHMARK] ================================================
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+[JavaScript Warning: "The WebAssembly exception handling 'try' instruction is deprecated and should no longer be used. Please recompile to use the 'try_table' instruction instead."]
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WARNING: WebGPU: float32-blendable feature NOT available — blend on float32 targets will be disabled.
+   at: _check_capabilities (drivers/webgpu/rendering_device_driver_webgpu.cpp:1412)
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=lit max_s=180 adapter=Unknown_WebGPU_Device
+[JavaScript Warning: "An AudioContext was prevented from starting automatically. It must be created or resumed after a user gesture on the page." {file: "http://127.0.0.1:34313/index.js" line: 1}]
+[BENCHMARK] browser_env browser=firefox uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=?/?/ webgl_renderer=NVIDIA_GeForce_GTX_980,_or_similar
+[JavaScript Warning: "WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER." {file: "debugger eval code line 311 > eval" line: 5}]
+[RAMP] ramp=lit step=0 phase=grow n=16 ms=1.458 p50=1.400 fps=685.92 frames=1372 cpu_ms=-1.000 proc_ms=1.300 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=1 phase=grow n=32 ms=1.556 p50=1.480 fps=642.73 frames=1286 cpu_ms=-1.000 proc_ms=1.500 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=2 phase=grow n=64 ms=1.612 p50=1.540 fps=620.27 frames=1241 cpu_ms=-1.000 proc_ms=0.980 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=3 phase=grow n=128 ms=1.815 p50=1.740 fps=550.92 frames=1102 cpu_ms=-1.000 proc_ms=1.500 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=4 phase=grow n=256 ms=2.034 p50=1.980 fps=491.67 frames=984 cpu_ms=-1.000 proc_ms=1.120 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=5 phase=grow n=512 ms=2.852 p50=2.800 fps=350.67 frames=702 cpu_ms=-1.000 proc_ms=1.360 draw_calls=25 mem_mb=138
+[RAMP] ramp=lit step=6 phase=grow n=1024 ms=4.206 p50=4.160 fps=237.73 frames=476 cpu_ms=-1.000 proc_ms=1.900 draw_calls=25 mem_mb=166
+[RAMP] ramp=lit step=7 phase=grow n=2048 ms=6.645 p50=6.700 fps=150.50 frames=302 cpu_ms=-1.000 proc_ms=2.520 draw_calls=25 mem_mb=199
+[RAMP] ramp=lit step=8 phase=grow n=4096 ms=11.871 p50=12.120 fps=84.24 frames=169 cpu_ms=-1.000 proc_ms=4.040 draw_calls=25 mem_mb=238
+[RAMP] ramp=lit step=9 phase=grow n=8192 ms=21.354 p50=22.440 fps=46.83 frames=94 cpu_ms=-1.000 proc_ms=6.980 draw_calls=25 mem_mb=344
+[RAMP] ramp=lit step=10 phase=grow n=16384 ms=40.566 p50=43.620 fps=24.65 frames=50 cpu_ms=-1.000 proc_ms=13.880 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=11 phase=grow n=25243 ms=59.711 p50=98.440 fps=16.75 frames=35 cpu_ms=-1.000 proc_ms=20.020 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=11 phase=grow_confirm n=25243 ms=59.810 p50=98.260 fps=16.72 frames=35 cpu_ms=-1.000 proc_ms=20.000 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=12 phase=bisect n=20337 ms=48.242 p50=54.660 fps=20.73 frames=42 cpu_ms=-1.000 proc_ms=17.060 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=13 phase=bisect n=22658 ms=52.872 p50=88.520 fps=18.91 frames=38 cpu_ms=-1.000 proc_ms=18.760 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=13 phase=bisect_confirm n=22658 ms=54.082 p50=88.580 fps=18.49 frames=37 cpu_ms=-1.000 proc_ms=22.400 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=14 phase=bisect n=21466 ms=50.166 p50=83.880 fps=19.93 frames=40 cpu_ms=-1.000 proc_ms=17.660 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=14 phase=bisect_confirm n=21466 ms=50.033 p50=83.880 fps=19.99 frames=40 cpu_ms=-1.000 proc_ms=17.160 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=15 phase=bisect n=20894 ms=50.007 p50=56.460 fps=20.00 frames=40 cpu_ms=-1.000 proc_ms=16.300 draw_calls=25 mem_mb=495
+[RAMP] ramp=lit step=15 phase=bisect_confirm n=20894 ms=49.144 p50=56.660 fps=20.35 frames=42 cpu_ms=-1.000 proc_ms=17.540 draw_calls=25 mem_mb=495
+[BENCHMARK] ramp=lit target_fps=20.0 n=21444.7 status=converged n_good=20894 n_bad=21466 ms_good=49.144 ms_bad=50.033 fps_at_n=20.35 frame_ms=49.144 frame_ms_p50=56.660 cpu_ms=-1.000 proc_ms=17.540 draw_calls=25 primitives=645097244 mem_mb=495 mem_budget_mb=1400 steps=16 elapsed_s=66.0
+[BENCHMARK] ramp_lit_n=21444.7
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] lit: done in 75 s
+[BENCHMARK] ================================================
+[Godot] Renderer: WebGPU, because this export is fixed to its renderer.
+[JavaScript Warning: "The WebAssembly exception handling 'try' instruction is deprecated and should no longer be used. Please recompile to use the 'try_table' instruction instead."]
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+WARNING: WebGPU: float32-blendable feature NOT available — blend on float32 targets will be disabled.
+   at: _check_capabilities (drivers/webgpu/rendering_device_driver_webgpu.cpp:1412)
+WebGPU 1.0 - Forward+ - Using Device #0: Unknown - WebGPU Device
+Build configuration: Emscripten 6.0.12, single-threaded, no GDExtension support.
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=webgpu os=Web web=true viewport=1280x720 target_fps=20.0 ramps=particles max_s=180 adapter=Unknown_WebGPU_Device
+[JavaScript Warning: "An AudioContext was prevented from starting automatically. It must be created or resumed after a user gesture on the page." {file: "http://127.0.0.1:34313/index.js" line: 1}]
+[BENCHMARK] browser_env browser=firefox uncapped=1 paced=1 canvas=1280x720 dpr=1 software=0 webgpu_adapter=?/?/ webgl_renderer=NVIDIA_GeForce_GTX_980,_or_similar
+[JavaScript Warning: "WEBGL_debug_renderer_info is deprecated in Firefox and will be removed. Please use RENDERER." {file: "debugger eval code line 311 > eval" line: 5}]
+[RAMP] ramp=particles step=0 phase=grow n=4 ms=1.199 p50=1.140 fps=833.94 frames=1668 cpu_ms=-1.000 proc_ms=1.480 draw_calls=5 mem_mb=138
+[RAMP] ramp=particles step=1 phase=grow n=8 ms=1.555 p50=1.440 fps=643.09 frames=1287 cpu_ms=-1.000 proc_ms=1.000 draw_calls=9 mem_mb=138
+[RAMP] ramp=particles step=2 phase=grow n=16 ms=2.051 p50=2.000 fps=487.49 frames=975 cpu_ms=-1.000 proc_ms=1.040 draw_calls=17 mem_mb=138
+[RAMP] ramp=particles step=3 phase=grow n=32 ms=3.034 p50=2.920 fps=329.59 frames=660 cpu_ms=-1.000 proc_ms=1.320 draw_calls=33 mem_mb=138
+[RAMP] ramp=particles step=4 phase=grow n=64 ms=5.515 p50=5.500 fps=181.31 frames=363 cpu_ms=-1.000 proc_ms=2.280 draw_calls=65 mem_mb=138
+[RAMP] ramp=particles step=5 phase=grow n=128 ms=10.697 p50=10.880 fps=93.49 frames=187 cpu_ms=-1.000 proc_ms=2.900 draw_calls=129 mem_mb=138
+[RAMP] ramp=particles step=6 phase=grow n=256 ms=20.773 p50=21.160 fps=48.14 frames=97 cpu_ms=-1.000 proc_ms=5.760 draw_calls=257 mem_mb=138
+[RAMP] ramp=particles step=7 phase=grow n=512 ms=40.981 p50=44.600 fps=24.40 frames=49 cpu_ms=-1.000 proc_ms=11.480 draw_calls=513 mem_mb=166
+[RAMP] ramp=particles step=8 phase=grow n=781 ms=60.874 p50=14.380 fps=16.43 frames=33 cpu_ms=-1.000 proc_ms=13.940 draw_calls=782 mem_mb=199
+[RAMP] ramp=particles step=8 phase=grow_confirm n=781 ms=65.770 p50=113.620 fps=15.20 frames=31 cpu_ms=-1.000 proc_ms=15.040 draw_calls=782 mem_mb=199
+[RAMP] ramp=particles step=9 phase=bisect n=632 ms=51.665 p50=56.280 fps=19.36 frames=40 cpu_ms=-1.000 proc_ms=11.060 draw_calls=633 mem_mb=199
+[RAMP] ramp=particles step=9 phase=bisect_confirm n=632 ms=52.507 p50=89.860 fps=19.05 frames=39 cpu_ms=-1.000 proc_ms=10.620 draw_calls=633 mem_mb=199
+[RAMP] ramp=particles step=10 phase=bisect n=569 ms=48.633 p50=50.520 fps=20.56 frames=42 cpu_ms=-1.000 proc_ms=10.920 draw_calls=570 mem_mb=199
+[RAMP] ramp=particles step=11 phase=bisect n=600 ms=49.621 p50=52.300 fps=20.15 frames=41 cpu_ms=-1.000 proc_ms=11.540 draw_calls=601 mem_mb=199
+[RAMP] ramp=particles step=12 phase=bisect n=616 ms=50.314 p50=55.200 fps=19.87 frames=40 cpu_ms=-1.000 proc_ms=11.360 draw_calls=617 mem_mb=199
+[RAMP] ramp=particles step=12 phase=bisect_confirm n=616 ms=51.659 p50=88.180 fps=19.36 frames=39 cpu_ms=-1.000 proc_ms=12.800 draw_calls=617 mem_mb=199
+[BENCHMARK] ramp=particles target_fps=20.0 n=608.7 status=converged n_good=600 n_bad=616 ms_good=49.621 ms_bad=50.314 fps_at_n=20.15 frame_ms=49.621 frame_ms_p50=52.300 cpu_ms=-1.000 proc_ms=11.540 draw_calls=601 primitives=2457686 mem_mb=199 mem_budget_mb=1400 steps=13 elapsed_s=52.9
+[BENCHMARK] ramp_particles_n=608.7
+[BENCHMARK] RAMP_ALL_DONE
+[ramp_browser] particles: done in 61 s
+[BENCHMARK] ================================================
+[BENCHMARK] RAMP_ALL_DONE

@@ -1,0 +1,124 @@
+[BENCHMARK] leg=native_vulkan_fp run=2 date=2026-12-22T02:24:50+10:00 git=4a388120b7a
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+Vulkan 1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 4080 SUPER
+
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=vulkan os=Linux web=false viewport=1280x720 target_fps=20.0 ramps=draws max_s=180 adapter=NVIDIA_NVIDIA_GeForce_RTX_4080_SUPER
+[RAMP] ramp=draws step=0 phase=grow n=256 ms=0.299 p50=0.295 fps=3339.95 frames=6680 cpu_ms=0.086 proc_ms=3.411 draw_calls=257 mem_mb=81
+[RAMP] ramp=draws step=1 phase=grow n=512 ms=0.371 p50=0.363 fps=2696.07 frames=5393 cpu_ms=0.140 proc_ms=0.784 draw_calls=513 mem_mb=85
+[RAMP] ramp=draws step=2 phase=grow n=1024 ms=0.709 p50=0.601 fps=1410.66 frames=2822 cpu_ms=0.310 proc_ms=3.371 draw_calls=1025 mem_mb=93
+[RAMP] ramp=draws step=3 phase=grow n=2048 ms=1.032 p50=0.890 fps=969.36 frames=1939 cpu_ms=0.524 proc_ms=3.972 draw_calls=2049 mem_mb=108
+[RAMP] ramp=draws step=4 phase=grow n=4096 ms=1.647 p50=1.452 fps=607.27 frames=1215 cpu_ms=0.935 proc_ms=4.197 draw_calls=4097 mem_mb=139
+[RAMP] ramp=draws step=5 phase=grow n=8192 ms=3.015 p50=2.662 fps=331.65 frames=664 cpu_ms=1.819 proc_ms=7.073 draw_calls=8193 mem_mb=202
+[RAMP] ramp=draws step=6 phase=grow n=16384 ms=6.286 p50=6.162 fps=159.07 frames=319 cpu_ms=4.594 proc_ms=10.052 draw_calls=16385 mem_mb=328
+[RAMP] ramp=draws step=7 phase=grow n=32768 ms=16.590 p50=16.373 fps=60.28 frames=121 cpu_ms=13.198 proc_ms=18.862 draw_calls=32769 mem_mb=579
+[RAMP] ramp=draws step=8 phase=grow n=65536 ms=36.824 p50=36.773 fps=27.16 frames=55 cpu_ms=30.612 proc_ms=37.290 draw_calls=65537 mem_mb=1092
+[RAMP] ramp=draws step=9 phase=grow n=85398 ms=46.688 p50=46.579 fps=21.42 frames=43 cpu_ms=38.529 proc_ms=46.929 draw_calls=85399 mem_mb=1394
+[BENCHMARK] ramp=draws target_fps=20.0 n=85398.0 status=mem_cap n_good=85398 n_bad=0 ms_good=46.688 ms_bad=0.000 fps_at_n=21.42 frame_ms=46.688 frame_ms_p50=46.579 cpu_ms=38.529 proc_ms=46.929 draw_calls=85399 primitives=1024858 mem_mb=1394 mem_budget_mb=1400 steps=10 elapsed_s=32.5
+[BENCHMARK] ramp_draws_n=85398.0
+[BENCHMARK] RAMP_ALL_DONE
+[BENCHMARK] ================================================
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+Vulkan 1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 4080 SUPER
+
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=vulkan os=Linux web=false viewport=1280x720 target_fps=20.0 ramps=nodes max_s=180 adapter=NVIDIA_NVIDIA_GeForce_RTX_4080_SUPER
+[RAMP] ramp=nodes step=0 phase=grow n=256 ms=0.354 p50=0.350 fps=2824.88 frames=5650 cpu_ms=0.084 proc_ms=0.751 draw_calls=257 mem_mb=81
+[RAMP] ramp=nodes step=1 phase=grow n=512 ms=0.493 p50=0.487 fps=2028.98 frames=4058 cpu_ms=0.140 proc_ms=1.092 draw_calls=513 mem_mb=85
+[RAMP] ramp=nodes step=2 phase=grow n=1024 ms=0.990 p50=0.881 fps=1009.71 frames=2020 cpu_ms=0.308 proc_ms=4.033 draw_calls=1025 mem_mb=93
+[RAMP] ramp=nodes step=3 phase=grow n=2048 ms=1.714 p50=1.495 fps=583.52 frames=1168 cpu_ms=0.529 proc_ms=5.879 draw_calls=2049 mem_mb=108
+[RAMP] ramp=nodes step=4 phase=grow n=4096 ms=3.012 p50=2.764 fps=331.97 frames=664 cpu_ms=0.996 proc_ms=5.774 draw_calls=4097 mem_mb=139
+[RAMP] ramp=nodes step=5 phase=grow n=8192 ms=6.632 p50=6.453 fps=150.78 frames=302 cpu_ms=2.338 proc_ms=10.017 draw_calls=8193 mem_mb=202
+[RAMP] ramp=nodes step=6 phase=grow n=16384 ms=15.892 p50=15.740 fps=62.92 frames=126 cpu_ms=5.969 proc_ms=18.234 draw_calls=16385 mem_mb=328
+[RAMP] ramp=nodes step=7 phase=grow n=32768 ms=32.801 p50=32.725 fps=30.49 frames=61 cpu_ms=13.167 proc_ms=34.670 draw_calls=32769 mem_mb=579
+[RAMP] ramp=nodes step=8 phase=grow n=62438 ms=64.003 p50=63.982 fps=15.62 frames=32 cpu_ms=27.456 proc_ms=65.061 draw_calls=62439 mem_mb=1044
+[RAMP] ramp=nodes step=8 phase=grow_confirm n=62438 ms=64.238 p50=64.107 fps=15.57 frames=32 cpu_ms=27.443 proc_ms=65.470 draw_calls=62439 mem_mb=1044
+[RAMP] ramp=nodes step=9 phase=bisect n=45232 ms=45.724 p50=45.701 fps=21.87 frames=44 cpu_ms=19.012 proc_ms=45.856 draw_calls=45233 mem_mb=1044
+[RAMP] ramp=nodes step=10 phase=bisect n=53143 ms=54.388 p50=54.364 fps=18.39 frames=37 cpu_ms=23.037 proc_ms=56.438 draw_calls=53144 mem_mb=1044
+[RAMP] ramp=nodes step=10 phase=bisect_confirm n=53143 ms=54.505 p50=54.318 fps=18.35 frames=37 cpu_ms=23.010 proc_ms=56.249 draw_calls=53144 mem_mb=1044
+[RAMP] ramp=nodes step=11 phase=bisect n=49028 ms=49.924 p50=49.854 fps=20.03 frames=41 cpu_ms=20.824 proc_ms=50.911 draw_calls=49029 mem_mb=1044
+[RAMP] ramp=nodes step=12 phase=bisect n=51044 ms=52.385 p50=52.291 fps=19.09 frames=39 cpu_ms=22.091 proc_ms=57.111 draw_calls=51045 mem_mb=1044
+[RAMP] ramp=nodes step=12 phase=bisect_confirm n=51044 ms=52.339 p50=52.252 fps=19.11 frames=39 cpu_ms=22.064 proc_ms=52.528 draw_calls=51045 mem_mb=1044
+[RAMP] ramp=nodes step=13 phase=bisect n=50026 ms=51.156 p50=51.119 fps=19.55 frames=40 cpu_ms=21.490 proc_ms=51.734 draw_calls=50027 mem_mb=1044
+[RAMP] ramp=nodes step=13 phase=bisect_confirm n=50026 ms=50.955 p50=51.056 fps=19.63 frames=40 cpu_ms=21.414 proc_ms=51.540 draw_calls=50027 mem_mb=1044
+[BENCHMARK] ramp=nodes target_fps=20.0 n=49102.0 status=converged n_good=49028 n_bad=50026 ms_good=49.924 ms_bad=50.955 fps_at_n=20.03 frame_ms=49.924 frame_ms_p50=49.854 cpu_ms=20.824 proc_ms=50.911 draw_calls=49029 primitives=588422 mem_mb=1044 mem_budget_mb=1400 steps=14 elapsed_s=61.4
+[BENCHMARK] ramp_nodes_n=49102.0
+[BENCHMARK] RAMP_ALL_DONE
+[BENCHMARK] ================================================
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+Vulkan 1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 4080 SUPER
+
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=vulkan os=Linux web=false viewport=1280x720 target_fps=20.0 ramps=fill max_s=180 adapter=NVIDIA_NVIDIA_GeForce_RTX_4080_SUPER
+[RAMP] ramp=fill step=0 phase=grow n=4 ms=0.273 p50=0.241 fps=3667.09 frames=7335 cpu_ms=0.038 proc_ms=2.957 draw_calls=5 mem_mb=77
+[RAMP] ramp=fill step=1 phase=grow n=8 ms=0.467 p50=0.420 fps=2139.07 frames=4279 cpu_ms=0.039 proc_ms=0.640 draw_calls=9 mem_mb=77
+[RAMP] ramp=fill step=2 phase=grow n=16 ms=0.849 p50=0.828 fps=1177.51 frames=2356 cpu_ms=0.041 proc_ms=2.166 draw_calls=17 mem_mb=77
+[RAMP] ramp=fill step=3 phase=grow n=32 ms=1.644 p50=1.623 fps=608.12 frames=1217 cpu_ms=0.044 proc_ms=2.476 draw_calls=33 mem_mb=77
+[RAMP] ramp=fill step=4 phase=grow n=64 ms=3.118 p50=3.094 fps=320.68 frames=642 cpu_ms=0.056 proc_ms=3.162 draw_calls=65 mem_mb=78
+[RAMP] ramp=fill step=5 phase=grow n=128 ms=6.077 p50=6.091 fps=164.55 frames=330 cpu_ms=0.062 proc_ms=6.121 draw_calls=129 mem_mb=78
+[RAMP] ramp=fill step=6 phase=grow n=256 ms=11.952 p50=11.950 fps=83.67 frames=168 cpu_ms=0.079 proc_ms=11.992 draw_calls=257 mem_mb=79
+[RAMP] ramp=fill step=7 phase=grow n=512 ms=23.672 p50=23.651 fps=42.24 frames=85 cpu_ms=0.140 proc_ms=23.700 draw_calls=513 mem_mb=82
+[RAMP] ramp=fill step=8 phase=grow n=1024 ms=47.395 p50=47.397 fps=21.10 frames=43 cpu_ms=0.309 proc_ms=47.458 draw_calls=1025 mem_mb=88
+[RAMP] ramp=fill step=9 phase=grow n=1351 ms=62.501 p50=62.516 fps=16.00 frames=32 cpu_ms=0.382 proc_ms=62.639 draw_calls=1352 mem_mb=91
+[RAMP] ramp=fill step=9 phase=grow_confirm n=1351 ms=62.530 p50=62.558 fps=15.99 frames=32 cpu_ms=0.339 proc_ms=62.787 draw_calls=1352 mem_mb=91
+[RAMP] ramp=fill step=10 phase=bisect n=1176 ms=54.475 p50=54.490 fps=18.36 frames=37 cpu_ms=0.302 proc_ms=54.637 draw_calls=1177 mem_mb=91
+[RAMP] ramp=fill step=10 phase=bisect_confirm n=1176 ms=54.428 p50=54.394 fps=18.37 frames=37 cpu_ms=0.338 proc_ms=54.590 draw_calls=1177 mem_mb=91
+[RAMP] ramp=fill step=11 phase=bisect n=1097 ms=50.819 p50=50.786 fps=19.68 frames=40 cpu_ms=0.305 proc_ms=50.968 draw_calls=1098 mem_mb=91
+[RAMP] ramp=fill step=11 phase=bisect_confirm n=1097 ms=50.845 p50=50.879 fps=19.67 frames=40 cpu_ms=0.320 proc_ms=50.950 draw_calls=1098 mem_mb=91
+[RAMP] ramp=fill step=12 phase=bisect n=1060 ms=49.183 p50=49.193 fps=20.33 frames=41 cpu_ms=0.301 proc_ms=49.344 draw_calls=1061 mem_mb=91
+[BENCHMARK] ramp=fill target_fps=20.0 n=1078.5 status=converged n_good=1060 n_bad=1097 ms_good=49.183 ms_bad=50.819 fps_at_n=20.33 frame_ms=49.183 frame_ms_p50=49.193 cpu_ms=0.301 proc_ms=49.344 draw_calls=1061 primitives=2198 mem_mb=91 mem_budget_mb=1400 steps=13 elapsed_s=52.5
+[BENCHMARK] ramp_fill_n=1078.5
+[BENCHMARK] RAMP_ALL_DONE
+[BENCHMARK] ================================================
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+Vulkan 1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 4080 SUPER
+
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=vulkan os=Linux web=false viewport=1280x720 target_fps=20.0 ramps=lit max_s=180 adapter=NVIDIA_NVIDIA_GeForce_RTX_4080_SUPER
+[RAMP] ramp=lit step=0 phase=grow n=16 ms=0.308 p50=0.301 fps=3248.48 frames=6497 cpu_ms=0.070 proc_ms=3.234 draw_calls=25 mem_mb=79
+[RAMP] ramp=lit step=1 phase=grow n=32 ms=0.322 p50=0.289 fps=3106.29 frames=6213 cpu_ms=0.073 proc_ms=2.199 draw_calls=25 mem_mb=80
+[RAMP] ramp=lit step=2 phase=grow n=64 ms=0.377 p50=0.333 fps=2651.83 frames=5304 cpu_ms=0.079 proc_ms=0.691 draw_calls=25 mem_mb=80
+[RAMP] ramp=lit step=3 phase=grow n=128 ms=0.518 p50=0.462 fps=1930.89 frames=3863 cpu_ms=0.092 proc_ms=0.785 draw_calls=25 mem_mb=80
+[RAMP] ramp=lit step=4 phase=grow n=256 ms=0.775 p50=0.809 fps=1289.88 frames=2580 cpu_ms=0.118 proc_ms=0.919 draw_calls=25 mem_mb=80
+[RAMP] ramp=lit step=5 phase=grow n=512 ms=1.299 p50=1.273 fps=769.57 frames=1540 cpu_ms=0.172 proc_ms=2.343 draw_calls=25 mem_mb=82
+[RAMP] ramp=lit step=6 phase=grow n=1024 ms=2.257 p50=2.214 fps=443.15 frames=887 cpu_ms=0.346 proc_ms=2.871 draw_calls=25 mem_mb=87
+[RAMP] ramp=lit step=7 phase=grow n=2048 ms=4.149 p50=4.075 fps=241.03 frames=483 cpu_ms=0.565 proc_ms=4.819 draw_calls=25 mem_mb=93
+[RAMP] ramp=lit step=8 phase=grow n=4096 ms=7.951 p50=7.899 fps=125.77 frames=252 cpu_ms=1.050 proc_ms=9.265 draw_calls=25 mem_mb=107
+[RAMP] ramp=lit step=9 phase=grow n=8192 ms=15.613 p50=15.644 fps=64.05 frames=129 cpu_ms=1.955 proc_ms=15.736 draw_calls=25 mem_mb=133
+[RAMP] ramp=lit step=10 phase=grow n=16384 ms=30.506 p50=30.496 fps=32.78 frames=66 cpu_ms=3.830 proc_ms=30.557 draw_calls=25 mem_mb=185
+[RAMP] ramp=lit step=11 phase=grow n=32768 ms=60.440 p50=60.417 fps=16.55 frames=34 cpu_ms=8.640 proc_ms=60.604 draw_calls=25 mem_mb=289
+[RAMP] ramp=lit step=11 phase=grow_confirm n=32768 ms=60.514 p50=60.423 fps=16.53 frames=34 cpu_ms=9.065 proc_ms=60.867 draw_calls=25 mem_mb=289
+[RAMP] ramp=lit step=12 phase=bisect n=23170 ms=42.895 p50=42.891 fps=23.31 frames=47 cpu_ms=5.675 proc_ms=43.081 draw_calls=25 mem_mb=289
+[RAMP] ramp=lit step=13 phase=bisect n=27554 ms=50.885 p50=50.883 fps=19.65 frames=40 cpu_ms=7.051 proc_ms=51.105 draw_calls=25 mem_mb=289
+[RAMP] ramp=lit step=13 phase=bisect_confirm n=27554 ms=50.890 p50=50.884 fps=19.65 frames=40 cpu_ms=7.007 proc_ms=50.940 draw_calls=25 mem_mb=289
+[RAMP] ramp=lit step=14 phase=bisect n=25267 ms=46.730 p50=46.712 fps=21.40 frames=43 cpu_ms=6.324 proc_ms=47.523 draw_calls=25 mem_mb=289
+[RAMP] ramp=lit step=15 phase=bisect n=26386 ms=48.775 p50=48.758 fps=20.50 frames=42 cpu_ms=6.588 proc_ms=48.809 draw_calls=25 mem_mb=289
+[RAMP] ramp=lit step=16 phase=bisect n=26964 ms=49.798 p50=49.796 fps=20.08 frames=41 cpu_ms=6.707 proc_ms=50.211 draw_calls=25 mem_mb=289
+[BENCHMARK] ramp=lit target_fps=20.0 n=27073.6 status=converged n_good=26964 n_bad=27554 ms_good=49.798 ms_bad=50.885 fps_at_n=20.08 frame_ms=49.798 frame_ms_p50=49.796 cpu_ms=6.707 proc_ms=50.211 draw_calls=25 primitives=832269404 mem_mb=289 mem_budget_mb=1400 steps=17 elapsed_s=60.9
+[BENCHMARK] ramp_lit_n=27073.6
+[BENCHMARK] RAMP_ALL_DONE
+[BENCHMARK] ================================================
+Godot Engine v4.8.stable.webgpu.custom_build.4a388120b (2026-12-21 12:14:21 UTC) - https://godotengine.org
+Vulkan 1.4.357 - Forward+ - Using Device #0: NVIDIA - NVIDIA GeForce RTX 4080 SUPER
+
+[BENCHMARK] ramp_env engine=4.8-stable_(custom_build) method=forward_plus driver=vulkan os=Linux web=false viewport=1280x720 target_fps=20.0 ramps=particles max_s=180 adapter=NVIDIA_NVIDIA_GeForce_RTX_4080_SUPER
+[RAMP] ramp=particles step=0 phase=grow n=4 ms=0.246 p50=0.241 fps=4065.07 frames=8131 cpu_ms=0.041 proc_ms=2.232 draw_calls=5 mem_mb=78
+[RAMP] ramp=particles step=1 phase=grow n=8 ms=0.265 p50=0.261 fps=3772.18 frames=7545 cpu_ms=0.042 proc_ms=0.681 draw_calls=9 mem_mb=78
+[RAMP] ramp=particles step=2 phase=grow n=16 ms=0.279 p50=0.278 fps=3578.48 frames=7157 cpu_ms=0.044 proc_ms=1.210 draw_calls=17 mem_mb=78
+[RAMP] ramp=particles step=3 phase=grow n=32 ms=0.341 p50=0.340 fps=2931.37 frames=5863 cpu_ms=0.050 proc_ms=2.203 draw_calls=33 mem_mb=79
+[RAMP] ramp=particles step=4 phase=grow n=64 ms=0.505 p50=0.470 fps=1982.06 frames=3965 cpu_ms=0.061 proc_ms=0.748 draw_calls=65 mem_mb=80
+[RAMP] ramp=particles step=5 phase=grow n=128 ms=0.942 p50=0.955 fps=1061.54 frames=2124 cpu_ms=0.083 proc_ms=1.238 draw_calls=129 mem_mb=83
+[RAMP] ramp=particles step=6 phase=grow n=256 ms=1.859 p50=1.832 fps=537.98 frames=1076 cpu_ms=0.129 proc_ms=2.232 draw_calls=257 mem_mb=88
+[RAMP] ramp=particles step=7 phase=grow n=512 ms=3.518 p50=3.468 fps=284.22 frames=569 cpu_ms=0.238 proc_ms=4.338 draw_calls=513 mem_mb=100
+[RAMP] ramp=particles step=8 phase=grow n=1024 ms=6.903 p50=6.792 fps=144.86 frames=291 cpu_ms=0.929 proc_ms=10.161 draw_calls=1025 mem_mb=123
+[RAMP] ramp=particles step=9 phase=grow n=2048 ms=13.540 p50=13.527 fps=73.85 frames=148 cpu_ms=1.840 proc_ms=15.531 draw_calls=2049 mem_mb=169
+[RAMP] ramp=particles step=10 phase=grow n=4096 ms=28.804 p50=28.264 fps=34.72 frames=70 cpu_ms=4.859 proc_ms=32.662 draw_calls=4097 mem_mb=258
+[RAMP] ramp=particles step=11 phase=grow n=8192 ms=62.316 p50=61.835 fps=16.05 frames=33 cpu_ms=11.030 proc_ms=64.819 draw_calls=8193 mem_mb=440
+[RAMP] ramp=particles step=11 phase=grow_confirm n=8192 ms=63.397 p50=63.161 fps=15.77 frames=32 cpu_ms=11.869 proc_ms=64.812 draw_calls=8193 mem_mb=440
+[RAMP] ramp=particles step=12 phase=bisect n=5793 ms=44.150 p50=43.821 fps=22.65 frames=46 cpu_ms=7.981 proc_ms=45.616 draw_calls=5794 mem_mb=440
+[RAMP] ramp=particles step=13 phase=bisect n=6889 ms=53.597 p50=53.873 fps=18.66 frames=38 cpu_ms=10.503 proc_ms=54.384 draw_calls=6890 mem_mb=440
+[RAMP] ramp=particles step=13 phase=bisect_confirm n=6889 ms=52.935 p50=52.696 fps=18.89 frames=38 cpu_ms=9.319 proc_ms=53.691 draw_calls=6890 mem_mb=440
+[RAMP] ramp=particles step=14 phase=bisect n=6317 ms=49.396 p50=49.135 fps=20.24 frames=41 cpu_ms=9.205 proc_ms=51.890 draw_calls=6318 mem_mb=440
+[RAMP] ramp=particles step=15 phase=bisect n=6597 ms=51.201 p50=51.054 fps=19.53 frames=40 cpu_ms=9.796 proc_ms=51.043 draw_calls=6598 mem_mb=440
+[RAMP] ramp=particles step=15 phase=bisect_confirm n=6597 ms=50.321 p50=50.008 fps=19.87 frames=40 cpu_ms=8.842 proc_ms=54.131 draw_calls=6598 mem_mb=440
+[RAMP] ramp=particles step=16 phase=bisect n=6455 ms=49.363 p50=49.246 fps=20.26 frames=41 cpu_ms=8.634 proc_ms=52.125 draw_calls=6456 mem_mb=440
+[BENCHMARK] ramp=particles target_fps=20.0 n=6549.4 status=converged n_good=6455 n_bad=6597 ms_good=49.363 ms_bad=50.321 fps_at_n=20.26 frame_ms=49.363 frame_ms_p50=49.246 cpu_ms=8.634 proc_ms=52.125 draw_calls=6456 primitives=26439770 mem_mb=440 mem_budget_mb=1400 steps=17 elapsed_s=65.3
+[BENCHMARK] ramp_particles_n=6549.4
+[BENCHMARK] RAMP_ALL_DONE
+[BENCHMARK] ================================================
