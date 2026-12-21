@@ -13875,7 +13875,7 @@ other benches.
   and `stk.py` stack lookup against an unstripped relink), the texture dump patch (`texdump.patch`: a SIGUSR1 handler in
   `RenderingDevice::_begin_frame()` printing every texture, buffer, transfer worker and staging block; not committed).
 
-### 4.154 2D lighting phase 2: `PointLight2D.shape` (December 2026) *(board task 540, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.2)*
+### 4.155 2D lighting phase 2: `PointLight2D.shape` (December 2026) *(board task 540, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.2)*
 
 - **What**: `PointLight2D.shape` (`SHAPE_TEXTURE` default, `RADIAL`, `SPOT`, `RECT`, `LINE`) with `radius`, `inner_radius`, `cone_angle`,
   `cone_inner_angle`, `size`, `corner_radius`, `falloff_distance`, `length`, `width`, a `falloff` `Curve` and `texture_size` (the
