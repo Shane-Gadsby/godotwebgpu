@@ -441,7 +441,8 @@ not the numbers.
 9. `filter`, `backdrop-filter`, `mix-blend-mode`, `mask`, 3D transforms and group `opacity` cost extra GPU passes. A few, not one per row.
    A row of elements with a `filter` that has no blur (colour functions, `drop-shadow()` at blur 0: a 1 px icon outline) draws in about one
    pass when their pictures keep a few pixels apart, even with other elements between them in paint order (an icon, its count over it, the next
-   icon...), so an outline on every icon of a bar is cheap. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask`, 3D and a
+   icon...), so an outline on every icon of a bar is cheap. Elements with the same `filter` and the same size also draw their group in one call, not one each
+   (Tuckr's inventory bar went from 68 to 38 draw calls), so give the icons of a row one filter value and one size. A `blur()`, a drop-shadow with a blur radius, `backdrop-filter`, `mask`, 3D and a
    `filter` on elements that overlap each other keep a pass each.
 10. `display: none` costs nearly nothing, so keep hidden panels in the page.
 11. A page with `@font-face` rules can be made as often as you like: a new view that registers the same faces (same family, weight, style,
@@ -466,13 +467,16 @@ not the numbers.
     style uses one, and a copy of a font nothing has drawn with opens no face. On a build without worker threads (a web export without thread
     support) the first layout of a view also waits for its `@font-face` files, which load on the main thread there anyway, so a page is laid
     out once in its own font instead of in the fallback first. Where there are threads the first frame still goes on without a face, and the
-    text that wants it is laid out again when it arrives. What is left of that first update on the web (about 85 to 90 ms for Tuckr's menu)
-    is mostly code running for the first time (the browser compiles each WebAssembly function on its first call, a few ms per large one:
-    the style cascade, the layout and the paint each pay it once), the user-agent style sheet's parse and index (one per process), and
-    the painter's two shaders (`painter_full` and `painter_simple`, whatever the page). A baked web export (`shader_baker/enabled`) skips
-    their parse and GLSL generation: the pack holds the compile's results (`res://.godot/shader_compile_cache.bin`, found by the shader's
-    text and the shader toolchain id, so a template whose compiler differs from the editor's compiles as before), which took the first
-    update's shaders from about 14 ms to 7 ms on Tuckr's menu (the whole first update 88 to 76 ms, median of eight) (what is left is creating the WebGPU shader: the WGSL text scans and
+    text that wants it is laid out again when it arrives. What is left of that first update on the web (about 60 ms for Tuckr's menu, from
+    about 85) is mostly code running for the first time: the browser compiles each WebAssembly function whole on its first call, about
+    3.5 ms per 100 KB, so a function that is big pays for all of it however little of it runs. The web templates are linked with
+    `--one-caller-inline-max-function-size=500` (`platform/web/detect.py`), because Binaryen used to fold every function with one caller
+    into it: `HtmlView::_update_once` was 100 KB of wasm, the property switch behind every declaration 93 KB. That is worth about 20 ms of
+    the first update (layout 26 to 16 ms, style 22 to 16). The rest is the user-agent style sheet's parse and index (one per process)
+    and the painter's two shaders (`painter_full` and `painter_simple`, whatever the page). A baked web export (`shader_baker/enabled`)
+    skips their parse and GLSL generation: the pack holds the compile's results (`res://.godot/shader_compile_cache.bin`, found by the
+    shader's text and the shader toolchain id, so a template whose compiler differs from the editor's compiles as before), which took
+    the shaders from about 14 ms to 7 ms on Tuckr's menu (what is left is creating the WebGPU shader: the WGSL text scans and
     `createBindGroupLayout`). An unbaked export, a template older than its editor and the desktop still compile the text.
 
 Measure with `view.get_update_stats()`: `total` and the stage times are microseconds; `full_layout`, `relaid_boxes` and `restyled_elements` say why.

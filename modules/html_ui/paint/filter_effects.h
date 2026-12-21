@@ -54,6 +54,8 @@ String html_ui_filter_shader_code(bool p_backdrop);
 bool html_ui_filter_color_matrix(const FilterFunction &p_function, float r_stage[20]);
 
 uint64_t html_ui_hash_filter_spec(const FilterSpec &p_spec);
+// What two filter groups must share for one material to serve both: the uniforms _apply_filter() sets (the hash less the rect's position).
+uint64_t html_ui_filter_material_key(const FilterSpec &p_spec);
 uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec);
 
 // The shader that composites a viewport layer's picture onto the render target behind it (the blend modes of Compositing 1).
