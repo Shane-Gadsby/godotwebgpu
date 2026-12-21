@@ -276,10 +276,14 @@ static void _display_error_with_code(const String &p_error, const String &p_code
 	ERR_PRINT(p_error);
 }
 
+GLuint ShaderGLES3::current_program = 0;
+
 void ShaderGLES3::_get_uniform_locations(Version::Specialization &spec, Version *p_version) {
-	glUseProgram(spec.id);
+	use_program(spec.id);
 
 	spec.uniform_location.resize(uniform_count);
+	spec.uniform_shadow.clear();
+	spec.uniform_shadow.resize(uniform_count);
 	for (int i = 0; i < uniform_count; i++) {
 		spec.uniform_location[i] = glGetUniformLocation(spec.id, uniform_names[i]);
 	}
@@ -315,7 +319,7 @@ void ShaderGLES3::_get_uniform_locations(Version::Specialization &spec, Version 
 		glUniform1iv(location, texture_uniform_bindings.size(), texture_uniform_bindings.ptr());
 	}
 
-	glUseProgram(0);
+	use_program(0);
 }
 
 void ShaderGLES3::_compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization) {

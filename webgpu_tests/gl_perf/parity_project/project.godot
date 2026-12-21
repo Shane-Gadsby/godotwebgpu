@@ -1,0 +1,25 @@
+; Engine configuration file.
+; A still picture of what the Compatibility renderer draws, for pixel parity of a change (webgpu_tests/gl_perf/parity.sh).
+; Nothing moves: two runs of one build give the same pixels.
+config_version=5
+
+[application]
+
+config/name="GL parity"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+renderer/rendering_method.web="gl_compatibility"
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/positional_shadow/atlas_size=2048
