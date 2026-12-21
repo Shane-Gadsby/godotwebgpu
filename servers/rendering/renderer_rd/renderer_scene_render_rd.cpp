@@ -2269,6 +2269,15 @@ uint32_t RendererSceneRenderRD::get_max_elements() const {
 	return GLOBAL_GET_CACHED(uint32_t, "rendering/limits/cluster_builder/max_clustered_elements");
 }
 
+void RendererSceneRenderRD::_enable_on_demand_shaders() {
+	if (tone_mapper != nullptr) {
+		tone_mapper->enable_on_demand_shaders();
+	}
+	if (camera_finish != nullptr) {
+		camera_finish->enable_on_demand_shaders();
+	}
+}
+
 RendererSceneRenderRD::RendererSceneRenderRD() {
 	singleton = this;
 }

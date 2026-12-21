@@ -241,6 +241,8 @@ private:
 	GpuDrivenHzbShaderRD hzb_shader;
 	RID hzb_shader_version;
 	RID hzb_pipeline;
+	bool shaders_ready = false; // The shader groups are on and the pipelines made.
+	void _ensure_shaders();
 
 	struct Buffers {
 		RID item_buffer;
@@ -359,6 +361,8 @@ private:
 
 public:
 	static GpuDrivenRD *get_singleton() { return singleton; }
+	// Loads the shaders and makes the pipelines now, which otherwise wait for the first pass. The shader baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
 	// True when this device can run it (the singleton exists only then).
 	static bool is_supported() { return singleton != nullptr; }
 

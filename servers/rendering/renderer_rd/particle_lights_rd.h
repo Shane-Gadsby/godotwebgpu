@@ -50,6 +50,10 @@ public:
 	ParticleLightsRD();
 	~ParticleLightsRD();
 
+	// Loads the shader and makes the pipeline now, which otherwise wait for the first frame with a particle light.
+	// The shader baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
+
 	// Reserves lights in p_builder for the emitters nearest the camera, up to the quality's cap, and fills them.
 	// Call after the frame's real lights are in the builder and before it bakes. Returns the lights made.
 	uint32_t add_to_cluster(ClusterBuilderRD *p_builder, RID p_omni_light_buffer, uint32_t p_max_lights, float p_exposure_normalization, bool p_physical_light_units);
@@ -80,6 +84,8 @@ private:
 	ParticleLightsShaderRD shader;
 	RID shader_version;
 	RID pipeline;
+	bool shader_ready = false; // The shader group is on and the pipeline made.
+	void _ensure_shader();
 	LocalVector<ParticlesStorage::LightEmitter> emitters;
 };
 

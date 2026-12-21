@@ -278,22 +278,21 @@ SSEffects::SSEffects() {
 		ss_effects.mirror_sampler = RD::get_singleton()->sampler_create(sampler);
 	}
 
-	// GTAO: compiled like ASSAO's shaders, whichever method is selected, so switching the project setting in the
-	// editor needs no restart.
+	// GTAO: the project setting can change in the editor without a restart, so its shaders load when a frame first
+	// draws it (_ensure_gtao()), not with the engine.
 	ssao_set_method(RSE::EnvironmentSSAOMethod(int(GLOBAL_GET("rendering/environment/ssao/method"))));
 	{
-		Vector<String> gtao_modes;
-		gtao_modes.push_back("\n#define MODE_PREFILTER\n"); // GTAO_PREFILTER
-		gtao_modes.push_back("\n#define MODE_MAIN\n"); // GTAO_MAIN
-		gtao_modes.push_back("\n#define MODE_DENOISE\n"); // GTAO_DENOISE
-		gtao_modes.push_back("\n#define MODE_DENOISE\n#define FINAL_APPLY\n"); // GTAO_DENOISE_FINAL
-		gtao_modes.push_back("\n#define MODE_UPSAMPLE\n"); // GTAO_UPSAMPLE
+		Vector<ShaderRD::VariantDefine> gtao_modes;
+		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_PREFILTER\n", false)); // GTAO_PREFILTER
+		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_MAIN\n", false)); // GTAO_MAIN
+		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DENOISE\n", false)); // GTAO_DENOISE
+		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_DENOISE\n#define FINAL_APPLY\n", false)); // GTAO_DENOISE_FINAL
+		gtao_modes.push_back(ShaderRD::VariantDefine(0, "\n#define MODE_UPSAMPLE\n", false)); // GTAO_UPSAMPLE
 
 		gtao.shader.initialize(gtao_modes);
 		gtao.shader_version = gtao.shader.version_create();
-		for (int i = 0; i < GTAO_MAX; i++) {
-			gtao.pipelines[i].create_compute_pipeline(gtao.shader.version_get_shader(gtao.shader_version, i));
-		}
+		// Sets the version up with its group off, which enable_group() needs to find it in.
+		gtao.shader.version_get_shader(gtao.shader_version, GTAO_PREFILTER);
 	}
 
 	// Screen Space Reflections
@@ -1564,9 +1563,25 @@ void SSEffects::gtao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 	p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
 }
 
+void SSEffects::_ensure_gtao() {
+	if (gtao.ready) {
+		return;
+	}
+	gtao.ready = true;
+	gtao.shader.enable_group(0);
+	for (int i = 0; i < GTAO_MAX; i++) {
+		gtao.pipelines[i].create_compute_pipeline(gtao.shader.version_get_shader(gtao.shader_version, i));
+	}
+}
+
+void SSEffects::enable_on_demand_shaders() {
+	_ensure_gtao();
+}
+
 void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORenderBuffers &p_gtao_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const SSAOSettings &p_settings, float p_taa_frame_count) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
+	_ensure_gtao();
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	ERR_FAIL_NULL(material_storage);
 

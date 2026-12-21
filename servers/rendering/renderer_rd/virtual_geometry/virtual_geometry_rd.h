@@ -255,6 +255,8 @@ private:
 	VirtualGeometryCullShaderRD shader;
 	RID shader_version;
 	RID pipeline;
+	bool shaders_ready = false; // The shader groups are on and the pipelines made.
+	void _ensure_shaders();
 
 	VirtualGeometryDebugShaderRD debug_shader;
 	RID debug_shader_version;
@@ -543,6 +545,8 @@ public:
 	// The vertex array a draw from a vertex pool binds in place of the surface's (Draw::vertex_pool).
 	void get_vertex_array(const Draw &p_draw, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array, RD::VertexFormatID &r_vertex_format);
 	static VirtualGeometryRD *get_singleton() { return singleton; }
+	// Loads the shaders and makes the pipelines now, which otherwise wait for the first pass. The shader baker calls it so that a bake holds them.
+	void enable_on_demand_shaders();
 	// True when this device can run it (the singleton exists only then).
 	static bool is_supported() { return singleton != nullptr; }
 	// Releases the GPU copy of a surface (a SurfaceGPU * kept as the surface's void *).
