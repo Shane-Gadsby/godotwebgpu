@@ -301,7 +301,9 @@ Measured in a container with no GPU (headless Chromium, swiftshader): a scratch 
   `TypeError: resolved is not a function` (§2.19: diagnosed, not fixed). Workaround:
   `rm -f bin/obj/modules/register_module_types.gen.<platform>.<target>.*.o bin/obj/modules/libmodules.<...>.a`.
   Check with `grep -ac initialize_betsy_module bin/godot.side.web.*.wasm` (want 0).
-- **An export made with `--headless` silently skips the shader baker** (15 MB pck instead of 135 MB).
+- **An export made with `--headless` skips the shader baker** (15 MB pck instead of 135 MB; 5 s to the first frame
+  instead of 1.6 s on Tuckr, task 511). Since task 511 the Web export warns about it in the export log and the console
+  (`shader_baker/enabled is on, but this editor has no RenderingDevice renderer`), but still exits 0.
   Use `xvfb-run --rendering-driver vulkan` (lavapipe is enough, no GPU needed).
 - **A stale `.godot` in a demo project kills its export** with `ERROR: Parameter "singleton" is null.
   at: is_cmdline_mode (editor_node.cpp:6622)` + `Aborted`, which reads like an engine crash.
