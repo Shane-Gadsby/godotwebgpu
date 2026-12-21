@@ -35,6 +35,7 @@ export async function open(dir, scene, { uncapped = true, size = '', init = null
 	const page = await browser.newPage({ viewport: { width: w, height: h } });
 	if (init) await page.addInitScript(init);
 	if (flag('noscissorsync')) await page.addInitScript({ path: new URL('./gl_noscissorsync.js', import.meta.url).pathname });
+	if (arg('skip', '')) { await page.addInitScript(`window.__glSkip = ${JSON.stringify(arg('skip', ''))};`); await page.addInitScript({ path: new URL('./gl_skip.js', import.meta.url).pathname }); }
 	if (flag('filter')) { const only = arg('filter-only', ''); await page.addInitScript(`window.__glFilterOnly = ${JSON.stringify(only)};`); await page.addInitScript({ path: new URL('./gl_filter.js', import.meta.url).pathname }); }
 	await page.addInitScript(() => {
 		window.__frames = 0; const raf = window.requestAnimationFrame.bind(window);

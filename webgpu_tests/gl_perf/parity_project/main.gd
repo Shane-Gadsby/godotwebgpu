@@ -65,6 +65,9 @@ func _ready() -> void:
 	env.fog_density = 0.01
 	env.glow_enabled = true
 	env.glow_intensity = 0.6
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.1
+	env.adjustment_saturation = 1.15
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -130,6 +133,19 @@ func _ready() -> void:
 	probe.size = Vector3(14, 6, 10)
 	add_child(probe)
 
+	# A decal and a billboard sprite.
+	var decal := Decal.new()
+	decal.position = Vector3(-1.0, 1.0, 1.6)
+	decal.size = Vector3(2.5, 2, 2.5)
+	decal.texture_albedo = _checker(64, Color(1, 0.1, 0.1), Color(1, 1, 1), 8)
+	add_child(decal)
+	var sprite := Sprite3D.new()
+	sprite.texture = _checker(32, Color.CYAN, Color.BLACK, 4)
+	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sprite.pixel_size = 0.05
+	sprite.position = Vector3(4.8, 1.2, -1.5)
+	add_child(sprite)
+
 	# A MultiMesh.
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -153,6 +169,12 @@ func _ready() -> void:
 	for i in SETTLE_FRAMES:
 		await get_tree().process_frame
 	print("[BENCHMARK] fixed ramp=parity n=1")
+	# Natively: `-- --shot=<file.png>` saves the frame and quits.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--shot="):
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(arg.substr(7))
+			get_tree().quit()
 
 
 func _build_2d() -> void:

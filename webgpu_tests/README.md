@@ -579,7 +579,9 @@ launch helper's `webglOnGpu`): a headed Chrome on Xvfb otherwise gives WebGL 2 o
 without it measures. The floor of an empty scene is about 3.9 ms here (Emscripten's blit, Chrome's present); read a difference
 against that. `parity.sh` exports `parity_project/` (one still frame with sun, omni and spot shadows, sky, fog, glow, reflection
 probe, MultiMesh, clipped and shader-drawn 2D, a viewport texture and a back buffer copy) and the static ramp scenes from two
-templates and compares the screenshots pixel for pixel; it fails when a change moves a pixel.
+templates and compares the screenshots pixel for pixel; it fails when a change moves a pixel. Natively the same project saves its frame
+with `bin/godot.linuxbsd.editor.x86_64 --rendering-driver opengl3 --path webgpu_tests/gl_perf/parity_project -- --shot=<file.png>`.
+`--skip <methods>` (frame.mjs, ab.mjs) turns WebGL calls into no-ops to see which one a frame time hangs on.
 
 ## Launching a browser (`lib/launch.mjs`)
 

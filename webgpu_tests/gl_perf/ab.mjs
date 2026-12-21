@@ -9,14 +9,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const dirs = arg('dirs').split(',').map((s) => s.split('='));
 const scenes = arg('scene', 'ramps=draws&fixed_n=2000').split('|');
 const rounds = +arg('rounds', 5);
-const extra = process.argv.slice(process.argv.indexOf('--rounds') + 2).filter((a) => a.startsWith('--') && !['--dirs', '--scene', '--rounds'].includes(a));
+const extra = process.argv.slice(process.argv.indexOf('--rounds') + 2).filter((a) => a.startsWith('--') && !['--dirs', '--scene', '--rounds', '--skip'].includes(a));
 for (const scene of scenes) {
 	const res = Object.fromEntries(dirs.map(([n]) => [n, []]));
 	for (let r = 0; r < rounds; r++) {
 		const order = dirs.map((_, i) => dirs[(i + r) % dirs.length]);
 		for (const [name, dir] of order) {
 			let out = '';
-			try { out = execFileSync('node', [join(HERE, 'frame.mjs'), '--dir', dir, '--scene', scene, ...(arg('measure') ? ['--measure', arg('measure')] : []), ...(arg('size') ? ['--size', arg('size')] : []), ...(name.includes('filter') ? ['--filter'] : []), ...(name.includes('nosync') ? ['--noscissorsync'] : [])], { encoding: 'utf8', timeout: 150000 }).trim().split('\n').pop(); } catch (e) { console.log(`  ${name} round ${r}: failed ${String(e.message).slice(0, 100)}`); continue; }
+			try { out = execFileSync('node', [join(HERE, 'frame.mjs'), '--dir', dir, '--scene', scene, ...(arg('measure') ? ['--measure', arg('measure')] : []), ...(arg('size') ? ['--size', arg('size')] : []), ...(arg('skip') ? ['--skip', arg('skip')] : []), ...(name.includes('filter') ? ['--filter'] : []), ...(name.includes('nosync') ? ['--noscissorsync'] : [])], { encoding: 'utf8', timeout: 150000 }).trim().split('\n').pop(); } catch (e) { console.log(`  ${name} round ${r}: failed ${String(e.message).slice(0, 100)}`); continue; }
 			try { res[name].push(JSON.parse(out)); } catch { console.log(`  ${name} round ${r}: bad output ${out.slice(0, 100)}`); }
 		}
 	}
