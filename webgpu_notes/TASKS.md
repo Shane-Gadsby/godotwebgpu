@@ -13689,6 +13689,37 @@ real headset): `webgpu_tests/html_pointer_3d_xr/run.sh`. Nothing in the pointer 
 - **Not covered**: a real headset's controller profiles and tracking quality, `XR_EXT_hand_interaction`'s own pinch pose (this fakes
   the pinch from joint positions, which is what Godot's `XRHandTracker` gives every runtime), and a pinch scrolling (nothing wires one).
 
+### 4.152 2D lighting phase 4: tile map occluders merged, occluders from a sprite's alpha (December 2026) *(board task 539, design `webgpu_site/LIGHTING_2D_DESIGN.md` §6.2)*
+
+- **`TileMapLayer.occlusion_merge`** (off by default, `modules/tilemap/tile_map_layer.cpp`): per physics quadrant (`physics_quadrant_size`)
+  and occlusion layer, the tiles' closed occluder polygons that share a cull mode (and, when culled, a winding) are unioned with
+  Clipper2 (`NonZero`, collinear points removed; `Geometry2D::merge_polygons` only takes two polygons) into one `OccluderPolygon2D`
+  and `LightOccluder2D` each, a hole being its own outline wound the other way. Open polygons and polygons under 3 points keep one
+  occluder each. Edits rebuild the quadrants of the dirty cells only; switching the property, the tile set or the quadrant size
+  rebuilds all. `get_occluder_count()` says how many occluders the layer holds. Flipped and transposed tiles go through
+  `TileData::get_occluder_polygon()` as before, which makes their copy with the default `closed`/`cull_mode` (an old quirk, so the
+  merged and unmerged paths agree). The seam at a quadrant border remains (a bigger `physics_quadrant_size` merges over more). The
+  legacy `TileMap` node does not expose the property. No renderer or shader change.
+- **`Sprite2D.create_light_occluder_from_alpha(epsilon = 2.0, grow = 2, shrink = 0)`** returns new `LightOccluder2D` nodes in the
+  sprite's local space. The editor's trace (`expand()`, BitMap) moved into `Sprite2D::trace_alpha_outlines()` and the editor calls
+  it, so the action and the method cannot drift. Fixed on the way: the outline was clipped against the frame's place in the
+  texture instead of its own size, so a frame or region away from the origin printed "out.size() == 0" and stayed unexpanded.
+  It reads the image back, so it is empty on a web texture whose pixels have not arrived. `from_collision_shape()` of the design is
+  not done.
+- **Checks**: `[TileMapLayer][Occlusion]` (`modules/tilemap/tests/`, merged area and "every merged edge lies on the cell set's boundary"
+  on 40 random grids, rings, L shapes, quadrant edits, toggling) and `[Sprite2D] create_light_occluder_from_alpha`
+  (`tests/scene/test_sprite_2d_occluder.cpp`); mutants (no union, wrong winding, no incremental rebuild, no flip, the old clip rect)
+  each fail one. `webgpu_tests/lighting_2d_occluders/run.sh` renders a wall, a pillar, an L and a ring (light in the hole) three ways
+  and three cull modes on Vulkan under Xvfb: merged equals hand-made union outlines pixel for pixel (also after the layer moves),
+  unmerged differs only inside the blocks (the seams, 8375 and 1344 pixels with culling on, 0 without), and with `BASELINE=<editor
+  without the feature>` the merge-off renders are byte identical (6/6). A mutant that flips the winding fails all four culled arms.
+  Full unit suite: 3930 cases pass.
+- **Cost** (`bench.sh`, 160 x 160 cells, 6 PCF5 point lights with shadows over a 1920 x 1080 viewport in a quarter size Xvfb window,
+  RTX 4080 SUPER on CHI, medians of 5 interleaved rounds; the media server's `media-gpu` queue was hours long, so no GTX 1080
+  numbers yet: rerun `bench.sh` there): cave 11161 -> 262 occluders, frame CPU 2.66 -> 0.24 ms, GPU 0.67 ->
+  0.21 ms; city blocks 7224 -> 399, CPU 2.73 -> 0.42 ms, GPU 0.47 -> 0.27 ms. Building 22 -> 24 ms (cave) and 22 -> 28 ms (city);
+  one edit 0.12 -> 0.37 ms and 0.12 -> 0.45 ms (a whole quadrant is rebuilt).
+
 ## 5. References: retired docs
 
 These were consolidated into this file on **2026-10-14** and deleted. Nothing listed here is needed
