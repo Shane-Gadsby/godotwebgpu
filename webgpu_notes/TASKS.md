@@ -9837,6 +9837,12 @@ temporary dump of `texture_owner` and the buffer owners from `RenderingDevice::_
 before suspecting a texture; `webgpu_tests/text_atlas_staging/run.sh` reads that difference. VmRSS did not move with it (the blocks
 are driver memory, not the process heap), so an RSS comparison alone would not have shown it.
 
+155. **An element drawn as several overlapping draws must tell `scan_opacity()`** (2026-12-22, task 548). A faded parent (`opacity: .8`) paints its
+children with the opacity on each item unless it finds descendants whose pictures overlap, which makes it a group. A filtered element
+counted as "nesting", not "overlapping", because its filter group faded as one picture; once the `<img>` outline became draws under the
+image, each draw was faded separately and the outline showed through the picture (mean difference 6.2 against 0.5). Anything that
+replaces a group with overlapping draws has to set `res.overlap` there. The pixel fixture has the case (`img_shadow` cell 21).
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
@@ -13755,8 +13761,7 @@ profiles) because the timing runs queue for the shared GPU box:
 - Main thread per frame on an idle cafe (SIGPROF sampler, lavapipe, same engine): HtmlView 1144 us against the port 784 us. The
   excess is driver submit and present (+180 to +300 us, the passes), canvas culling and planning (+60) and HtmlView calls (+50).
   `_hoist_canvas_group_run` alone is 45 us a frame on the cookbook screen and is the next target.
-- Not done: a direct-draw path for a filtered image (one pass per icon, as the port's `icon_stroke` shader does), which would remove
-  the groups the stroke needs. It changes pixels at the edge and needs a look hand-off first.
+- A direct-draw path for a filtered image (as the port's `icon_stroke` shader does) is §4.155 (board task 548).
 ### 4.154 HtmlView memory against the Control port: what is left, and the staging blocks that were not HtmlUI's (December 2026) *(board task 536)*
 
 Row 4 of the HTML UI performance hand-over, measured natively (release templates, Vulkan Forward+, 1200x720 in a 200x120 window under
@@ -13801,6 +13806,33 @@ other benches.
 - Tools: scratch `w536/tools` (`mprof.c` the sampling malloc profiler from task 526, `texagg.py` per-shape texture diff, `bt.py`
   and `stk.py` stack lookup against an unstripped relink), the texture dump patch (`texdump.patch`: a SIGUSR1 handler in
   `RenderingDevice::_begin_frame()` printing every texture, buffer, transfer worker and staging block; not committed).
+
+### 4.155 A filtered `<img>` with blur-free drop-shadows draws with no canvas group (December 2026) *(board task 548, branch `w548`)*
+
+Tuckr's food outline is `filter: drop-shadow(1px 0) drop-shadow(-1px 0) drop-shadow(0 1px) drop-shadow(0 -1px)` on an `<img>`: a canvas
+group per icon, composited with the 16-tap filter shader. Now (`plan_img_shadows()` in `display_list_builder.cpp`) a plain `<img>`
+whose filter is only zero-blur drop-shadows draws as silhouettes of its picture, one per layer, under the picture:
+- **The layers.** Drop-shadow() is Chrome's chain: shadow k is cast by C(k-1) (the picture with the first k-1 shadows) and C(k) is C(k-1)
+  over it, so shadow k is C(k-1) moved by offset k in colour k: 2^n - 1 draws for n shadows (15 and the picture for Tuckr's four). A
+  silhouette is a `PaintOp` image with `silhouette` set; the painter sends it as a negative alpha in the quad's colour and the painter
+  shader (`v_mod.a < 0`) draws the texture's alpha in that colour. No new run, material or canvas item: the draws batch with the images around.
+- **When.** A loaded raster `<img>` with no border, background, box-shadow, outline, rounded box, mask, blend, isolation or fade, only
+  drop-shadows with blur 0, at most four, every shadow after the first opaque (a union of layers is not scaled by an alpha), and a layer
+  transform that is a translation (under a scale or rotation it measured further from Chrome than the group: 1.99 against 1.19 mean
+  at scale 1.4). Everything else keeps its group. `scan_opacity()` counts such an `<img>` as overlapping, so a faded parent of it is one group.
+- **Pixels.** `tests/img_shadow_run/run.sh` (24 icons, pixel fixture `img_shadow`, and `img_shadow_keep` for what must stay a group) renders
+  the shortcut against `GODOT_HTML_UI_IMG_SHADOW=0`: on whole pixel offsets at most 4 levels and no pixel over 8 differ (rounding); at
+  fractions (0.5, 1.5, 1.3/0.7, 2.25/1.75 px) the outline's edge pixels differ, up to 102 levels over 55 to 129 pixels, and both are as far
+  from Chrome (`tests/pixel/compare.py`: mean 2.71 against 2.72 at 0.5 px, 1.67 against 1.68 at 1.3/0.7). `=force` takes the shortcut on
+  a blur, a fade and a translucent later shadow, which the check sees (109, 80 and 15 levels); `FORCE=1` and `MUTATE=1` make it fail.
+  `tests/filter_group_run` exports `=0` since its icons are such images.
+- **Measured** (media server, GTX 1080, one export in three modes, 5 interleaved rounds, medians, `media-gpu` lock): GPU time of the
+  cafe 0.31 ms (groups) to 0.26 ms (shortcut), the port 0.18; the cookbook 0.45 to 0.36, the port 0.25; the flying phase 0.35 to 0.27
+  (port 0.24). Main thread (the bench's schedstat): cafe 1.08 to 1.02 ms (port 0.91), cookbook 1.31 to 1.21 (1.05). The SIGPROF sampler on
+  CHI (load 20 to 30) saw no difference outside its noise. Draw calls rise (cafe 39 to 59, port 56) since each icon is 16 quads.
+  Canvas groups: cafe 33 to 17, cookbook 61 to 31; draw lists stay 2 (port 1), because the 17 left are the text counts with the same
+  outline (`.inventory-count`, a `filter` on a `<span>`): board task 560.
+- Not done: the text counts (560); a translucent later shadow or a blur, which keep the group.
 
 ## 5. References: retired docs
 
