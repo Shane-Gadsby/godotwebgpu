@@ -473,7 +473,9 @@ not the numbers.
     3.5 ms per 100 KB, so a function that is big pays for all of it however little of it runs. The web templates are linked with
     `--one-caller-inline-max-function-size=500` (`platform/web/detect.py`), because Binaryen used to fold every function with one caller
     into it: `HtmlView::_update_once` was 100 KB of wasm, the property switch behind every declaration 93 KB. That is worth about 20 ms of
-    the first update (layout 26 to 16 ms, style 22 to 16). The rest is the user-agent style sheet's parse and index (one per process)
+    the first update (layout 26 to 16 ms, style 22 to 16). The web release template also compiles the module with `-Oz` instead of `-Os`
+    (`html_ui_size_opt`, on by default): a fifth less code (3.5 to 2.6 MB of wasm, so 1.8 to 1.5 MB of the download) and about 6 ms less compile
+    in that first update, with no change to the steady frame cost. The rest is the user-agent style sheet's parse and index (one per process)
     and the painter's shaders (`painter_simple` for plain boxes and text; `painter_full` is made by the first run with a shadow, a gradient or a dashed
     border, see rule 14). A baked web export (`shader_baker/enabled`)
     skips their parse and GLSL generation: the pack holds the compile's results (`res://.godot/shader_compile_cache.bin`, found by the

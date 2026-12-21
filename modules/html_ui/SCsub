@@ -134,6 +134,13 @@ if env.editor_build:
 if env["platform"] == "web":
     env.AddJSLibraries(["library_godot_html_ui.js"])
 
+# The web release template is built for size and download time, and this module is its biggest fork-only part: compiled with -Oz instead
+# of the template's -Os its WebAssembly code is a fifth smaller (3.5 to 2.6 MB), the browser compiles less of it on the first update of a
+# page (a function is compiled whole on its first call: about 6 ms of Tuckr's menu), and the steady frame cost does not move
+# (webgpu_notes/TASKS.md 4.151). Native builds and the web debug template keep their own flags.
+if env["html_ui_size_opt"] and env["platform"] == "web" and env["target"] == "template_release":
+    env_html_ui.Append(CCFLAGS=["-Oz"])
+
 module_obj = []
 for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
     env_html_ui.add_source_files(module_obj, sub + "*.cpp")

@@ -1,0 +1,37 @@
+// profrun.mjs <export dir> <out.json> : CPU-profile the frames after Bench._ready (V8 sampling, wasm names if the template keeps them)
+import {createRequire} from 'module';
+import {launchChrome} from '../lib/launch.mjs';
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+const B = process.env.BENCH_BASE || process.cwd();
+const {chromium} = createRequire(B + '/package.json')('playwright-core');
+const [,, root0, out] = process.argv;
+const root = root0.replace(/\/$/, '') + '/web/';
+const secs = +(process.env.SECS || 1.2);
+const childEnv = {...process.env, PULSE_SINK: 'claude_silent'}; delete childEnv.WAYLAND_DISPLAY; delete childEnv.CI;
+const isWebGPU = /webgpu|-gp-/.test(root0);
+const types = {html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', png: 'image/png'};
+const srv = http.createServer((q, r) => { const f = root + (q.url.split('?')[0].slice(1) || 'index.html'); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+	r.writeHead(200, {'content-type': types[f.split('.').pop()] || 'application/octet-stream', 'content-length': fs.statSync(f).size}); fs.createReadStream(f).pipe(r); }).listen(0, '127.0.0.1');
+await new Promise(r => srv.on('listening', r));
+const prof = fs.mkdtempSync(path.join(B, 'chrome-prof-'));
+const args = ['--mute-audio', '--window-size=500,300'];
+if (!isWebGPU) args.push('--use-angle=vulkan');
+if (process.env.CHROME_EXTRA) args.push(...process.env.CHROME_EXTRA.split(' '));
+let c = null;
+try {
+	c = await launchChrome({pw: {chromium}, mode: 'real', webglOnGpu: !isWebGPU, userDataDir: prof, args, launchOptions: {env: childEnv, viewport: {width: 300, height: 181}}});
+	const p = await c.newPage();
+	const cdp = await c.newCDPSession(p);
+	await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 100});
+	let started = false;
+	await p.exposeFunction('__bootNode', async () => { if (!started) { started = true; await cdp.send('Profiler.start'); } });
+	await p.addInitScript(() => { window.__boot = () => { window.__bootms = performance.now(); window.__bootNode(); }; window.__mark = () => {}; window.__done = () => {};
+		const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => raf(t => { const a = Date.now(), pa = performance.now(); f(t); const d = performance.now() - pa; if (d > 6) console.log('MARKF ' + a + ' ' + d.toFixed(1)); }); });
+	await p.goto('http://127.0.0.1:' + srv.address().port + '/');
+	await p.waitForFunction(() => window.__bootms !== undefined, null, {timeout: 60000, polling: 100});
+	await p.waitForTimeout(secs * 1000);
+	const {profile} = await cdp.send('Profiler.stop');
+	fs.writeFileSync(out, JSON.stringify(profile));
+} finally { if (c) await c.close().catch(() => {}); srv.close(); fs.rmSync(prof, {recursive: true, force: true}); }

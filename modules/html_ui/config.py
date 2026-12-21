@@ -20,6 +20,12 @@ def get_opts(platform):
             'Off, a prompt is text ("Enter", "Cross") unless the project supplies its own glyph set',
             True,
         ),
+        BoolVariable(
+            "html_ui_size_opt",
+            "Compile html_ui for size (-Oz instead of the web template's -Os) in the web release template: about 0.9 MB less WebAssembly code and a "
+            "first update that compiles less. No effect on any other build",
+            True,
+        ),
         (
             "html_ui_emoji_font",
             "Build a colour emoji face into HtmlView's fallback fonts (about 10 MB, so off by default): yes (Noto Color Emoji, the bitmap build a distribution installs), a path to one, or no. html_ui/text/emoji_font and HtmlView.set_emoji_font() still win",
