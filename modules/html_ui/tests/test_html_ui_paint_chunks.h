@@ -1585,4 +1585,169 @@ TEST_CASE("[HtmlUI][Paint][ChunkPainter] an element whose transform or opacity a
 	memdelete(view);
 }
 
+// The display list side of the same (task 577): an element whose transform alone changed is not recorded again, op 0 of its chunk takes the new
+// matrix. Every step is compared with a from-scratch build; what must not be patched (something else changed beside it, a layer that comes or
+// goes, a picture drawn at the scale of its layer, an element with content) is recorded and still equals one.
+TEST_CASE("[HtmlUI][Paint][Chunks] a chunk whose transform alone changed is patched in place and equals a fresh build") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	const String svg = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><circle cx='5' cy='5' r='4' fill='red'/></svg>";
+	String html = "<style>body{margin:0;font:12px sans-serif}#bar{display:flex;gap:4px;padding:4px}.it{position:relative;width:56px;height:56px;background:#223}"
+				  ".ic{position:absolute;left:6px;top:6px;width:35px;height:35px;border-radius:4px}#sv{position:absolute;left:30px;top:0;width:20px;height:20px}"
+				  "#i6{transition:transform 1s linear}#i7{transition:transform 1s linear}#i0{transition:transform 1s linear,background-color 1s linear}"
+				  "#i1{object-fit:none;transition:transform 1s linear,object-position 1s linear}"
+				  ".n{position:absolute;right:0;bottom:0;color:#fff}</style><div id='bar'>";
+	for (int i = 0; i < 8; i++) {
+		html += vformat("<div class='it'><img class='ic' id='i%d' src='%s'><span class='n' id='n%d'>%d</span></div>", i, png, i, i);
+	}
+	html += vformat("<div class='it'><img id='sv' src=\"%s\"></div>", svg);
+	html += "<div class='it' id='mv' style='background:#334;border-radius:6px;overflow:hidden'><div style='width:20px;height:20px;background:#f40'></div></div></div>";
+	HtmlView *inc = make_chunk_view(html, true, Size2(700, 200));
+	HtmlView *fresh = make_chunk_view(html, false, Size2(700, 200));
+	const PaintCache &pc = inc->get_paint_cache();
+	check_equiv(inc, fresh, "initial");
+	auto step = [&](const String &p_label, const std::function<void(HtmlView *)> &p_edit) {
+		p_edit(inc);
+		p_edit(fresh);
+		inc->update_now();
+		fresh->update_now();
+		check_equiv(inc, fresh, p_label);
+	};
+	auto set = [](const char *p_id, const char *p_prop, const String &p_value) {
+		return [=](HtmlView *v) { v->get_element_by_id(p_id)->set_style(p_prop, p_value); };
+	};
+	// 1. The layer comes with the first transform (a record), then only moves (patches): translate, scale and rotate.
+	step("first transform", set("i3", "transform", "translate(2px, -1px) scale(1.05)"));
+	CHECK_FALSE(pc.full_rebuild);
+	CHECK(pc.chunks_patched == 0);
+	int patched = 0;
+	for (int i = 0; i < 8; i++) {
+		step(vformat("move %d", i), set("i3", "transform", vformat("translate(%d.5px, %dpx) rotate(%ddeg) scale(%s)", i, -i, i * 5, String::num(1.05 + i * 0.02))));
+		CHECK_FALSE(pc.full_rebuild);
+		CHECK_MESSAGE(pc.chunks_patched == 1, "move ", i, ": patched ", pc.chunks_patched, " rebuilt ", pc.chunks_rebuilt);
+		CHECK(pc.chunks_rebuilt == 0);
+		patched += pc.chunks_patched;
+	}
+	CHECK(patched == 8);
+	// 2. Two at once, and the same value again (nothing moved: nothing to do).
+	step("two moving", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(30deg)");
+		v->get_element_by_id("i5")->set_style("transform", "translate(3px, 3px)");
+	});
+	step("two moving again", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(31deg)");
+		v->get_element_by_id("i5")->set_style("transform", "translate(4px, 3px)");
+	});
+	CHECK(pc.chunks_patched == 2);
+	CHECK(pc.chunks_rebuilt == 0);
+	// 3. Something else on the element in the same frame is not a move: recorded, and the colour shows.
+	step("a transform and a border", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(35deg)");
+		v->get_element_by_id("i3")->set_style("border", "3px solid #f00");
+	});
+	CHECK(pc.chunks_patched == 0);
+	CHECK(pc.chunks_rebuilt >= 1);
+	step("a border and a transform", [&](HtmlView *v) {
+		v->get_element_by_id("i5")->set_style("outline", "2px solid #0f0");
+		v->get_element_by_id("i5")->set_style("transform", "rotate(36deg)");
+	});
+	CHECK(pc.chunks_patched == 0);
+	// 4. A move beside a change elsewhere (a neighbour's text): the mover is still patched, the neighbour recorded.
+	step("a move and a neighbour's text", [&](HtmlView *v) {
+		v->get_element_by_id("i3")->set_style("transform", "rotate(37deg)");
+		v->get_element_by_id("n1")->set_text_content("42");
+	});
+	CHECK(pc.chunks_patched == 1);
+	// 5. The transform going back to the identity takes the layer with it; one that comes again is a record.
+	step("identity", set("i3", "transform", "translate(0px, 0px)"));
+	CHECK(pc.chunks_patched == 0);
+	step("again", set("i3", "transform", "translate(3px, 0px)"));
+	step("again moving", set("i3", "transform", "translate(4px, 0px)"));
+	CHECK(pc.chunks_patched == 1);
+	// 6. An element at another opacity is not a plain layer.
+	step("opacity", set("i4", "opacity", "0.5"));
+	step("opacity and a transform", set("i4", "transform", "translate(1px, 1px)"));
+	step("opacity moving", set("i4", "transform", "translate(2px, 1px)"));
+	CHECK(pc.chunks_patched == 0);
+	// 7. A picture drawn at the scale of its layer (an svg) is drawn again when the scale changes class, and not when it keeps it.
+	step("svg first", set("sv", "transform", "translate(1px, 0px)"));
+	step("svg moving", set("sv", "transform", "translate(2px, 0px)"));
+	step("svg scaled up", set("sv", "transform", "translate(2px, 0px) scale(3)"));
+	step("svg scaled up more", set("sv", "transform", "translate(2px, 0px) scale(3.1)"));
+	step("svg scaled down", set("sv", "transform", "translate(2px, 0px) scale(0.3)"));
+	// 8. An element with content in it (children, a clip) is recorded, as before.
+	step("content first", set("mv", "transform", "translate(1px, 0px)"));
+	step("content moving", set("mv", "transform", "translate(2px, 1px) rotate(3deg)"));
+	CHECK(pc.chunks_patched == 0);
+	// 8b. A script writing a transform and another property in one frame is not a move (the inline patch path).
+	step("inline first", set("i2", "transform", "translate(1px, 1px) scale(1.05)"));
+	step("inline transform and opacity", [&](HtmlView *v) {
+		v->get_element_by_id("i2")->set_style("transform", "translate(2px, 1px) scale(1.05)");
+		v->get_element_by_id("i2")->set_style("opacity", "0.7");
+	});
+	CHECK(pc.chunks_patched == 0);
+	step("inline transform back", set("i2", "transform", "translate(2px, 2px) scale(1.05)"));
+	step("inline transform and colour", [&](HtmlView *v) {
+		v->get_element_by_id("i2")->set_style("transform", "translate(3px, 2px) scale(1.05)");
+		v->get_element_by_id("i2")->set_style("border-top-left-radius", "12px");
+	});
+	CHECK(pc.chunks_patched == 0);
+	step("inline transform alone, transition none", [&](HtmlView *v) {
+		v->get_element_by_id("i6")->set_style("transition", "none");
+		v->get_element_by_id("i6")->set_style("transform", "translate(1px, 1px) scale(1.05)");
+	});
+	step("inline transform and left", [&](HtmlView *v) {
+		v->get_element_by_id("i6")->set_style("transform", "translate(2px, 1px) scale(1.05)");
+		v->get_element_by_id("i6")->set_style("left", "9px");
+	});
+	CHECK(pc.chunks_patched == 0);
+	// 8c. A transition of the transform alone moves the layer each frame; one that changes something else beside it does not.
+	auto frame = [&](const String &p_label, double p_delta) {
+		inc->process_frame_for_test(p_delta);
+		fresh->process_frame_for_test(p_delta);
+		check_equiv(inc, fresh, p_label);
+	};
+	auto run = [&](const char *p_label, int p_frames) {
+		int patched_frames = 0;
+		for (int i = 0; i < p_frames; i++) {
+			frame(vformat("%s, frame %d", p_label, i), 0.1);
+			patched_frames += pc.chunks_patched;
+		}
+		return patched_frames;
+	};
+	step("transition set up", set("i7", "transform", "translate(0px, 0px) scale(1.05)"));
+	frame("transition settled", 1.2);
+	step("transition start", set("i7", "transform", "translate(30px, 0px) scale(1.05)"));
+	const int moving = run("a transform transition", 6);
+	CHECK_MESSAGE(moving >= 4, "patched in ", moving, " frames of a transform transition");
+	// A paint change in the frame a transform tick comes in is not a move: that frame is recorded, the ones after it are moves again.
+	inc->get_element_by_id("i7")->set_style("background-color", "#0a0");
+	fresh->get_element_by_id("i7")->set_style("background-color", "#0a0");
+	frame("a colour and a transform tick", 0.1);
+	CHECK(pc.chunks_patched == 0);
+	CHECK(run("a transform transition after the colour", 3) >= 2);
+	step("two transitions set up", [&](HtmlView *v) {
+		v->get_element_by_id("i0")->set_style("transform", "translate(0px, 0px) scale(1.05)");
+		v->get_element_by_id("i1")->set_style("transform", "translate(0px, 0px) scale(1.05)");
+	});
+	frame("two transitions settled", 1.2);
+	step("a transform and a colour start", [&](HtmlView *v) {
+		v->get_element_by_id("i0")->set_style("transform", "translate(20px, 0px) scale(1.05)");
+		v->get_element_by_id("i0")->set_style("background-color", "#f00");
+	});
+	const int coloured = run("a transform and a colour transition", 6);
+	CHECK_MESSAGE(coloured == 0, "patched in ", coloured, " frames of a transform and a colour transition");
+	step("a transform and an object-position start", [&](HtmlView *v) {
+		v->get_element_by_id("i1")->set_style("transform", "translate(20px, 0px) scale(1.05)");
+		v->get_element_by_id("i1")->set_style("object-position", "100% 100%");
+	});
+	const int positioned = run("a transform and an object-position transition", 6);
+	CHECK_MESSAGE(positioned == 0, "patched in ", positioned, " frames of a transform and an object-position transition");
+	// 9. A page that does not paint any moves (a view that updates with nothing dirty) patches nothing and records nothing.
+	step("transform gone", set("i3", "transform", "none"));
+	inc->update_now();
+	CHECK(pc.chunks_patched == 0);
+	memdelete(inc);
+	memdelete(fresh);
+}
+
 } // namespace TestHtmlUIPaintChunks

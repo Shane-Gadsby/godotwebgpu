@@ -175,6 +175,7 @@ struct PaintCache {
 	uint32_t copied_ops = 0; // ops inside kept chunks
 	uint32_t chunks_total = 0; // total mounted chunks after the last build
 	uint32_t chunks_rebuilt = 0; // chunks rebuilt on the last build
+	uint32_t chunks_patched = 0; // chunks whose layer transform alone was set in place on the last build (an element that only moved)
 	uint32_t chunks_kept = 0; // chunks kept without rebuilding on the last build
 	uint32_t ops_rebuilt = 0; // PaintOps emitted by rebuilt chunks on the last build
 	bool full_rebuild = true; // whether the last build took the full chunk-tree path

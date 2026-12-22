@@ -554,7 +554,7 @@ enum StyleDiff : uint8_t {
 	STYLE_DIFF_MOVED = 16, // The transform, or what it is worked out with: no layout, but the scroll range around the element may change. Comes with STYLE_DIFF_PAINT.
 	STYLE_DIFF_OTHER = 4, // Neither (cursor, pointer-events): still "changed".
 };
-uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b);
+uint8_t css_diff_styles(const ComputedStyle &p_a, const ComputedStyle &p_b, bool *r_paint_other = nullptr);
 // Whether a value written for p_prop only changes that one field of a computed style: a plain number, px or percentage, or a list of
 // transform functions of them, for a property that is not inherited and that nothing else of the style is computed from.
 bool css_is_patchable(CssProp p_prop, const CssToken *p_tokens, int p_count);

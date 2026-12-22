@@ -151,6 +151,7 @@ struct Node {
 	uint8_t dirty = 0;
 	bool in_dirty_list = false; // Dom::dirty_nodes holds this node's slot (kept across a free: the slot's entry is still there); only Dom writes it
 	bool dirty_paint_self = false; // This node's own paint changed (set only on the node marked DIRTY_PAINT, not propagated to ancestors).
+	bool paint_moved_only = false; // dirty_paint_self is set because the node's transform (or what it is worked out with) changed, and for nothing else (Dom::mark_paint_moved()); the display list builder then moves the recorded layer instead of recording the element again
 	bool style_inline_only = false; // DIRTY_STYLE is set because a script wrote properties StyleEngine can put into the style it has (StyleEngine::set_inline_property()), and for nothing else
 	bool layout_width_only = false; // DIRTY_LAYOUT_SELF is set because a script wrote another `width` (StyleEngine::update()), and for nothing else
 	bool layout_containing_only = false; // the same, because it started or stopped being a containing block (a transform came or went)
@@ -293,7 +294,7 @@ private:
 	// drops those. Entries are unique and in no particular order.
 	LocalVector<NodeId> dirty_nodes;
 	LocalVector<NodeId> moved_nodes; // see mark_transform_moved()
-	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags, bool p_paint_self = false) {
+	_FORCE_INLINE_ void _set_dirty(NodeId p_node, uint8_t p_flags, bool p_paint_self = false, bool p_moved_only = false) {
 		Node &n = nodes[p_node];
 		n.dirty |= p_flags;
 		if (p_flags & DIRTY_STYLE) {
@@ -304,6 +305,7 @@ private:
 			n.layout_containing_only = false;
 		}
 		if (p_paint_self) {
+			n.paint_moved_only = p_moved_only && (!n.dirty_paint_self || n.paint_moved_only); // any other paint write on the node in the same frame ends it
 			n.dirty_paint_self = true;
 		}
 		if (n.dirty && !n.in_dirty_list) {
@@ -311,7 +313,7 @@ private:
 			dirty_nodes.push_back(p_node);
 		}
 	}
-	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
+	void _mark_dirty_up(NodeId p_node, uint8_t p_flags, bool p_moved_only = false);
 	void _mark_child_list_dirty(NodeId p_parent);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
 	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
@@ -463,6 +465,9 @@ public:
 	bool is_inclusive_ancestor(NodeId p_ancestor, NodeId p_node) const;
 
 	void mark_dirty(NodeId p_node, uint8_t p_flags) { _mark_dirty_up(p_node, p_flags); }
+	// The node's paint changed because its transform did (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED and nothing else): DIRTY_PAINT as mark_dirty() sets it,
+	// and Node::paint_moved_only while no other paint write follows or came first.
+	void mark_paint_moved(NodeId p_node) { _mark_dirty_up(p_node, DIRTY_PAINT, true); }
 	// Sets bits on one node only (no ancestors learn of it): for the stages that mark nodes while they run.
 	void add_dirty_bits(NodeId p_node, uint8_t p_flags) { _set_dirty(p_node, p_flags, (p_flags & DIRTY_PAINT) != 0); }
 	// The nodes that may have a dirty bit set: every one that has is in it, some that no longer have are too (see _set_dirty()).

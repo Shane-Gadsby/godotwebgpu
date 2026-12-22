@@ -252,12 +252,12 @@ void Dom::_log_class_difference(NodeId p_node, const LocalVector<StringName> &p_
 	}
 }
 
-void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
+void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags, bool p_moved_only) {
 	if (!is_alive(p_node)) {
 		return;
 	}
 	// Whoever marks a node layout or paint dirty means the node itself (its ancestors only learn that something below changed).
-	_set_dirty(p_node, p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), (p_flags & DIRTY_PAINT) != 0);
+	_set_dirty(p_node, p_flags | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0), (p_flags & DIRTY_PAINT) != 0, p_moved_only);
 
 	// What an ancestor learns: a descendant needs style (DIRTY_CHILD_STYLE), and the geometry or pixels under it changed.
 	uint8_t up = p_flags & (DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
@@ -331,10 +331,12 @@ void Dom::compact_dirty_nodes() {
 		if (n.type == NODE_FREE || !n.dirty) {
 			n.in_dirty_list = false;
 			n.dirty_paint_self = false;
+			n.paint_moved_only = false;
 			continue;
 		}
 		if (!(n.dirty & DIRTY_PAINT)) {
 			n.dirty_paint_self = false;
+			n.paint_moved_only = false;
 		}
 		dirty_nodes[kept++] = id;
 	}

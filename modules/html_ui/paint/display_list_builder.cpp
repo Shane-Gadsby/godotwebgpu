@@ -997,6 +997,7 @@ class Builder {
 	HashSet<BoxId> follow_up_dirty_self;
 	LocalVector<BoxId> created_chunks; // by this build
 	uint32_t stats_chunks_rebuilt = 0;
+	uint32_t stats_chunks_patched = 0;
 	uint32_t stats_chunks_kept = 0;
 	uint32_t stats_ops_rebuilt = 0;
 	uint32_t stats_copied_ops = 0;
@@ -2202,7 +2203,10 @@ class Builder {
 	// makes it larger on the screen than its box): rasterising at the box's size would blur it, so it is rasterised at the size it
 	// is drawn at. Rounded up to half octaves, so an animated scale does not rasterise it again on every frame.
 	float layer_raster_factor() const {
-		const float s = MAX(layer_transform.columns[0].length(), layer_transform.columns[1].length());
+		return raster_factor_of(layer_transform);
+	}
+	static float raster_factor_of(const Transform2D &p_transform) {
+		const float s = MAX(p_transform.columns[0].length(), p_transform.columns[1].length());
 		if (s <= 0.0f || (s > 0.99f && s < 1.01f)) {
 			return 1.0f;
 		}
@@ -6214,6 +6218,89 @@ class Builder {
 		}
 	}
 
+	// An element whose transform alone changed (Node::paint_moved_only) and whose chunk is a leaf box in one plain layer: the new matrix goes into
+	// op 0 and nothing else of the chunk is recorded again (task 577). The box is built as it was, so every op but that one is what a new record
+	// would give, with these cases left to the record: ops that read the layer's matrix (text, an svg or a gradient raster, a filter, a path clip),
+	// the visible rectangle (tiles of a shader image, content-visibility: auto, culling), a 3D context, and a layer that comes or goes.
+	// Returns false, with nothing changed, when it does not hold.
+	bool moved_chunk_patchable(BoxId p_id, Transform2D &r_xform) const {
+		if (p_id == INVALID_BOX || p_id == 0 || p_id == root_box || p_id >= out.chunks.size() || p_id >= tree.boxes.size()) {
+			return false;
+		}
+		const DisplayChunk *ch = out.chunks[p_id];
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		if (!ch || !st || !ch->mounted || ch->box != p_id || b.type == BOX_TEXT || b.anonymous || b.pseudo != PSEUDO_ELEMENT_NONE || b.first_child != INVALID_BOX || b.position_hidden) {
+			return false;
+		}
+		if (ch->child_chunk_count != 0 || ch->uses_time || ch->uses_pointer || ch->has_shaders || ch->has_styleboxes || ch->has_shader_pictures || ch->has_shader_image_vis || ch->had_backdrop_desc || ch->sensitive_to_desc_geometry || ch->had_escaped_children || ch->had_fixed_descendant || ch->was_fixed || ch->was_top_layer || ch->was_3d_context || ch->was_3d_participant || !ch->escaped_outlines.is_empty()) {
+			return false;
+		}
+		if (st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->opacity != 1.0f || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || !st->has_transform()) {
+			return false;
+		}
+		if (ch->ops.size() < 2 || ch->ops[0].type != PAINT_PUSH_LAYER || ch->ops[ch->ops.size() - 1].type != PAINT_POP_LAYER) {
+			return false;
+		}
+		int layers = 0;
+		for (uint32_t i = 0; i < ch->ops.size(); i++) {
+			const PaintOp &op = ch->ops[i];
+			switch (op.type) {
+				case PAINT_PUSH_LAYER:
+					layers++;
+					break;
+				case PAINT_POP_LAYER:
+				case PAINT_POP_CLIP:
+				case PAINT_BOX:
+				case PAINT_IMAGE:
+					break;
+				case PAINT_PUSH_CLIP:
+					if (op.force_mask || op.polygon_index >= 0) {
+						return false;
+					}
+					break;
+				default:
+					return false;
+			}
+			if (op.filter_index >= 0 || op.mask_index >= 0 || op.viewport_index >= 0) {
+				return false;
+			}
+		}
+		const PaintOp &push = ch->ops[0];
+		if (layers != 1 || push.opacity != 1.0f || push.group_opacity || push.resource_index >= 0) {
+			return false;
+		}
+		if (transform_is_participant(tree, p_id) || transform_is_context_root(tree, p_id) || parent_has_perspective(p_id)) {
+			return false;
+		}
+		bool has_xf = false;
+		const Matrix4 xf = transform_box_matrix(tree, p_id, &has_xf);
+		if (!has_xf || (st->backface_hidden && transform_plane_is_backface(xf)) || !xf.is_affine_2d()) {
+			return false;
+		}
+		const Transform2D xf2d = xf.to_transform_2d();
+		if (xf2d == Transform2D()) {
+			return false; // the layer goes
+		}
+		if (raster_factor_of(ch->env.layer_transform * push.transform) != raster_factor_of(ch->env.layer_transform * xf2d)) {
+			return false; // what is drawn at the scale of its layers is drawn at another
+		}
+		for (BoxId a = ch->parent_chunk; a != INVALID_BOX;) {
+			if (a >= out.chunks.size() || !out.chunks[a]) {
+				return false;
+			}
+			if (out.chunks[a]->sensitive_to_desc_geometry) {
+				return false;
+			}
+			if (a == 0) {
+				break;
+			}
+			a = out.chunks[a]->parent_chunk;
+		}
+		r_xform = xf2d;
+		return true;
+	}
+
 	bool try_incremental_build() {
 		if (!out.chunks_valid || out.chunks.is_empty() || !out.chunks[0]) {
 			return false;
@@ -6385,6 +6472,9 @@ class Builder {
 			}
 		};
 
+		// A node whose transform alone changed (Dom::mark_paint_moved()) may need no record of its chunk at all (moved_chunk_patchable()).
+		const bool allow_moved_patch = !want_cull && !pc->test_ignore_dirty;
+		LocalVector<BoxId> moved_candidates;
 		if (!pc->test_ignore_dirty) {
 			static const StringName svg_tag = StringName("svg");
 			static const StringName select_tag = StringName("select");
@@ -6398,6 +6488,10 @@ class Builder {
 					continue;
 				}
 				const BoxId primary = box_of(nid);
+				if (allow_moved_patch && n.paint_moved_only && primary != INVALID_BOX && primary != root_box && box(primary).parent != root_box && box(primary).first_child == INVALID_BOX && !out.extra_node_chunks.getptr(nid)) {
+					moved_candidates.push_back(primary); // decided below, once everything that marks a chunk has
+					continue;
+				}
 				if (primary != INVALID_BOX) {
 					mark_paint_box(primary);
 					for (BoxId c = box(primary).first_child; c != INVALID_BOX && box(c).node == nid; c = box(c).next_sibling) {
@@ -6456,6 +6550,20 @@ class Builder {
 						}
 					}
 				}
+			}
+		}
+
+		struct MovedPatch {
+			BoxId box;
+			Transform2D xform;
+		};
+		LocalVector<MovedPatch> moved_patches;
+		for (BoxId cb : moved_candidates) {
+			Transform2D xf;
+			if (!dirty_self.has(cb) && !dirty_subtree.has(cb) && moved_chunk_patchable(cb, xf)) {
+				moved_patches.push_back({ cb, xf });
+			} else {
+				mark_paint_box(cb);
 			}
 		}
 
@@ -6705,9 +6813,24 @@ class Builder {
 		created_chunks.clear();
 		propagated_bg_box = out.prev_propagated_bg_box;
 		stats_chunks_rebuilt = 0;
+		stats_chunks_patched = 0;
 		stats_chunks_kept = 0;
 		stats_ops_rebuilt = 0;
 		stats_copied_ops = 0;
+
+		for (const MovedPatch &mp : moved_patches) {
+			DisplayChunk *ch = out.chunks[mp.box];
+			if (dirty_self.has(mp.box) || dirty_subtree.has(mp.box) || ch->ops[0].transform == mp.xform) {
+				continue; // a record below does it, or it did not move
+			}
+			ch->ops[0].transform = mp.xform;
+			const uint64_t ver = out.next_chunk_version++;
+			ch->version = ver;
+			ch->subtree_version = ver;
+			out.changed_chunks.push_back(mp.box);
+			bubble_ops_and_version(ch->parent_chunk, 0, ver);
+			stats_chunks_patched++;
+		}
 
 		LocalVector<WorkItem> work;
 		collect_sorted(work);
@@ -6765,6 +6888,7 @@ class Builder {
 		pc->prev_pointer = ctx.pointer;
 		pc->chunks_total = out.chunks_total;
 		pc->chunks_rebuilt = stats_chunks_rebuilt;
+		pc->chunks_patched = stats_chunks_patched;
 		pc->chunks_kept = out.chunks_total > stats_chunks_rebuilt ? out.chunks_total - stats_chunks_rebuilt : 0;
 		pc->ops_rebuilt = stats_ops_rebuilt;
 		pc->recorded = out.chunks_total;
@@ -6851,6 +6975,7 @@ class Builder {
 			pc->prev_pointer = ctx.pointer;
 			pc->chunks_total = out.chunks_total;
 			pc->chunks_rebuilt = stats_chunks_rebuilt;
+			pc->chunks_patched = 0;
 			pc->chunks_kept = 0;
 			pc->ops_rebuilt = out.total_ops;
 			pc->recorded = out.chunks_total;

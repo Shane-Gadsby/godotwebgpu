@@ -1581,8 +1581,11 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 	anim_stats.property_writes += anim_props.size();
 	anim_apply_overlay(p_node, ea, style, true);
 	uint8_t diff = 0;
+	bool moved_only = true; // every property that changed is one the transform is worked out from
 	for (uint16_t prop : anim_props) {
-		diff |= css_diff_animated_property((CssProp)prop, anim_old_values, style);
+		const uint8_t prop_diff = css_diff_animated_property((CssProp)prop, anim_old_values, style);
+		moved_only = moved_only && (prop_diff == 0 || prop_diff == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED));
+		diff |= prop_diff;
 	}
 	anim_stats.property_diffs += anim_props.size();
 	if (containing_block && was_containing_block != style.makes_containing_block()) {
@@ -1597,7 +1600,11 @@ bool StyleEngine::Impl::anim_update_in_place(Dom &p_dom, StyleResult &r_result, 
 		} else if (diff & STYLE_DIFF_CONTAINING) {
 			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
-			p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			if (moved_only && diff == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED)) {
+				p_dom.mark_paint_moved(p_node); // only the transform: the display list moves the recorded layer
+			} else {
+				p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			}
 		}
 	}
 	return true;
@@ -1673,7 +1680,8 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		p_dom.mark_dirty(p_node, DIRTY_STYLE);
 	}
 	anim_stats.style_diffs++;
-	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed);
+	bool paint_other = false;
+	uint8_t diff = css_diff_styles(r_result.styles[slot], displayed, &paint_other);
 	ea.moved = ea.moved || (diff & STYLE_DIFF_MOVED);
 	if (diff) {
 		r_result.note_style(displayed);
@@ -1686,7 +1694,11 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 		} else if (diff & STYLE_DIFF_CONTAINING) {
 			p_dom.mark_containing_dirty(p_node);
 		} else if (diff & STYLE_DIFF_PAINT) {
-			p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			if (!paint_other && diff == (STYLE_DIFF_PAINT | STYLE_DIFF_MOVED)) {
+				p_dom.mark_paint_moved(p_node); // only the transform: the display list moves the recorded layer
+			} else {
+				p_dom.mark_dirty(p_node, DIRTY_PAINT);
+			}
 		}
 	}
 	bool running = !ea.transitions.is_empty();
