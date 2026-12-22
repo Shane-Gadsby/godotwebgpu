@@ -262,6 +262,12 @@ webgpu_tests/box3d_backface/run.sh
 # on all three physics engines, ring cracks and LOD pops at speed; `bench`, `shots` and `video` as the second argument:
 webgpu_tests/terrain/run.sh bin/godot.linuxbsd.editor.dev.x86_64
 
+# WaterSurface3D refraction (task 566): flat water must show the seabed unshifted and without an edge band from a low, a
+# high and a level camera, waves must still bend it; native Vulkan Forward+ in a window (~1 minute), then the same in a
+# web export on the real GPU (web.sh <template.zip>, hold the gpu lock). Fails on a binary from before the fix:
+webgpu_tests/water_refraction/run.sh
+webgpu_tests/water_refraction/web.sh bin/godot.web.template_release.wasm32.nothreads.zip
+
 # Physics ray cost for spatial audio, natively and in nothreads/threads web exports on all three engines, threaded and
 # not (npm install once; ~5 min; AUDIO_RAYS_THREADS=<n> for the scaling sweep). The source of SPATIAL_AUDIO_DESIGN.md §2:
 webgpu_tests/audio_rays/run.sh
