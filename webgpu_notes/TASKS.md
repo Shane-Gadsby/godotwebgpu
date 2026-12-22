@@ -10100,6 +10100,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 168. **"A bar that repaints every frame" is usually an animation, not a stuck dirty flag** (2026-12-22, task 568). Find who animates first: a backtrace on `Dom::mark_dirty(DIRTY_PAINT)` named a script `play_effect("bounce")` on each ghost landing, 24 overlapping bounces. The waste was in the painter giving up on a transform-only change (§4.174).
 169. **A sampler swapped on the web must keep its address modes** (2026-12-22, task 574). Anything that replaces a sampler to satisfy a binding type (NonFiltering, Comparison, the dummies in `uniform_set_create` and the rebind paths) must copy the original's address modes and LOD clamps. A fixed clamp-to-edge dummy turned `SAMPLER_NEAREST_REPEAT` (every NEAREST + repeat material texture) into clamp on the web, and nothing failed: it looked like "the water refracts weakly" until a screenshot showed stripes (§4.175). The scan that marks a binding NonFiltering is per binding, and the clustered scene shaders share that one sampler between a depth read and every NEAREST texture.
 170. **This tree's web template is the dlink one** (2026-12-22, task 546). The web template of this tree is built with `dlink_enabled=yes`, so it is `godot.web.template_release.wasm32.nothreads.dlink.zip`: pass `TEMPLATE=` to bake_key and `TEMPLATE_ZIP=` to run_web.sh. And the bake needs an editor built with `webgpu=yes`, or the export "baked no shader pack".
+171. **A display server method the base class answers with an error cannot be probed by calling it** (2026-12-22, task 582). a display server method that the base class answers with `ERR_FAIL_*` cannot be probed by calling it. Ask a sibling that answers quietly (`keyboard_get_layout_count()`), or the web console fills. Not run: a web export check in headed Chrome (the web template build was judged more than 20 turns). Docs: class XML and the wiki's HtmlInputGlyphs page say a physical key keeps its own name where there is no layout; the docs site needs `./godot-webgpu-site.sh all` once this is merged. (§4.177)
 
 
 ## 4. Archive: completed work
@@ -14829,6 +14830,23 @@ count after the first frame, with a 0 x 0 control that doubles it); computed sty
 `vmax` in `calc()`) equal for the new route and the old one at the first frame and at three resizes; content wider than the size given.
 Each mutant failed the test (see below): no hint, unconditional `style_full` on enter, retranslate on first enter, env vars from `get_size()`,
 and a resize that keeps the old environment.
+
+### 4.177 Input prompts: no errors on a display server without a keyboard layout, and no lookups on every DOM change (December 2026) *(board task 582)*
+
+Task 582: `<godot-input>` on a physical-key action filled the web console with "Not supported by this display server" (285 in 20 s).
+Two causes, both fixed:
+- `resolved_key()` in `view/html_input_glyphs.cpp` called `DisplayServer::keyboard_get_keycode_from_physical()` on every server.
+  The base `DisplayServer` logs an error for it on every call, and the web, headless and Android servers do not override it. There is no
+  feature flag for keyboard layouts, so the glyphs ask `keyboard_get_layout_count() > 0` instead (the base answers 0, X11, Windows,
+  macOS and Wayland count at least one when they have a keyboard), remember a "yes" per display server, and use the physical key as it
+  is when the answer is no. Native behaviour is the same lookup as before.
+- `HtmlView::_sync_prompts()` ran whenever the DOM version moved, so a HUD that changed the page each frame had every prompt asked for its
+  glyphs again each frame (each prompt twice: `describe_bindings` takes the token twice). A prompt now keeps `PromptState::inputs`, a hash of
+  everything its glyphs were made from (environment, keyboard layout index, device, family, `bindings`, the action and its bindings'
+  signature), and is left alone when it has not changed. A layout change is part of the hash, so a prompt is redone once per layout change.
+Test: `[HtmlUI][Prompts][SceneTree]` "a display server with no keyboard layout names a physical key as it is...". Without both fixes it
+fails 6 checks (169 errors, 164 lookups for 40 frames of a two-prompt page); with them 0 errors and no lookups after the first build.
+`HtmlInputGlyphs::physical_key_lookups()` is the counter; `keyboard_layout()` is -1 where there is no layout.
 
 
 ## 5. References: retired docs
