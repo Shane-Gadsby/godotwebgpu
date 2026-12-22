@@ -408,4 +408,165 @@ TEST_CASE("[SceneTree][HtmlUI][NewView][.] a frame while ghosts fly") {
 	}
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// A page that reads the viewport is styled once (task 575). set_size() asks the view for its minimum size before it has the new size,
+// and that first measurement used to style the whole page at 0 x 0; the first frame then saw the real size and styled it all again.
+
+static const char *VIEWPORT_PAGE_CSS = R"(html, body { margin: 0; }
+.a { height: 100vh; background-color: #aa0000; }
+.b { width: 50vw; font-size: 10vh; height: 2em; margin-top: 3vmin; background-color: #00aa00; }
+.c { height: 4px; background-color: #111111; }
+@media (min-width: 80px) { .c { background-color: #0000aa; } }
+@media (orientation: landscape) { .c { width: 20px; } }
+.wrap { container-type: inline-size; width: 60vw; }
+.d { height: 5px; }
+@container (min-width: 50px) { .d { background-color: #aaaa00; height: 7px; } }
+.e { font-size: calc(1vmax * 25); padding-left: 1em; }
+.e span { display: block; height: 1em; background-color: #00aaaa; })";
+
+static const char *VIEWPORT_PAGE_BODY = "<div class='a'></div><div class='b'></div><div class='c'></div><div class='wrap'><div class='d'></div></div><div class='e'><span>x</span></div>";
+
+// The pages that count: no container query (a container's size is known only after a layout, so such a page is styled again for it, a
+// restyle that has nothing to do with the viewport).
+static const char *COUNT_PAGE_BODY = "<div class='a'></div><div class='b'></div><div class='c'></div><div class='e'><span>x</span></div>";
+static const char *COUNT_PAGE_CSS = R"(html, body { margin: 0; }
+.a { height: 100vh; background-color: #aa0000; }
+.b { width: 50vw; font-size: 10vh; height: 2em; margin-top: 3vmin; background-color: #00aa00; }
+.c { height: 4px; background-color: #111111; }
+@media (min-width: 80px) { .c { background-color: #0000aa; } }
+.e { font-size: calc(1vmax * 25); padding-left: 1em; }
+.e span { display: block; height: 1em; background-color: #00aaaa; })";
+static const char *COUNT_PLAIN_CSS = R"(html, body { margin: 0; }
+.a { height: 45px; background-color: #aa0000; }
+.b { width: 50px; font-size: 4.5px; height: 2em; margin-top: 1.35px; background-color: #00aa00; }
+.c { height: 4px; background-color: #0000aa; }
+.e { font-size: 25px; padding-left: 1em; }
+.e span { display: block; height: 1em; background-color: #00aaaa; })";
+
+// A view made as the game makes one: a document, then set_size() (which asks for the minimum size), then added to the tree.
+// With p_measure_first, the minimum size is asked for before the size is given: measured at 0 x 0, as every view used to be.
+static HtmlView *make_page(const String &p_body, const String &p_css, bool p_measure_first, const Size2 &p_size = Size2(100, 45)) {
+	HtmlView *view = memnew(HtmlView);
+	view->load_html_string("<!DOCTYPE html><html><head><style>" + p_css + "</style></head><body>" + p_body + "</body></html>", DIR.path_join("page.html"));
+	view->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+	if (p_measure_first) {
+		view->get_combined_minimum_size();
+	}
+	view->set_size(p_size);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	return view;
+}
+
+static void free_page(HtmlView *p_view) {
+	SceneTree::get_singleton()->get_root()->remove_child(p_view);
+	memdelete(p_view);
+}
+
+static bool same_ops(const DisplayList &p_a, const DisplayList &p_b) {
+	if (p_a.ops.size() != p_b.ops.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.ops.size(); i++) {
+		const PaintOp &a = p_a.ops[i];
+		const PaintOp &b = p_b.ops[i];
+		if (a.type != b.type || a.shape.rect != b.shape.rect || a.color != b.color || a.opacity != b.opacity || a.transform != b.transform || a.src_rect != b.src_rect) {
+			return false;
+		}
+		for (int j = 0; j < 4; j++) {
+			if (a.border_widths[j] != b.border_widths[j]) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+TEST_CASE("[SceneTree][HtmlUI][NewView] a page that reads the viewport is styled once, as one that does not") {
+	const Ref<FontFile> font = write_fixture();
+	// The style pass that set_size() asked for (the minimum size): every element once. Nothing may style them again in the first frame.
+	HtmlView *plain = make_page(COUNT_PAGE_BODY, COUNT_PLAIN_CSS, false);
+	const uint64_t pass = plain->get_style_engine().get_restyled_element_count();
+	CHECK(pass > 0);
+	CHECK_FALSE(plain->get_style_engine().is_viewport_height_dependent());
+	SceneTree::get_singleton()->process(0.016);
+	CHECK_MESSAGE(plain->get_style_engine().get_restyled_element_count() == pass, "a page that reads nothing of the viewport restyled ", plain->get_style_engine().get_restyled_element_count() - pass, " elements in its first frame");
+
+	HtmlView *view = make_page(COUNT_PAGE_BODY, COUNT_PAGE_CSS, false);
+	CHECK(view->get_style_engine().get_restyled_element_count() == pass);
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(view->get_style_engine().is_viewport_height_dependent()); // (the page does read the viewport)
+	CHECK_MESSAGE(view->get_style_engine().get_restyled_element_count() == pass, "a page that reads the viewport restyled ", view->get_style_engine().get_restyled_element_count() - pass, " elements in its first frame");
+
+	// The control: measured at 0 x 0 first, the page is styled in full again when the frame sees its size.
+	HtmlView *twice = make_page(COUNT_PAGE_BODY, COUNT_PAGE_CSS, true);
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(twice->get_style_engine().get_restyled_element_count() == 2 * pass);
+	free_page(plain);
+	free_page(view);
+	free_page(twice);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][NewView] a page made at the size it is given has the styles and the picture of one measured at 0 x 0 first") {
+	const Ref<FontFile> font = write_fixture();
+	HtmlView *once = make_page(VIEWPORT_PAGE_BODY, VIEWPORT_PAGE_CSS, false);
+	HtmlView *twice = make_page(VIEWPORT_PAGE_BODY, VIEWPORT_PAGE_CSS, true);
+	SceneTree::get_singleton()->process(0.016);
+	const char *selectors[] = { "html", "body", ".a", ".b", ".c", ".wrap", ".d", ".e", ".e span" };
+	auto compare = [&](const String &p_when, const Size2 &p_size) {
+		// (the values are the ones of the size the view has, not only equal to each other: a view never gets less than its content needs)
+		CHECK_MESSAGE(once->get_size().x >= p_size.x - 0.01f, p_when);
+		for (HtmlView *v : { once, twice }) {
+			CHECK_MESSAGE(v->query_selector(".a")->get_bounding_rect().size.y == doctest::Approx(v->get_size().y), p_when);
+			CHECK_MESSAGE(v->query_selector(".b")->get_bounding_rect().size.x == doctest::Approx(v->get_size().x / 2.0f), p_when);
+			CHECK_MESSAGE(v->get_computed_style(v->query_selector(".e"), "font-size").to_float() == doctest::Approx(MAX(v->get_size().x, v->get_size().y) / 4.0f), p_when); // calc(1vmax * 25)
+		}
+		for (const char *selector : selectors) {
+			Ref<HtmlElement> a = once->query_selector(selector);
+			Ref<HtmlElement> b = twice->query_selector(selector);
+			REQUIRE(a.is_valid());
+			REQUIRE(b.is_valid());
+			const Dictionary sa = once->get_computed_styles(a);
+			const Dictionary sb = twice->get_computed_styles(b);
+			CHECK_MESSAGE(sa.size() > 50, selector);
+			CHECK_MESSAGE(Variant(sa).hash() == Variant(sb).hash(), p_when, ": computed styles of ", selector, " differ");
+			CHECK_MESSAGE(a->get_bounding_rect() == b->get_bounding_rect(), p_when, ": the box of ", selector, " differs");
+		}
+		CHECK_MESSAGE(same_ops(once->get_display_list(), twice->get_display_list()), p_when, ": the display lists differ");
+	};
+	// The values are the real ones for the size: 100 x 45.
+	CHECK(once->query_selector(".a")->get_bounding_rect().size.y == doctest::Approx(45.0f));
+	CHECK(once->query_selector(".b")->get_bounding_rect().size.x == doctest::Approx(50.0f));
+	CHECK(once->query_selector(".b")->get_bounding_rect().size.y == doctest::Approx(9.0f));
+	CHECK(once->query_selector(".d")->get_bounding_rect().size.y == doctest::Approx(7.0f)); // the container query
+	CHECK(once->get_computed_style(once->query_selector(".c"), "background-color") == "rgb(0, 0, 170)"); // the media query
+	compare("first frame", Size2(100, 45));
+	// A later real resize: the same.
+	for (const Size2 size : { Size2(60, 30), Size2(200, 120), Size2(100, 45) }) {
+		once->set_size(size);
+		twice->set_size(size);
+		SceneTree::get_singleton()->process(0.016);
+		compare(vformat("resized to %s", size), size);
+	}
+	free_page(once);
+	free_page(twice);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][NewView] a page given more room than the size asked for is styled for the size it gets") {
+	const Ref<FontFile> font = write_fixture();
+	// Wider content than the size given: the view grows to the content (its minimum width), so the frame's viewport is not the size set_size() was given.
+	const String body = "<div class='w'></div><div class='v'></div>";
+	const String css = "html, body { margin: 0; } .w { width: 90px; height: 1px; } .v { width: 50vw; height: 10vh; }";
+	HtmlView *once = make_page(body, css, false, Size2(20, 40));
+	HtmlView *twice = make_page(body, css, true, Size2(20, 40));
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(once->get_size().x == doctest::Approx(90.0f));
+	CHECK(twice->get_size().x == doctest::Approx(90.0f));
+	CHECK(once->query_selector(".v")->get_bounding_rect().size == twice->query_selector(".v")->get_bounding_rect().size);
+	CHECK(once->query_selector(".v")->get_bounding_rect().size.x == doctest::Approx(45.0f));
+	CHECK(once->query_selector(".v")->get_bounding_rect().size.y == doctest::Approx(4.0f));
+	CHECK(once->get_computed_styles(once->query_selector(".v")).hash() == twice->get_computed_styles(twice->query_selector(".v")).hash());
+	free_page(once);
+	free_page(twice);
+}
+
 } // namespace TestHtmlUINewView

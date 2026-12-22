@@ -608,7 +608,8 @@ and `Spotlight.start([{"target": element, "text": "Drag this", "until": some_sig
 **HUD over the game.** Leave `html` and `body` transparent: `mouse_passthrough_empty` lets clicks through wherever there is no element.
 Containers that cover the screen need `pointer-events: none`, and their controls `pointer-events: auto`.
 
-**View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page.
+**View in a container.** `content_minimum_size` (on by default) grows the view to its content. Turn it off for a full-screen page. A page that reads the view's size (`vh`, `vw`, `@media`) is measured at the size you give with `set_size()`, so the view
+grows to what it needs at that size, not at 0 x 0.
 
 **Pages you did not write** (mods): `sandbox = true` and `allowed_roots` set to the mod's folder, before loading.
 

@@ -63,15 +63,17 @@ String HtmlView::get_env_variable(const String &p_name) const {
 
 void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	// Where the view is on the screen, in device pixels, and how many device pixels a CSS px is.
+	// The size the page is styled for (_layout_size()): the one it is given while set_size() asks for its minimum size, not the old one.
+	const Size2 view_size = _layout_size();
 	float scale = 1.0f;
-	Rect2 on_screen(Vector2(), get_size());
+	Rect2 on_screen(Vector2(), view_size);
 	DisplayServer *ds = DisplayServer::get_singleton();
 	Window *win = is_inside_tree() ? get_window() : nullptr;
 	bool embedded = false;
 	if (ds && win) {
 		const Transform2D xf = get_viewport()->get_final_transform() * get_global_transform_with_canvas();
 		scale = MAX(0.01f, xf.get_scale().x);
-		on_screen = Rect2(xf.get_origin(), get_size() * xf.get_scale());
+		on_screen = Rect2(xf.get_origin(), view_size * xf.get_scale());
 		embedded = win->is_embedded();
 		if (!embedded) {
 			on_screen.position += Vector2(win->get_position());
@@ -82,7 +84,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	// either (SystemEnvironment keeps them for every view): the map of the last update is the same one.
 	const SystemEnvironment::WindowEnv &sys = SystemEnvironment::get_window(win);
 	EnvVarsCache &cache = env_vars_cache;
-	if (cache.valid && cache.system_serial == SystemEnvironment::get_serial() && cache.overrides_serial == env_overrides_serial && cache.on_screen == on_screen && cache.size == get_size() && cache.scale == scale && cache.embedded == embedded && cache.keyboard == keyboard) {
+	if (cache.valid && cache.system_serial == SystemEnvironment::get_serial() && cache.overrides_serial == env_overrides_serial && cache.on_screen == on_screen && cache.size == view_size && cache.scale == scale && cache.embedded == embedded && cache.keyboard == keyboard) {
 		r_env.env_vars_serial = cache.serial; // _update() fills in the map when it keeps this environment: most frames only compare it
 		return;
 	}
@@ -105,7 +107,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	{
 		const Vector3i title = ds ? sys.title_margins : Vector3i();
 		if (title.z > 0) { // (left margin, right margin, height) of the window's title bar area
-			const float w = get_size().x;
+			const float w = view_size.x;
 			v[SNAME("titlebar-area-x")] = px_text(title.x / scale);
 			v[SNAME("titlebar-area-y")] = "0px";
 			v[SNAME("titlebar-area-width")] = px_text(MAX(0.0f, w - (title.x + title.y) / scale));
@@ -114,10 +116,10 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 		const float kb = keyboard > 0 ? keyboard / scale : 0.0f;
 		v[SNAME("keyboard-inset-height")] = px_text(kb);
 		v[SNAME("keyboard-inset-bottom")] = px_text(kb);
-		v[SNAME("keyboard-inset-top")] = px_text(MAX(0.0f, get_size().y - kb));
+		v[SNAME("keyboard-inset-top")] = px_text(MAX(0.0f, view_size.y - kb));
 		v[SNAME("keyboard-inset-left")] = "0px";
 		v[SNAME("keyboard-inset-right")] = "0px";
-		v[SNAME("keyboard-inset-width")] = px_text(get_size().x);
+		v[SNAME("keyboard-inset-width")] = px_text(view_size.x);
 	}
 	for (const KeyValue<StringName, String> &kv : env_overrides) {
 		v[kv.key] = kv.value;
@@ -126,7 +128,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	cache.system_serial = SystemEnvironment::get_serial();
 	cache.overrides_serial = env_overrides_serial;
 	cache.on_screen = on_screen;
-	cache.size = get_size();
+	cache.size = view_size;
 	cache.scale = scale;
 	cache.embedded = embedded;
 	cache.keyboard = keyboard;

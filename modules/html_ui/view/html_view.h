@@ -322,6 +322,14 @@ private:
 	double animation_time_scale = 1.0; // the animations' clock runs this much faster than the frames (DevTools' Animations panel slows it)
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
+	// The size the view is about to get, while get_minimum_size() asks for the first measurement from inside set_size() (the Control still
+	// has its old size then): the page is styled for it, so a page that reads the viewport (vh, vw, @media) is styled once, not at 0 x 0 and
+	// again at the real size (task 575).
+	bool measure_size_given = false;
+	String localization_seen; // the signature the page was last translated under, while it has not entered a tree (empty: it was not)
+	bool first_enter_translation = false; // the view just entered a tree for the first time: its translation notification is not news
+	bool entered_tree_once = false; // (a view that was styled before it first entered a tree does not style again for entering it)
+	Size2 measure_size;
 	Size2 min_size_cache;
 	uint32_t min_size_derived = 0;
 	HtmlUI::MediaEnvironment last_env;
