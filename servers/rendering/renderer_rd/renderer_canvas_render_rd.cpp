@@ -381,11 +381,11 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 }
 
 void RendererCanvasRenderRD::_update_tiled_lights(Light *p_light_list, const Item *p_item_list, const Size2i &p_target_size) {
-	CanvasLighting2D::TileItemRange items;
+	CanvasLighting2D::TileItemRange item_range;
 	for (const Item *item = p_item_list; item; item = item->next) {
-		items.add(item);
+		item_range.add(item);
 	}
-	CanvasLighting2D::build_tile_lists(p_light_list, p_target_size, items, state.tiled_lists);
+	CanvasLighting2D::build_tile_lists(p_light_list, p_target_size, item_range, state.tiled_lists);
 	const uint32_t words = state.tiled_lists.words.size();
 	if (words > state.tiled_lights_buffer_words) {
 		// Replacing the buffer frees the uniform sets that hold it: they are made again where they are used.
