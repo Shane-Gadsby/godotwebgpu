@@ -10107,6 +10107,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 175. **A new binding in the canvas base set collides with the samplers.** `SAMPLERS_BINDING_FIRST_INDEX` was 10 and `samplers_inc.glsl` takes 12 bindings from there, so a texture at binding 10 gives "uniform 'gi_texture' trying to reuse location" for every canvas variant and the canvas draws nothing at all (the shader fails to compile). The harness picture was an empty gray, which phase 8's hash checks could not tell from a real picture: a pixel check needs a pixel that must differ (the `consume_*` runs read the receivers' pixels, and `consume lit` fails on an empty picture). (2026-12-22, task 545)
 176. **A diff that says `STYLE_DIFF_PAINT | STYLE_DIFF_MOVED` is not "only the transform moved"** (2026-12-22, task 577): MOVED is OR-ed in beside the PAINT of whatever else changed in the same diff, so an outline written with a transform gave exactly that value. Use `css_diff_styles(..., &paint_other)` (or the per-property diffs of the animation tick) before treating a node as moved only. And a Control that was asked for its minimum size once stays `min_size_requested` for good: a "nothing to do" condition must not read it (task 576).
 177. **A probe that reads `get_update_timings()` must start from the current `update_serial`** (2026-12-22, task 591): the timings are those of the last update that did work, so a window that starts with `wserial = -1` counts one update and reads the stale numbers of an update that was before it. And **a new fast path needs a test whose page is the game's**: 577's test used an `img` without the `filter: drop-shadow` x4 that every Tuckr icon has, and the patch refused every real element for a style check the test never met. Count the new path in the game (`get_update_stats().chunks_patched`) before calling it done.
+178. **an `overrides=` member in class XML keeps no description.** `godot --doctool` rewrites it self-closed, so text written there (`HtmlScreenStack.mouse_filter` had some) is lost at the next doctool run. Put the text in the class description. The docs worker also found that `--doctool` strips `default="..."` from some fork members (cause not looked into) (`DropZone2D.accept_check`, `Walk2D.speed`, `Buoyancy3D.pressure_*`); the XML keeps them, and a doctool run over the tree would drop them, so review its diff before committing it. (2026-12-22, task 593)
 
 ## 4. Archive: completed work
 
@@ -15096,6 +15097,27 @@ bq job 57 (media, GTX 1080, Compatibility via zink, row 15 lights with shadows, 
     files: /mnt/slow-storage-2/build-queues/storage/jobs/57 (log.txt, result.json, out/)
 
 The two earlier results this reading rests on: job 32 (new +3.8% to +3.7%, AO, beams) and job 29 (542 emission costs nothing). Reading: the cost was the always-compiled contact code; with it compiled out the off and unused cases are within noise of the build before 543 (+0.6% and +1.7%, both UNCLEAR with 0 inside the interval).
+
+### 4.183 Documentation sweep after the 2D lighting, HTML UI and web fixes of 2026-12-22 (December 2026) *(board task 593)*
+
+Task 593 went through every user-visible change of §4.160 to §4.182, §2.93 phases 3 to 11 and the commits since 2026-12-15, and checked
+that each one is in the class XML, the documentation site, the wiki and the HTML UI agent guide. Most were already there (each worker had
+written its own docs). What was missing, now added:
+
+- **Docs site** (`godotwebgpu-docs`, four local commits): HTML UI manual (big text follows the view's `texture_filter`, the bitmap fallback
+  for stray marks, typing text glyphs, physical-key prompts on a display server with no layout, check box and radio marks that scale with the
+  box, touch taps and flings and scroll hand-off); HTML UI performance rules (filtered text and `brightness(0)` pictures need no pass,
+  `GODOT_HTML_UI_IMG_SHADOW`, transform and opacity patched in place, one rule index for views that link the same sheet files, a settled
+  `update_now()` runs nothing); the 2D lights page (Compatibility reads the shadow map without `textureGather` and compiles the contact
+  filter only when a light uses it, which replaces a wrong sentence about coarser grain); shader baking (shaders of unused features load on
+  first use, task 529); a "Fixes" section of the differences page (web mouse buttons, nearest repeat, MSDF, readback, Lottie).
+  Also fixed: the EMISSION rows of the canvas item shader table (`canvas_item_shader.rst`) were a malformed table and broke `sphinx-build`
+  with an ERROR since 87223c2e.
+- **Wiki** (two local commits): Notable Fixes rows for the same fixes plus the Vivaldi mouse buttons, X11 first press and compressed texture
+  staging; Shader Baking section; HTML UI performance tips, forms, touch and styling.
+- **Class XML**: `HtmlView.update_now` (does nothing when settled), `HtmlView.text_rendering` (texture filter, typing text), `HtmlScreenStack`
+  class description (mouse input, a leaving screen).
+- **Agent guide**: physical key prompts, prompt rebuilds, check box and radio marks, button text under `min-height`, `outline: none`.
 
 
 ## 5. References: retired docs
