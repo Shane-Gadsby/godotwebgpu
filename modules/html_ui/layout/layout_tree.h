@@ -383,6 +383,13 @@ struct Box {
 	// starts a box at, which is the box's far edge on an axis (2) when the lines or the blocks start from the right or the bottom.
 	uint8_t static_corner_x = 0;
 	uint8_t static_corner_y = 0;
+	// Where the flow left an absolutely positioned box (its static position) and where the padding box of its containing block was, as
+	// the last layout_one_positioned() read them: border_rect.position holds the final place after that, so a layout of the box alone
+	// (LayoutEngine::layout_incremental()) puts it back from here, moved with its containing block. Unset until the box has been laid out
+	// as a positioned box.
+	bool has_abspos_static = false;
+	Vector2 abspos_static;
+	Vector2 abspos_static_cb;
 	// A grid container that is the containing block of a grid-placed out-of-flow child: the grid area (view space, the
 	// padding box the child is positioned in) replaces the container's own padding box as that child's containing block.
 	bool has_abspos_cb = false;

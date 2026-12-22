@@ -1717,8 +1717,8 @@ static bool positioned_stands_alone(FlowCtx &p_ctx, const LayoutTree &p_tree, Bo
 	if ((inset[0].kind == Length::AUTO && inset[2].kind == Length::AUTO) || (inset[1].kind == Length::AUTO && inset[3].kind == Length::AUTO)) {
 		return false;
 	}
-	if (inset[3].kind == Length::AUTO && bx.style->width.kind != Length::FIXED) {
-		return false; // a width from the content is limited by the room to the right of where the flow would have put the box
+	if (inset[3].kind == Length::AUTO && bx.style->width.kind != Length::FIXED && (!bx.has_abspos_static || bx.has_static_area)) {
+		return false; // a width from the content is limited by the room to the right of where the flow put the box: layout_one_positioned() recorded where, unless a flex or grid container gave it an area (move_box() moves that with the box)
 	}
 	const BoxId cb = bx.containing_block;
 	if (cb == INVALID_BOX || p_ctx.b(cb).type == BOX_INLINE || p_ctx.b(cb).field_parts) {
@@ -2586,7 +2586,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 					ctx.b(a).cached_min_content = -1.0f;
 					ctx.b(a).cached_max_content = -1.0f;
 				}
-				ctx.layout_one_positioned(root, ctx.positioned_cb_rect(ctx.b(root).containing_block));
+				ctx.layout_one_positioned(root, ctx.positioned_cb_rect(ctx.b(root).containing_block), true);
 				ctx.apply_relative_offsets(root);
 				r_tree.damage.mark_subtree(root);
 				r_tree.positioned_regions++;
@@ -2607,9 +2607,11 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				ctx.b(a).cached_min_content = -1.0f;
 				ctx.b(a).cached_max_content = -1.0f;
 			}
+			const EdgeSizes margin_before = rb.margin; // (the margins the flow gave it, auto ones included: laying the box out takes the auto ones for 0)
 			layout_box(root, space, cbw, cbh);
 			r_tree.damage.mark_subtree(root);
 			Box &after = ctx.b(root);
+			after.margin = margin_before;
 			after.forced_width = -1.0f;
 			after.forced_height = -1.0f;
 			ctx.apply_relative_offsets(root);
