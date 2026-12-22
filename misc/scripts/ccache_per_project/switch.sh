@@ -54,6 +54,10 @@ cmd_sync() {
 			hash_dir = false
 		CONF
 	fi
+	if [[ ! -d "$OLD_CACHE" ]]; then
+		say "no old cache at $OLD_CACHE, nothing to copy" # Deleted on 2026-12-22, once every build used the new one.
+		return 0
+	fi
 	if [[ -n "$HOT" ]]; then
 		mkdir -p "$HOT/godotwebgpu"
 		[[ -f "$HOT/godotwebgpu/ccache.conf" ]] || sed 's/^max_size = .*/max_size = 60G/' "$ROOT/godotwebgpu/ccache.conf" > "$HOT/godotwebgpu/ccache.conf"
