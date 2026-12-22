@@ -876,7 +876,10 @@ void main() {
 		uint loop_count = light_count;
 		uint item_light_mask = 0u;
 		int item_z = 0;
+		bool item_checks = false;
 		if (tiled_item) {
+			// Without the specialization every light takes every item of this render, so the checks below cannot fail (see build_tile_lists()).
+			item_checks = sc_use_tiled_item_checks();
 			uint tiles_x = tiled_lights.data[0];
 			uint tiles_y = tiled_lights.data[1];
 			float inv_tile_size = uintBitsToFloat(tiled_lights.data[2]);
@@ -893,13 +896,16 @@ void main() {
 			}
 			uint light_base;
 			bool light_shadow_masked;
+			bool light_item_ok = true;
 			if (tiled_item) {
 				light_base = bitfieldExtract(tiled_lights.data[tile_base + 1u + (i >> 2)], (int(i) & 0x3) * 8, 8);
-				uint light_info = uint(TILED_LIGHT_INFO_BASE) + light_base * 4u;
-				if ((item_light_mask & tiled_lights.data[light_info]) == 0u || item_z < int(tiled_lights.data[light_info + 2u]) || item_z > int(tiled_lights.data[light_info + 3u])) {
-					continue;
+				light_shadow_masked = true;
+				if (item_checks) {
+					uint light_info = uint(TILED_LIGHT_INFO_BASE) + light_base * 4u;
+					// The checks are used below, with the light's own data, so the loads of both go out together.
+					light_item_ok = (item_light_mask & tiled_lights.data[light_info]) != 0u && item_z >= int(tiled_lights.data[light_info + 2u]) && item_z <= int(tiled_lights.data[light_info + 3u]);
+					light_shadow_masked = (item_light_mask & tiled_lights.data[light_info + 1u]) != 0u;
 				}
-				light_shadow_masked = (item_light_mask & tiled_lights.data[light_info + 1u]) != 0u;
 			} else {
 				light_base = bitfieldExtract(read_draw_data_lights[i >> 2], (int(i) & 0x3) * 8, 8);
 				light_shadow_masked = bool(read_draw_data_flags & (INSTANCE_FLAGS_SHADOW_MASKED << i));
@@ -908,7 +914,7 @@ void main() {
 			vec2 tex_uv = (vec4(vertex, 0.0, 1.0) * mat4(light_array.data[light_base].texture_matrix[0], light_array.data[light_base].texture_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 			vec2 tex_uv_atlas = tex_uv * light_array.data[light_base].atlas_rect.zw + light_array.data[light_base].atlas_rect.xy;
 
-			if (any(lessThan(tex_uv, vec2(0.0, 0.0))) || any(greaterThanEqual(tex_uv, vec2(1.0, 1.0)))) {
+			if (!light_item_ok || any(lessThan(tex_uv, vec2(0.0, 0.0))) || any(greaterThanEqual(tex_uv, vec2(1.0, 1.0)))) {
 				//if outside the light texture, light color is zero
 				continue;
 			}

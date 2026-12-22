@@ -176,7 +176,13 @@ static void _tile_add(uint32_t *r_tile, uint32_t p_light, const float *p_importa
 	}
 }
 
-void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i &p_target_size, TileLists &r_lists) {
+void TileItemRange::add(const RendererCanvasRender::Item *p_item) {
+	light_mask_and &= uint32_t(p_item->light_mask);
+	z_min = MIN(z_min, p_item->z_final);
+	z_max = MAX(z_max, p_item->z_final);
+}
+
+void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i &p_target_size, const TileItemRange &p_items, TileLists &r_lists) {
 	typedef RendererCanvasRender::Light Light;
 	TileLists &lists = r_lists;
 	lists.dropped = 0;
@@ -199,12 +205,15 @@ void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i 
 	memcpy(&words[2], &inv_tile, sizeof(float));
 
 	float importance[TILED_MAX_LIGHTS] = {};
+	bool items_all_pass = true;
 	for (const Light *light = p_lights; light; light = light->next_ptr) {
 		const int index = light->render_index_cache;
 		if (index < 0 || index >= TILED_MAX_LIGHTS) {
 			continue;
 		}
 		lists.lights++;
+		// Every item has all the bits of the AND of the masks and a z within the range, so a light that takes those takes every item.
+		items_all_pass = items_all_pass && (uint32_t(light->item_mask) & p_items.light_mask_and) != 0 && (uint32_t(light->item_shadow_mask) & p_items.light_mask_and) != 0 && light->z_min <= p_items.z_min && light->z_max >= p_items.z_max;
 		uint32_t *info = &words[TILED_LIGHT_INFO_BASE + 4 * index];
 		info[0] = uint32_t(light->item_mask);
 		info[1] = uint32_t(light->item_shadow_mask);
@@ -275,6 +284,7 @@ void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i 
 			}
 		}
 	}
+	lists.item_checks = !items_all_pass;
 }
 
 void FrameState::warn_tiled_lights_unsupported() {

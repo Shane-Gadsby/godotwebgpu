@@ -103,10 +103,20 @@ struct TileLists {
 	uint32_t tile_size = TILED_TILE_SIZE;
 	uint32_t dropped = 0; // (light, tile) pairs that did not fit
 	uint32_t lights = 0;
+	bool item_checks = false; // some light can refuse some item of the render: the shader must check each (see TileItemRange)
+};
+// What the items a set of tile lists is read by have in common: the AND of their light masks (and so of their shadow masks too), and
+// their lowest and highest z. When every light accepts every item that has those, TileLists::item_checks is false and the shader
+// does not check each light against its item.
+struct TileItemRange {
+	uint32_t light_mask_and = 0xFFFFFFFFu;
+	int z_min = INT32_MAX;
+	int z_max = INT32_MIN;
+	void add(const RendererCanvasRender::Item *p_item);
 };
 // Builds the lists for the positional lights of one render (p_lights holds the lights with their render index, and the
-// transform from their texture to the render target's pixels), for a render target of p_target_size pixels.
-void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i &p_target_size, TileLists &r_lists);
+// transform from their texture to the render target's pixels), for a render target of p_target_size pixels, read by the items of p_items.
+void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i &p_target_size, const TileItemRange &p_items, TileLists &r_lists);
 
 // Per canvas render: settings, the directional lights' item masks, and what was dropped.
 struct FrameState {

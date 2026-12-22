@@ -142,6 +142,14 @@ bool sc_use_gi() {
 	return ((sc_packed_0() >> 6) & 1U) != 0;
 }
 
+// Tiled lights (board task 588): some light of the render can refuse some item (its item mask or shadow mask has no bit in common
+// with the AND of the items' light masks, or its z range does not hold every item's z), so the shader checks each light against its
+// item. Off, every light takes every item and the checks (and the loads behind them) are not compiled: a specialization, so the
+// common scene runs a shorter loop.
+bool sc_use_tiled_item_checks() {
+	return ((sc_packed_0() >> 7) & 1U) != 0;
+}
+
 // In vulkan, sets should always be ordered using the following logic:
 // Lower Sets: Sets that change format and layout less often
 // Higher sets: Sets that change format and layout very often
