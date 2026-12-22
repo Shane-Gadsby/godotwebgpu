@@ -310,3 +310,9 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*
 # 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
 # and the phone, checked against a brute-force reference; timing through bq:
 webgpu_tests/lighting_2d_gi_probe/run_native.sh  # also run_web.sh --burn 3, run_phone.mjs, run_bench_media.sh
+
+# 2D GI passes (task 545, TASKS.md 2.93 phase 8): capture, jump flood and radiance cascades read back from the GPU and checked against the
+# formulas (one emitter falls off by geometry, a thin wall blocks, the bilinear fix, GI off identical, Compatibility warns once), 16 mutants;
+# Forward+, Mobile and Compatibility natively, run_web.sh in real-GPU Chrome. Under the gpu lock (~1 min a renderer, ~3 min the web run); also
+# part gi and web_gi of lighting_2d/run_all.sh. The cost goes through bq (bench_job.json beside it):
+webgpu_tests/lighting_2d_gi/run.sh [editor binary]  # MUTATE=1, RENDERERS="forward_plus mobile compatibility"; run_web.sh
