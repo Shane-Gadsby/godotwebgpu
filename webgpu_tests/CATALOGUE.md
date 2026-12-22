@@ -89,6 +89,7 @@ modules/html_ui/tests/group_run_cache/run.sh
 
 # An <img> filtered only by blur-free drop-shadows draws as shifted silhouettes with no canvas group, within bounds of the group
 # path, and filters that must keep their group do (FORCE=1 / MUTATE=1 must fail; Vulkan under Xvfb, ~20 s; TASKS.md 4.158):
+# (Also an <img> whose filter starts with brightness(0): img_shadow_black draws the same as its group; task 567, TASKS.md 4.170.)
 modules/html_ui/tests/img_shadow_run/run.sh
 
 # Text in a block filtered only by blur-free drop-shadows draws as shifted copies of the text with no canvas group: pictures against the group

@@ -14588,6 +14588,41 @@ So nothing is gained for Tuckr by indexing the file sheets once and putting the 
 - The key would need the index identity, the element fingerprint, the parent class (global), the root font size, the viewport and the font scale; any `@container`/`cq` unit, `lang`, inline style or animation turns it off, as within a view.
 It needs a prototype to know if it is positive at all; it is a board task, not something to do blind.
 
+### 4.170 A leading brightness(0) on a filtered <img> draws as a black silhouette, no canvas group (December 2026) *(board task 567, after 548)*
+
+**567: a leading `brightness(0)` on a filtered `<img>` draws as a black silhouette, no canvas group (HTML UI).** Tuckr's cookbook draws its
+locked ingredients with `filter: brightness(0) var(--food-stroke)`, a black silhouette with the four outline drop-shadows. After 548 (an
+`<img>`) and 560 (text) those 14 icons were the last canvas groups on the cookbook. `plan_img_shadows()` now accepts a leading
+`brightness(0)`, exactly 0, on an `<img>` (not text), and tells the caller (`r_black`) that the picture is itself a silhouette: the layers
+are planned from the shadows after it as before (shadow k is the previous picture moved, in its own colour), and `emit_fitted_image()` draws the
+picture last as a black silhouette (`img_shadow_black`, `PaintOp::silhouette` with colour (0,0,0,1)) instead of as itself. A brightness that
+is not exactly 0, not first (it would blacken the shadows too), another colour function, a blur, or more than four shadows after the
+brightness keeps the group. `brightness(0)` alone is one black silhouette.
+
+Counts (scratch copy of Tuckr, native Vulkan under Xvfb, a build with the draw list counter of task 533): the cookbook went from 14 canvas
+groups in 1 run and 2 draw lists to none and 1; the café has none of these and stays at 0 groups and 1 draw list. GPU time: the first table
+was timed by hand on CHI's RTX 4080 SUPER (200x120 window, stretch mode viewport, 3 rounds interleaved, load 13 to 38 from other workers), so
+treat it as indicative only; the proper A/B is bq job 16 on the GTX 1080 (variants: all groups, 548 only, before, after; metrics
+`book_gpu_us` and `cafe_gpu_us`), still queued when this was written: `bq wait 16` has its lines.
+
+| | cafe before | cafe after | cookbook before | cookbook after |
+|---|---|---|---|---|
+| canvas groups | 0 | 0 | 14 | 0 |
+| canvas group runs | 0 | 0 | 1 | 0 |
+| draw lists | 1 | 1 | 2 | 1 |
+| render draw calls | 57 | 57 | 151 | 146 |
+| GPU us (median) | 45.5 | 45.4 | 71.1 | 54.1 |
+| render CPU us (median) | 64 | 54 | 116 | 107 |
+
+The cookbook's GPU time is down by a quarter, the cafe has no brightness(0) and does not move.
+
+Tests: `[HtmlUI][ImgShadow]` (a leading brightness(0) is 16 silhouettes, the picture last in opaque black, alone 1, with one shadow 2; six new
+filters that keep the group), `tests/img_shadow_run` (new fixture `img_shadow_black`, 12 icons, groups 1 against 12 and each icon within the
+bounds of the group path; `img_shadow_keep` has four more cells for the brightnesses that keep the group), the pixel harness against Chrome
+(`tolerances/img_shadow_black.json`: 0.13 per cent of pixels off, mean 0.16). Proof the checks can fail: `FORCE=1` and `MUTATE=1` fail; the picture
+left unblackened fails all the black icons by 214 levels (and the unit test); a brightness limit of `< 0.5` instead of `== 0` fails the keep check
+(and the unit test); a tolerance of 0.05 per cent fails the pixel check.
+
 
 ## 5. References: retired docs
 
