@@ -1500,4 +1500,89 @@ TEST_CASE("[HtmlUI][Layout] a cached subtree that only moved keeps its ink and i
 	memdelete(view);
 }
 
+// An element that moves, scales or fades (a transition, an effect) changes nothing but its layer's transform and opacity: the painter sets them
+// on the layer's canvas item and looks at nothing else (task 568: an inventory icon that bounces cost a replay of the whole page a frame).
+TEST_CASE("[HtmlUI][Paint][ChunkPainter] an element whose transform or opacity alone changes is moved in place, with no page replay") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	String html = "<style>body{margin:0;font:12px sans-serif}#bar{display:flex;gap:4px;padding:4px}.it{position:relative;width:56px;height:56px;background:#223}"
+				  ".ic{position:absolute;left:6px;top:6px;width:35px;height:35px;image-rendering:pixelated;border-radius:4px}#i6{filter:drop-shadow(1px 0 #000)}"
+				  ".n{position:absolute;right:0;bottom:0;color:#fff}</style><div id='bar'>";
+	for (int i = 0; i < 8; i++) {
+		html += vformat("<div class='it'><img class='ic' id='i%d' src='%s'><span class='n' id='n%d'>%d</span></div>", i, png, i, i);
+	}
+	html += "<div class='it' id='mv' style='background:#334;border-radius:6px;overflow:hidden'><div style='width:20px;height:20px;background:#f40'></div><div style='margin:3px;width:10px;height:10px;background:#0f4'></div></div></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(Size2(640, 200));
+	view->get_painter().set_record_digest(true);
+	view->get_painter().set_hot_cuts(false);
+	view->load_html_string(html);
+	view->update_now();
+	check_painter_equiv(view, "initial");
+	// 1. A transform that comes, then moves: the layer is new once, then only its transform changes.
+	int patched = 0;
+	for (int step = 0; step < 6; step++) {
+		view->get_element_by_id("i3")->set_style("transform", vformat("translate(%dpx, %dpx) scale(%s)", step * 2, -step, String::num(1.0 + step * 0.05)));
+		view->update_now();
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		if (step >= 2) {
+			CHECK_MESSAGE(st.layers_patched == 1, "step ", step, " layers_patched=", st.layers_patched);
+			CHECK_MESSAGE(st.created == 0, "step ", step, " created=", st.created);
+			CHECK_MESSAGE(!st.full, "step ", step);
+			CHECK_FALSE(st.untouched);
+		}
+		patched += st.layers_patched;
+		check_painter_equiv(view, vformat("transform step %d", step));
+	}
+	CHECK(patched >= 4);
+	// 2. Two at once, and an opacity beside the transform.
+	for (int step = 0; step < 4; step++) {
+		view->get_element_by_id("i3")->set_style("transform", vformat("rotate(%ddeg)", (step + 1) * 7));
+		view->get_element_by_id("i5")->set_style("transform", vformat("translate(%d.5px, 0px)", step));
+		view->update_now();
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		if (step > 0) {
+			CHECK_MESSAGE(st.layers_patched == 2, "two step ", step, " layers_patched=", st.layers_patched);
+			CHECK(st.created == 0);
+		}
+		check_painter_equiv(view, vformat("two moving, step %d", step));
+	}
+	// 3. A change beside the transform's (the text of the same element's neighbour) is not only a layer: the page is replayed, and the result is the same.
+	view->get_element_by_id("i3")->set_style("transform", "rotate(40deg)");
+	view->get_element_by_id("n3")->set_text_content("99");
+	view->update_now();
+	check_painter_equiv(view, "a transform and a text");
+	// 4. A change of the transform alone again afterwards still goes in place (what the replay left is bound again).
+	view->get_element_by_id("i3")->set_style("transform", "rotate(44deg)");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().layers_patched == 1);
+	check_painter_equiv(view, "after the replay");
+	// 5. A layer that keeps its pixels (a whole-pixel move) and one that does not draw what is in it differently (plain rectangles, or not): the
+	// step from one to the other is not an in-place one, and every step is what a fresh replay gives.
+	const char *moves[] = { "translate(2px, 1px)", "translate(3px, 1px)", "translate(3.5px, 1px)", "translate(4.5px, 1px)", "rotate(3deg)", "translate(5px, 2px)", "translate(6px, 2px)" };
+	for (int step = 0; step < 7; step++) {
+		view->get_element_by_id("mv")->set_style("transform", moves[step]);
+		view->update_now();
+		const CanvasPainter::Stats &st = view->get_painter().get_stats();
+		if (step == 1 || step == 3 || step == 4 || step == 6) {
+			CHECK_MESSAGE(st.layers_patched == 1, "move step ", step, " layers_patched=", st.layers_patched, " created=", st.created, " chunks_patched=", st.chunks_patched, " full=", st.full, " fast=", st.chunk_fast_path);
+		}
+		if (step == 2 || step == 5) {
+			CHECK_MESSAGE(st.layers_patched == 0, "move step ", step, " layers_patched=", st.layers_patched);
+		}
+		check_painter_equiv(view, vformat("move step %d", step));
+	}
+	// 6. The layer's own paint changing beside its transform is not only a layer: it is drawn again.
+	view->get_element_by_id("mv")->set_style("transform", "translate(7px, 2px)");
+	view->get_element_by_id("mv")->set_style("background", "#f00");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().layers_patched == 0);
+	check_painter_equiv(view, "a transform and a background");
+	// 7. The transform going away takes the layer with it.
+	view->get_element_by_id("i3")->set_style("transform", "none");
+	view->update_now();
+	check_painter_equiv(view, "transform gone");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaintChunks

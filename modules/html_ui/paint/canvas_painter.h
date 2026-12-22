@@ -84,6 +84,7 @@ public:
 		int buckets_reused = 0; // buckets a new grouping took over unread: no chunk in them changed
 		int rows = 0; // rows of the data texture in use
 		int chunks_patched = 0; // chunk buckets patched in place on the O(changed_chunks) fast path
+		int layers_patched = 0; // layers whose transform or opacity alone changed, set in place on the fast path (_patch_chunk_layer())
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
 		int uploaded_rows = 0; // rows of the texture it uploaded
@@ -163,6 +164,7 @@ private:
 		int next = -1;
 		int bucket_id = -1; // >= 0: Spec belongs to chunk_buckets[bucket_id]
 		int clip_id = -1; // >= 0: the clip of chunk_clips[clip_id]
+		int layer_id = -1; // >= 0: the plain layer of chunk_layers[layer_id]
 		bool is_bucket_interior = false; // true: hoisted-interiors companion of chunk_buckets[bucket_id]
 	};
 
@@ -331,6 +333,17 @@ private:
 	int buckets_reused = 0;
 	void _note_bucket_drawn(ChunkBucket &r_bucket, int p_begin);
 	int _old_bucket_at(int p_op, const DisplayChunk *p_c, int p_layers_open) const;
+	// A chunk whose first op is a plain layer (a transform or an opacity, nothing else): when only that transform or opacity changes, the layer's
+	// item takes it in place and nothing else is looked at (an element that moves or fades: a transition, an effect).
+	struct ChunkLayer {
+		BoxId chunk = INVALID_BOX;
+		Node *node = nullptr; // bound by _bind_node()
+		uint64_t shape = 0; // _hash_chunk_own_ops() of the chunk without the layer's transform and opacity
+		bool keeps_pixels = false; // _layer_keeps_pixels() of the op the layer was recorded with: what is below it is drawn by it
+	};
+	LocalVector<ChunkLayer> chunk_layers;
+	LocalVector<int32_t> chunk_to_layer; // by box id: the chunk_layers entry, or -1
+	bool _patch_chunk_layer(BoxId p_chunk, const DisplayList &p_list);
 	LocalVector<ChunkClip> chunk_clips;
 	LocalVector<int32_t> chunk_to_clip; // by box id: the chunk_clips entry, or -1
 	static void _walk_chunk(const DisplayList &p_list, const DisplayChunk *p_chunk, LocalVector<ChunkOpRef> &r_ops);
@@ -395,7 +408,7 @@ private:
 	bool _try_replay_changed_chunks(const LayoutTree &p_tree, const DisplayList &p_list);
 	bool _update_chunk_bucket(ChunkBucket &r_bucket, const DisplayList &p_list, bool p_clip_checked = false);
 	void _invalidate_ancestors_and_viewports(Node *p_parent);
-	uint64_t _hash_chunk_own_ops(const DisplayChunk *p_c) const;
+	uint64_t _hash_chunk_own_ops(const DisplayChunk *p_c, bool p_layer_params = true) const;
 	void _rebuild_chunk_to_bucket(const DisplayList &p_list);
 	int _add_spec(int p_parent, const Spec &p_spec);
 	uint64_t _hash_op(const PaintOp &p_op) const;
