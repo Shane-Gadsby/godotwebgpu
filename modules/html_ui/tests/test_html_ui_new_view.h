@@ -450,7 +450,7 @@ static HtmlView *make_page(const String &p_body, const String &p_css, bool p_mea
 	view->load_html_string("<!DOCTYPE html><html><head><style>" + p_css + "</style></head><body>" + p_body + "</body></html>", DIR.path_join("page.html"));
 	view->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
 	if (p_measure_first) {
-		view->get_combined_minimum_size();
+		(void)view->get_combined_minimum_size();
 	}
 	view->set_size(p_size);
 	SceneTree::get_singleton()->get_root()->add_child(view);
