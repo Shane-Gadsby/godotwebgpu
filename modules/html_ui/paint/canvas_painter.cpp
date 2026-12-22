@@ -2426,7 +2426,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 		RID font = p_glyph.font_rid;
 		if (font != last_from) {
 			last_from = font;
-			last_to = FontResolver::msdf_twin_rid(font);
+			last_to = p_msdf ? FontResolver::msdf_twin_rid(font) : RID(); // (typewriter and effect text pass here too, with bitmap glyphs)
 		}
 		for (int j = 0; j < p_glyph.repeat; j++) {
 			// (a glyph outside the range still moves the pen)
