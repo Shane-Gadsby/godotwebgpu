@@ -10108,6 +10108,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 176. **A diff that says `STYLE_DIFF_PAINT | STYLE_DIFF_MOVED` is not "only the transform moved"** (2026-12-22, task 577): MOVED is OR-ed in beside the PAINT of whatever else changed in the same diff, so an outline written with a transform gave exactly that value. Use `css_diff_styles(..., &paint_other)` (or the per-property diffs of the animation tick) before treating a node as moved only. And a Control that was asked for its minimum size once stays `min_size_requested` for good: a "nothing to do" condition must not read it (task 576).
 177. **A probe that reads `get_update_timings()` must start from the current `update_serial`** (2026-12-22, task 591): the timings are those of the last update that did work, so a window that starts with `wserial = -1` counts one update and reads the stale numbers of an update that was before it. And **a new fast path needs a test whose page is the game's**: 577's test used an `img` without the `filter: drop-shadow` x4 that every Tuckr icon has, and the patch refused every real element for a style check the test never met. Count the new path in the game (`get_update_stats().chunks_patched`) before calling it done.
 178. **an `overrides=` member in class XML keeps no description.** `godot --doctool` rewrites it self-closed, so text written there (`HtmlScreenStack.mouse_filter` had some) is lost at the next doctool run. Put the text in the class description. The docs worker also found that `--doctool` strips `default="..."` from some fork members (cause not looked into) (`DropZone2D.accept_check`, `Walk2D.speed`, `Buoyancy3D.pressure_*`); the XML keeps them, and a doctool run over the tree would drop them, so review its diff before committing it. (2026-12-22, task 593)
+179. **doctool undoes hand-written class XML** `godot --doctool` takes a member's `default=` from a fresh instance's property list, and only for properties with the storage or editor usage. It drops the default when (a) the class is abstract (`GDREGISTER_ABSTRACT_CLASS`, e.g. Walk2D.speed), (b) the property is `PROPERTY_USAGE_NONE` (DropZone2D.accept_check), or (c) `_validate_property()` hides it in the default state (Buoyancy3D's hull properties while `mode` is Volume). The fix is `ADD_PROPERTY_DEFAULT("name", value)` in `_bind_methods` (it wins over the instance and works for abstract classes), never the XML. Doctool also rewrites members in ClassDB bind order (a constant or member written out of order moves), escapes `>` in text as `&gt;`, and writes `overrides=` members self-closed (a description there is lost; put it in the class description). `webgpu_tests/doc_xml/run.sh` runs doctool into a scratch copy of every tracked class XML and fails on any difference (~5 s, `MUTATE=1` proves it can fail). Run it after any class XML or property change; CI's own "Check for class reference updates" step only covers upstream's matrix. (2026-12-22, task 596)
 
 ## 4. Archive: completed work
 
@@ -15139,6 +15140,15 @@ written its own docs). What was missing, now added:
 - The docs site `about/differences_from_official_godot.rst` does not say that `Sprite2D.create_light_occluder_from_alpha()` reads the texture back and so is empty at first on the web (the 2D lighting page does).
 
 The lead fixed two errors the worker found: `Weather3D.surface_quality` has no `-1` (the setter clamps to 0..2, default Medium), in the class XML and the weather manual page; the 2D lighting design doc's status line said "not started".
+
+### 4.185 A doctool run over the tree changes no class XML, and a check keeps it so (December 2026) *(board task 596, after 593)*
+
+Found and fixed (board task 596): Walk2D.speed, DropZone2D.accept_check, Buoyancy3D hull properties (11) lost their defaults;
+CanvasItem GI_MODE constants and PointLight2D.width were out of order; `>` unescaped in Sprite2D, HtmlBreadcrumbBar,
+HtmlBreadcrumbs, ThemeVariantPreview; OggPacketSequencePlayback description had a missing newline. No documented default changed,
+so no manual or wiki page needed an update.
+
+The check is `webgpu_tests/doc_xml/run.sh`; trap 179.
 
 
 ## 5. References: retired docs
