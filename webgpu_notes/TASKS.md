@@ -10101,7 +10101,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 169. **A sampler swapped on the web must keep its address modes** (2026-12-22, task 574). Anything that replaces a sampler to satisfy a binding type (NonFiltering, Comparison, the dummies in `uniform_set_create` and the rebind paths) must copy the original's address modes and LOD clamps. A fixed clamp-to-edge dummy turned `SAMPLER_NEAREST_REPEAT` (every NEAREST + repeat material texture) into clamp on the web, and nothing failed: it looked like "the water refracts weakly" until a screenshot showed stripes (§4.175). The scan that marks a binding NonFiltering is per binding, and the clustered scene shaders share that one sampler between a depth read and every NEAREST texture.
 170. **This tree's web template is the dlink one** (2026-12-22, task 546). The web template of this tree is built with `dlink_enabled=yes`, so it is `godot.web.template_release.wasm32.nothreads.dlink.zip`: pass `TEMPLATE=` to bake_key and `TEMPLATE_ZIP=` to run_web.sh. And the bake needs an editor built with `webgpu=yes`, or the export "baked no shader pack".
 171. **A display server method the base class answers with an error cannot be probed by calling it** (2026-12-22, task 582). a display server method that the base class answers with `ERR_FAIL_*` cannot be probed by calling it. Ask a sibling that answers quietly (`keyboard_get_layout_count()`), or the web console fills. Not run: a web export check in headed Chrome (the web template build was judged more than 20 turns). Docs: class XML and the wiki's HtmlInputGlyphs page say a physical key keeps its own name where there is no layout; the docs site needs `./godot-webgpu-site.sh all` once this is merged. (§4.177)
-
+172. A change to `style/ua_stylesheet.css` (or the quirks sheet, `properties.json`) needs `tests/ua_snapshot/regenerate.sh` and a rebuild, or `[UaSnapshot]` fails with "stale". `ua_snapshot.bin` is binary: on a merge conflict, regenerate it, never pick a side.
 
 ## 4. Archive: completed work
 
@@ -14847,6 +14847,30 @@ Two causes, both fixed:
 Test: `[HtmlUI][Prompts][SceneTree]` "a display server with no keyboard layout names a physical key as it is...". Without both fixes it
 fails 6 checks (169 errors, 164 lookups for 40 frames of a two-prompt page); with them 0 errors and no lookups after the first build.
 `HtmlInputGlyphs::physical_key_lookups()` is the counter; `keyboard_layout()` is -1 where there is no layout.
+
+### 4.178 Button text centred under min-height; check box and radio marks scale with the box (December 2026) *(board tasks 578, 579, from Dark Escape)*
+
+**578, a button's text sat at the top when min-height gave it its height.** `block_layout.cpp` centres a `<button>`'s content in its
+content box (Chrome's anonymous button inner block), but only when the box had a specified height (`!height_auto`). A height that came
+from `min-height` (an auto height raised by the clamp) left free room and no centring: a flex item that is not stretched
+(`align-items: center`, `align-self`, `flex-start`), a block or an inline-block button all showed the text at the top. A stretched item
+has a forced height, which is why it worked. The condition is gone; free room is what decides. `<input type=button>` was never affected
+(its text is painted centred by the form code). Fixture `form_button_min_height_center` (parity) and pixel `button_min_height_text`.
+
+**579, the tick of a bigger checkbox stayed 13px.** `ua_stylesheet.css` gave `::checkmark` and its tick bars fixed pixels from the 13px
+design. Now the mark covers the border box (`calc(100% + 2px)`, 13px minimum so an auto sized box is as before) and every part of it is
+a percentage of that box (the tick bars 15% / 55.385% / 35.615% and 24.154% / 39.538% / 68.692% of it, 15.385% thick; the dash
+19.231% / 42.308% / 61.538%; the radio dot is a `::before` of the mark, 20% in and 60% across, so its hover, active and disabled
+colours moved to `::checkmark::before`). Chrome also paints a native check box or radio in a square of its shorter side, centred in the
+border box, whatever size it is given (a 30x16 box shows a 16px square). `layout/native_check.h` (`is_native_check_box`) names those
+elements: `block_layout.cpp` lays the mark out in that square and centres it, and `display_list_builder.cpp` draws the frame in it.
+Pixel fixture `form_check_sized` (checked checkboxes and radios of 13, 20, 40, 30x16 and 16x30, a disabled one, unchecked frames) against
+Chrome with a region tolerance; unit tests in `test_html_ui_formparts.h` (geometry of the mark, the tick, the dot, and the
+indeterminate dash, which no page can set yet: the test sets `STATE_INDETERMINATE` on the node).
+
+Not done: a checkbox with `box-sizing: content-box` is 2px bigger than Chrome's (the UA's 1px transparent border is part of its box; Chrome's
+native box has none). An author border and padding on a native checkbox shift the mark from the box (Chrome ignores them). An
+indeterminate checkbox cannot be made by a page here (the `indeterminate` IDL property is not exposed).
 
 
 ## 5. References: retired docs
