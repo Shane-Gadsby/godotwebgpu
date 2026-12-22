@@ -250,6 +250,9 @@ TEST_CASE("[HtmlUI][Console] case 2: a handler found on an object that was freed
 	memdelete(view);
 }
 
+// Editor builds only: a template tracks GDScript call stacks only with debug/settings/gdscript/always_track_call_stacks
+// (the boom frame is missing), and a release template does not pass the script error on at all.
+#ifdef TOOLS_ENABLED
 TEST_CASE("[HtmlUI][Console] case 3: a script error inside a handler is tied to the event, the element and the handler, with its stack") {
 	ScriptingOn scripting;
 	MessageCounter counter;
@@ -285,6 +288,7 @@ TEST_CASE("[HtmlUI][Console] case 3: a script error inside a handler is tied to 
 	}
 	memdelete(view);
 }
+#endif // TOOLS_ENABLED
 
 TEST_CASE("[HtmlUI][Console] a handler may return an object it freed") {
 	ScriptingOn scripting;

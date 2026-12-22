@@ -35,8 +35,10 @@ TEST_FORCE_LINK(test_audio_one_shot)
 #include "core/object/message_queue.h"
 #include "scene/2d/audio_stream_player_2d.h"
 #include "scene/2d/node_2d.h"
+#ifndef _3D_DISABLED
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/node_3d.h"
+#endif // _3D_DISABLED
 #include "scene/audio/audio_one_shot_settings.h"
 #include "scene/main/canvas_layer.h"
 #include "scene/main/scene_tree.h"
@@ -240,6 +242,7 @@ TEST_CASE("[SceneTree][AudioOneShot] 2D: CanvasItem.play_audio_one_shot()") {
 	}
 }
 
+#ifndef _3D_DISABLED
 TEST_CASE("[SceneTree][AudioOneShot] 3D: Node3D.play_audio_one_shot()") {
 	DummyAudioServer audio;
 	if (AudioServer::get_singleton()->get_bus_index(SNAME("Effects")) < 0) {
@@ -296,5 +299,6 @@ TEST_CASE("[SceneTree][AudioOneShot] 3D: Node3D.play_audio_one_shot()") {
 
 	memdelete(holder);
 }
+#endif // _3D_DISABLED
 
 } // namespace TestAudioOneShot

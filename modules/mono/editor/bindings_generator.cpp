@@ -161,6 +161,8 @@ const Vector<String> enums_with_forced_suffix = {
 	"LineBase3D.MaterialMode",
 	"LineBase3D.MeshAlignment",
 	"LineBase3D.TilingMode",
+	// Control and Node2D have a layout_aspect property, LayoutAspect in C#, which would hide this nested enum of their base (CS0108).
+	"CanvasItem.LayoutAspect",
 };
 
 void BindingsGenerator::TypeInterface::postsetup_enum_type(BindingsGenerator::TypeInterface &r_enum_itype) {

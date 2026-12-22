@@ -2720,7 +2720,7 @@ void ViewBindings::_note_places(HtmlView &p_view, const LocalVector<Row *> &p_ro
 
 // A removed row stays to be seen leaving: out of the layout, so that the others close up at once, and dead to input. False when
 // there is nothing to see.
-bool ViewBindings::_leave(HtmlView &p_view, Row *p_row, double p_duration) {
+bool ViewBindings::_start_leaving(HtmlView &p_view, Row *p_row, double p_duration) {
 	Dom &dom = p_view.get_dom();
 	bool any = false;
 	for (uint32_t i = 0; i < p_row->nodes.size(); i++) {
@@ -3089,7 +3089,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			survivors.push_back(r);
 		} else {
 			fs.by_key.erase(r->key);
-			if (leave_time <= 0 || !_leave(p_view, r, leave_time)) {
+			if (leave_time <= 0 || !_start_leaving(p_view, r, leave_time)) {
 				_destroy_row(p_view, r);
 			}
 		}
