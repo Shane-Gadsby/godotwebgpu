@@ -523,9 +523,17 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 // ---------------------------------------------------------------------------------------------------------------------
 // The pipeline
 
+// The size the page is laid out and styled for: the Control's size on a grid of 1/1024 px. A control that moves (translate_to() sets its
+// position, and Control derives the size from the offsets again) changes its size by 1e-5 px a frame from float rounding, and that is
+// not a resize: it restyled (100vh), laid out and painted the whole page every frame of a flight (task 534).
+Size2 HtmlView::_layout_size() const {
+	const Size2 s = get_size();
+	return Size2(Math::round(s.x * 1024.0f) / 1024.0f, Math::round(s.y * 1024.0f) / 1024.0f);
+}
+
 HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	MediaEnvironment env;
-	env.viewport_size = get_size();
+	env.viewport_size = _layout_size();
 	env.root_font_size = env_valid ? last_env.root_font_size : 16.0f;
 	env.input_gamepad = gamepad_connected;
 	const SystemEnvironment::Global &sys = SystemEnvironment::get_global();
@@ -648,7 +656,7 @@ void HtmlView::update_now() {
 // What input needs before it hit-tests: the layout of whatever changed since the last frame. update_now() forces a pass even when
 // nothing did (about 20 ms on a page of 5,000 rows, task 199), so a wheel notch asks only for a pass that is pending.
 void HtmlView::_update_if_pending() {
-	if (laid_out_size != get_size()) {
+	if (laid_out_size != _layout_size()) {
 		update_now();
 		return;
 	}
@@ -726,8 +734,11 @@ void HtmlView::_layout_main(const Size2 &p_size) {
 	}
 }
 
-void HtmlView::_update(bool p_force) {
-	_update_once(p_force);
+void HtmlView::_update(bool p_force, bool p_measure_only) {
+	_update_once(p_force, p_measure_only);
+	if (p_measure_only) {
+		return;
+	}
 	if (unlikely(!updating && bindings.after_layout(*this))) {
 		// Rows that changed place are seen where they were first: never drawn where they are going.
 		animating = true;
@@ -738,7 +749,7 @@ void HtmlView::_update(bool p_force) {
 	}
 }
 
-void HtmlView::_update_once(bool p_force) {
+void HtmlView::_update_once(bool p_force, bool p_measure_only) {
 	if (updating) {
 		return;
 	}
@@ -852,12 +863,22 @@ void HtmlView::_update_once(bool p_force) {
 		_suspend_update("style");
 		return;
 	}
+	if (p_measure_only) {
+		// What a Control asked of a page that has not been laid out (get_minimum_size()) is the content's size: sheets, fonts and styles
+		// are what that needs, and they stay, so the update of the frame does not make them again. The layout and the paint wait for
+		// that update, which knows the size the view is given and whether it is in the tree at all (task 534).
+		_measure_min_size_only();
+		UpdateBudget::end();
+		updating = false;
+		update_queued = true;
+		return;
+	}
 
 	// 4. Layout, if style or the tree marked it dirty.
 	layout_tree.sync_styles(dom, style_result); // the boxes of the elements whose style moved to another slot: what reads them from here on sees the new one
 	uint8_t flags = 0;
 	_scan_and_clear_dirty(flags, false);
-	const Size2 size = get_size();
+	const Size2 size = _layout_size();
 	bool laid_out = false;
 	const NodeId root = _root_element();
 	if (root != INVALID_NODE && !layout_forced && !(flags & DIRTY_LAYOUT) && laid_out_size == size && !dom.get_moved_nodes().is_empty()) {
@@ -1416,7 +1437,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		// there: the view's own tree must not be the one measured, or its boxes stay turned (an input in a vertical div 158 x 21 instead of 21 x 158).
 		measure_engine.base_path = _document_path();
 		measure_tree.incremental_enabled = true;
-		measure_engine.layout(dom, style_result, get_size(), measure_tree);
+		measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
 		min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
 		measure_tree.retained = false;
 	} else {
@@ -1430,7 +1451,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 	// page whose styles read the height has no content height of its own to give: its height is the view's.
 	if (!style_engine.is_viewport_height_dependent()) {
 		// (In quirks mode the root element and the body fill the viewport, block_layout.cpp: the same answer.)
-		bool derive = !dom.is_quirks_mode() && p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
+		bool derive = !dom.is_quirks_mode() && p_main_layout_current && laid_out_size == Size2(min_w, _layout_size().y);
 		for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {
 			// (The scratch engine has no scrollbars to make room for: a layout with bars is not the one it would make.)
 			const HtmlUI::EdgeSizes &bars = layout_tree.boxes[i].scrollbar;
@@ -1441,7 +1462,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 			// gives that tree), unless its content reaches the view's bottom edge, where a height that follows the view's (a percentage
 			// of it) cannot be told from one that does not: those are measured in the scratch layout below.
 			min_h = content_height_of(layout_tree);
-			derive = min_h < get_size().y - 0.5f;
+			derive = min_h < _layout_size().y - 0.5f;
 		}
 		if (derive) {
 			// The scratch tree falls behind the document, so it is laid out in full the next time.
@@ -1460,6 +1481,27 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		min_size_cache = s;
 		update_minimum_size();
 	}
+}
+
+// The minimum size of a page that has no layout of its own yet, from the scratch engine and tree alone: the width the content needs,
+// and the height it has at that width. (_update_min_size() answers the same from the main layout when there is one.)
+void HtmlView::_measure_min_size_only() {
+	if (!dom.is_alive(dom.get_document()) || _root_element() == INVALID_NODE) {
+		return;
+	}
+	measure_engine.base_path = _document_path();
+	measure_tree.retained = false;
+	measure_tree.incremental_enabled = true;
+	measure_engine.layout(dom, style_result, _layout_size(), measure_tree);
+	const float min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
+	float min_h = 0.0f;
+	if (!style_engine.is_viewport_height_dependent()) {
+		measure_tree.retained = false;
+		measure_engine.layout(dom, style_result, Vector2(min_w, 0.0f), measure_tree);
+		min_h = measure_tree.root() != INVALID_BOX ? content_height_of(measure_tree) : 0.0f;
+	}
+	measure_tree.retained = false; // it has not seen the dirty bits the main layout will: the next measurement is a full one
+	min_size_cache = Size2(Math::ceil(min_w), Math::ceil(min_h));
 }
 
 void HtmlView::set_text_rendering(TextRendering p_mode) {
@@ -1500,7 +1542,7 @@ Size2 HtmlView::get_minimum_size() const {
 	if (!min_size_requested) {
 		self->min_size_requested = true;
 		if (layout_tree.root() == INVALID_BOX && dom.get_document_element() != INVALID_NODE) {
-			self->_update(true);
+			self->_update(true, true);
 		}
 		if (layout_tree.root() != INVALID_BOX) {
 			self->_update_min_size();
@@ -1632,9 +1674,17 @@ void HtmlView::_notification(int p_what) {
 			}
 			// The variant or the root font scale may have changed while the view was out of the tree.
 			queue_update();
-			if (style_variables_pending || style_variables_used) {
-				// What the themes say may have changed while the view was out of the tree, or was not in one when it was asked.
-				sheets_dirty = true;
+			if (theme_variables_pending) {
+				sheets_dirty = true; // the --theme-* values are the ones of the theme it is styled by in the tree: they are asked for now
+			} else if ((style_variables_pending || style_variables_used) && !sheets_dirty) {
+				// What the themes say may have changed while the view was out of the tree, or was not in one when it was asked: a page
+				// that spells out a custom property out of its own sheets is made again only when the themes' answer is not the one it
+				// has (a view made while the game runs asks for nothing more of its sheets than it did, task 534).
+				String defaults, overrides;
+				_make_style_variable_sources(variable_mentions, defaults, overrides);
+				if (defaults != variable_defaults_seen || overrides != variable_overrides_seen) {
+					sheets_dirty = true;
+				}
 			}
 			style_full = true;
 			paint_forced = true;

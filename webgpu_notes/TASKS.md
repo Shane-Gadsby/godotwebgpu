@@ -10036,6 +10036,25 @@ counted as "nesting", not "overlapping", because its filter group faded as one p
 image, each draw was faded separately and the outline showed through the picture (mean difference 6.2 against 0.5). Anything that
 replaces a group with overlapping draws has to set `res.overlap` there. The pixel fixture has the case (`img_shadow` cell 21).
 
+154. **`set_size()` on a new `HtmlView` ran a full update outside the tree, and the first frame did it all again** (2026-12-22, task 534).
+  `Control::set_size()` asks `get_combined_minimum_size()`, and `HtmlView::get_minimum_size()` made a forced `_update(true)` the first
+  time (sheets, fonts, style, layout, paint) at 0x0 and out of the tree; `NOTIFICATION_ENTER_TREE` then set `sheets_dirty`,
+  `style_full` and `paint_forced`, so the first frame redid all of it: AGY's probe of Tuckr's flying ghost counted about three updates
+  per new view, ~1 ms of the main thread in the frame that made it. The first call now runs only sheets, fonts and style and measures
+  the content in the scratch layout (`_measure_min_size_only()`; no layout, display list or paint, no `update_serial`), leaving the
+  layout and paint to the update of the frame; the enter-tree sheet collection happens only when the style variables' sources
+  differ from the ones the sheets were made with (`--theme-*` pages still always do). A page that sets a size, a model and a
+  binding in `_init()` is one update at its first frame (`tests/test_html_ui_new_view.h`, the `[NewView]` cases; the hidden ones
+  time the creation and a count changing in an inventory bar). A forced `update_now()` of a view that is already laid out and
+  clean costs 3-5 us. **Second half, found by the flying-ghost frames (task 534): a control that `translate_to()` moves has its size
+  derived from its offsets again and changes by 1e-5 px a frame, and the exact size comparison in the environment and layout
+  restyled (`height: 100vh`), laid out and painted the whole page every frame of a flight: ~55 us a ghost-frame, 0.4 ms with eight in
+  the air. The page is now laid out and styled for the size on a 1/1024 px grid (`HtmlView::_layout_size()`); eight flying ghosts went
+  from ~430-720 us to ~150 us a frame in the `[NewView]` flight case. Any "a frame costs a full update for no visible reason" report:
+  print what `env_equal()` differs on before blaming the page.** A forced `update_now()` of a view that is already laid out and
+  clean costs 3-5 us; do not read a per-frame cost off a test where the font is not shared (`FontDisplay::add` shares a face through
+  `ResourceCache`; a fixture that loads a fresh font per view measures the font, ~10 ms).
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
