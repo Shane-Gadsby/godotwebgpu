@@ -216,6 +216,7 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 		light_count = index;
 		directional_light_count = light_count;
 		state.using_directional_lights = directional_light_count > 0;
+		state.using_contact_shadows = false;
 		state.lighting_2d.set_directional_lights(p_directional_light_list);
 	}
 
@@ -278,6 +279,9 @@ void RasterizerCanvasGLES3::canvas_render_items(RID p_to_render_target, Item *p_
 
 			state.light_uniforms[index].flags = l->blend_mode << LIGHT_FLAGS_BLEND_SHIFT;
 			state.light_uniforms[index].flags |= l->shadow_filter << LIGHT_FLAGS_FILTER_SHIFT;
+			if (l->shadow_filter == RSE::CANVAS_LIGHT_FILTER_CONTACT) {
+				state.using_contact_shadows = true; // The contact-hardening code is compiled only for a frame that has such a light (board task 590).
+			}
 
 			if (clight->shadow.enabled) {
 				state.light_uniforms[index].flags |= LIGHT_FLAGS_HAS_SHADOW;
@@ -714,6 +718,9 @@ void RasterizerCanvasGLES3::_render_items(RID p_to_render_target, int p_item_cou
 	uint64_t base_specialization = GLES3::Config::get_singleton()->float_texture_supported ? 0 : (uint64_t)CanvasShaderGLES3::USE_RGBA_SHADOWS;
 	if (get_lighting_environment().ambient_occlusion) {
 		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_AMBIENT_OCCLUSION; // LightingEnvironment2D (board task 543)
+	}
+	if (state.using_contact_shadows) {
+		base_specialization |= (uint64_t)CanvasShaderGLES3::USE_CONTACT_SHADOWS; // Contact-hardening shadows (board task 541, 590)
 	}
 
 	for (uint32_t i = 0; i <= state.current_batch_index; i++) {

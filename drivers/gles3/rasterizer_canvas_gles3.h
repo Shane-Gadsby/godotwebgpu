@@ -311,6 +311,7 @@ public:
 		int shadow_texture_size = 2048;
 
 		bool using_directional_lights = false;
+		bool using_contact_shadows = false; // A point light of this frame uses the contact-hardening shadow filter.
 		CanvasLighting2D::FrameState lighting_2d; // light selection, the order-independent blend and the directional masks of this canvas_render_items() (task 538)
 		bool gi_warned = false; // the Compatibility renderer has no 2D global illumination (task 545): warned once
 
