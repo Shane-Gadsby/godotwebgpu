@@ -10090,6 +10090,7 @@ wall-clock, main thread): in the AO run 96.8% of the main thread is inside `libg
 `TextureStorage::render_target_sdf_process` (the jump flood: about ten full-size passes, each waiting for the last) and 22% in the
 blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO read are under 1%.
 160. **The ~50 ms WebGL boot stall is the first status read of a program, and moving the read is the whole fix** (2026-12-22, task 565). `getShaderParameter`/link status after a begin-all compile blocks until that program is done; beginning every variant and reading only at first bind (§4.166) took the reads before `_ready` from 53 ms to 0 with the browser compiling in parallel. `KHR_parallel_shader_compile` is not needed for that.
+161. **a pixel fixture with text must name a font from `tests/pixel/fonts/` in an `@font-face`** (2026-12-22, task 561). A generic family is two different fonts on this machine and the failure looks like a painter bug. `filter_group_run` still renders the fixture five ways (same pictures, same pass counts: it does not read the font).
 
 
 ## 4. Archive: completed work
@@ -14507,6 +14508,24 @@ real-GPU Chrome and checks the five pixels, that the corrupted shader's error re
 the status reads before the main scene's `_ready`. Can fail, shown both ways: the base template gives 76 reads (60 ms) before `_ready` and fails the
 `--max-boot-reads 10` line; a template with the first-bind read removed (`if (false && spec && spec->pending)`) draws nothing and reports no error, and fails
 six lines. This tree's template: all ok, 0 reads before `_ready`.
+
+### 4.167 Pixel fixture filter_shift: a named font, not a generic family (December 2026) *(board task 561, subtask of 172)*
+
+Task 561: pixel fixture `filter_shift` was 1.121% off Chrome against the 1% default (mean 0.73, worst channel 221). It was never in
+tolerance: task 528 added it (d497a7d181f) to count render passes in `filter_group_run`, with no tolerance file, and nobody ran the pixel
+harness on it. Neither Chrome (159.0.8154.112 now) nor the painter moved: the Chrome shots are made fresh on every run (`results/` is
+git-ignored, no committed reference), and the same number came out on an editor built at 4a388120b7a.
+
+Cause: the fixture's counts used `font:bold 13px sans-serif`. Chrome maps the generic family to Arimo Bold (fontconfig) and HtmlView draws
+its own default, so the digits differ in shape (the "1" has a foot in HtmlView and none in Chrome), and the 2 px outline of the text
+drop-shadow multiplies every glyph pixel into about 12 off pixels. A crop of the first count shows it. It was not a position error: a plain
+and a filtered text of the same font put the bottoms of the glyphs on the same row (tested with two scratch fixtures, 0.10% and 0.15% off).
+
+Fix (fixture and tolerance only, no engine change): the counts use Inter Bold from `fonts/` through an `@font-face` (as
+`button_text_centred` does), which took the fixture to 0.918%, and `tolerances/filter_shift.json` carries the harness's `blur` of 0.8 px
+for glyph edges (0.569% off, mean 0.43; limits 0.7% and 0.6). What is left is the rotated heart (Chrome smooths a rotated
+`image-rendering:pixelated` image's edge, HtmlView keeps it sharp) and the glyph edges. The test can fail: Chrome's picture with its top row
+of icons moved 2 px gives 3.7% off, the whole picture moved 1 px gives 11.1%.
 
 
 ## 5. References: retired docs
