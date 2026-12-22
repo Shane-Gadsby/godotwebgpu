@@ -1121,6 +1121,7 @@ void HtmlView::_sync_prompts() {
 		return;
 	}
 	const uint32_t env_signature = _prompt_environment();
+	const int layout = HtmlInputGlyphs::keyboard_layout();
 	if (dom.get_version() == prompts_seen_version && env_signature == prompts_env_seen && !_prompts_stale()) {
 		return;
 	}
@@ -1143,6 +1144,20 @@ void HtmlView::_sync_prompts() {
 		const String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
 		const String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
 		const bool all = which && which->strip_edges().to_lower() == "all";
+		// Any change to the page (a HUD counting down) brings every prompt here; one whose inputs are the same as when it was last
+		// built is left as it is, rather than asked for its glyphs again (each of a key's lookups goes to the display server).
+		PromptState &state = prompt_states[n];
+		const uint32_t signature = HtmlInputGlyphs::bindings_signature(action);
+		uint32_t inputs = hash_murmur3_one_32(env_signature, 7);
+		inputs = hash_murmur3_one_32((uint32_t)layout, inputs);
+		inputs = hash_murmur3_one_32(signature, inputs);
+		inputs = hash_murmur3_one_32(all ? 1 : 0, inputs);
+		inputs = hash_murmur3_one_32(dev.hash(), inputs);
+		inputs = hash_murmur3_one_32(fam.hash(), inputs);
+		inputs = hash_murmur3_one_32(String(action).hash(), inputs);
+		if (state.described && state.inputs == inputs && (state.nothing_shown || dom.get(n).first_child != INVALID_NODE)) {
+			continue;
+		}
 		const Array shown = glyphs->describe_bindings(action, dev, fam, all);
 		String key = vformat("%d|%d|%s|%s|%d", (int64_t)env_signature, all ? 1 : 0, dev, fam, shown.size());
 		for (const Variant &b : shown) {
@@ -1153,9 +1168,11 @@ void HtmlView::_sync_prompts() {
 				key += "+" + String(Dictionary(m)["token"]);
 			}
 		}
-		PromptState &state = prompt_states[n];
 		state.action = action;
-		state.signature = HtmlInputGlyphs::bindings_signature(action);
+		state.signature = signature;
+		state.inputs = inputs;
+		state.described = true;
+		state.nothing_shown = shown.is_empty();
 		if (state.key == key && dom.get(n).first_child != INVALID_NODE) {
 			continue;
 		}

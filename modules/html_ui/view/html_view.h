@@ -571,6 +571,9 @@ private:
 		String key;
 		StringName action;
 		uint32_t signature = 0;
+		uint32_t inputs = 0; // everything the glyphs were made from (the environment, device, bindings, layout): same again, nothing to redo
+		bool described = false;
+		bool nothing_shown = false;
 		String written_label; // the aria-label this view wrote, to tell it from one the author set
 	};
 	HashMap<HtmlUI::NodeId, PromptState> prompt_states;

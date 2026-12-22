@@ -640,14 +640,49 @@ static const char *joy_button_token(JoyButton p_button) {
 	}
 }
 
+// Whether the display server can say what a physical key prints on the keyboard layout in use. There is no feature flag for it
+// (the base DisplayServer answers keyboard_get_keycode_from_physical() with an error, "Not supported by this display server", on
+// every call: the web, headless and Android servers have no layout to ask), but a server that has layouts counts at least one
+// (the base one counts none), and that count asks the question without logging. A server that has them keeps them, so a "yes" is
+// remembered for that server; a "no" is asked again, as it costs nothing on the servers that answer it.
+static bool has_keyboard_layout(const DisplayServer *p_ds) {
+	static const DisplayServer *known = nullptr;
+	if (!p_ds) {
+		return false;
+	}
+	if (p_ds == known) {
+		return true;
+	}
+	if (p_ds->keyboard_get_layout_count() > 0) {
+		known = p_ds;
+		return true;
+	}
+	return false;
+}
+
+static uint64_t g_physical_lookups = 0;
+
+uint64_t HtmlInputGlyphs::physical_key_lookups() {
+	return g_physical_lookups;
+}
+
+int HtmlInputGlyphs::keyboard_layout() {
+	const DisplayServer *ds = DisplayServer::get_singleton();
+	return has_keyboard_layout(ds) ? ds->keyboard_get_current_layout() : -1;
+}
+
 // The key the player sees on the cap: the keycode, else the physical key as the current layout prints it (an AZERTY player who
-// bound the physical W sees Z), else the key label. Without modifiers; those are drawn as keys of their own.
+// bound the physical W sees Z), else the key label. Without modifiers; those are drawn as keys of their own. A display server
+// with no keyboard layout (the web) has nothing to translate with, so the physical key stands as it is.
 static Key resolved_key(const Ref<InputEventKey> &p_key) {
 	Key code = p_key->get_keycode();
 	if (code == Key::NONE) {
 		code = p_key->get_physical_keycode();
-		DisplayServer *ds = DisplayServer::get_singleton();
-		if (code != Key::NONE && ds) {
+		const DisplayServer *ds = DisplayServer::get_singleton();
+		if (code != Key::NONE) {
+			g_physical_lookups++;
+		}
+		if (code != Key::NONE && has_keyboard_layout(ds)) {
 			const Key printed = ds->keyboard_get_keycode_from_physical(code);
 			if (printed != Key::NONE) {
 				code = printed;
