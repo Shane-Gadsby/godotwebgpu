@@ -88,6 +88,11 @@ modules/html_ui/tests/group_run_cache/run.sh
 # path, and filters that must keep their group do (FORCE=1 / MUTATE=1 must fail; Vulkan under Xvfb, ~20 s; TASKS.md 4.158):
 modules/html_ui/tests/img_shadow_run/run.sh
 
+# Text in a block filtered only by blur-free drop-shadows draws as shifted copies of the text with no canvas group: pictures against the group
+# path and Chrome, filters that must keep their group do, [HtmlUI][TextShadow] holds the display list (FORCE=1 / MUTATE=1 must fail; Vulkan
+# under Xvfb, ~30 s; TASKS.md 4.162). GODOT_HTML_UI_IMG_SHADOW=img keeps only the <img> shortcut, =0 neither:
+modules/html_ui/tests/text_shadow_run/run.sh
+
 # HtmlView3D natively and in real-GPU Chrome: panels near and far (the mip chain), curved and lit, one behind the camera that
 # must not draw, a click through the window's input; console errors fail it (~1 min; SHOTS=<dir>, BROWSER=firefox):
 webgpu_tests/html_view_3d/run.sh
