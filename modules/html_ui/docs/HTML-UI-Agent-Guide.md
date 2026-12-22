@@ -359,6 +359,8 @@ leave it off body text). Style the highlight with `::selection { background-colo
   `border-radius`. A child Control that no slot names is hidden, with a warning.
 - Device and state: `:-godot-device(gamepad)` as an ancestor (`:-godot-device(touch) .hint`), `:-godot-gamepad` on the focused element,
   `:-godot-inert`, `:-godot-drop-target`, `:-godot-dragging`, `@media (input: gamepad)`.
+- Focus ring: a keyboard- or pad-focused element gets the user agent's `:focus-visible { outline: 2px solid ... }`. `outline: none` (or `0`) removes it, as in a
+  browser, and nothing else draws one, so give the element another focus look (a border, a background) when you do.
 - Focus: arrows and D-pad move spatially with no set-up. `-godot-focus-group: group up down` keeps the arrows inside except in the listed
   directions and remembers the last child; `-godot-focus-wrap: wrap` wraps. Anything else focusable needs `tabindex="0"`.
 - Hold to confirm: `-godot-hold-duration: 0.8s`, `on:holdcomplete`, and `var(--hold-progress)` from 0 to 1.

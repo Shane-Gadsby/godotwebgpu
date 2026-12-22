@@ -2164,10 +2164,10 @@ class Builder {
 		emit_outline(p_id, b, *st);
 	}
 
-	// The outline of a box, or the default focus ring of one that has the keyboard focus and no outline of its own, with the geometry of
-	// p_geometry (the box itself, or one line's fragment of an inline box).
+	// The outline of a box, with the geometry of p_geometry (the box itself, or one line's fragment of an inline box). The default focus ring is
+	// the user agent sheet's `:focus-visible` outline, so `outline: none` (or 0) on a page removes it, as in a browser: nothing is painted here for
+	// a box with no outline.
 	void emit_outline(BoxId p_id, const Box &p_geometry, const ComputedStyle &p_style) {
-		const Box &b = box(p_id);
 		const ComputedStyle *st = &p_style;
 		if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {
 			const RoundedRect border = make_border_shape(p_geometry, *st);
@@ -2181,25 +2181,6 @@ class Builder {
 				op.border_styles[i] = st->outline_style == BORDER_HIDDEN ? BORDER_SOLID : st->outline_style;
 			}
 			outline_ops.push_back(op);
-		} else if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && (dom->get(b.node).state & STATE_FOCUS_VISIBLE) && !b.anonymous && b.pseudo == PSEUDO_ELEMENT_NONE) {
-			// The default focus ring: a white line inside a blue one, readable on any background.
-			const RoundedRect border = make_border_shape(p_geometry, *st);
-			const struct {
-				float grow, width;
-				Color color;
-			} rings[2] = { { 1.0f, 1.0f, Color(1, 1, 1, 1) }, { 3.0f, 2.0f, Color(0.07f, 0.46f, 0.98f, 1.0f) } };
-			for (const auto &ring : rings) {
-				PaintOp op;
-				op.type = PAINT_FOCUS_RING;
-				op.box = p_id;
-				op.shape = grow_shape(border, ring.grow);
-				for (int i = 0; i < 4; i++) {
-					op.border_widths[i] = ring.width;
-					op.border_colors[i] = ring.color;
-					op.border_styles[i] = BORDER_SOLID;
-				}
-				outline_ops.push_back(op);
-			}
 		}
 	}
 

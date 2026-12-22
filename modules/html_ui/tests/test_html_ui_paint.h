@@ -401,6 +401,35 @@ TEST_CASE("[HtmlUI][Paint] the default focus ring lies where Chrome's does") {
 	CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == "0px");
 	memdelete(view);
 }
+// Task 586: `outline: none` (or 0) on a focused control removes the default focus ring, as in a browser: the ring is the UA stylesheet's own
+// outline, and the painter added a second one whenever the outline was none.
+static int outline_ops_of(HtmlView *p_view, const String &p_id) {
+	int count = 0;
+	for (const PaintOp &op : p_view->get_display_list().ops) {
+		if ((op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING) && p_view->get_layout_tree().boxes[op.box].node == p_view->get_element_by_id(p_id)->get_node()) {
+			count++;
+		}
+	}
+	return count;
+}
+
+TEST_CASE("[HtmlUI][Paint] outline: none and outline: 0 draw no focus ring; an unstyled control still gets the default one") {
+	const char *rules[] = { "", "button:focus { outline: none }", "button:focus-visible { outline: 0 }", "button { outline: none }" };
+	for (int i = 0; i < 4; i++) {
+		HtmlView *view = make_view(String("<style>") + rules[i] + "</style><button id='b'>b</button>");
+		view->navigate_tab(false);
+		view->update_now();
+		CHECK((view->get_dom().get(view->get_element_by_id("b")->get_node()).state & STATE_FOCUS_VISIBLE) != 0);
+		if (i == 0) {
+			CHECK(view->get_element_by_id("b")->get_computed_style("outline-style") == "solid");
+			CHECK(outline_ops_of(view, "b") >= 1);
+		} else {
+			CHECK_MESSAGE(outline_ops_of(view, "b") == 0, rules[i]);
+		}
+		memdelete(view);
+	}
+}
+
 // ---- Collapsed table borders per segment (board task 256) ----
 
 TEST_CASE("[HtmlUI][Paint] a rowspan cell paints only the segments of its side that it wins") {
