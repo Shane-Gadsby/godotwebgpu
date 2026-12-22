@@ -45,6 +45,10 @@ func _run() -> void:
 	view.call("update_now")
 	for k in 8:
 		await RenderingServer.frame_post_draw
+	# (the icons are decoded on another thread: on a busy machine the page is not a run of groups yet after a few frames)
+	await create_timer(4.0).timeout
+	for k in 4:
+		await RenderingServer.frame_post_draw
 	# name, what the log must show for the first frame after it, and what it changes
 	var steps := [
 		["static", "reuse", func(): pass],
@@ -64,6 +68,14 @@ func _run() -> void:
 		["clip off", "any", func(): el("clipbox").call("set_style", "overflow", "visible")],
 		["clip on", "any", func(): el("clipbox").call("set_style", "overflow", "hidden")],
 		["opacity", "any", func(): el("i11").call("set_style", "opacity", ".5")],
+		# Task 559: a plan that changed from one item on is resumed from there, not made again from the first item. "resume": the first frame
+		# made a plan that went on from an item past the first (the log says "of them resumed"); the verification run compares it with a new one.
+		["move the first icon", "rebuild", func(): el("i0").call("set_style", "left", "11px")],
+		["move a middle icon", "resume", func(): el("i9").call("set_style", "left", "86px")],
+		["move the last icon", "resume", func(): el("i17").call("set_style", "left", "303px")],
+		["resize the last icon", "resume", func(): el("i17").call("set_style", "width", "27px")],
+		["move the first one back", "rebuild", func(): el("i0").call("set_style", "left", "8px")],
+		["move the middle one back", "resume", func(): el("i9").call("set_style", "left", "83px")],
 		["add an icon", "rebuild", _add_icon],
 		["remove it", "rebuild", func(): el("added").call("remove")],
 		["static again", "reuse", func(): pass],
