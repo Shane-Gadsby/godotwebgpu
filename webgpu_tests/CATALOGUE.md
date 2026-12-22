@@ -330,3 +330,10 @@ webgpu_tests/sampler_repeat/run.sh   # and web.sh <template.zip>
 # Forward+, Mobile and Compatibility natively, run_web.sh in real-GPU Chrome. Under the gpu lock (~1 min a renderer, ~3 min the web run); also
 # part gi and web_gi of lighting_2d/run_all.sh. The cost goes through bq (bench_job.json beside it):
 webgpu_tests/lighting_2d_gi/run.sh [editor binary]  # MUTATE=1, RENDERERS="forward_plus mobile compatibility"; run_web.sh
+
+# lighting_2d_gi: GI passes plus consumption (consume_* runs read lit pixels against the shader formula and the physics; leak run native only),
+# MUTATE=1 (task 545 phase 9):
+webgpu_tests/lighting_2d_gi/run.sh   # and run_web.sh
+# HtmlView texture filter (task 580) and typing text glyphs (task 587):
+modules/html_ui/tests/pixel/texture_filter_run.sh
+# MSDF specks: [HtmlUI][TextServer][MsdfSpecks] with tests/fonts/TestSpikes.otf; HTML_UI_MSDF_FONT=<font> adds a real-font case (task 581).

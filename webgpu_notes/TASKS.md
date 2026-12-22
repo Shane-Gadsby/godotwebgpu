@@ -10102,6 +10102,10 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 170. **This tree's web template is the dlink one** (2026-12-22, task 546). The web template of this tree is built with `dlink_enabled=yes`, so it is `godot.web.template_release.wasm32.nothreads.dlink.zip`: pass `TEMPLATE=` to bake_key and `TEMPLATE_ZIP=` to run_web.sh. And the bake needs an editor built with `webgpu=yes`, or the export "baked no shader pack".
 171. **A display server method the base class answers with an error cannot be probed by calling it** (2026-12-22, task 582). a display server method that the base class answers with `ERR_FAIL_*` cannot be probed by calling it. Ask a sibling that answers quietly (`keyboard_get_layout_count()`), or the web console fills. Not run: a web export check in headed Chrome (the web template build was judged more than 20 turns). Docs: class XML and the wiki's HtmlInputGlyphs page say a physical key keeps its own name where there is no layout; the docs site needs `./godot-webgpu-site.sh all` once this is merged. (§4.177)
 172. A change to `style/ua_stylesheet.css` (or the quirks sheet, `properties.json`) needs `tests/ua_snapshot/regenerate.sh` and a rebuild, or `[UaSnapshot]` fails with "stale". `ua_snapshot.bin` is binary: on a merge conflict, regenerate it, never pick a side.
+173. **An HtmlView takes the mouse only where it has content** (2026-12-22, task 583). An `HtmlView` takes the mouse only where it has content (`mouse_passthrough_empty`), so probe `gui_find_control` at a point on a button, not on an empty part of the page.
+174. **A canvas item's texture_filter is not inherited from its parent item in the renderer** (2026-12-22, task 580). A canvas item's `texture_filter` is not inherited from its parent item in the renderer: only the node layer (CanvasItem) pushes the filter down. Items made with the RenderingServer directly (painter, shader pictures) need it set by hand.
+175. **A new binding in the canvas base set collides with the samplers.** `SAMPLERS_BINDING_FIRST_INDEX` was 10 and `samplers_inc.glsl` takes 12 bindings from there, so a texture at binding 10 gives "uniform 'gi_texture' trying to reuse location" for every canvas variant and the canvas draws nothing at all (the shader fails to compile). The harness picture was an empty gray, which phase 8's hash checks could not tell from a real picture: a pixel check needs a pixel that must differ (the `consume_*` runs read the receivers' pixels, and `consume lit` fails on an empty picture). (2026-12-22, task 545)
+
 
 ## 4. Archive: completed work
 
@@ -14872,6 +14876,63 @@ Not done: a checkbox with `box-sizing: content-box` is 2px bigger than Chrome's 
 native box has none). An author border and padding on a native checkbox shift the mark from the box (Chrome ignores them). An
 indeterminate checkbox cannot be made by a page here (the `indeterminate` IDL property is not exposed).
 
+### 4.179 HtmlScreenStack input and the focus ring (December 2026) *(board tasks 583 to 586, from Ocean Trail)*
+
+Four HTML UI bugs found while converting Ocean Trail (jam 81), fixed on branch w583 (commits 54d1ca9ed53 and 0888f24b7ce).
+
+- **583, an empty `HtmlScreenStack` blocked the mouse.** The stack kept the Control default `MOUSE_FILTER_STOP`, so a full-rect stack with no screens
+  took every click under it. `HtmlScreenStack()` now sets `MOUSE_FILTER_IGNORE`; the screens are children and keep their own filter. The class XML
+  has a `mouse_filter` override (default 2) and the agent guide's "Screens" recipe says to set nothing.
+- **584, a leaving screen took the mouse.** After `pop()` or `replace()` the screen stays on top until its leave transition ends (up to
+  `transition_timeout`); it was inert (keys) but still `STOP` for the mouse. `_begin_leave()` sets its filter to `MOUSE_FILTER_IGNORE`. The view is freed
+  afterwards, so nothing restores it.
+- **585, a key that closed the last screen lost the next press.** `input()` returned at once with no screens, so the release was never recorded,
+  `actions_down` kept the action held and the next real press was dropped as a repeat (`now && was`, not an echo). With no screens (or a stack that is
+  not visible) `input()` now records a release for an action it holds and returns; presses are not recorded there, so a screen pushed by a press does not
+  hear a release it never saw a press for.
+- **586, `outline: none` did not remove the focus ring.** `emit_outline()` painted a white and a blue ring (`PAINT_FOCUS_RING`) for any
+  `:focus-visible` box whose outline style was none. The UA sheet has had its own `:focus-visible { outline: 2px solid ... }` since the Chrome-parity ring,
+  so the only boxes that reached the fallback were those whose page said none. The fallback is deleted (the `else if` branch and the unused `Box` local):
+  an unstyled control shows the UA ring as before, `outline: none` and `outline: 0` draw nothing, as in a browser.
+
+Tests, each shown to fail with its source reverted (rebuilt, 10 assertions failed in 4 test cases):
+`[HtmlUI][Screens][SceneTree]` three tests in `test_html_ui_screens.h` (stack mouse filter and `Viewport::gui_find_control`, a leaving screen, three rounds of
+open and close by Escape), and `[HtmlUI][Paint]` "outline: none and outline: 0 draw no focus ring" in `test_html_ui_paint.h` (four rules, one unstyled).
+
+Left over: - `PAINT_FOCUS_RING` (`paint/display_list.h`, and its cases in `paint/canvas_painter.cpp`) is no longer emitted. Left in place to keep the 577 and 580 workers' files conflict-free; remove it when they have merged. - The comment on `select:-godot-native-base:open` in `style/ua_stylesheet.css` still says `outline-style: none` would bring the engine's own ring back. Editing it makes `style/ua_snapshot.bin` stale (the `[UaSnapshot]` test), so it needs `tests/ua_snapshot/regenerate.sh`; not done to keep the diff small. - The game's workarounds can go: `mouse_filter = 2` on the stack in `scenes/game.tscn`, the `pointer-events: none` on `html.-godot-screen-leaving` in `css/menu.css`, the two `menus.route_action(..., false)` calls in `show_screen()` of `scripts/game.gd`, and its `outline: 1px solid transparent` where it wanted none (it can write `outline: none`). - 577 touches `paint/display_list_builder.cpp` too: this branch changes only `emit_outline()` (about 20 lines removed, one comment and one unused local). - Wiki local commit be8abed (`HTML-CSS-UI-Class-HtmlScreenStack.md`, `HTML-CSS-UI-CSS-Support.md`); not pushed. Docs site local commit c7f1127a (`screens_and_dialogs.rst`, `gamepad_and_focus.rst`, not pushed; its tree had other uncommitted files, not mine); the class XML is committed, so run `./godot-webgpu-site.sh all` once at merge. - Full runs on this branch: `*[HtmlUI]*` all pass (the one failure seen was my own comment edit staling the UA snapshot, reverted), parity 672/672, agent_guide ok, live_pixels PASS on Vulkan and OpenGL. Look 586-outline-none-now-removes-the-focus-ring is posted.
+
+### 4.180 HtmlView texture filter, MSDF sign correction, typing text glyphs (December 2026) *(board tasks 580, 581, 587, from Dark Escape and Ocean Trail; hairlines left: 589)*
+
+**580, the texture filter.** The canvas renderer takes a canvas item's filter from the item or from the viewport, never from the parent
+item, so the painter's items (all made through `CanvasPainter::_new_item`) always sampled with the project default, whatever the
+`HtmlView`'s own or inherited `texture_filter` was. With a Nearest project default every MSDF glyph (64 px and up) was a staircase.
+Now `HtmlView::_update_self_texture_filter()` hands the resolved filter to `CanvasPainter::set_texture_filter()`; every item the painter
+makes carries it and the existing ones are updated when it changes. Only `image-rendering: pixelated` runs stay Nearest. Decision on
+text: it follows the filter like everything else. Evidence: a `Label` with an MSDF font under a Nearest default is the same staircase
+(a Label with a bitmap font is not, its glyphs sit on whole pixels), so the engine's own rule is "text follows the filter", and a pixel art
+project that wants smooth big text sets Linear on the view. Test: `tests/pixel/texture_filter_run.sh` (Vulkan window on Xvfb; with
+the old build the control check "linear differs from nearest" fails, with 0 differing pixels).
+
+**581, specks around MSDF glyphs.** A `Label` with an MSDF import of Megrath (dark-escape/fonts/megrath.otf) shows the same specks, so it
+is the text server's generator, not the page. Cause: Megrath's CFF outlines have a cubic whose first handle sits on its start point,
+at a very sharp serif tip (a line meets the cubic a few degrees apart). Pixels level with the tangent of the tip's edge have a
+distance whose sign is picked by rounding noise between the two edges, so isolated pixels far outside the glyph read "inside" in
+two or three channels (and in alpha). msdfErrorCorrection cannot remove them (it replaces channels by their median, which is the
+wrong value; modes 0 to 3, the distance check and the edge coloring angle made no difference to the count). Fix, `rasterize_msdf` in
+`modules/text_server_adv/text_server_adv.cpp`: `msdfgen::distanceSignCorrection(image, shape, projection)` (scanline fill of the shape)
+before the error correction. Glyphs of Inter and Alegreya Sans are byte identical before and after. Auto does not fall back to bitmap: it
+is not needed. Not fixed: faint hairlines along the extension of a tip's edge (the 'a' of Megrath) remain in MSDF and are not in bitmap;
+they are partial coverage, not specks, and error correction does not touch them. Fixture: `tests/fonts/TestSpikes.otf` (made by
+`make_test_spikes.py`, CC0, a constructed font whose glyphs A to D have that tip and E is the control); the test
+`[HtmlUI][TextServer][MsdfSpecks]` reads the atlas back and counts inside pixels outside each glyph's largest blob (37 before, 0
+after), and takes Megrath from `HTML_UI_MSDF_FONT` (SKIPs without it). The font module's tests (`[TextServer]`) were run too.
+
+**587, typing text drew MSDF glyphs.** `_draw_glyphs()` looked up the MSDF twin of a font without checking `p_msdf`, and text with a
+typewriter or a glyph effect passes through it whether or not it is MSDF text, so it used the twin once anything had made one (a
+button with `scale: 0.96`). Fixed with the same `p_msdf ?` as `_draw_vertical_text()`. The stray lines in the report were the 581
+hairlines and specks of MSDF glyphs; with 587 fixed typing text never draws them, and with 581 fixed MSDF text has no specks.
+Test: `tests/pixel/typewriter_msdf_check.gd` (270 differing pixels before, 0 after).
+
 
 ## 5. References: retired docs
 
@@ -15098,4 +15159,31 @@ pixels per GI pixel travel in `canvas_data.ambient_occlusion` (x, w). Traps foun
 Tests: `webgpu_tests/lighting_2d_gi/run.sh` (36 checks on Forward+ and Mobile, 8 on Compatibility, 16 mutants each proven to fail
 a check), `run_web.sh` (same checks in real-GPU Chrome, and the web probes against the native run), part `gi` and `web_gi` of
 `lighting_2d/run_all.sh`. Cost: `webgpu_tests/lighting_2d_gi/bench_job.json` through bq (see the board note of 545 for the lines).
+
+**Phase 9 built (board task 545, branch w545): GI consumption.** Canvas items now add the indirect light of the GI passes.
+
+- **Shader.** `canvas.glsl` has `gi_irradiance()` and a block after the direct lights (`color.rgb += base_color.rgb * gi_irradiance(...) * canvas_data.gi_params.x`),
+  behind specialisation bit 6 (`sc_use_gi()`, `ShaderSpecialization::use_gi`) and the per-item `INSTANCE_FLAGS_GI` (bit 30 of the instance flags). Cascade 0 is
+  `gi_texture` (set 0, binding 10; `SAMPLERS_BINDING_FIRST_INDEX` moved from 10 to 11). Without a normal the four direction bins average; with one each bin is weighed
+  by `max(dot(n, normalize(vec3(bin_direction, 1))), 0) * 0.3536` (a flat normal gives the average). An item that takes GI reads its normal map even with no light on it.
+  Unshaded and light-only items take none. `canvas_data` has a new last member `gi_params` (strength, GI pixels per viewport pixel).
+- **Binding.** With GI on, the base uniform set comes from `UniformSetCacheRD` (the texture belongs to the viewport, so a set kept on the render target would go stale when
+  it is resized or GI toggles); with it off the set on the render target is used as before and binds a black texture. GI off or nothing marked: no spec bit, no flag, no
+  cost, bit-identical (the `consume_off` run's picture equals the unmarked scene's; `lighting_2d` native refs unchanged).
+- **Who takes it.** An item whose `light_mask` meets `LightingEnvironment2D.gi_item_mask` (default 1, like a light's item cull mask). `gi_bounce_strength` (default 1) scales it.
+- **Who gives.** `CanvasItem.gi_mode` (None, Emitter, Occluder, Both), `gi_emission_energy` (1), `gi_emit_color` (true: an emitter also sends out its own color, so a plain
+  sprite glows). RS: `canvas_item_set_gi_emission(item, energy, emit_color)`. In the capture the instance flags carry mode (bits 0-1), emit color (bit 2) and `lights[1]` the energy.
+- **API.** CanvasItem: `gi_mode`, `gi_emission_energy`, `gi_emit_color`. LightingEnvironment2D: `gi_enabled` (was RS-dictionary only), `gi_bounce_strength`, `gi_item_mask`.
+  Project setting `rendering/2d/gi/allow_on_mobile` (false): GI does nothing on a phone (`mobile` feature, `web_android`, `web_ios`) unless it is on; the setting stays
+  off everywhere by default. Compatibility still warns once and does nothing.
+- **Leak fixed.** `CanvasGI::free_stale()` frees the targets of a render target that no longer exists; it runs at the start of any canvas render while some viewport has GI
+  targets (a walk over the few viewports with GI). Test: the `leak` and `leak_kept` runs (texture memory comes back when the SubViewport is freed, and not when it is kept).
+- **Multiple canvases: not needed, documented.** One canvas feeds the passes (the last with marked items); the items of every canvas rendered after it take the light.
+  Capturing several canvases would need one capture per canvas or one merged list, and the games the design is for (one world canvas plus HUD layers) do not need it.
+- **Not done:** `Light2D.gi_contribute` (a light that bounces without an item): it needs an item that draws in the capture only; use an Emitter sprite under the light for now.
+
+Tests: `webgpu_tests/lighting_2d_gi/` gained the `consume_*` runs (receiver boxes read from the picture and the bins the shader fetches, from cascade 0): the shader
+formula, the single emitter's physics, strength (half, zero), the item mask, a wall, z order of an emitting and an occluding box, normal maps toward and away, and GI
+off against the unmarked scene; the `leak` runs; mutants `c_*` for each (`MUTATE=1`). Web (real-GPU Chrome): the same checks except the texture-memory leak run (the web has no texture memory figure), and the lit pixels web against native (0.0 of 255 apart).
+Bench: `bench_job.json` has a `half_nocons` variant (passes without any item taking the light) next to `half` (passes and consumption).
 
