@@ -29,6 +29,7 @@ const browser = await launchChrome({ mode: 'real', headless: false });
 const page = await browser.newPage();
 const errors = [];
 const warnings = [];
+const tileWarnings = [];
 page.on('console', (msg) => {
 	const text = msg.text();
 	if (msg.type() === 'error' && !/Failed to load resource/.test(text)) {
@@ -36,6 +37,9 @@ page.on('console', (msg) => {
 	}
 	if (msg.type() === 'warning' && /2D lighting: a canvas item/.test(text)) {
 		warnings.push(text);
+	}
+	if (msg.type() === 'warning' && /2D lighting: a screen tile/.test(text)) {
+		tileWarnings.push(text);
 	}
 });
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -47,7 +51,7 @@ for (const [name, b64] of Object.entries(shots.images)) {
 	writeFileSync(join(outDir, `${name}.png`), Buffer.from(b64, 'base64'));
 }
 writeFileSync(join(outDir, 'stats.json'), JSON.stringify(shots.stats));
-writeFileSync(join(outDir, 'console.json'), JSON.stringify({ errors, warnings }));
+writeFileSync(join(outDir, 'console.json'), JSON.stringify({ errors, warnings, tileWarnings }));
 await browser.close();
 server.close();
 console.log(`${Object.keys(shots.images).length} images; ${errors.length} console errors${errors.length ? `, first: ${errors[0]}` : ''}; ${warnings.length} dropped-light warnings`);

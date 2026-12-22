@@ -463,28 +463,28 @@ M servers_rendering_renderer_rd_shaders_blit.glsl_default_frag.wgsl 0,35,146,154
 M servers_rendering_renderer_rd_shaders_blit.glsl_default_frag.wgsl --keep-rw 0,35,146,154,451
 M servers_rendering_renderer_rd_shaders_blit.glsl_default_vert.wgsl 0,451
 M servers_rendering_renderer_rd_shaders_blit.glsl_default_vert.wgsl --keep-rw 0,451
-M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_points_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_points_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_points_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_points_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
 M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_points_vert.wgsl 0,11,184,410,451
 M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_points_vert.wgsl --keep-rw 0,11,184,410,451
 M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_vert.wgsl 0,11,184,410,451
 M servers_rendering_renderer_rd_shaders_canvas.glsl_attributes_vert.wgsl --keep-rw 0,11,184,410,451
-M servers_rendering_renderer_rd_shaders_canvas.glsl_ninepatch_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_ninepatch_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_ninepatch_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_ninepatch_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
 M servers_rendering_renderer_rd_shaders_canvas.glsl_ninepatch_vert.wgsl 0,11,184
 M servers_rendering_renderer_rd_shaders_canvas.glsl_ninepatch_vert.wgsl --keep-rw 0,11,184
-M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_points_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_points_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_points_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_points_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
 M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_points_vert.wgsl 0,11,184
 M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_points_vert.wgsl --keep-rw 0,11,184
 M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_vert.wgsl 0,11,184
 M servers_rendering_renderer_rd_shaders_canvas.glsl_primitive_vert.wgsl --keep-rw 0,11,184
-M servers_rendering_renderer_rd_shaders_canvas.glsl_quad_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
-M servers_rendering_renderer_rd_shaders_canvas.glsl_quad_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_quad_frag.wgsl 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
+M servers_rendering_renderer_rd_shaders_canvas.glsl_quad_frag.wgsl --keep-rw 0,12,37,52,54,119,120,122,123,160,169,172,184,196,239,254,263,450,451,453,456,458,459
 M servers_rendering_renderer_rd_shaders_canvas.glsl_quad_vert.wgsl 0,11,184
 M servers_rendering_renderer_rd_shaders_canvas.glsl_quad_vert.wgsl --keep-rw 0,11,184
 M servers_rendering_renderer_rd_shaders_canvas_occlusion.glsl_default_frag.wgsl 0

@@ -696,7 +696,8 @@ void main() {
 	}
 
 	uint light_count = read_draw_data_flags & 15u; //max 15 lights
-	bool using_light = ((light_count + canvas_data.directional_light_count) > 0) && sc_use_lighting();
+	bool tiled_item = sc_use_tiled_lights() && bool(read_draw_data_flags & INSTANCE_FLAGS_TILED);
+	bool using_light = ((light_count + canvas_data.directional_light_count) > 0 || tiled_item) && sc_use_lighting();
 
 	vec3 normal;
 
@@ -844,11 +845,39 @@ void main() {
 
 		// Positional Lights
 
-		for (uint i = 0; i < MAX_LIGHTS_PER_ITEM; i++) {
-			if (i >= light_count) {
+		// Tiled lights: the lights of this pixel's 16 pixel tile, kept when the item's light mask and z allow it.
+		uint tile_base = 0u;
+		uint loop_count = light_count;
+		uint item_light_mask = 0u;
+		int item_z = 0;
+		if (tiled_item) {
+			uint tiles_x = tiled_lights.data[0];
+			uint tiles_y = tiled_lights.data[1];
+			float inv_tile_size = uintBitsToFloat(tiled_lights.data[2]);
+			uvec2 tile = uvec2(clamp(ivec2(vertex * inv_tile_size), ivec2(0), ivec2(int(tiles_x) - 1, int(tiles_y) - 1)));
+			tile_base = uint(TILED_TILES_BASE) + (tile.y * tiles_x + tile.x) * uint(TILED_TILE_STRIDE);
+			loop_count = min(tiled_lights.data[tile_base], uint(TILED_MAX_LIGHTS_PER_TILE));
+			item_light_mask = read_draw_data_lights.y;
+			item_z = int(read_draw_data_lights.z);
+		}
+
+		for (uint i = 0; i < (sc_use_tiled_lights() ? uint(TILED_MAX_LIGHTS_PER_TILE) : uint(MAX_LIGHTS_PER_ITEM)); i++) {
+			if (i >= loop_count) {
 				break;
 			}
-			uint light_base = bitfieldExtract(read_draw_data_lights[i >> 2], (int(i) & 0x3) * 8, 8);
+			uint light_base;
+			bool light_shadow_masked;
+			if (tiled_item) {
+				light_base = bitfieldExtract(tiled_lights.data[tile_base + 1u + (i >> 2)], (int(i) & 0x3) * 8, 8);
+				uint light_info = uint(TILED_LIGHT_INFO_BASE) + light_base * 4u;
+				if ((item_light_mask & tiled_lights.data[light_info]) == 0u || item_z < int(tiled_lights.data[light_info + 2u]) || item_z > int(tiled_lights.data[light_info + 3u])) {
+					continue;
+				}
+				light_shadow_masked = (item_light_mask & tiled_lights.data[light_info + 1u]) != 0u;
+			} else {
+				light_base = bitfieldExtract(read_draw_data_lights[i >> 2], (int(i) & 0x3) * 8, 8);
+				light_shadow_masked = bool(read_draw_data_flags & (INSTANCE_FLAGS_SHADOW_MASKED << i));
+			}
 
 			vec2 tex_uv = (vec4(vertex, 0.0, 1.0) * mat4(light_array.data[light_base].texture_matrix[0], light_array.data[light_base].texture_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 			vec2 tex_uv_atlas = tex_uv * light_array.data[light_base].atlas_rect.zw + light_array.data[light_base].atlas_rect.xy;
@@ -883,7 +912,7 @@ void main() {
 			}
 #endif
 
-			if (bool(light_array.data[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && bool(read_draw_data_flags & (INSTANCE_FLAGS_SHADOW_MASKED << i))) {
+			if (bool(light_array.data[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && light_shadow_masked) {
 				vec2 shadow_pos = (vec4(shadow_vertex, 0.0, 1.0) * mat4(light_array.data[light_base].shadow_matrix[0], light_array.data[light_base].shadow_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 
 				vec2 pos_norm = normalize(shadow_pos);

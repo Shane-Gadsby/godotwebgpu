@@ -18,6 +18,7 @@ var selection := 1
 var oi := false
 var env := "none"
 var emit := ""
+var tiled := false
 var filter := 1
 var source_size := 12.0
 var frames := 0
@@ -27,6 +28,11 @@ var t0 := 0
 
 func _ready() -> void:
 	var a := OS.get_cmdline_user_args()
+	# "tiled" anywhere in the arguments turns rendering/2d/lighting/tiled_lights on (phase 11, board task 546; an engine without it ignores it).
+	var at := a.find("tiled")
+	if at >= 0:
+		tiled = true
+		a.remove_at(at)
 	n = int(a[0]); shadow = a[1] == "1"; n_occ = int(a[2]); use_normal = a[3] == "1"
 	if a.size() > 4: light_scale = float(a[4])
 	if a.size() > 5: selection = int(a[5])
@@ -45,6 +51,8 @@ func _ready() -> void:
 	# Settings of the fork's 2D lighting work; an engine without it ignores them (and behaves as selection 1, oi 0).
 	ProjectSettings.set_setting("rendering/2d/lighting/light_selection", selection)
 	ProjectSettings.set_setting("rendering/2d/lighting/order_independent_blend", oi)
+	tiled = tiled or bool(ProjectSettings.get_setting("rendering/2d/lighting/tiled_lights", false)) # or the project's own (run_tiled_media.sh)
+	ProjectSettings.set_setting("rendering/2d/lighting/tiled_lights", tiled)
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	for y in 64:
 		for x in 64:
@@ -151,5 +159,5 @@ func _process(_d: float) -> void:
 	if frames == 360:
 		var dt := (Time.get_ticks_usec() - t0) / 1000.0
 		cpu.sort(); gpu.sort()
-		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s filter=%d frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env if emit == "" else emit, filter, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
+		print("RESULT lights=%d shadow=%s occ=%d normal=%s scale=%.1f sel=%d oi=%s env=%s filter=%d tiled=%s frame_ms=%.2f cpu_med=%.2f gpu_med=%.2f dropped=%d" % [n, shadow, n_occ, use_normal, light_scale, selection, oi, env if emit == "" else emit, filter, tiled, dt / 360.0, cpu[cpu.size() / 2], gpu[gpu.size() / 2], int(RenderingServer.get_rendering_info(12 as RenderingServer.RenderingInfo))])
 		get_tree().quit()

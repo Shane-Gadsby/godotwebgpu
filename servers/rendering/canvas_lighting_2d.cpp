@@ -53,6 +53,7 @@ void register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/2d/lighting/light_selection", PROPERTY_HINT_ENUM, "Importance,List Order"), LIGHT_SELECTION_IMPORTANCE);
 	GLOBAL_DEF("rendering/2d/lighting/order_independent_blend", false);
 	GLOBAL_DEF("rendering/2d/lighting/directional_lights_use_item_mask", false);
+	GLOBAL_DEF("rendering/2d/lighting/tiled_lights", false);
 }
 
 Settings read_settings() {
@@ -60,6 +61,7 @@ Settings read_settings() {
 	settings.light_selection = LightSelection(CLAMP(int(GLOBAL_GET("rendering/2d/lighting/light_selection")), 0, 1));
 	settings.order_independent_blend = GLOBAL_GET("rendering/2d/lighting/order_independent_blend");
 	settings.directional_item_mask = GLOBAL_GET("rendering/2d/lighting/directional_lights_use_item_mask");
+	settings.tiled_lights = GLOBAL_GET("rendering/2d/lighting/tiled_lights");
 	return settings;
 }
 
@@ -147,6 +149,147 @@ uint32_t select_item_lights(const RendererCanvasRender::Item *p_item, RendererCa
 		count++;
 	}
 	return count;
+}
+
+// Puts a light (by its render index) in a tile's list, or, when the list is full, in place of its least important light if this one matters more.
+static void _tile_add(uint32_t *r_tile, uint32_t p_light, const float *p_importance, uint32_t &r_dropped) {
+	uint32_t count = r_tile[0];
+	if (count < TILED_MAX_LIGHTS_PER_TILE) {
+		uint32_t &word = r_tile[1 + (count >> 2)];
+		word |= p_light << ((count & 3) * 8);
+		r_tile[0] = count + 1;
+		return;
+	}
+	r_dropped++;
+	uint32_t weakest = 0;
+	float weakest_importance = 3.4e38f;
+	for (uint32_t i = 0; i < TILED_MAX_LIGHTS_PER_TILE; i++) {
+		uint32_t light = (r_tile[1 + (i >> 2)] >> ((i & 3) * 8)) & 0xFF;
+		if (p_importance[light] < weakest_importance) {
+			weakest_importance = p_importance[light];
+			weakest = i;
+		}
+	}
+	if (p_importance[p_light] > weakest_importance) {
+		uint32_t &word = r_tile[1 + (weakest >> 2)];
+		word = (word & ~(0xFFu << ((weakest & 3) * 8))) | (p_light << ((weakest & 3) * 8));
+	}
+}
+
+void build_tile_lists(const RendererCanvasRender::Light *p_lights, const Size2i &p_target_size, TileLists &r_lists) {
+	typedef RendererCanvasRender::Light Light;
+	TileLists &lists = r_lists;
+	lists.dropped = 0;
+	lists.lights = 0;
+	lists.tile_size = TILED_TILE_SIZE;
+	const int width = MAX(p_target_size.x, 1);
+	const int height = MAX(p_target_size.y, 1);
+	while (uint64_t((width + lists.tile_size - 1) / lists.tile_size) * uint64_t((height + lists.tile_size - 1) / lists.tile_size) > uint64_t(TILED_MAX_TILES)) {
+		lists.tile_size *= 2;
+	}
+	lists.tiles_x = (width + lists.tile_size - 1) / lists.tile_size;
+	lists.tiles_y = (height + lists.tile_size - 1) / lists.tile_size;
+	const uint32_t tile_count = lists.tiles_x * lists.tiles_y;
+	lists.words.resize(TILED_TILES_BASE + size_t(tile_count) * TILED_TILE_STRIDE);
+	memset(lists.words.ptr(), 0, lists.words.size() * sizeof(uint32_t));
+	uint32_t *words = lists.words.ptr();
+	words[0] = lists.tiles_x;
+	words[1] = lists.tiles_y;
+	const float inv_tile = 1.0f / float(lists.tile_size);
+	memcpy(&words[2], &inv_tile, sizeof(float));
+
+	float importance[TILED_MAX_LIGHTS] = {};
+	for (const Light *light = p_lights; light; light = light->next_ptr) {
+		const int index = light->render_index_cache;
+		if (index < 0 || index >= TILED_MAX_LIGHTS) {
+			continue;
+		}
+		lists.lights++;
+		uint32_t *info = &words[TILED_LIGHT_INFO_BASE + 4 * index];
+		info[0] = uint32_t(light->item_mask);
+		info[1] = uint32_t(light->item_shadow_mask);
+		info[2] = uint32_t(light->z_min);
+		info[3] = uint32_t(light->z_max);
+
+		// The corners of the light's texture, in tiles.
+		const Vector2 corner[4] = {
+			light->light_shader_xform.xform(Vector2(0, 0)) * inv_tile,
+			light->light_shader_xform.xform(Vector2(1, 0)) * inv_tile,
+			light->light_shader_xform.xform(Vector2(1, 1)) * inv_tile,
+			light->light_shader_xform.xform(Vector2(0, 1)) * inv_tile,
+		};
+		bool finite = true;
+		for (int i = 0; i < 4; i++) {
+			finite = finite && Math::is_finite(corner[i].x) && Math::is_finite(corner[i].y);
+		}
+		if (!finite) {
+			continue;
+		}
+		float min_y = corner[0].y, max_y = corner[0].y;
+		for (int i = 1; i < 4; i++) {
+			min_y = MIN(min_y, corner[i].y);
+			max_y = MAX(max_y, corner[i].y);
+		}
+		const float area = Math::abs((corner[1] - corner[0]).cross(corner[3] - corner[0])) * float(lists.tile_size) * float(lists.tile_size);
+		importance[index] = Math::abs(light->energy) * MAX(MAX(light->color.r, light->color.g), light->color.b) * area;
+		if (max_y < 0.0f || min_y >= float(lists.tiles_y)) {
+			continue;
+		}
+		const int row_begin = CLAMP(int(Math::floor(MAX(min_y, 0.0f))), 0, int(lists.tiles_y) - 1);
+		const int row_end = CLAMP(int(Math::floor(MIN(max_y, float(lists.tiles_y)))), 0, int(lists.tiles_y) - 1);
+		for (int row = row_begin; row <= row_end; row++) {
+			// The part of the (convex) quad in this row of tiles, as the extremes of its edges clipped to the row.
+			const float lo = float(row), hi = float(row + 1);
+			float min_x = 3.4e38f, max_x = -3.4e38f;
+			for (int e = 0; e < 4; e++) {
+				const Vector2 &a = corner[e];
+				const Vector2 &b = corner[(e + 1) & 3];
+				if (MAX(a.y, b.y) < lo || MIN(a.y, b.y) > hi) {
+					continue;
+				}
+				float t0 = 0.0f, t1 = 1.0f;
+				if (Math::abs(b.y - a.y) > 1e-6f) {
+					float ta = (lo - a.y) / (b.y - a.y);
+					float tb = (hi - a.y) / (b.y - a.y);
+					if (ta > tb) {
+						SWAP(ta, tb);
+					}
+					t0 = MAX(ta, 0.0f);
+					t1 = MIN(tb, 1.0f);
+					if (t0 > t1) {
+						continue;
+					}
+				}
+				const float x0 = a.x + (b.x - a.x) * t0;
+				const float x1 = a.x + (b.x - a.x) * t1;
+				min_x = MIN(min_x, MIN(x0, x1));
+				max_x = MAX(max_x, MAX(x0, x1));
+			}
+			if (max_x < min_x || max_x < 0.0f || min_x >= float(lists.tiles_x)) {
+				continue;
+			}
+			const int col_begin = CLAMP(int(Math::floor(MAX(min_x, 0.0f))), 0, int(lists.tiles_x) - 1);
+			const int col_end = CLAMP(int(Math::floor(MIN(max_x, float(lists.tiles_x)))), 0, int(lists.tiles_x) - 1);
+			for (int col = col_begin; col <= col_end; col++) {
+				_tile_add(&words[TILED_TILES_BASE + size_t(row * lists.tiles_x + col) * TILED_TILE_STRIDE], uint32_t(index), importance, lists.dropped);
+			}
+		}
+	}
+}
+
+void FrameState::warn_tiled_lights_unsupported() {
+	if (settings.tiled_lights && !warned_tiled_unsupported) {
+		warned_tiled_unsupported = true;
+		WARN_PRINT("2D lighting: rendering/2d/lighting/tiled_lights is on, but the Compatibility renderer does not support tiled lights. It keeps drawing at most 15 lights per canvas item. Use Forward+ or Mobile (or the web export) for tiled lights.");
+	}
+}
+
+void FrameState::note_tile_overflow(uint32_t p_pairs) {
+	lights_dropped += p_pairs;
+	if (!warned_tile_limit) {
+		warned_tile_limit = true;
+		WARN_PRINT(vformat("2D lighting: a screen tile is reached by more than %d lights, so the least important ones are not drawn there (tiled lights hold at most %d per %d pixel tile). Shown once; the count of dropped lights per frame, summed over the tiles, is RenderingServer.RENDERING_INFO_CANVAS_LIGHTS_DROPPED_IN_FRAME.", int(TILED_MAX_LIGHTS_PER_TILE), int(TILED_MAX_LIGHTS_PER_TILE), int(TILED_TILE_SIZE)));
+	}
 }
 
 void FrameState::begin() {
