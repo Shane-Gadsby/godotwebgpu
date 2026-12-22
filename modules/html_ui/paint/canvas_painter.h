@@ -381,9 +381,11 @@ private:
 	bool record_digest = false;
 	bool track_repaints = false;
 	float brightness = 1.0f;
+	int default_filter = 0; // set_texture_filter()
 	uint64_t cur_digest = 0;
 
 	RID _new_item(RID p_parent);
+	void _apply_filter(Node *p_node);
 	RID _run();
 	RID _full_material();
 	float *_alloc_rows(int p_count, int &r_row);
@@ -508,6 +510,11 @@ public:
 	// 1 is the page as authored, and is what an SDR display always gets.
 	void set_brightness(float p_brightness);
 	float get_brightness() const { return brightness; }
+	// The texture filter every item of the page samples with (a RenderingServerEnums::CanvasItemTextureFilter value): the view's effective
+	// one, texture_filter as the nodes above it resolve it. The canvas renderer does not inherit a filter from item to item, so every item
+	// the painter makes carries it; 0 (DEFAULT) is the project's. A run of `image-rendering: pixelated` images stays Nearest.
+	void set_texture_filter(int p_filter);
+	int get_texture_filter() const { return default_filter; }
 	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
