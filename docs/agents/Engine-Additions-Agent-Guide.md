@@ -420,8 +420,8 @@ Every `Node2D` has a layout size and the pointer events of a `Control`. All of i
   `LAYOUT_ALIGN_CENTER`, `LAYOUT_ALIGN_END` (constants of `CanvasItem`, so `Node2D.LAYOUT_ALIGN_END` works), and
   `get_aligned_position()` for a tween. `set_layout_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, margin)` makes the node
   follow its closest ancestor with a size, or the viewport (not a `Camera2D`: use a `CanvasLayer` for screen-fixed things).
-  `layout_mode` is `LAYOUT_MODE_POSITION` or `LAYOUT_MODE_ANCHORS`. `layout_aspect` (`LAYOUT_ASPECT_*`: fit, cover, width controls
-  height, height controls width) keeps a ratio; `Control` has it too.
+  `layout_mode` is `LAYOUT_MODE_POSITION` or `LAYOUT_MODE_ANCHORS`. `layout_aspect` (`LAYOUT_ASPECT_STRETCH`, `_FIT`, `_COVER`,
+  `_WIDTH_CONTROLS_HEIGHT`, `_HEIGHT_CONTROLS_WIDTH`) keeps a ratio; `Control` has it too.
 - **Pointer input:** set `pointer_filter` to `Control.MOUSE_FILTER_STOP` or `MOUSE_FILTER_PASS` (default `IGNORE`: no cost). Then
   `_pointer_input(event)` / signal `pointer_input`, `pointer_entered`, `pointer_exited`, `is_pointer_hovered()`,
   `pointer_cursor_shape`, `pointer_tooltip_text` or `_get_pointer_tooltip(at)`, `_pointer_has_point(point)` for another shape,
@@ -534,7 +534,7 @@ PRESET_ALIEN_GREEN)`, `apply_to(environment)`) holds a planet's air; only Forwar
 ## The names this guide relies on
 
 <!-- check:api -->
-`CanvasItem` `translate_to` `play_effect` `burst` `play_audio_one_shot` `LAYOUT_ALIGN_END` `LAYOUT_ALIGN_BEGIN` `LAYOUT_ALIGN_CENTER` `LAYOUT_ALIGN_KEEP`
+`CanvasItem` `translate_to` `play_effect` `burst` `play_audio_one_shot` `LAYOUT_ASPECT_STRETCH` `LAYOUT_ASPECT_FIT` `LAYOUT_ASPECT_COVER` `LAYOUT_ASPECT_WIDTH_CONTROLS_HEIGHT` `LAYOUT_ASPECT_HEIGHT_CONTROLS_WIDTH` `LAYOUT_ALIGN_END` `LAYOUT_ALIGN_BEGIN` `LAYOUT_ALIGN_CENTER` `LAYOUT_ALIGN_KEEP`
 `CanvasItemMotion` `finished` `landed` `cancel` `finish` `pause` `resume` `get_progress` `is_running` `is_paused` `register_effect` `unregister_effect` `get_effect_names`
 `Walk2D` `finished` `direction_changed` `speed` `get_status` `get_direction` `get_route` `get_remaining_distance` `is_walking` `cancel` `STATUS_WALKING` `STATUS_ARRIVED` `STATUS_NO_ROUTE` `STATUS_CANCELLED`
 `FloatingText` `pop` `set_style` `clear`

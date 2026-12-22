@@ -29,7 +29,7 @@ run_all() { # <guides directory> <label>; prints the failures, returns 1 when th
 	timeout 120 "$editor" --headless --no-header --path "$project" --import >/dev/null 2>&1 || true
 	for g in "check_guides.gd"; do
 		code=0
-		timeout 120 "$editor" --headless --no-header --path "$project" -s "res://$g" >"$log" 2>&1 || code=$?
+		timeout 40 "$editor" --headless --no-header --path "$project" -s "res://$g" >"$log" 2>&1 || code=$?
 		if [ "$code" -ne 0 ] || grep -q "SCRIPT ERROR\|Parse Error" "$log"; then
 			failed=1
 			echo "FAIL $label: names, defaults and code blocks (exit $code)"
@@ -40,7 +40,7 @@ run_all() { # <guides directory> <label>; prints the failures, returns 1 when th
 	done
 	while IFS=$'\t' read -r guide script; do
 		code=0
-		timeout 120 "$editor" --headless --no-header --verbose --path "$project" -s "res://$script" >"$log" 2>&1 || code=$?
+		timeout 40 "$editor" --headless --no-header --verbose --path "$project" -s "res://$script" >"$log" 2>&1 || code=$?
 		if [ "$code" -ne 0 ] || grep -q "SCRIPT ERROR\|Parse Error\|^FAIL" "$log"; then
 			failed=1
 			echo "FAIL $label: $guide $script (exit $code)"

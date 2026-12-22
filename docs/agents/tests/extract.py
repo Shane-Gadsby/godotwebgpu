@@ -19,6 +19,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[3]
 FENCE = re.compile(r"^```(gdscript|gdb)[ \t]+(res://\S+|check)\n(.*?)^```$", re.M | re.S)
@@ -28,7 +29,7 @@ def main() -> int:
     guides = [Path(p) for p in sys.argv[2:]]
     project = Path(sys.argv[1])
     project.mkdir(parents=True, exist_ok=True)
-    data = {"api": [], "settings": [], "check": [], "run": [], "guides": []}
+    data: dict[str, list[Any]] = {"api": [], "settings": [], "check": [], "run": [], "guides": []}
     problems = []
     for guide in guides:
         text = guide.read_text(encoding="utf-8")
@@ -41,7 +42,7 @@ def main() -> int:
                 rel = f"check/{slug}_{count:02d}.{'gdb' if lang == 'gdb' else 'gd'}"
                 data["check"].append([guide.name, rel])
             else:
-                rel = target[len("res://"):]
+                rel = target[len("res://") :]
                 if rel.startswith("run/"):
                     data["run"].append([guide.name, rel])
             path = project / rel
@@ -49,7 +50,7 @@ def main() -> int:
             path.write_text(body, encoding="utf-8")
         for kind in ("api", "settings", "source"):
             matches = re.findall(rf"^<!-- check:{kind} -->\n(.*?)(?:\n\n|\Z)", text, re.M | re.S)
-            if "<!-- check:%s -->" % kind in text and not matches:
+            if f"<!-- check:{kind} -->" in text and not matches:
                 problems.append(f"{guide.name}: the check:{kind} list is empty")
             for block in matches:
                 for line in block.splitlines():
@@ -77,7 +78,9 @@ def main() -> int:
         print("\n".join(problems))
         return 1
     (project / "guides.json").write_text(json.dumps(data), encoding="utf-8")
-    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="Engine agent guides"\n', encoding="utf-8")
+    (project / "project.godot").write_text(
+        'config_version=5\n\n[application]\n\nconfig/name="Engine agent guides"\n', encoding="utf-8"
+    )
     return 0
 
 
