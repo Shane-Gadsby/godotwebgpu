@@ -207,7 +207,7 @@
 			How much of the screen the surface reflects, found by following the reflected ray through the depth buffer. [code]0[/code] turns it off and leaves the sky and reflection probes only.
 		</member>
 		<member name="refraction_strength" type="float" setter="set_refraction_strength" getter="get_refraction_strength" default="0.05">
-			How far the surface bends what lies under it.
+			How far the waves bend what lies under the surface. Undisturbed water shows it as it is, whichever way the camera is pitched, and the bend fades out towards the edges of the screen, so nothing is read from beyond them.
 		</member>
 		<member name="scatter_rate" type="float" setter="set_scatter_rate" getter="get_scatter_rate" default="0.12">
 			How quickly the water goes from [member shallow_color] to [member deep_color] with depth, per meter of water in front of what you see.

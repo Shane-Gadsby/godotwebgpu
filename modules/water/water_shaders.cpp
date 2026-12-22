@@ -289,7 +289,14 @@ void fragment() {
 	vec2 suv = SCREEN_UV;
 	float scene_d0 = lin_depth(suv, texture(depth_tex, suv).r, INV_PROJECTION_MATRIX);
 	float thick0 = clamp(scene_d0 - surf_depth, 0.0, 1000.0);
-	vec2 ruv = suv + nv.xy * refraction_strength * clamp(thick0, 0.0, 2.0) / max(surf_depth * 0.05, 1.0);
+	// The bend is the tilt of this surface against undisturbed water, as seen from this camera: the view space normal of
+	// flat water is not zero once the camera pitches, and offsetting by nv.xy itself shifted the whole refracted picture.
+	// The bend also fades out towards the screen edges, where there is nothing further out to read.
+	vec3 nv_flat = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	vec2 edge_d = min(suv, 1.0 - suv);
+	float edge_fade = smoothstep(0.0, 0.12, min(edge_d.x, edge_d.y));
+	vec2 ruv = suv + (nv.xy - nv_flat.xy) * edge_fade * refraction_strength * clamp(thick0, 0.0, 2.0) / max(surf_depth * 0.05, 1.0);
+	ruv = clamp(ruv, vec2(0.001), vec2(0.999));
 	float raw1 = texture(depth_tex, ruv).r;
 	float scene_d1 = lin_depth(ruv, raw1, INV_PROJECTION_MATRIX);
 	if (scene_d1 < surf_depth) {
