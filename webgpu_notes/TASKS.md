@@ -10097,6 +10097,7 @@ blit to the Xvfb window. `render_sdf` itself (60 occluders) and the canvas AO re
 165. **One scene is a noisy number** (2026-12-22, tasks 547, 550). The same build against itself varied by 4% over 12 pairs for one Tuckr scene, and by about 1% over 8 pairs for the geometric mean of nine.
 166. **A refraction offset made of the view-space normal shifts flat water** (2026-12-22, task 566). Flat water's view-space normal is not zero (it is world up seen from the camera), so `suv + nv.xy * k` moves the whole refracted picture and reads past the screen edge. Offset by the difference from the undisturbed normal. Also: `OS.has_environment()` is true for every name in a web export, so test `get_environment(...) != ""` (§4.172).
 167. **A style pass that is "one update" can be two full restyles** (2026-12-22, task 572). `paint_stats["updates"]` counts pipeline runs that reached the painter; the first call of a new view runs the style stage alone at 0 x 0, and a page with a viewport unit restyles it all again at the real size. To count style passes use `get_restyled_element_count()` (or a probe in the restyle loop): in the hidden test every element of the ghost is restyled twice per view. (§4.173, task 575.)
+168. **"A bar that repaints every frame" is usually an animation, not a stuck dirty flag** (2026-12-22, task 568). Find who animates first: a backtrace on `Dom::mark_dirty(DIRTY_PAINT)` named a script `play_effect("bounce")` on each ghost landing, 24 overlapping bounces. The waste was in the painter giving up on a transform-only change (§4.174).
 
 
 ## 4. Archive: completed work
@@ -14731,6 +14732,35 @@ style pass. The first needs the same care as every restyle shortcut: the element
 `XDG_CONFIG_HOME=<tmp> XDG_DATA_HOME=<tmp> XDG_CACHE_HOME=<tmp> editor --headless --test --test-case="*cost of making a view*"`: the last
 stderr lines are `PROBE572 ...` (set `PROBE_HACK=1` for the copy mode, `PROBE_NOROOT=1` to leave `html` out, `PROBE_BT=1` for the update and
 environment trace). For Tuckr, the same binary on a scratch copy of the game with the benchmark driver under `xvfb-run`.
+
+### 4.174 A transform or opacity change on a plain layer chunk is patched in place (inventory bar bounces) (December 2026) *(board task 568; follow-ups 576, 577)*
+
+Task 568: the inventory bar of Tuckr ran a display list and a paint on nearly every frame while ghosts flew. Nothing in the bar was
+stuck dirty. Each ghost's landing calls `item.query_selector(".inventory-icon").play_effect("bounce")`, a Web animation of the icon's
+transform that runs about a second, so the bar has an animating element for about a second after each landing (three rounds of
+eight ghosts: 24 bounces, up to eight at once). The ghost views themselves do not touch the bar. After the last bounce the bar is
+idle (0 updates with a display list in 90 frames). Found by marking: a backtrace on `Dom::mark_dirty(DIRTY_PAINT)` named
+`StyleEngine::animate` -> `anim_update_element` (a script animation on an `img`), not the images, the env or the pointer.
+
+What was wasted: a transform-only change of an element whose chunk is a plain layer plus its own clip (an `img` with `border-radius`, a
+rounded box with `overflow: hidden`, anything whose own ops are `PUSH_LAYER ... PUSH_CLIP ... POP_CLIP ... POP_LAYER`) is not in a
+bucket, so `CanvasPainter::_try_replay_changed_chunks()` saw its own-ops hash change and gave up (`bid < 0` branch): the whole page's specs
+were built and reconciled again (about 100 us for the 53 canvas items of the bar) to set one canvas item transform.
+Fix: `ChunkLayer` (canvas_painter.h) binds the layer `Node` of such a chunk (Spec::layer_id, bound in `_bind_node()`), and
+`_patch_chunk_layer()` sets the new transform and opacity on it in place when the chunk differs from what was recorded only in
+`_layer_params()` (the own-ops hash is taken without them, `_hash_chunk_own_ops(c, false)`), and `_layer_keeps_pixels()` is unchanged (it
+decides whether what is below is drawn as plain rectangles). Plain layers only: filter, mask, material and viewport layers still
+replay. `Stats::layers_patched` counts them; `check_integrity()` checks a patched layer holds its chunk's parameters.
+What is left: the display list side still records the whole layer chunk every frame (about 28 us a frame on the bar for one or more
+bounces), because the builder emits the chunk again when its transform changes. A transform-only patch of op 0 in
+`try_incremental_build()` would remove it (display_list_builder.cpp: left alone, 567 is in it).
+The bar is not idle while an effect plays, and should not be: this is the cost of the effect, now ~12 us of paint instead of ~100 us per frame.
+
+Measured (headless editor, CHI loaded, per frame over the 360 frames of three rounds of eight ghosts, `probe_fly.gd`): paint 31.6 -> 11.3 us,
+display list 26.4 -> 29.6 us (noise), total 58.9 -> 41.9 us; worst frame 813 -> 325 us. One bounce alone, 60 frames: paint 5806 -> 720 us in total.
+Test: `[HtmlUI][Paint][ChunkPainter] an element whose transform or opacity alone changes is moved in place, with no page replay`.
+Also seen, not fixed: an idle bar updates every frame (update_serial changes on 359 of 360 frames with nothing to paint, layout timing 1 us);
+something keeps `update_queued` or `animating` set. Cost is only the binding flush and the stage checks.
 
 
 ## 5. References: retired docs

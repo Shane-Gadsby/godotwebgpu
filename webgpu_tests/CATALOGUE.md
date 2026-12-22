@@ -316,3 +316,6 @@ bin/godot.linuxbsd.editor.x86_64 --headless --test --test-case="*SharedSheets*,*
 # 2D GI radiance-cascade probe and cost gate (task 544, TASKS.md 2.93 phase 7): RenderingDevice compute on native Vulkan, the web export
 # and the phone, checked against a brute-force reference; timing through bq:
 webgpu_tests/lighting_2d_gi_probe/run_native.sh  # also run_web.sh --burn 3, run_phone.mjs, run_bench_media.sh
+
+# [HtmlUI][Paint][ChunkPainter] "an element whose transform or opacity alone changes ...": a transform or opacity change on a plain layer
+# chunk is set in place (Stats::layers_patched), equal to a fresh replay (task 568, TASKS.md 4.174).
