@@ -133,6 +133,7 @@ webgpu_tests/lighting_2d/run_native.sh bin/godot.linuxbsd.editor.x86_64 && webgp
 # GL=zink with bench/run_media*.sh: a Compatibility timing under Xvfb is otherwise llvmpipe, software, not a GPU (TASKS.md trap 159).)
 # (And emission, task 542: emission_* runs, 8 swatches of EMISSION and CanvasTexture emission against a formula, 7 mutants; cost bench
 # bench/run_emission_media.sh.)
+# (And a beam against its light's energy, volumetric_use_energy off and on, beam_en_* runs, mutations beam_energy and beam_energy_leak; task 571.)
 # (And the contact-hardening soft shadows, SHADOW_FILTER_CONTACT (task 541): 14 contact_* runs measure the penumbra against its formula and
 # check it is smooth, continuous across the shadow map's sector seam, with no leak at contact; 8 of the MUTATE=1 kinds are contact ones.)
 
