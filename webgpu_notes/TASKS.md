@@ -14411,6 +14411,39 @@ so they now keep their state where nothing later has been read and go on from th
   rate by frames is the same by nature (the same frames change); the work reused is what moved: nearly every frame with a change is now
   a resumed plan, in which the passes redo from the changed item, which is the last group of the 71 in the cookbook.
 
+### 4.164 An absolutely positioned count is laid out alone, whatever its width (December 2026) *(board task 563, subtask of 172)*
+
+Task 563: a one-number change in the inventory bar lays out the whole bar.
+
+Cause. `.inventory-count` is `position: absolute; right: 0; bottom: -1px` with the left and the width auto. In an incremental layout the region
+root of a change is climbed to from the owner of the dirty node (the span), and an absolutely positioned box may be a region on its own
+(`positioned_stands_alone()`). It was refused for `left: auto` with a width from the content, because the used width is limited by the
+room right of the static position (`avail = cb_w - static_x - right`), and by then `border_rect.position` holds the final place, not the static
+one (the layout ends with `move_box()`, which also moves a flex or grid container's `static_area`). So the climb went on to `.inventory-bar`
+(a fixed-size grid), which was laid out in full: 24 items, two flex rows, the grid, with the display list of everything the damage marks.
+Unit case: layout 56 us, display list 42 us. In Tuckr, whenever the count's text changes width (patch_text() only takes a text as wide as the
+last), layout 300-500 us and display list 250-350 us.
+
+Fix. `layout_one_positioned()` records the static position and the containing block's padding box position it read (`Box::abspos_static`,
+`abspos_static_cb`), and the layout of such a box alone (`layout_incremental()` step 4) passes `p_from_recorded_static`, so it is placed from
+there, moved with its containing block. A box a flex or grid container gave a `static_area` is still not a region of its own (its area moves
+with it). A region root with auto margins (`.inventory-bar { margin: 11px auto 0 }`) also lost them in `layout_box()` (`resolve_edges()` takes
+auto for 0) when it was laid out alone: the region path keeps the margins the flow gave it.
+
+Numbers (CHI, loaded, the unit case `[NewView][.] one count changes in an inventory bar`, interleaved, update = style + layout + display list + paint):
+before 252-271 us (style 0, layout 70-77, display list 92-98, paint 26-27), after 24-31 us (layout 5-6, display list 2-3, paint 12-14). On an
+unloaded run it was 155 us before and 20 us after. In a scratch copy of Tuckr (400 counts changing, `bar.update_now()`, headless): mean update
+436 us before, 88 us after (layout 183 to 42, display list 182 to 16, paint 67 to 26); the width-changing updates 410-2220 us before, 60-150 us after; blocks laid out
+over the run 19562 before, 410 after.
+
+Tests. `[HtmlUI][Perf][Incremental] a count in the corner of a slot is laid out alone, whatever width its text takes` (parity with a full layout
+after text edits and own-style edits, the grid's margin auto after a re-layout, and `positioned_regions` counts that every text edit was a
+region of its own). It fails without the `positioned_stands_alone()` change (0 of 12 edits laid out alone) and without the margin restore
+(`box 3: edges differ`).
+
+Found on the way. In the Tuckr probe (headless) the inventory bar view builds a display list and replays it every frame while ghosts are flying (it stops when the last has landed) (no
+restyle, no layout, display list 20-90 us and paint 30-100 us a frame): something keeps it paint-dirty. Not the count; its own board task.
+
 
 ## 5. References: retired docs
 
